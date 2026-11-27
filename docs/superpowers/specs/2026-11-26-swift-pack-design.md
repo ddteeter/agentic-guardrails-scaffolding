@@ -1686,6 +1686,17 @@ unsafe ones.
   `importRules` path, and that file is read by the same rule. Not on the
   fixer denylist, which goes by name: no analyzer files a finding against
   the rules file, so no manifest makes it editable.
+- **Xcode build settings, however they are written.** `project.yml` was
+  held to `SWIFT_TREAT_WARNINGS_AS_ERRORS: NO` in that one spelling. The
+  setting is now a finding unless its value is plainly `YES` or `true`
+  (so `false`, `no`, `off`, a quoted `"NO"`, a quoted key and a value on
+  the next line all count), with `GCC_TREAT_WARNINGS_AS_ERRORS` beside it;
+  `SWIFT_SUPPRESS_WARNINGS` and `GCC_WARN_INHIBIT_ALL_WARNINGS` are
+  findings unless plainly off; and `SWIFT_VERSION` below 6 is one. An
+  `.xcconfig` file had no rule and is read by the same rows (`KEY = value`,
+  `//` comments). Not closed: a spec that XcodeGen `include`s under another
+  name, and the semantic half (what the generated project's settings come
+  to), which belongs with the app-target build adapter.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

@@ -32,6 +32,7 @@ import {
   type SwiftAuditKind,
   swiftAuditKinds,
   swiftAuditor,
+  xcconfigAuditor,
   xcodegenAuditor,
 } from './audit-swift.js';
 import { IMPORT_RULES_FILE, toolConfigAuditor } from './audit-tool-config.js';
@@ -700,6 +701,9 @@ function hunkAuditor(
   }
   if (file === 'project.yml' || file.endsWith('/project.yml')) {
     return xcodegenAuditor();
+  }
+  if (file.toLowerCase().endsWith('.xcconfig')) {
+    return xcconfigAuditor();
   }
   if (file.toLowerCase().endsWith('.swift')) {
     return swiftAuditor(file, {

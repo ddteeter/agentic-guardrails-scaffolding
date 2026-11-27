@@ -178,8 +178,8 @@ version: unreleased
   `assume-isolated`, `unsafe-expression`, `force-try`, `force-cast`,
   `force-unwrap`, `fatal-stub`, `test-time-limit`, `compile-escape`,
   `underscored-attribute`, `unsafe-cast`, `retroactive`,
-  `availability-hide`, `build-setting-escape` (in `Package.swift` and
-  `project.yml`) and `tool-config-escape` (in `.swiftlint.yml`, every added
+  `availability-hide`, `build-setting-escape` (in `Package.swift`,
+  `project.yml` and any `.xcconfig` file) and `tool-config-escape` (in `.swiftlint.yml`, every added
   line but a rule turned on under `opt_in_rules` or `analyzer_rules` and
   `strict: true`: a rule's own settings, `disabled_rules`, `only_rules`,
   `excluded`, `included`, a child or parent config and `strict: false` all

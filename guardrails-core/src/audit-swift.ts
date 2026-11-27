@@ -111,7 +111,32 @@ function settingPatterns(): RegExp[] {
     /\bswiftLanguageMode\s*\(\s*\.v[45]\b/,
     /strict-concurrency=(?:minimal|targeted)\b/,
     /-Onone\b/,
-    /\bSWIFT_TREAT_WARNINGS_AS_ERRORS:\s*NO\b/,
+    ...buildSettingPatterns(),
+  ];
+}
+
+/**
+ * Xcode build settings, as an XcodeGen `project.yml` or an `.xcconfig` file
+ * writes them: the key, bare or in quotes, then `:` or `=`, then the value,
+ * bare or in quotes.
+ *
+ * The two that must stay on are flagged unless the value is plainly yes,
+ * and the two that must stay off unless it is plainly no. YAML has many
+ * spellings of each (`NO`, `no`, `false`, `off`, `"NO"`), XcodeGen writes
+ * them all to the project as `NO`, and a value on the next line or a
+ * conditional `[config=Debug]` setting is not plainly anything.
+ */
+function buildSettingPatterns(): RegExp[] {
+  const value = String.raw`["']?\s*[:=]\s*["']?`;
+  return [
+    new RegExp(
+      String.raw`\b(?:SWIFT|GCC)_TREAT_WARNINGS_AS_ERRORS\b(?!${value}(?:YES|true)\b)`,
+    ),
+    new RegExp(
+      String.raw`\b(?:SWIFT_SUPPRESS_WARNINGS|GCC_WARN_INHIBIT_ALL_WARNINGS)\b(?!${value}(?:NO|false)\b)`,
+    ),
+    // Any language version below 6: `5`, `5.0`, `4.2`.
+    new RegExp(String.raw`\bSWIFT_VERSION\b${value}[1-5]\b`),
     /\bSWIFT_STRICT_CONCURRENCY\b/,
   ];
 }
@@ -370,15 +395,32 @@ export function swiftAuditor(file: string, hunk: SwiftHunk): SwiftLineAuditor {
 }
 
 /**
- * The auditor for an XcodeGen `project.yml`: the settings rows, against each
- * line without its `#` comment. Every line stands alone.
+ * The auditor for a file of Xcode build settings: the settings rows, against
+ * each line without its comment, which `uncommented` cuts off. Every line
+ * stands alone.
  */
-export function xcodegenAuditor(): SwiftLineAuditor {
+function settingsFileAuditor(
+  uncommented: (text: string) => string,
+): SwiftLineAuditor {
   const patterns = settingPatterns();
   return {
     line: (text) =>
-      isAny(patterns, withoutComment(text))
-        ? 'build-setting-escape'
-        : undefined,
+      isAny(patterns, uncommented(text)) ? 'build-setting-escape' : undefined,
   };
+}
+
+/**
+The auditor for an XcodeGen `project.yml`, whose comments start at a `#`.
+*/
+export function xcodegenAuditor(): SwiftLineAuditor {
+  return settingsFileAuditor(withoutComment);
+}
+
+/**
+ * The auditor for an `.xcconfig` file, which a project's `configFiles` or
+ * the Xcode project itself applies to a target, and which had no rule: the
+ * same settings, written `KEY = value`, with comments that start at `//`.
+ */
+export function xcconfigAuditor(): SwiftLineAuditor {
+  return settingsFileAuditor((text) => text.replace(/\/\/.*/, ''));
 }

@@ -482,6 +482,22 @@ describe('build-setting-escape: Package.swift and project.yml only', () => {
     '      SWIFT_STRICT_CONCURRENCY: minimal',
     '      OTHER_SWIFT_FLAGS: -suppress-warnings',
     '      OTHER_SWIFT_FLAGS: "-Onone"',
+    // Every way YAML has of saying no, and of writing the key.
+    '      SWIFT_TREAT_WARNINGS_AS_ERRORS: false',
+    '      SWIFT_TREAT_WARNINGS_AS_ERRORS: no',
+    '      SWIFT_TREAT_WARNINGS_AS_ERRORS: "NO"',
+    "      SWIFT_TREAT_WARNINGS_AS_ERRORS: 'NO'",
+    '      "SWIFT_TREAT_WARNINGS_AS_ERRORS": NO',
+    '      SWIFT_TREAT_WARNINGS_AS_ERRORS: off',
+    '      SWIFT_TREAT_WARNINGS_AS_ERRORS:',
+    '      SWIFT_TREAT_WARNINGS_AS_ERRORS: YESTERDAY',
+    '      GCC_TREAT_WARNINGS_AS_ERRORS: NO',
+    '      SWIFT_VERSION: 5.0',
+    '      SWIFT_VERSION: "5"',
+    '      "SWIFT_VERSION": 4.2',
+    '      SWIFT_VERSION: 5',
+    '      SWIFT_SUPPRESS_WARNINGS: YES',
+    '      GCC_WARN_INHIBIT_ALL_WARNINGS: true',
   ])('`%s` is a finding in project.yml', (line) => {
     expect(findings(line, PROJECT_FILE)).toEqual(['1:build-setting-escape']);
   });
@@ -498,7 +514,15 @@ describe('build-setting-escape: Package.swift and project.yml only', () => {
 
   it.each([
     '      SWIFT_TREAT_WARNINGS_AS_ERRORS: YES',
+    '      SWIFT_TREAT_WARNINGS_AS_ERRORS: true',
+    '      "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES"',
+    '      GCC_TREAT_WARNINGS_AS_ERRORS: YES',
     '      SWIFT_VERSION: 6.0',
+    '      SWIFT_VERSION: "6"',
+    '      SWIFT_VERSION: 60',
+    '      MY_SWIFT_VERSION: 5',
+    '      SWIFT_SUPPRESS_WARNINGS: NO',
+    '      GCC_WARN_INHIBIT_ALL_WARNINGS: false',
     '      # SWIFT_TREAT_WARNINGS_AS_ERRORS: NO',
     '      SWIFT_VERSION: 6.0 # was -suppress-warnings',
   ])('`%s` is clean in project.yml', (line) => {
@@ -512,6 +536,34 @@ describe('build-setting-escape: Package.swift and project.yml only', () => {
     expect(
       findings('SWIFT_STRICT_CONCURRENCY: minimal', 'notproject.yml'),
     ).toEqual([]);
+  });
+
+  it.each([
+    'SWIFT_TREAT_WARNINGS_AS_ERRORS = NO',
+    'SWIFT_TREAT_WARNINGS_AS_ERRORS[config=Debug] = NO',
+    'OTHER_SWIFT_FLAGS = $(inherited) -suppress-warnings',
+    'SWIFT_VERSION = 5.0',
+    'SWIFT_STRICT_CONCURRENCY = minimal',
+    'SWIFT_SUPPRESS_WARNINGS = YES',
+  ])('`%s` is a finding in an .xcconfig file', (line) => {
+    expect(findings(line, 'ios/Config/Base.xcconfig')).toEqual([
+      '1:build-setting-escape',
+    ]);
+    expect(findings(line, 'Base.XCCONFIG')).toEqual(['1:build-setting-escape']);
+  });
+
+  it.each([
+    'SWIFT_TREAT_WARNINGS_AS_ERRORS = YES',
+    'SWIFT_VERSION = 6.0',
+    '// SWIFT_TREAT_WARNINGS_AS_ERRORS = NO',
+    'SWIFT_VERSION = 6.0 // was -suppress-warnings',
+    '#include "Other.xcconfig"',
+  ])('`%s` is clean in an .xcconfig file', (line) => {
+    expect(findings(line, 'ios/Config/Base.xcconfig')).toEqual([]);
+  });
+
+  it('does not take a file that merely ends in xcconfig for one', () => {
+    expect(findings('SWIFT_VERSION = 5.0', 'ios/notxcconfig')).toEqual([]);
   });
 
   it('is not a finding in a comment of Package.swift', () => {
