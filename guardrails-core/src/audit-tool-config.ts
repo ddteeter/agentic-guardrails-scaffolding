@@ -5,10 +5,10 @@
  * sits under: `- force_cast` under `opt_in_rules` turns a rule on, the same
  * line under `disabled_rules` turns it off.
  *
- * Covered: `.swiftlint.yml` (`disabled_rules`, `excluded`, at any depth, so a
- * rule's own `excluded` list counts), `.periphery.yml` (`retain_*`) and
- * `.swiftformat` (`--disable`, `--exclude`). All three are also on the fixer
- * denylist (`scope.ts`); this rule is what holds the main agent.
+ * Covered: `.swiftlint.yml` (every line but a rule turned on and
+ * `strict: true`), `.periphery.yml` (`retain_*`) and `.swiftformat`
+ * (`--disable`, `--exclude`). All three are also on the fixer denylist
+ * (`scope.ts`); this rule is what holds the main agent.
  *
  * Imports nothing: pure over the lines it is fed.
  */
@@ -36,12 +36,31 @@ export function withoutComment(text: string): string {
   return text.replace(/#.*/, '');
 }
 
-const YAML_KEY = /^\s*([\w-]+)\s*:/;
+/**
+A key at the start of a line, bare or in either kind of quotes: YAML reads
+`"disabled_rules":` as the key `disabled_rules`.
+*/
+const YAML_KEY = /^\s*(["']?)([\w-]+)\1\s*:/;
 
 /**
- * A YAML file in which some keys are escapes. Tracks the last key seen, at
- * any indentation: every non-key line (a list item, a continuation) belongs
- * to it.
+One line of a YAML config that holds something, as its file's rule sees it.
+*/
+interface YamlPlace {
+  /**
+  The key the line opens or sits under; none at the top of a file.
+  */
+  readonly key: string | undefined;
+  /**
+  What follows the key on its own line; otherwise the whole line.
+  */
+  readonly value: string;
+  readonly opensKey: boolean;
+}
+
+/**
+ * A YAML file whose rule judges each line by the key it belongs to. Tracks
+ * the last key seen, at any indentation: every non-key line (a list item, a
+ * continuation) belongs to it.
  *
  * `before` holds the post-change lines above the hunk. Without it the key a
  * hunk begins under is unknown, and a line under an unknown key is treated as
@@ -49,25 +68,34 @@ const YAML_KEY = /^\s*([\w-]+)\s*:/;
  * lexer makes for a hunk that begins inside a comment.
  */
 function yamlAuditor(
-  isEscapeKey: (key: string) => boolean,
+  isEscapeAt: (place: YamlPlace) => boolean,
   before: readonly string[] | undefined,
 ): ToolConfigAuditor {
-  let isUnderEscape: boolean | undefined;
+  let key: string | undefined;
+  let isKeyKnown = false;
   const isEscape = (text: string): boolean => {
     const content = withoutComment(text);
     if (content.trim() === '') {
       return false;
     }
-    const key = YAML_KEY.exec(content)?.[1];
-    if (key !== undefined) {
-      isUnderEscape = isEscapeKey(key);
+    const found = YAML_KEY.exec(content);
+    if (found === null) {
+      return (
+        !isKeyKnown || isEscapeAt({ key, value: content, opensKey: false })
+      );
     }
-    return isUnderEscape ?? true;
+    key = found[2];
+    isKeyKnown = true;
+    return isEscapeAt({
+      key,
+      value: content.slice(found[0].length),
+      opensKey: true,
+    });
   };
   if (before !== undefined) {
     // A readable file starts under no key at all, and its lines above the
     // hunk say which key the hunk begins under.
-    isUnderEscape = false;
+    isKeyKnown = true;
     for (const line of before) {
       isEscape(line);
     }
@@ -157,18 +185,49 @@ function importRulesAuditor(): ToolConfigAuditor {
   return { line: (text) => text.trim() !== '' };
 }
 
-function isSwiftlintEscape(key: string): boolean {
-  return key === 'disabled_rules' || key === 'excluded';
+/**
+The two SwiftLint keys that can only turn a rule on.
+*/
+const SWIFTLINT_RULE_LISTS: ReadonlySet<string | undefined> = new Set([
+  'opt_in_rules',
+  'analyzer_rules',
+]);
+
+/**
+Rule names and the punctuation of a list of them, and nothing else: no
+quote, colon, brace or tag that could make the line say something more.
+*/
+const RULE_NAMES = /^[\s\w,[\]-]*$/;
+
+/**
+ * `.swiftlint.yml` is read the other way round from a list of escapes: a
+ * line is left alone only when it can do nothing but tighten. That is a rule
+ * name under `opt_in_rules` or `analyzer_rules`, and `strict: true`. Every
+ * other key weakens a check or may: `disabled_rules`, `excluded` and
+ * `included`, `only_rules`, a `child_config` or `parent_config` that brings
+ * in another file, `strict: false` (every finding becomes a warning, and
+ * only an error blocks), `lenient`, a baseline, and a rule's own
+ * configuration (`force_cast: warning`), whose key is any rule's name and
+ * so cannot be listed. Which way such a line goes cannot be read off the
+ * line, so each is the owner's to pass.
+ */
+function isSwiftlintEscape({ key, value, opensKey }: YamlPlace): boolean {
+  if (opensKey && key === 'strict') {
+    return value.trim() !== 'true';
+  }
+  return !(SWIFTLINT_RULE_LISTS.has(key) && RULE_NAMES.test(value));
 }
 
-function isPeripheryEscape(key: string): boolean {
-  return key.startsWith('retain_');
+function isPeripheryEscape({ key }: YamlPlace): boolean {
+  return key?.startsWith('retain_') === true;
 }
 
 /**
-The YAML configs this module knows, and which of their keys are escapes.
+The YAML configs this module knows, and which of their lines are escapes.
 */
-function yamlEscapeKeys(name: string): ((key: string) => boolean) | undefined {
+function yamlEscapeKeys(
+  name: string,
+): ((place: YamlPlace) => boolean) | undefined {
   if (name === '.swiftlint.yml') {
     return isSwiftlintEscape;
   }

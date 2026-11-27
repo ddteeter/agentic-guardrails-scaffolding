@@ -1613,6 +1613,29 @@ the file for the mutant generator. Two shapes were read as code: a bare
 `/…/` is two operators, is read by the Swift 6 rule. A Swift stack
 requires mode 6 (`swift-settings`), so such a target is already a finding.
 
+### Loosening keys in a tool's own config
+
+`tool-config-escape` listed the keys that weaken a check, file by file, and
+each list was short of what the tool reads. The rule for each file is now
+stated the other way round wherever the safe lines are fewer than the
+unsafe ones.
+
+- **`.swiftlint.yml`: every added line, but a rule turned on and
+  `strict: true`.** A line is left alone only when it is rule names and
+  list punctuation under `opt_in_rules` or `analyzer_rules`, or exactly
+  `strict: true`. So `strict: false` (every finding a warning, and only an
+  error blocks), `only_rules`, `included`, a `child_config` or
+  `parent_config`, `lenient`, a baseline and a rule's own settings
+  (`force_cast: warning`, whose key is any rule's name and cannot be
+  listed) are findings, with `disabled_rules` and `excluded` as before. A
+  key in quotes is read as the key it is. Under a rule list, a line that
+  holds a quote, a colon, a brace or a tag is a finding: it may say more
+  than a rule's name. **Guess 42:** a tightening line outside those two
+  lists (a lower `line_length`, a new `custom_rules` entry) is flagged
+  like a loosening one and needs the owner's approval, the cost the owner
+  accepted for the import rules file (`QUESTIONS.md` entry 10); the seed
+  `init` writes holds only lines that pass.
+
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
 ### For the session that takes GR-10: read this first

@@ -135,58 +135,104 @@ describe('guardrails-imports.json', () => {
 describe('.swiftlint.yml', () => {
   const file = 'ios/.swiftlint.yml';
 
-  it('flags an added rule under disabled_rules', () => {
+  it('leaves alone a rule turned on: an item or a list under opt_in_rules or analyzer_rules', () => {
+    const lines = [
+      '+opt_in_rules:',
+      '+  - force_unwrapping',
+      '+analyzer_rules: [unused_import, unused_declaration]',
+      '+opt_in_rules: [',
+      '+  empty_count,',
+      '+]',
+      '+"opt_in_rules":',
+      '+  - force_try',
+      "+'analyzer_rules':",
+      '+  - capture_variable',
+    ];
+    expect(flagged(file, lines)).toEqual([]);
+  });
+
+  it('leaves `strict: true` alone, and nothing else that key can say', () => {
+    expect(
+      flagged(file, [
+        '+strict: true',
+        '+strict : true # every finding blocks',
+        '+strict: false',
+        '+strict:',
+        '+  true',
+        '+strict: yes',
+      ]),
+    ).toEqual(['+strict: false', '+strict:', '+  true', '+strict: yes']);
+  });
+
+  it.each([
+    'disabled_rules: [force_cast]',
+    'excluded: [Pods]',
+    'only_rules: [colon]',
+    'child_config: loose.yml',
+    'parent_config: ../loose.yml',
+    'included: [Sources/Empty]',
+    'lenient: true',
+    'baseline: baseline.json',
+    'warning_threshold: 500',
+    'force_cast: warning',
+    'line_length: 400',
+    'custom_rules:',
+    'not_opt_in_rules: [a]',
+    'opt_in_rules_extra: [a]',
+  ])(
+    'flags the added key line %j: it is not one that only turns a rule on',
+    (line) => {
+      expect(flagged(file, [`+${line}`])).toEqual([`+${line}`]);
+    },
+  );
+
+  it.each([
+    '"disabled_rules": [force_cast]',
+    "'disabled_rules': [force_cast]",
+    '"excluded":',
+    '"strict": false',
+  ])('reads the quoted key of %j as the key it is', (line) => {
+    expect(flagged(file, [' opt_in_rules:', '   - a', `+${line}`])).toEqual([
+      `+${line}`,
+    ]);
+  });
+
+  it('flags every line under a key it flags, to the next key', () => {
     expect(
       flagged(file, [
         ' disabled_rules:',
         '   - line_length',
         '+  - force_cast',
-      ]),
-    ).toEqual(['+  - force_cast']);
-  });
-
-  it('flags an added path under excluded', () => {
-    expect(flagged(file, [' excluded:', '+  - Generated'])).toEqual([
-      '+  - Generated',
-    ]);
-  });
-
-  it('flags the key line itself when it is added', () => {
-    expect(
-      flagged(file, [
-        '+disabled_rules: [force_cast]',
-        '+excluded:',
-        '+  - Pods',
-      ]),
-    ).toEqual(['+disabled_rules: [force_cast]', '+excluded:', '+  - Pods']);
-  });
-
-  it('flags an excluded list nested in a rule’s own configuration', () => {
-    expect(
-      flagged(file, [' identifier_name:', '+  excluded:', '+    - id']),
-    ).toEqual(['+  excluded:', '+    - id']);
-  });
-
-  it('leaves an added line under any other key alone', () => {
-    expect(
-      flagged(file, [
-        ' opt_in_rules:',
-        '+  - force_unwrapping',
-        '+line_length: 120',
-        '+strict: true',
-      ]),
-    ).toEqual([]);
-  });
-
-  it('stops flagging once another key begins', () => {
-    expect(
-      flagged(file, [
-        ' disabled_rules:',
-        '+  - todo',
+        ' identifier_name:',
+        '+  excluded:',
+        '+    - id',
         ' opt_in_rules:',
         '+  - force_try',
       ]),
-    ).toEqual(['+  - todo']);
+    ).toEqual(['+  - force_cast', '+  excluded:', '+    - id']);
+  });
+
+  it.each([
+    '  - {disabled_rules: [a]}',
+    '  ? disabled_rules',
+    '  - a: b',
+    '  - "a"',
+    '  - a # b',
+    '  - *anchor',
+  ])(
+    'under a rule list, leaves alone only what is rule names and list punctuation: %j',
+    (line) => {
+      const isPlain = line === '  - a # b';
+      expect(flagged(file, [' opt_in_rules:', `+${line}`])).toEqual(
+        isPlain ? [] : [`+${line}`],
+      );
+    },
+  );
+
+  it('flags a rule list’s own line when it holds more than rule names', () => {
+    expect(flagged(file, ['+opt_in_rules: {disabled_rules: [a]}'])).toEqual([
+      '+opt_in_rules: {disabled_rules: [a]}',
+    ]);
   });
 
   it('reads a context line as well as an added one to know the key', () => {
@@ -198,47 +244,17 @@ describe('.swiftlint.yml', () => {
     ).toEqual([]);
   });
 
-  it('reads a list item that holds a colon as an item, not as a key', () => {
-    expect(
-      flagged(file, [' disabled_rules:', '+  - name: todo', '+  - force_cast']),
-    ).toEqual(['+  - name: todo', '+  - force_cast']);
-  });
-
-  it('reads a key written with a space before its colon', () => {
-    expect(flagged(file, ['+excluded : [Pods]', '+strict : true'])).toEqual([
-      '+excluded : [Pods]',
-    ]);
-  });
-
   it('leaves a blank or comment-only line alone, and keeps its place', () => {
     expect(
       flagged(file, [
         ' disabled_rules:',
         '+',
         '+   ',
-        '+  # excluded: not a key, a comment',
-        '+# opt_in_rules: nor is this',
+        '+  # opt_in_rules: not a key, a comment',
+        '+# nor is this',
         '+  - todo',
       ]),
     ).toEqual(['+  - todo']);
-  });
-
-  it('ignores a comment after a value', () => {
-    expect(flagged(file, ['+line_length: 120 # excluded: nothing'])).toEqual(
-      [],
-    );
-  });
-
-  it('matches the key by its whole name', () => {
-    expect(
-      flagged(file, [
-        '+not_excluded:',
-        '+  - a',
-        '+excluded_paths:',
-        '+  - b',
-        '+disabled_rules_extra: [c]',
-      ]),
-    ).toEqual([]);
   });
 
   it('takes the key above the hunk from the file when it can be read', () => {
@@ -257,8 +273,8 @@ describe('.swiftlint.yml', () => {
     ).toEqual([]);
   });
 
-  it('starts a file with no lines above the hunk under no key', () => {
-    expect(flagged(file, ['+  - todo'], [])).toEqual([]);
+  it('flags a list item at the top of a file, where it is under no key', () => {
+    expect(flagged(file, ['+  - todo'], [])).toEqual(['+  - todo']);
   });
 
   it('flags a list item whose key it cannot know: over-match rather than miss', () => {
@@ -303,7 +319,6 @@ describe('.periphery.yml', () => {
 
   it('does not borrow SwiftLint’s keys', () => {
     expect(flagged(file, ['+excluded:', '+  - Pods'])).toEqual([]);
-    expect(flagged('.swiftlint.yml', ['+retain_public: true'])).toEqual([]);
   });
 });
 

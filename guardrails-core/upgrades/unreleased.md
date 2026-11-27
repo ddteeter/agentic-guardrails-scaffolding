@@ -173,9 +173,13 @@ version: unreleased
   `force-unwrap`, `fatal-stub`, `test-time-limit`, `compile-escape`,
   `underscored-attribute`, `unsafe-cast`, `retroactive`,
   `availability-hide`, `build-setting-escape` (in `Package.swift` and
-  `project.yml`) and `tool-config-escape` (an added line under
-  `disabled_rules` or `excluded` in `.swiftlint.yml`, `--disable` or
-  `--exclude` in `.swiftformat`, `retain_*` in `.periphery.yml`). Swift
+  `project.yml`) and `tool-config-escape` (in `.swiftlint.yml`, every added
+  line but a rule turned on under `opt_in_rules` or `analyzer_rules` and
+  `strict: true`: a rule's own settings, `disabled_rules`, `only_rules`,
+  `excluded`, `included`, a child or parent config and `strict: false` all
+  need the owner's approval, since one line does not say whether it
+  loosens; `--disable` or `--exclude` in `.swiftformat`; `retain_*` in
+  `.periphery.yml`). Swift
   Testing's skips and `guardrails-mutate:disable` report under the existing
   `skipped-test` and `mutation-suppress` kinds. Each can be named in
   `sanctionedSuppressions`, and `guardrails sanction` says what granting it
