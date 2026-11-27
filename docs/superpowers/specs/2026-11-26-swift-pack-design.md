@@ -1771,6 +1771,19 @@ unsafe ones.
   since a build writes a `Package.resolved` that the rule then reads; the
   manifest half is closed either way. Not run: a resolution against a
   real registry.
+- **Arguments the generator never mutated.** Every token inside the
+  parentheses of any `@name(…)` or `#name(…)` was passed over, on the
+  ground that a change there does not compile or tests nothing. That
+  holds for the compiler's own (`@available`, `@objc`, `#available`,
+  `#selector`) and not for a property wrapper or a macro, whose arguments
+  are bounds, defaults and expressions: `@Clamped(0...100) var volume`
+  had no mutant, and a changed line made only of such arguments passed.
+  Passed over now: after `@`, a lowercase or underscored name; after `#`,
+  a listed directive; and `Preview`, `Test` and `Suite` by name.
+  **Guess 45:** the lowercase rule for `@`. A capitalised attribute whose
+  arguments are not behaviour (`@Environment(\.dismiss)`) is mutated
+  where an operator applies; such a mutant that does not compile costs a
+  build, and one that survives is a finding to answer.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

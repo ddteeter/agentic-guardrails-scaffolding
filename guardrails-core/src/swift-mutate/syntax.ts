@@ -218,13 +218,60 @@ export function isCaseValue(
 }
 
 /**
-True when the bracket at `index` opens the arguments of an attribute or of a
-`#` directive or macro: a `(` two tokens after the `@` or `#`.
+Capitalised names whose arguments are passed over all the same: a preview's
+title and a test's traits are nothing a test of the file could catch.
+*/
+const UNMUTATED_NAMES: ReadonlySet<string> = new Set([
+  'Preview',
+  'Test',
+  'Suite',
+]);
+
+/**
+The `#` forms that are the compiler's: their arguments are not expressions
+of the program.
+*/
+const DIRECTIVES: ReadonlySet<string> = new Set([
+  'available',
+  'unavailable',
+  'selector',
+  'keyPath',
+  'sourceLocation',
+  'warning',
+  'error',
+  'externalMacro',
+  'colorLiteral',
+  'imageLiteral',
+  'fileLiteral',
+]);
+
+/**
+ * True for an attribute or `#` form whose arguments are not the program's
+ * behaviour, so that a change inside them does not compile or tests
+ * nothing. After `@`, the compiler's own names are lowercase or start with
+ * an underscore (`@available`, `@objc`, `@_spi`); a capitalised one is a
+ * type of someone's own, and a property wrapper's arguments are bounds,
+ * defaults and parsing rules (`@Clamped(0...100)`), which is behaviour.
+ * After `#`, the compiler's are a known few, and every other name is a
+ * macro, whose arguments are the program's expressions.
+ */
+function isUnmutatedName(sigil: string, name: string): boolean {
+  if (UNMUTATED_NAMES.has(name)) {
+    return true;
+  }
+  return sigil === '@' ? /^[a-z_]/.test(name) : DIRECTIVES.has(name);
+}
+
+/**
+True when the bracket at `index` opens the arguments of such an attribute or
+directive: a `(` two tokens after the `@` or `#`, with that name between.
 */
 function isArgumentList(document: SwiftDocument, index: number): boolean {
+  const sigil = textAt(document, index - 2);
   return (
     textAt(document, index) === '(' &&
-    ['@', '#'].includes(textAt(document, index - 2))
+    ['@', '#'].includes(sigil) &&
+    isUnmutatedName(sigil, textAt(document, index - 1))
   );
 }
 
@@ -242,8 +289,8 @@ function isInArguments(document: SwiftDocument, index: number): boolean {
 /**
 False where no operator mutates anything: on an `import` line, on a line that
 starts with `#` (a compiler directive, or a macro), and inside the arguments
-of an attribute, directive or macro. A change there either does not compile
-or tests nothing.
+of an attribute or directive of the compiler's (`isUnmutatedName`). A change
+there either does not compile or tests nothing.
 */
 export function isMutationPoint(
   document: SwiftDocument,

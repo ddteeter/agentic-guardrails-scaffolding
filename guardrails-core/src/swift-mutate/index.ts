@@ -13,8 +13,10 @@ WHAT HOLDS FOR EVERY OPERATOR.
   of a string or a regex literal, or of a backtick identifier. The code of a
   string interpolation is code.
 - Nothing is made on an `import` line, on a line that starts with `#` (a
-  compiler directive, or a macro), or inside the arguments of an attribute,
-  a directive or a macro (`@available(...)`, `#available(...)`).
+  compiler directive, or a macro), or inside the arguments of an attribute
+  or directive of the compiler's (`@available(...)`, `#available(...)`). The
+  arguments of a property wrapper or a macro (`@Clamped(0...100)`) are the
+  program's, and are mutated.
 - "Infix" means whitespace or a line boundary on both sides, and not the
   operator of a `func` or `operator` declaration. An unspaced operator is
   left alone.

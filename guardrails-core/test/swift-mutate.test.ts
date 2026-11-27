@@ -626,11 +626,33 @@ describe('where a mutation point may be', () => {
     '@available(iOS 15, *)',
     'if #available(iOS 15, *) {}',
     '@objc(a == b) x',
-    '@Wrapper(f(a == b, 1 + 2)) x',
-    '@Wrapper(true) x',
+    '@_spi(a == b) x',
+    '#selector(a == b)',
+    // Names the compiler does not define, whose arguments are still not
+    // behaviour a test of this file could catch.
+    '#Preview(a == b) {}',
+    '@Test(.enabled(if: a == b)) x',
+    '@Suite(.enabled(if: a == b)) x',
   ])('makes nothing of the directive or attribute %j', (source) => {
     expect(generateMutants({ source })).toEqual([]);
   });
+
+  it.each([
+    ['@Clamped(min: 0, max: 100 + 1) var volume: Int', '100 - 1'],
+    ['@Wrapper(f(a == b, 1 + 2)) x', '1 - 2'],
+    ['let s = #stringify(a + b)', 'a - b'],
+  ])(
+    'mutates the arguments of a property wrapper or a macro: %j',
+    (source, changed) => {
+      // A wrapper's arguments are behaviour: bounds, defaults, parsing
+      // rules. Passed over, a line made only of them had no mutant at all.
+      expect(
+        mutated(source, 'ArithmeticOperator').some((text) =>
+          text.includes(changed),
+        ),
+      ).toBe(true);
+    },
+  );
 
   it('makes mutants in a block that only follows an attribute or a macro', () => {
     expect(mutated('#Preview {\n  x = a + b\n}', 'ArithmeticOperator')).toEqual(
