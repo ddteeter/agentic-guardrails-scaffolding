@@ -5,8 +5,8 @@ recommendation, and what the branch does. The design is
 `docs/superpowers/specs/2026-11-26-swift-pack-design.md`.
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
-branch reflects the answer. **Still open:** 5 (ast-grep's syntax, to verify
-with the tool at GR-07), 6 and 14 (owner-only items for the later lanes).
+branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
+the later lanes), 18's CI half, and 19. Entry 5 is verified (GR-07).
 
 ## 1. Release numbering for the pack — DECIDED
 
@@ -54,7 +54,19 @@ TypeScript-only `stacks` block), four commands each, the real Stryker run
 included, two fixtures at a time. The full suite's wall-clock time on that
 machine went from about 80 s on `main` to about 130 s.
 
-## 5. ast-grep's Swift support and suppression syntax
+## 5. ast-grep's Swift support and suppression syntax — VERIFIED (GR-07)
+
+**Result, against the real ast-grep 0.51.3 on macOS:** Swift is supported.
+A suppression is a comment that **starts** with `ast-grep-ignore`, optionally
+`: <rule-id>, <rule-id>`, on the line above a finding or at the end of its
+line, in `//`, `///`, `/* */` and `/** */` forms, with or without a space. A
+directive on line 1 followed by a blank line suppresses the whole file. A
+directive after other words (`// TODO ast-grep-ignore`) and one inside a
+string suppress nothing. The anchored row GR-04 shipped matches exactly the
+live forms; its test no longer says unverified, and a live guard
+(`npm run test:swift-live`) runs the real binary over a suppressed finding.
+
+The original entry follows.
 
 **What.** The plan marks ast-grep's Swift support unverified. It is still
 unverified: its documentation host could not be reached from the build
@@ -216,3 +228,35 @@ so Stryker empties them one at a time: 29 array mutants and 6 block mutants
 in that file, all killed. (The operator strings themselves are still
 `StringLiteral`s, which this repository's Stryker config excludes
 everywhere.)
+
+## 18. Where the live Swift guards run — DECIDED (the suite); the CI half is open
+
+**What.** `CLAUDE.md` asks every analyzer that depends on a tool to have a
+live guard: a fixture with a known finding, run through the real binary. The
+Ubuntu CI job has no Swift toolchain.
+
+**Decision (the owner, through the coordinator, 2026-11-27): a separate
+suite.** `npm run test:swift-live` runs `guardrails-core/test/swift-live/`
+with its own vitest config, outside the default `npm test` include. No
+suppression or sanction, and no Swift builds inside this machine's push
+gates. Conditions:
+
+1. It **fails**, never skips, when run without an Xcode developer directory
+   or with a tool whose version differs from the pins.
+2. A tool bump and the future macOS CI job must run it
+   (`guardrails-core/docs/releasing.md`, and the design doc).
+3. Each run's output (versions, pass) is recorded in the plan's verification
+   log.
+
+**Still open.** The macOS CI job that would run it on every pull request is
+the owner's runner decision (entry 14). Until then it runs only when someone
+invokes it.
+
+## 19. XcodeGen 2.49.0 exists — the pin stays 2.46.0 meanwhile
+
+XcodeGen 2.49.0 was released on 2026-11-25. The plan's spikes measured
+2.46.0, and the brief keeps the four measured pins (SwiftLint 0.65.1,
+Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1) unless the owner moves
+them. The other three are each the newest release. SwiftFormat (0.64.7) and
+ast-grep (0.51.3) were moved to the newest releases, as the owner asked for
+the two open pins.

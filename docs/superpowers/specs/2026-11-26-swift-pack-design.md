@@ -567,3 +567,200 @@ with the instruction it supersedes.
 - **A lexer is harder than it looks.** The owner's watch items for the runner
   apply to the lexer too: a false kill or a false survivor caused by the lexer
   counts toward the tripwire. The lexer's documented limits are in its tests.
+
+# The Swift pack, second half (macOS lane)
+
+Branch `sprint/swift-pack-2`, from the first half's head (`73f56f7`). This
+half needs macOS and Xcode. Every adapter is written against tool output
+recorded on this machine first, and each guess is listed under its package's
+open questions (and in `QUESTIONS.md`).
+
+## The toolchain this half was recorded with
+
+| tool        | pin    | how the version is read | note                                         |
+| ----------- | ------ | ----------------------- | -------------------------------------------- |
+| Xcode       | 26.6   | `swift --version`       | Swift 6.3.3; macOS 26.3, Apple M4            |
+| SwiftLint   | 0.65.1 | `swiftlint version`     | the plan's pin, current                      |
+| SwiftFormat | 0.64.7 | `swiftformat --version` | newest stable on 2026-11-27 (owner: latest)  |
+| ast-grep    | 0.51.3 | `ast-grep --version`    | newest stable on 2026-11-27 (owner: latest)  |
+| Periphery   | 3.8.0  | `periphery version`     | the plan's pin, current                      |
+| XcodeGen    | 2.46.0 | `xcodegen --version`    | the plan's pin; 2.49.0 exists (QUESTIONS.md) |
+| xcbeautify  | 3.2.1  | `xcbeautify --version`  | the plan's pin, current                      |
+
+The active developer directory on the recording machine is the Command Line
+Tools, and SwiftLint dies there (exit 133, SIGTRAP: it cannot load
+`sourcekitdInProc`). Every recording and every Swift tool run passes
+`DEVELOPER_DIR` explicitly.
+
+## Recorded fixtures
+
+`guardrails-core/test/swift-tools/scenarios.ts` describes each scenario: a
+tiny package written to a temporary directory as strings (so no `.swift`
+file with a finding is ever committed, which is the same reason the parity
+fixtures are JSON), and the command run in it. `test/swift-tools/record.ts`
+runs every scenario through the real tool and writes one JSON file per
+scenario under `test/fixtures/swift-tools/`, holding the exit code, stdout and
+stderr, with the temporary path (in both its `/tmp` and `/private/tmp` forms)
+rewritten to `<root>`, plus `recordedWith`: the tool's own version line, the
+Swift version line and the developer directory. Adapter unit tests read those
+files; nothing in the default suite needs a toolchain.
+
+Re-recording is how a tool upgrade is checked: run the recorder, and the
+`git diff` of `test/fixtures/swift-tools/` is the drift. The live guards
+(`npm run test:swift-live`, a separate suite, see QUESTIONS.md entry 18) run the
+real binaries over the same scenarios and assert the adapter's findings, which
+is the drift guard shape `CLAUDE.md` asks for. The suite **fails**, never skips,
+without an Xcode developer directory or when a tool's version differs from
+the pins in `test/swift-tools/pins.ts`. A tool bump and the future macOS CI
+job must run it (`guardrails-core/docs/releasing.md`).
+
+## GR-07 — the build, lint, format and ast-grep adapters
+
+### What the tools were measured to do
+
+- **`swift build --build-tests -Xswiftc -diagnostic-style=llvm`** prints its
+  compiler diagnostics on **stdout**, one line each:
+  `<absolute path>:<line>:<col>: error: <message> [#Group]`, the group
+  optional. A warning in a target with `treatAllWarnings(as: .error)` comes
+  out as `error:`. An error stops the build before later warnings are
+  reported. A broken `Package.swift` prints on **stderr**, in the default
+  style (each diagnostic twice, with a code excerpt), ending
+  `error: ExitCode(rawValue: 1)`. Exit 1 on any error.
+- **SwiftLint** `lint --reporter json --quiet <files>`: a JSON array of
+  `{ character, file, line, reason, rule_id, severity, type }`, severity
+  `Error` or `Warning`; exit 2 when an error-severity violation is reported,
+  0 otherwise. `file` is absolute and may come back as `/tmp/…` when the
+  argument was `/private/tmp/…`. Without an Xcode developer directory it
+  exits 133 having printed a fatal error.
+- **SwiftFormat** `<files> --lint --reporter json --quiet`: a JSON array of
+  `{ file, line, reason, rule_id }` (no column, no severity); exit 1 with
+  `Source input did not pass lint check.` on stderr when anything needs
+  formatting, 0 and `[]` otherwise.
+- **ast-grep** `scan --json=stream <files>`: one JSON object per line with
+  `ruleId`, `severity` (`error`, `warning`, `info`, `hint`), `message`,
+  `file` (relative to the working directory) and a **0-based**
+  `range.start.line`; exit 1 when an error-severity finding is reported. It
+  needs an `sgconfig.yml` in the working directory or above. An
+  `ast-grep-ignore` that suppresses nothing is reported as `unused-suppression`
+  at severity `hint`.
+- **ast-grep's suppression syntax (QUESTIONS.md entry 5, now verified):** a
+  comment that **starts** with `ast-grep-ignore`, optionally followed by
+  `: <rule-id>, <rule-id>`, on the line above the finding or at the end of its
+  line, in any comment form (`//`, `///`, `/* */`, `/** */`, with or without a
+  space). A directive on line 1 followed by a blank line suppresses the
+  **whole file**. A directive after other words (`// TODO ast-grep-ignore`)
+  and one inside a string suppress nothing. The auditor's anchored
+  `ast-grep-ignore` row matches exactly the live forms; its test is no longer
+  marked unverified.
+
+### The seam, extended
+
+- **An analyzer's runner is handed its stack.** `Analyzer.run` gains a fourth
+  argument, the `StackConfig` the pass is for; the TypeScript runners ignore
+  it. A Swift tool needs its stack's root, developer directory and pins.
+- **The failure helpers move** (`analyzerFailedViolation`,
+  `withExitCodeCheck`, `withReportCheck` and what they use) from
+  `verify/index.ts` to `verify/analyzer-failure.ts`, unchanged, so the Swift
+  runners can share them without importing the orchestrator (which imports
+  the packs). The goldens prove the move changed nothing.
+- **`stackPacks()` returns the Swift pack too.** `guardrails/stack-unsupported`
+  can no longer be reached by a known id; it stays for a version that knows
+  an id it has no pack for, and its tests inject such a registry.
+
+### Config (parsed now, beside the code that reads it)
+
+| key            | shape                               | default                                 |
+| -------------- | ----------------------------------- | --------------------------------------- |
+| `developerDir` | absolute path                       | `DEVELOPER_DIR`, else `xcode-select -p` |
+| `tools`        | `{ "<tool>": "<x.y.z>" }`           | `{}`                                    |
+| `packages`     | repo-relative globs of package dirs | `[]`                                    |
+
+A malformed value keeps the default and is named in `stacks.warnings`, the
+config's house style. A `tools` entry whose version is not `x.y.z` is dropped
+with a warning.
+
+### The Swift pack
+
+| member               | Swift                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isSourceFile`       | `*.swift`                                                                                                                                         |
+| `isTestFile`         | a `.swift` file with a path segment ending in `Tests` (the auditor's rule; `dump-package` facts in GR-09)                                         |
+| `isConfigFile`       | `Package.swift`, `Package.resolved`, `project.yml`, `.swiftlint.yml`, `.swiftformat`, `.periphery.yml`, `sgconfig.yml`, `guardrails-imports.json` |
+| `isProviderDeclared` | the tool has a pin in the stack's `tools`; `swift` (the toolchain itself) always                                                                  |
+| `installHint`        | `` `brew install <tool>`, at the version pinned in guardrails.config.json ``                                                                      |
+| `autofix`            | `swiftformat <files>`, then `swiftlint lint --fix <files>`, in the stack root, with `DEVELOPER_DIR`                                               |
+| `ownerOf`            | `<package dir>:<target>`: the nearest directory holding a `Package.swift`, and the segment after `Sources/` or `Tests/`                           |
+| `coveringTests`      | none yet (GR-09)                                                                                                                                  |
+
+### Analyzers
+
+| tool          | provider      | rung | scope         | runs                                                                                                 |
+| ------------- | ------------- | ---- | ------------- | ---------------------------------------------------------------------------------------------------- |
+| `swift-build` | `swift`       | stop | changed-files | `swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path <pkg>` per touched package |
+| `swiftlint`   | `swiftlint`   | stop | changed-files | `swiftlint lint --reporter json --quiet --force-exclude <files>`                                     |
+| `swiftformat` | `swiftformat` | stop | changed-files | `swiftformat <files> --lint --reporter json --quiet`                                                 |
+| `ast-grep`    | `ast-grep`    | stop | changed-files | `ast-grep scan --json=stream <files>`                                                                |
+
+All run with the stack root as working directory, so each tool finds the
+consumer's own config the way it does on the command line (no `--config`, the
+house rule for analyzer invocations), and with `DEVELOPER_DIR` set.
+
+- **Touched packages.** A changed file's package is the nearest ancestor
+  directory, inside the stack root, that holds a `Package.swift`; the change
+  set's packages are built one after another (one SwiftPM build at a time on
+  a shared machine). At ci every package matched by `packages` is built too.
+  A changed Swift file in no package is built by nobody (an app target's file:
+  GR-10).
+- **Rule ids** are `swift-build/<group>` (`swift-build/error` or
+  `swift-build/warning` when the compiler gives no group), `swiftlint/<id>`,
+  `swiftformat/<id>`, `ast-grep/<id>`. Severities: the compiler's `error` and
+  `warning` both block (`error`), because the stack's contract is warnings as
+  errors and `swift-settings` (GR-08) is what enforces the setting; SwiftLint's
+  and ast-grep's own severities map to `error`/`warn`.
+- **Paths** are made repository-relative against both the repository root and
+  its real path; a diagnostic in a file outside the repository or under
+  `.build/` (a dependency's checkout) is dropped, so a build that fails only
+  there is `analyzer-failed` (non-zero exit, nothing parsed).
+- **Fixable**: SwiftFormat findings are `fixable` (autofix rewrites them);
+  SwiftLint findings are not (`--fix` corrects only a subset, and the JSON
+  reporter does not say which).
+- **SwiftFormat and ast-grep exit non-zero on findings**; each goes through
+  `withExitCodeCheck`, so a non-zero exit with nothing parsed is a crash.
+
+### Before any Swift tool runs: the developer directory and the pins
+
+- **The developer directory** is the stack's `developerDir`, else the
+  environment's `DEVELOPER_DIR`, else `xcode-select -p`. It must hold
+  `usr/bin/xcodebuild` (an Xcode; the Command Line Tools have none). If it
+  does not, every selected Swift analyzer reports one `guardrails/analyzer-failed`
+  naming the directory it found and how to set `developerDir`, and no Swift
+  tool is spawned. Without this, SwiftLint's exit 133 would be read as a kill
+  by SIGTRAP.
+- **Pins**: each run executes each pinned tool's version command once
+  (memoised per run on the run's `exec`) and compares the first `x.y.z` in its
+  output with the pin. A mismatch is `guardrails/analyzer-failed` naming both
+  versions and the install hint, and that analyzer does not run. A tool with
+  no pin is undeclared: `auto` skips it silently (and `verify` says so),
+  `required` reports it missing if it will not start.
+
+### Loose rules
+
+Added to `BEHAVIOUR_CHANGING_FIX_RULE_NAMES`: `force_unwrapping`,
+`force_try`, `force_cast`, `implicitly_unwrapped_optional` and
+`discouraged_optional_boolean`. The obvious green fix of each (`x!` → `x ?? 0`,
+`try!` → `try?`, `as!` → `as?` with a default, `T!` → `T?` with a force at
+the use) changes what the code does with the value it could not get.
+`ast-grep/` rules are the consumer's own bans; a consumer that wants them
+loose lists them in `looseRules`.
+
+### GR-07 open questions
+
+- Dependents through local `.package(path:)` edges are **not** built at Stop
+  (the plan wants them). Knowing them takes `dump-package` of every package,
+  about 0.6 s each; GR-08's `swift-settings` reads the same JSON, so the
+  dependents half is built there, behind one reader, and the Stop rung's cost
+  is measured before it is turned on.
+- `ownerOf`'s `<package dir>:<target>` form is a guess at the plan's
+  `package:target`.
+- `isConfigFile` cannot name ast-grep rule files without reading
+  `sgconfig.yml`'s `ruleDirs`; only `sgconfig.yml` itself is listed.
