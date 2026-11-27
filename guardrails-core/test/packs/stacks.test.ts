@@ -4,6 +4,7 @@ import type { StackConfig } from '../../src/packs/pack.js';
 import {
   STACK_PACK_IDS,
   debugTargetsOf,
+  importRulesFilesOf,
   defaultTrigger,
   implicitStack,
   implicitStacks,
@@ -228,5 +229,22 @@ describe('debugTargetsOf', () => {
 
   it('has none when no stacks are configured', () => {
     expect(debugTargetsOf(undefined)).toEqual([]);
+  });
+});
+
+describe('importRulesFilesOf', () => {
+  it('gathers the import rules file of every stack that names one', () => {
+    expect(
+      importRulesFilesOf([
+        stack({}),
+        stack({ pack: 'swift', root: 'ios', importRules: 'Tools/a.json' }),
+        stack({ pack: 'swift', root: 'mac' }),
+        stack({ pack: 'swift', root: 'tv', importRules: 'tv/b.json' }),
+      ]),
+    ).toEqual(['Tools/a.json', 'tv/b.json']);
+  });
+
+  it('has none when no stacks are configured', () => {
+    expect(importRulesFilesOf(undefined)).toEqual([]);
   });
 });

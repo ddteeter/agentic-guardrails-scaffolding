@@ -1679,6 +1679,13 @@ unsafe ones.
   a deleted line is invisible to the auditor, and a `tools` pin or a
   `packages` glob taken out loosens by deletion. A stack that is gone, or
   new, is one line (`pack "swift" → not set`).
+- **An import rules file under another name.** The rule for the rules
+  file went by the name `guardrails-imports.json`, so a stack whose
+  `importRules` pointed anywhere else had rules no auditor rule held
+  (guess 19, now closed). The gate tells the auditor each stack's
+  `importRules` path, and that file is read by the same rule. Not on the
+  fixer denylist, which goes by name: no analyzer files a finding against
+  the rules file, so no manifest makes it editable.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

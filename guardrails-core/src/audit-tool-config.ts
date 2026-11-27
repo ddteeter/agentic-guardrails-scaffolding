@@ -230,7 +230,7 @@ function swiftformatAuditor(): ToolConfigAuditor {
 /**
 The Swift stack's import rules, by the name `swift-imports` looks for.
 */
-const IMPORT_RULES_FILE = 'guardrails-imports.json';
+export const IMPORT_RULES_FILE = 'guardrails-imports.json';
 
 /**
  * The import rules file holds nothing but the stack's boundaries: which

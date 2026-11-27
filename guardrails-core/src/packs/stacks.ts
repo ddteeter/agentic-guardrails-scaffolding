@@ -159,3 +159,17 @@ export function debugTargetsOf(
 ): string[] {
   return (stacks ?? []).flatMap((stack) => stack.debugTargets);
 }
+
+/**
+ * The import rules file of every stack that names one of its own
+ * (`importRules`), repo-relative, as the diff auditor is told them: a rules
+ * file under the default name is known by that name, and one under any
+ * other only by the stack that points at it.
+ */
+export function importRulesFilesOf(
+  stacks: readonly StackConfig[] | undefined,
+): string[] {
+  return (stacks ?? []).flatMap((stack) =>
+    stack.importRules === undefined ? [] : [stack.importRules],
+  );
+}

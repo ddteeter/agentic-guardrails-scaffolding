@@ -478,6 +478,18 @@ describe('the commit gate audits Swift', () => {
     expect(await kinds(diff, [swiftStack])).toEqual([]);
   });
 
+  it('holds a stack’s import rules under whatever path the stack names', async () => {
+    // Pointed at another file, the rules were held by no auditor rule: the
+    // rule for the import rules file went by its default name alone.
+    const diff = swiftHunk('Tools/boundaries.json', 3, ['    "Core"']);
+    expect(await kinds(diff, [swiftStack])).toEqual([]);
+    expect(
+      await kinds(diff, [
+        { ...swiftStack, importRules: 'Tools/boundaries.json' },
+      ]),
+    ).toEqual(['tool-config-escape']);
+  });
+
   it('reads the file to learn that a hunk begins inside a comment', async () => {
     const file = 'ios/App/Model.swift';
     const diff = swiftHunk(file, 2, [' let data = try! load()']);

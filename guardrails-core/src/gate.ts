@@ -37,7 +37,12 @@ import type { SanctionedFile, SanctionedSuppression } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
 import { withRelatedTests } from './covering-tests.js';
 import type { StackConfig } from './packs/pack.js';
-import { debugTargetsOf, implicitStacks, perPack } from './packs/stacks.js';
+import {
+  debugTargetsOf,
+  implicitStacks,
+  importRulesFilesOf,
+  perPack,
+} from './packs/stacks.js';
 import { repoSourceReader } from './repo-source.js';
 import { withGuidance } from './guidance.js';
 import {
@@ -683,8 +688,9 @@ function settleLeaseCycle(
 /**
  * The diff auditor, told what only the repository knows: each file as it
  * stands after the change (a hunk can begin inside a multi-line Swift
- * comment, or under a YAML key the diff does not show), and the targets
- * where `#if DEBUG` is not an escape.
+ * comment, or under a YAML key the diff does not show), the targets
+ * where `#if DEBUG` is not an escape, and the files a stack names as its
+ * import rules.
  */
 function audited(
   diff: string,
@@ -693,6 +699,7 @@ function audited(
   return auditDiff(diff, {
     readSource: repoSourceReader(options.repoRoot),
     debugTargets: debugTargetsOf(options.stacks),
+    importRules: importRulesFilesOf(options.stacks),
   });
 }
 

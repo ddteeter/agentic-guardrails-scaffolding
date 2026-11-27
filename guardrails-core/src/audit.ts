@@ -34,7 +34,7 @@ import {
   swiftAuditor,
   xcodegenAuditor,
 } from './audit-swift.js';
-import { toolConfigAuditor } from './audit-tool-config.js';
+import { IMPORT_RULES_FILE, toolConfigAuditor } from './audit-tool-config.js';
 import { unquoteGitPath } from './git-path.js';
 
 export type AuditKind =
@@ -644,6 +644,12 @@ export interface AuditOptions {
    * an escape in a file under one of them.
    */
   debugTargets?: readonly string[] | undefined;
+  /**
+   * The files the repository's Swift stacks name as their import rules
+   * (`importRules`), repo-relative: each is held like the default
+   * `guardrails-imports.json`, which is known by its name.
+   */
+  importRules?: readonly string[] | undefined;
 }
 
 /**
@@ -679,8 +685,13 @@ function hunkAuditor(
       .readSource?.(file)
       ?.split('\n')
       .slice(0, firstLine - 1);
-  const toolConfig = toolConfigAuditor(file, above, () =>
-    options.readSource?.(file),
+  // A rules file a stack points at is read under the name the rule for
+  // such a file goes by.
+  const isImportRules = options.importRules?.includes(file) === true;
+  const toolConfig = toolConfigAuditor(
+    isImportRules ? IMPORT_RULES_FILE : file,
+    above,
+    () => options.readSource?.(file),
   );
   if (toolConfig !== undefined) {
     return {
