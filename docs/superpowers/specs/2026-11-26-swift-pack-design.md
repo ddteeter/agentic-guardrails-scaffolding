@@ -817,3 +817,103 @@ loose lists them in `looseRules`.
 - SwiftLint's exit code is 2 only when an error-severity finding exists; a
   consumer whose `.swiftlint.yml` lacks `strict: true` gets warnings that
   advise and do not block. The seed config (GR-11) sets it.
+
+## GR-09 — `swift-test` and the interim coverage floor
+
+### What the tools were measured to do
+
+- **`swift test --enable-code-coverage`** builds, then runs XCTest and Swift
+  Testing in turn; exit 1 when any test fails. The build's progress goes to
+  stderr, the test output to stdout.
+- **An XCTest failure** is one stdout line,
+  `<absolute path>:<line>: error: -[Module.Class testName] : <message>`.
+- **A Swift Testing failure** on stdout names only the file's base name
+  (`✘ Test bronze() recorded an issue at TierTests.swift:11:9: …`), and the
+  xUnit file (`--xunit-output`) carries no location at all. The full path is
+  in the event stream: `--event-stream-output-path <file>` writes one JSON
+  object per line, and a failure is
+  `{ "kind": "event", "payload": { "kind": "issueRecorded", "issue": { "isKnown", "sourceLocation": { "_filePath", "line" } }, "messages": [{ "text" }], "testID" } }`.
+  The option is not in `swift test --help` on 6.3.3 (it is accepted, as is
+  the older `--experimental-event-stream-output`), so it is a drift risk
+  the live suite holds.
+- **Coverage** is written only when the tests pass: after a failing run the
+  `codecov` directory holds raw profiles and no JSON. After a passing run,
+  `swift test --show-codecov-path` prints the path of an llvm-cov export
+  (`llvm.coverage.json.export`, version 3.0.1): `data[0].files[]` with an
+  absolute `filename` and a `summary` (`lines` and `regions`, each `count`
+  and `covered`), and `data[0].functions[]` with `filenames` and `regions`,
+  each region `[lineStart, colStart, lineEnd, colEnd, executionCount, fileId,
+expandedFileId, kind]` (kind 0 is code). There is no branch data
+  (`branches.count` is 0), so the floor is lines and regions.
+- **A file with no executable code is not in the export at all** (a protocol,
+  an enum of cases, a struct of stored properties). The export also lists
+  the test files and SwiftPM's generated `runner.swift` under `.build/`.
+- A cold `swift test --enable-code-coverage` of the two-file package took
+  about 20 s; `--show-codecov-path` alone 0.6 s.
+
+### The analyzer
+
+| tool         | provider | rung   | scope         |
+| ------------ | -------- | ------ | ------------- |
+| `swift-test` | `swift`  | commit | changed-files |
+
+For each touched package (and at ci every configured one, as `swift-build`
+does), one after another:
+
+1. `swift test --enable-code-coverage --package-path <pkg>
+--event-stream-output-path <pkg>/.build/guardrails-test-events.jsonl`,
+   from the stack root, with `DEVELOPER_DIR`.
+2. Failures: XCTest's from stdout, Swift Testing's from the event stream
+   (an issue marked `isKnown` is a `withKnownIssue`, which the auditor
+   answers for, and is not a failure). Each is `swift-test/failed` at its
+   file and line. The event file is read and then removed; a package with no
+   Swift Testing tests writes none, which reads as no issues.
+3. A non-zero exit with no failure parsed is `guardrails/analyzer-failed`
+   (the tests did not build, or crashed): the tests did not run, and that is
+   a failed gate whatever `swift-build` says about why.
+4. When the tests pass: `swift test --show-codecov-path --package-path <pkg>`
+   names the export, and the floor is applied to it.
+
+### The floor
+
+Config, per Swift stack: `mutate` and `mutateExclude`, repo-relative globs
+(the plan's keys, parsed now because this is their first reader). The
+**mutation scope** is every `.swift` file matching a `mutate` glob and no
+`mutateExclude` glob. With no `mutate` key there is no scope and no floor.
+
+Over the export of each package that was tested, for each file in scope:
+
+- every code region whose execution count is 0 is
+  `swift-test/uncovered-region` at the region's first line, naming its
+  extent (`5:37 to 5:43`);
+- a file whose summary is short of its count on lines or regions and has no
+  such region (not seen in a recording, kept so the floor cannot pass by a
+  shape this adapter does not read) is one `swift-test/uncovered-file`
+  naming the two ratios;
+- a target (`Sources/<Target>/` of the package) that has files in scope and
+  **no file at all in the export** is `swift-test/untested-target` against
+  the package's `Package.swift`: no test target links it, so its files
+  would otherwise pass the floor by being absent.
+
+The floor is over the whole package, not the diff: deleting a test
+uncovers code in files the change did not touch. It assumes a baseline at
+100%, as `tsc` assumes a clean type-check.
+
+`swift-test/` is a loose prefix: the cheapest green fix of a failing test
+is to weaken it, and of an uncovered region a test that runs the code and
+asserts nothing.
+
+### GR-09 open questions
+
+- The floor cannot tell a file with no executable code from a file in a
+  target nothing tests, one file at a time; the target-level rule above is
+  the guess. A target made only of declarations would be reported as
+  untested.
+- Region granularity: one violation per uncovered region can be many for
+  one untested function (each `if` arm is a region).
+- `--event-stream-output-path` is undocumented in 6.3.3.
+- `isTestFile` and `coveringTests` still go by path convention, not by
+  `dump-package`; the plan's "suites that `@testable import` it" narrowing
+  is not built.
+- Dependents through local `.package(path:)` edges are still not tested or
+  built (GR-07's open question; GR-08 reads `dump-package`).
