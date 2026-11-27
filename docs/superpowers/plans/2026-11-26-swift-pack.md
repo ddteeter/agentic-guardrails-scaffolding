@@ -596,3 +596,29 @@ true`) with nothing left running out of the sandboxes afterwards, one
   pin); and the whole live suite passed, 71, with `PATH` led by those
   installed copies and the developer directory named through
   `SWIFT_LIVE_DEVELOPER_DIR`.
+
+#### The whole suite and the push rung, locked, at `fcbee4d` (green)
+
+- One lock command from a clean clone: `npm test`, then `gate --mode=push
+--base=7ddc535`. Queued 27 min 55 s; held 7 min 7 s; rc 0.
+- `npm test`: rc 0, **161 files, 6,790 tests passed**, 90 s. The parity
+  goldens are in it.
+- The push rung over everything this session added: rc 0, 5 min 36 s.
+  **2,210 mutants over 24 files: 1,668 killed, 37 timed out, 505 ignored,
+  none survived, none without coverage.** 47 timed out in the full run; the
+  gate re-tests at most ten alone (`mutationTimeouts.retestLimit`), all ten
+  were re-scored and none survived, and the other 37 stay counted as killed
+  without a second look. The two runs before this one had 10 and 2
+  timeouts: the machine was busier for this one.
+
+#### The push rung over the whole second half, locked, at `fcbee4d` (green)
+
+- `gate --mode=push --base=73f56f7` from a clean clone: the 28 commits of
+  both sessions on `sprint/swift-pack-2`, so the first session's 17 commits
+  met the push rung for the first time. Queued 4 min 6 s; held 7 min 16 s;
+  rc 0.
+- **4,571 mutants over 48 files: 3,493 killed, 3 timed out, 1,075 ignored,
+  none survived, none without coverage.** Seven timed out in the full run
+  and were re-tested alone; all seven were re-scored.
+- Every other push-rung analyzer was clean. `test:coverage` and
+  `check:graph`, the rest of the pre-push hook, were not part of this run.

@@ -1538,6 +1538,53 @@ Guesses, each for the owner or the next lane to confirm or change:
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
+### For the session that takes GR-10: read this first
+
+The branch is green at `fcbee4d` (code) and nothing on it is pushed. GR-10
+is not started; it was held back for a fresh session.
+
+**Proven:**
+
+- The whole suite from a clean clone: 161 files, 6,790 tests.
+- The push rung over the whole second half (`--base=73f56f7`, both
+  sessions' commits): 4,571 mutants, none survived. **There is no survivor
+  list to start with.** The push rung found 18 and then 1 on the way; all
+  are dead.
+- The live suite against Xcode 26.6 and the pinned tools: 71 passed,
+  including the mutation runner over a package with a local dependency and
+  the analyzer through the built CLI.
+- No parity golden changed. No suppression or sanction was added.
+
+**Not proven, in the order it matters:**
+
+1. **The `swift-live` CI job has never run on a real runner.** The first
+   push is its first run. Expect to read its log: the image's README does
+   not give a Swift version, and the tool installer has run only on this
+   machine.
+2. **`test:coverage` and `check:graph` have never run on this branch.**
+   They are the rest of the pre-push hook, so the first push runs them.
+3. **The mutation runner has only ever run over a nine-mutant fixture.**
+   No timing from a real package exists, and `swift-mutate` is off unless
+   a repository turns it on.
+4. **XcodeGen 2.49.0 has generated no project.** GR-10's first recording
+   is its first real use.
+5. **No `--stack=swift` gate job in CI.** The `swift-live` job runs the
+   live suite; nothing in CI runs `gate --mode=ci --stack=swift`.
+6. In the last green run of this session's own lines, 37 timed-out
+   TypeScript mutants were counted killed without a second look (the gate
+   re-tests at most ten).
+
+**Two things that are easy to break:**
+
+- **The tool pins are written in two places**:
+  `guardrails-core/test/swift-tools/pins.ts`, and with each archive's
+  checksum in `scripts/ci-swift-tools.sh`. Move both or the CI job fails
+  the suite's pin check.
+- **Anything that starts `swift test` with a time limit must interrupt it
+  first** (see Traps): its test helper is in a process group of its own.
+
+GR-10 itself: "Where GR-15 stands, and where GR-10 starts", below.
+
 ### What this lane built
 
 | package | what                                                                                         | state       |
@@ -1861,21 +1908,25 @@ The last change to code is `c438b5d`; every commit after it is documents.
 
 The second session, after GR-15 (`2d9d7a9` to the head):
 
-| check                                                                 | when                                         | result                                                                                           |
-| --------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| the whole suite, under the gate lock, from a clean clone              | at `ffd6e21`                                 | 161 files, 6,766 tests passed; 81 s                                                              |
-| the push rung over the session's own lines (`--base=7ddc535`), locked | at `ffd6e21`                                 | failed: 2,132 mutants, 1,618 killed, 18 survived, 496 ignored; 10 timeouts, all re-scored; 4 min |
-| the parity goldens                                                    | after each code commit, to `d6d868e`         | no golden changed                                                                                |
-| the live suite, whole                                                 | at `ffd6e21`, and at the XcodeGen 2.49.0 pin | 71 passed both times (112 s, 124 s)                                                              |
-| the live suite on tools installed by `scripts/ci-swift-tools.sh`      | before `c2c9c96`                             | 71 passed                                                                                        |
+| check                                                                                          | when                                         | result                                                                                                   |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| the whole suite, under the gate lock, from a clean clone                                       | at `ffd6e21`                                 | 161 files, 6,766 tests passed; 81 s                                                                      |
+| the push rung over the session's own lines (`--base=7ddc535`), locked                          | at `ffd6e21`                                 | failed: 2,132 mutants, 1,618 killed, 18 survived, 496 ignored; 10 timeouts, all re-scored; 4 min         |
+| the parity goldens                                                                             | after each code commit, to `d6d868e`         | no golden changed                                                                                        |
+| the live suite, whole                                                                          | at `ffd6e21`, and at the XcodeGen 2.49.0 pin | 71 passed both times (112 s, 124 s)                                                                      |
+| the live suite on tools installed by `scripts/ci-swift-tools.sh`                               | before `c2c9c96`                             | 71 passed                                                                                                |
+| the whole suite, locked, from a clean clone                                                    | at `fcbee4d`, the last code                  | 161 files, 6,790 tests passed; 90 s                                                                      |
+| the push rung over the session's own lines, locked                                             | at `d6d868e`, then `fcbee4d`                 | 1 survivor of 2,126, then **none of 2,210** (1,668 killed, 37 timed out and counted killed, 505 ignored) |
+| the push rung over the whole second half (`--base=73f56f7`, both sessions' 28 commits), locked | at `fcbee4d`                                 | **green: none survived of 4,571** (3,493 killed, 3 timed out, 1,075 ignored); 7 min 16 s of lock         |
 
-The 18 survivors were killed in `d6d868e`; the push rung's re-runs are in
-the plan's verification log.
+The 18 survivors were killed in `d6d868e` and the last one in `fcbee4d`;
+every run is in the plan's verification log. In the green run 47 mutants
+timed out, the gate re-tested ten alone (its limit) and re-scored all ten,
+and 37 are counted killed on a timeout nobody looked at twice.
 
 Still not done: `test:coverage` and `check:graph` (the rest of the pre-push
-hook) have never run on this branch, and **the first session's 17 commits
-have never been through the push rung**: the coordinator has that run to
-place. Nothing was pushed, so the `swift-live` CI job has never run.
+hook) have never run on this branch. Nothing was pushed, so the
+`swift-live` CI job has never run.
 
 ### Where GR-15 stands, and where GR-10 starts
 
