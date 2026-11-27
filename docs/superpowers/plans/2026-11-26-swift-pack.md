@@ -297,11 +297,12 @@ tool first.
 
 #### Live suite runs (`npm run test:swift-live`)
 
-| when (local)     | head                          | versions                                                                                                                           | result                                                                                                             |
-| ---------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 2026-11-26 21:28 | `fa13278`                     | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay)                                                                         |
-| 2026-11-26 22:16 | `45a9127`                     | the same                                                                                                                           | 40 passed, three runs in a row (34 scenarios and pins, 6 end-to-end). One earlier run failed once: see GR-07 below |
-| 2026-11-26 22:47 | `cc0eb65` + GR-09 in the tree | the same                                                                                                                           | 47 passed, twice (39 scenarios and pins, 8 end-to-end, two of them `swift-test`); 84 s                             |
+| when (local)     | head                                    | versions                                                                                                                           | result                                                                                                             |
+| ---------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 2026-11-26 21:28 | `fa13278`                               | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay)                                                                         |
+| 2026-11-26 22:16 | `45a9127`                               | the same                                                                                                                           | 40 passed, three runs in a row (34 scenarios and pins, 6 end-to-end). One earlier run failed once: see GR-07 below |
+| 2026-11-26 22:47 | `cc0eb65` + GR-09 in the tree           | the same                                                                                                                           | 47 passed, twice (39 scenarios and pins, 8 end-to-end, two of them `swift-test`); 84 s                             |
+| 2026-11-26 23:42 | `286de30` + `swift-imports` in the tree | the same                                                                                                                           | 59 passed (45 scenarios and pins, 14 end-to-end); 106 s                                                            |
 
 #### GR-07
 
@@ -391,3 +392,38 @@ tool first.
   unchanged since then.
 - One existing test changed: `test/verify/stacks.test.ts` lists the Swift
   table's fifth analyzer.
+
+#### GR-08
+
+- Recorded first: `swift package dump-package` of a manifest with one of
+  everything (strict and loose settings, a local dependency, a remote one
+  under each requirement kind, a binary target, a plugin and its use), of a
+  minimal one and of a broken one; Periphery over dead code, over clean
+  code, and with a missing index store. `Package.resolved` was recorded once
+  by hand from `swift package resolve` (it needs the network, which the
+  live suite must not) and is kept as text.
+- What the recordings showed: `dump-package` resolves nothing and needs no
+  network; Periphery exits 0 with or without findings, and its JSON key
+  order differs between runs (the recorder now canonicalises it);
+  `--skip-build` with no index store exits 1.
+- `manifest.ts`, `swift-settings.ts`, `spm-lock.ts`, `swift-imports.ts`,
+  `periphery-adapter.ts`, `manifest-analyzers.ts`, `list-of.ts` and the
+  table in `analyzers.ts`: 288 tests in `test/swift-pack`; Stryker over each
+  file with every mutant killed. The usual first-run survivors were `?? []`
+  fallbacks no input can tell from a non-empty default; each was removed by
+  restructuring rather than tested around.
+- A bug the tests found before any tool did: `@testableish import X` read
+  as testable (a substring match), fixed to match whole words.
+- Config keys `allowlist`, `allowPluginsIn`, `requiredSettings` and
+  `importRules`: `test/config.test.ts`, every mutant of
+  `packs/swift-stack-keys.ts` killed.
+- The auditor's rule for `guardrails-imports.json`:
+  `test/audit-tool-config.test.ts`, every mutant of `audit-tool-config.ts`
+  killed.
+- Parity: 43 passed, no golden changed, after the loose-rule, default-mode
+  and auditor changes (`883d8ee` + the tree).
+- Targeted suites: 60 files, 2,632 tests green (parity included). The whole
+  suite has not been re-run since `6b07950`.
+- Existing tests changed: `test/verify/stacks.test.ts` (the Swift table's
+  list) and `test/verify/analyzer-policy.test.ts` (one more pinned tool in a
+  table of them). Nothing else.

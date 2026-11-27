@@ -89,6 +89,24 @@ function swiftformatAuditor(): ToolConfigAuditor {
   };
 }
 
+/**
+The Swift stack's import rules, by the name `swift-imports` looks for.
+*/
+const IMPORT_RULES_FILE = 'guardrails-imports.json';
+
+/**
+ * The import rules file holds nothing but the stack's boundaries: which
+ * target is in which layer, and what each layer may not import. An added
+ * line there changes a boundary, and which way cannot be read off one line
+ * (a target added to a layer loosens one rule and tightens another), so
+ * every added line that holds anything is a finding for the owner to pass.
+ * A removed rule adds no line and is not seen here: the file is on the
+ * fixer denylist, and its history is the record.
+ */
+function importRulesAuditor(): ToolConfigAuditor {
+  return { line: (text) => text.trim() !== '' };
+}
+
 function isSwiftlintEscape(key: string): boolean {
   return key === 'disabled_rules' || key === 'excluded';
 }
@@ -123,6 +141,9 @@ export function toolConfigAuditor(
   const name = file.slice(file.lastIndexOf('/') + 1);
   if (name === '.swiftformat') {
     return swiftformatAuditor();
+  }
+  if (name === IMPORT_RULES_FILE) {
+    return importRulesAuditor();
   }
   const isEscapeKey = yamlEscapeKeys(name);
   return isEscapeKey === undefined

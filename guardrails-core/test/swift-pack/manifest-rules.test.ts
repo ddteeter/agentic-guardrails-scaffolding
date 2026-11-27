@@ -49,6 +49,7 @@ function target(
     toolsMajor: tools === 'none' ? undefined : tools,
     remote: [],
     local: [],
+    products: [],
     targets: [{ name: 'T', type, dependencies: [], plugins: [], settings }],
   };
 }
@@ -249,6 +250,7 @@ function remote(
       { identity, url: `https://x/${identity}`, requirement: { kind, text } },
     ],
     local: [],
+    products: [],
     targets: [],
   };
 }
@@ -381,6 +383,7 @@ describe('manifestLockViolations', () => {
       toolsMajor: 6,
       remote: [],
       local: [],
+      products: [],
       targets: [
         {
           name: 'A',
@@ -421,6 +424,7 @@ describe('manifestLockViolations', () => {
       toolsMajor: 6,
       remote: [],
       local: [],
+      products: [],
       targets: [
         {
           name: 'A',

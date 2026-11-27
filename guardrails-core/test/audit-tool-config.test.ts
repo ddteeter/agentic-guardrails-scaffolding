@@ -48,6 +48,8 @@ describe('which files have a tool-config rule', () => {
     'ios/.swiftformat',
     '.periphery.yml',
     'ios/.periphery.yml',
+    'guardrails-imports.json',
+    'ios/guardrails-imports.json',
   ])('%s does', (file) => {
     expect(toolConfigAuditor(file, noLines)).toBeDefined();
   });
@@ -59,6 +61,8 @@ describe('which files have a tool-config rule', () => {
     'ios/not.swiftformat',
     'project.yml',
     'guardrails.config.json',
+    'ios/my-guardrails-imports.json',
+    'ios/guardrails-imports.json.bak',
   ])('%s does not', (file) => {
     expect(toolConfigAuditor(file, noLines)).toBeUndefined();
   });
@@ -86,11 +90,42 @@ describe('the lines above the hunk', () => {
       '.swiftformat',
       0,
     ],
+    [
+      'not asked for by the import rules, where every added line counts',
+      'guardrails-imports.json',
+      0,
+    ],
     ['asked for once by a YAML config', '.swiftlint.yml', 1],
   ])('are %s', (_label, file, asked) => {
     const probe = counting();
     toolConfigAuditor(file, probe.above);
     expect(probe.calls()).toBe(asked);
+  });
+});
+
+describe('guardrails-imports.json', () => {
+  const file = 'ios/guardrails-imports.json';
+
+  it('flags every added line that holds something: the file is the stack’s boundaries', () => {
+    expect(
+      flagged(file, [
+        ' {',
+        '   "layers": {',
+        '+    "domain": ["DialedDomain", "DialedAdapters"],',
+        '   },',
+        '   "forbidden": [',
+        '+    { "name": "domain-has-no-ui", "from": "domain", "modules": [] }',
+        '   ]',
+        ' }',
+      ]),
+    ).toEqual([
+      '+    "domain": ["DialedDomain", "DialedAdapters"],',
+      '+    { "name": "domain-has-no-ui", "from": "domain", "modules": [] }',
+    ]);
+  });
+
+  it('does not flag an added blank line, or a context line', () => {
+    expect(flagged(file, ['+', '+   ', ' "layers": {}'])).toEqual([]);
   });
 });
 

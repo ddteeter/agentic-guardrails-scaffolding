@@ -6,8 +6,8 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 18's CI half, 19, and 20 (the allowlist's contents). Entry 5
-is verified (GR-07).
+the later lanes), 10's two follow-ups, 18's CI half, 19, and 20 (the
+allowlist's contents). Entry 5 is verified (GR-07).
 
 ## 1. Release numbering for the pack — DECIDED
 
@@ -144,7 +144,24 @@ auditor's `debugTargets` exemption is not reachable until `packs/swift.ts`
 exists; `#if DEBUG` in a debug target needs a sanction meanwhile. Once every
 known id has a pack, the path can be deleted.
 
-## 10. `tool-config-escape`: the import-rules file and the runner's config — DECIDED
+## 10. `tool-config-escape`: the import-rules file and the runner's config — DECIDED, and one part re-opened by GR-08
+
+**Built at GR-08, with what it showed.** An added line in
+`guardrails-imports.json` that holds anything is now a `tool-config-escape`
+finding. Two things the owner should decide, since the rule cannot:
+
+- **A removed rule is invisible.** The diff auditor reads added lines;
+  deleting a ban adds none. The file is on the fixer denylist, so a fixer
+  cannot do it, but the main agent can. One way to catch it would be a count
+  of the rules, held where sanctions are counted.
+- **A tightening line is flagged like a loosening one.** Adding a ban needs
+  the same sanction as weakening one, because one line does not say which it
+  is (a target added to a layer loosens one rule and tightens another).
+
+The runner-config half (`mutate`, `mutateExclude`, `operators`) is still
+deferred to GR-15.
+
+The original entry follows.
 
 **Decision (the owner, 2026-11-27): defer.** The rule for
 `guardrails-imports.json` is built with GR-08 and the rule for the runner's

@@ -1087,6 +1087,45 @@ and the declaration. `periphery/` is a loose prefix, as `knip/` is: deleting
 "unused" code that is reached through a path the indexer cannot see is green
 and wrong.
 
+### What changed while building GR-08
+
+- **The manifest reader also reads products** (a product's name and the
+  targets it vends), because `undeclared` has to know that declaring a
+  product lets a target import each of that product's targets.
+- **`swift-imports` reads imports with the Swift lexer and nothing else**:
+  `import` is a reserved word, so any token spelt `import` outside a comment
+  or a string, with a name after it on its line, is an import. An
+  `@testable` belongs to an import when it precedes it in the same statement
+  (after the last `;` on the line).
+- **"Everything outside a layer" as a `to`** means the stack's other
+  modules, not every system framework; a plain `to` layer matches by name
+  alone, so a rule can name a module no covered package defines.
+- **A stack with no rules file holds its imports to nothing** (the analyzer
+  reads the file, finds none, and stops before any manifest is dumped). A
+  rules file with any entry it cannot read fails the gate and checks
+  nothing.
+- **Periphery always builds** (see above), and a scan that prints no report
+  is a failure whatever its exit code.
+- **`spm-lock` asks for a `Package.resolved` only of a package that declares
+  a remote dependency.**
+- **The import rules file's `tool-config-escape` rule flags every added
+  line that holds anything.** Whether a line tightens or loosens cannot be
+  read off one line (adding a target to a layer does both), so the owner
+  passes each change. A removed rule adds no line and is not seen by the
+  diff auditor at all.
+- **Default modes**: `periphery` is `auto-if-declared`, like the other
+  pinned tools. `swift-settings`, `spm-lock` and `swift-imports` use the
+  toolchain and are on for every Swift stack.
+- **Loose prefixes added**: `spm-lock/`, `periphery/`, `swift-imports/`
+  (and `swift-test/` from GR-09). `swift-settings/` is not loose: a missing
+  strict setting has one fix.
+- **Live** (`pack.live.ts`): against the real toolchain, `swift-settings`
+  and `spm-lock` read a real `dump-package` of the recorded manifest;
+  `swift-imports` found the undeclared import, the forbidden module and the
+  foreign `@testable` in a real two-target package and ignored the import
+  in a comment; Periphery found the three unused internals and none of the
+  public API.
+
 ### GR-08 open questions
 
 - **The allowlist's real contents are the owner's** (QUESTIONS.md entry 20):
@@ -1105,6 +1144,16 @@ and wrong.
 - `swift-imports` knows a module is a package's product only by the product
   name equalling the import name, and reads target directories by
   convention (`Sources/<Target>`, `Tests/<Target>`, or the target's `path`).
+- The diff auditor cannot see a rule **removed** from the import rules
+  file (it reads added lines), and flags a rule **added** to it as readily
+  as a loosened one. Whether a tightening line should pass without the
+  owner, and how a deletion should be caught (a count of rules held in the
+  config, as sanctions are counted, is one way), is the owner's
+  (QUESTIONS.md entry 10, re-opened by this).
+- The rule applies to a file named `guardrails-imports.json`; a stack that
+  names its rules file otherwise (`importRules`) gets no auditor rule.
+- `swift-imports` reads every Swift file of every target of each covered
+  package on each run; no timing was taken on a large package.
 - Dependents through local path edges are still not built or tested at the
   Stop and commit rungs; the manifest reader now has the edges
   (`fileSystem` dependencies), and the cost is one `dump-package` per

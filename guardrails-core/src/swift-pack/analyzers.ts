@@ -39,6 +39,7 @@ import {
   type ManifestRead,
   type PackageRun,
   spmLockOver,
+  swiftImportsOver,
   swiftSettingsOver,
 } from './manifest-analyzers.js';
 import { parseDumpPackage } from './manifest.js';
@@ -238,6 +239,13 @@ async function runOverFiles(
   return withExitCodeCheck(name, result, parse(result.stdout));
 }
 
+/**
+The stack's import rules file, repo-relative: the one it names, else its root's.
+*/
+function importRulesOf(stack: StackConfig): string {
+  return stack.importRules ?? path.posix.join(stack.root, IMPORT_RULES_FILE);
+}
+
 const PERIPHERY_SCAN = [
   'scan',
   '--format',
@@ -429,11 +437,10 @@ export function swiftAnalyzers(
    * (a rule can now forbid what an untouched package already does).
    */
   function coveredPackages(tool: ToolRun): string[] {
-    const rules =
-      tool.stack.importRules ??
-      path.posix.join(tool.stack.root, IMPORT_RULES_FILE);
     return packagesToBuild(
-      tool.files.includes(rules) ? { ...tool, profile: 'ci' } : tool,
+      tool.files.includes(importRulesOf(tool.stack))
+        ? { ...tool, profile: 'ci' }
+        : tool,
     );
   }
 
@@ -688,6 +695,19 @@ export function swiftAnalyzers(
       scope: 'whole-project',
       needsSwiftFiles: false,
       run: (tool) => spmLockOver(packageRun(tool, 'spm-lock')),
+    }),
+    analyzer({
+      tool: 'swift-imports',
+      provider: TOOLCHAIN,
+      minRung: 'commit',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: (tool) =>
+        swiftImportsOver({
+          ...packageRun(tool, 'swift-imports'),
+          rulesFile: importRulesOf(tool.stack),
+          glob: seams.glob,
+        }),
     }),
     analyzer({
       tool: 'periphery',

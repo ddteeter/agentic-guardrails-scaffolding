@@ -107,6 +107,9 @@ const LOOSE_PREFIXES = [
   // Swift dead code (GR-08), as `knip/` is: deleting what is reached in a
   // way the indexer cannot see is green and wrong.
   'periphery/',
+  // Swift architecture (GR-08), as `dependency-cruiser/` is: where the
+  // code that needs a forbidden module should move is judgment.
+  'swift-imports/',
 ];
 
 /**

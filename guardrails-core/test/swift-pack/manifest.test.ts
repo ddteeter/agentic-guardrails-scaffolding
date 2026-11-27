@@ -141,6 +141,32 @@ describe('parseDumpPackage', () => {
     ]);
   });
 
+  it('reads each product with the targets it vends, and skips one it cannot read', () => {
+    expect(
+      parseDumpPackage(recorded('dump-package-rich'))?.products,
+    ).toStrictEqual([{ name: 'App', targets: ['App'] }]);
+    expect(
+      parseDumpPackage(
+        manifestOf({
+          products: [
+            3,
+            { targets: ['A'] },
+            { name: 'Kit', targets: ['A', 3, 'B'] },
+            { name: 'Bare' },
+            { name: 'Odd', targets: 'A' },
+          ],
+        }),
+      )?.products,
+    ).toStrictEqual([
+      { name: 'Kit', targets: ['A', 'B'] },
+      { name: 'Bare', targets: [] },
+      { name: 'Odd', targets: [] },
+    ]);
+    expect(
+      parseDumpPackage(manifestOf({ products: 3 }))?.products,
+    ).toStrictEqual([]);
+  });
+
   it('reads a manifest with no dependencies', () => {
     const manifest = parseDumpPackage(recorded('dump-package-minimal'));
     expect(manifest).toStrictEqual({
@@ -148,6 +174,7 @@ describe('parseDumpPackage', () => {
       toolsMajor: 6,
       remote: [],
       local: [],
+      products: [{ name: 'Demo', targets: ['Demo'] }],
       targets: [
         {
           name: 'Demo',
@@ -188,6 +215,7 @@ describe('parseDumpPackage', () => {
       toolsMajor: undefined,
       remote: [],
       local: [],
+      products: [],
       targets: [],
     });
     for (const toolsVersion of [

@@ -27,6 +27,7 @@ import {
   CORE_MANIFEST,
   DEAD_CODE,
   FAILING_TESTS,
+  LAYERED_PACKAGE,
   LIVE_PACKAGE,
   PARTLY_COVERED,
   RICH_MANIFEST,
@@ -295,6 +296,8 @@ describe('the commit-rung package analyzers against the real tools', () => {
     expect(rulesOf(violations)).toStrictEqual(found);
   });
 
+  const layered = packageOnDisk(LAYERED_PACKAGE);
+
   it('swift-settings passes the target that carries the strict set', async () => {
     const strict = await analyze(
       'swift-settings',
@@ -307,15 +310,38 @@ describe('the commit-rung package analyzers against the real tools', () => {
     ).toStrictEqual([]);
   });
 
-  it('periphery names the three unused internals, and none of the public API', async () => {
-    expect(
-      places(
-        await analyze('periphery', deadCode(), ['Package.swift'], stack()),
-      ),
-    ).toStrictEqual([
-      'periphery/unused Sources/Core/Core.swift:11',
-      'periphery/unused Sources/Core/Core.swift:15',
-      'periphery/unused Sources/Core/Core.swift:19',
-    ]);
-  });
+  it.each([
+    {
+      // The undeclared import, the forbidden module, the testable import of
+      // another target; the import in a comment is not one.
+      tool: 'swift-imports',
+      root: layered,
+      at: [
+        'swift-imports/no-undeclared-import Sources/Domain/Model.swift:4',
+        'swift-imports/domain-has-no-ui Sources/Domain/Model.swift:5',
+        'swift-imports/tests-testable-own Tests/DomainTests/ModelTests.swift:3',
+      ],
+    },
+    {
+      // The three unused internals, and none of the public API.
+      tool: 'periphery',
+      root: deadCode,
+      at: [
+        'periphery/unused Sources/Core/Core.swift:11',
+        'periphery/unused Sources/Core/Core.swift:15',
+        'periphery/unused Sources/Core/Core.swift:19',
+      ],
+    },
+  ])(
+    '$tool names each finding at its file and line',
+    async ({ tool, root, at }) => {
+      const violations = await analyze(
+        tool,
+        root(),
+        ['Package.swift'],
+        stack(),
+      );
+      expect(places(violations)).toStrictEqual(at);
+    },
+  );
 });

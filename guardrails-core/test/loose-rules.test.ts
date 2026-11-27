@@ -78,6 +78,7 @@ describe('isBuiltinLoose', () => {
     expect(isBuiltinLoose('spm-lock/not-allowlisted')).toBe(true);
     expect(isBuiltinLoose('spm-lock/branch-pin')).toBe(true);
     expect(isBuiltinLoose('periphery/unused')).toBe(true);
+    expect(isBuiltinLoose('swift-imports/domain-has-no-ui')).toBe(true);
     // A missing strict setting has one fix, and it is the right one.
     expect(isBuiltinLoose('swift-settings/missing')).toBe(false);
   });

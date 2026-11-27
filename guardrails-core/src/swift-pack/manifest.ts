@@ -68,6 +68,14 @@ export interface ManifestTarget {
   path?: string;
 }
 
+/**
+A product: the name a dependent declares, and the targets it then may import.
+*/
+interface ManifestProduct {
+  name: string;
+  targets: string[];
+}
+
 export interface PackageManifest {
   name: string;
   /**
@@ -76,6 +84,7 @@ export interface PackageManifest {
   toolsMajor: number | undefined;
   remote: RemoteDependency[];
   local: LocalDependency[];
+  products: ManifestProduct[];
   targets: ManifestTarget[];
 }
 
@@ -197,6 +206,17 @@ function readAll<Read>(
     : [];
 }
 
+function productOf(product: unknown): ManifestProduct | undefined {
+  return isRecord(product) && typeof product.name === 'string'
+    ? {
+        name: product.name,
+        targets: readAll(product.targets, (target) =>
+          typeof target === 'string' ? target : undefined,
+        ),
+      }
+    : undefined;
+}
+
 function targetOf(target: unknown): ManifestTarget | undefined {
   if (
     !isRecord(target) ||
@@ -245,6 +265,7 @@ export function parseDumpPackage(stdout: string): PackageManifest | undefined {
     toolsMajor: toolsMajorOf(parsed.toolsVersion),
     remote: readAll(parsed.dependencies, remoteOf),
     local: readAll(parsed.dependencies, localOf),
+    products: readAll(parsed.products, productOf),
     targets: readAll(parsed.targets, targetOf),
   };
 }

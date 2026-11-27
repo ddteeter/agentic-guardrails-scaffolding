@@ -92,6 +92,23 @@ version: unreleased
     allowlist**: with none configured, every remote package is a finding.
     The allowlist is the owner's decision; an agent asks, and does not add
     an entry. All `spm-lock/` rules route to the thorough fixer.
+- **`swift-imports`, at the commit rung**: the Swift stack's architecture
+  gate. It reads the import rules file (`importRules` on the stack; by
+  default `guardrails-imports.json` at the stack root) and every `import` of
+  every Swift target in the covered packages, and reports
+  `swift-imports/<rule name>` at the import's file and line. The file is
+  `{ "layers": { "<layer>": ["<target or pattern with *>"] }, "forbidden": [...] }`,
+  each forbidden entry one of `{ "name", "rule": "undeclared" }` (a module
+  of the stack the target does not declare), `{ "name", "from": "<layer>",
+"modules": [...] }`, `{ "name", "from": "<layer>", "to": "<layer>" }`
+  (`!layer` means everything outside it), or
+  `{ "name", "rule": "testable-own" }`. A stack with no rules file holds
+  nothing; a rules file with an entry that cannot be read fails the gate
+  rather than skip the entry. `swift-imports/` rules route to the thorough
+  fixer.
+- **An added line in `guardrails-imports.json` is a `tool-config-escape`**
+  for the diff auditor: the file holds only the stack's boundaries, and an
+  agent does not move them. (The file was already on the fixer denylist.)
 - **`periphery`, at the commit rung** (pinned in `tools`, like the other
   Swift tools; unpinned it is off). For each covered package it runs
   `periphery scan --format json --retain-public` from the package directory

@@ -431,6 +431,58 @@ const INDEX_STORE_ARGS = [
 ] as const;
 
 /**
+ * A two-target package and the import rules it breaks three ways: an
+ * import of a sibling target it does not declare, a module its layer may
+ * not use, and a test reaching inside a target that is not its own.
+ */
+export const LAYERED_PACKAGE: Readonly<Record<string, string>> = {
+  'Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Layered",
+    targets: [
+        .target(name: "Domain", dependencies: ["Shared"]),
+        .target(name: "Shared"),
+        .target(name: "Hidden", dependencies: ["Shared"]),
+        .testTarget(name: "DomainTests", dependencies: ["Domain", "Hidden"]),
+    ]
+)
+`,
+  'guardrails-imports.json': `{
+  "layers": { "domain": ["Domain"] },
+  "forbidden": [
+    { "name": "no-undeclared-import", "rule": "undeclared" },
+    { "name": "domain-has-no-ui", "from": "domain", "modules": ["SwiftUI"] },
+    { "name": "tests-testable-own", "rule": "testable-own" }
+  ]
+}
+`,
+  'Sources/Domain/Model.swift': `import Foundation
+import Shared
+// import SwiftUI would be a finding; this comment is not.
+import Hidden
+import SwiftUI
+
+public func model() -> Int { shared() + hidden() }
+`,
+  'Sources/Shared/Shared.swift': `public func shared() -> Int { 1 }
+`,
+  'Sources/Hidden/Hidden.swift': `import Shared
+
+public func hidden() -> Int { shared() }
+`,
+  'Tests/DomainTests/ModelTests.swift': `import Testing
+@testable import Domain
+@testable import Hidden
+
+@Test func model() {
+    #expect(Domain.model() == 2)
+}
+`,
+};
+
+/**
  * One package with a known finding for each analyzer, for the live suite's
  * end-to-end run of the pack (`swift-live/pack.live.ts`).
  */

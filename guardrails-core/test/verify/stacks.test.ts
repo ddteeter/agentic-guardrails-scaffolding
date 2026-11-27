@@ -209,6 +209,7 @@ describe('the pack registry', () => {
         'swift-test',
         'swift-settings',
         'spm-lock',
+        'swift-imports',
         'periphery',
       ],
     );

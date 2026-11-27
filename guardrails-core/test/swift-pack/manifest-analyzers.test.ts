@@ -150,6 +150,7 @@ describe('the manifest analyzers in the Swift table', () => {
     ).toStrictEqual([
       'swift-settings swift commit',
       'spm-lock swift commit',
+      'swift-imports swift commit',
       'periphery periphery commit',
     ]);
   });

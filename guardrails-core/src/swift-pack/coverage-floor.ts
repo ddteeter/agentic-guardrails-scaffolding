@@ -16,6 +16,7 @@ import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
 import type { Violation } from '../violation.js';
 import { repoPathOf } from './diagnostic-paths.js';
+import { isListOf } from './list-of.js';
 
 interface Ratio {
   count: number;
@@ -81,14 +82,8 @@ interface Region {
   region: UnrunRegion;
 }
 
-function isNumbers(value: unknown): value is number[] {
-  return (
-    Array.isArray(value) && value.every((part) => typeof part === 'number')
-  );
-}
-
 function regionOf(value: unknown, filenames: unknown[]): Region | undefined {
-  if (!isNumbers(value)) {
+  if (!isListOf(value, 'number')) {
     return undefined;
   }
   // A list too short to hold a kind has none, and is refused with the
