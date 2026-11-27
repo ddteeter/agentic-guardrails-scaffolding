@@ -529,6 +529,14 @@ true`) with nothing left running out of the sandboxes afterwards, one
   `verify/index.ts` to `verify/lock-violations.ts` unchanged;
   `test/verify/stryker-lock.test.ts` passes as it was.
 
+#### The live suite, whole, at `ffd6e21`
+
+- `npm run test:swift-live`, 2026-11-27 10:19, the same pinned versions as
+  the table above: **71 passed** (45 scenarios and pins, 15 end-to-end, 11
+  mutation), 112 s. The mutation fixture's baseline build was 4.8 s cold
+  and 0.6 s from a warm sandbox. Not re-recorded: this session added no
+  recorded scenario.
+
 #### The counts and the report (entries 10 and 21)
 
 - `test/swift-pack/{import-counts,stack-changes}.test.ts`,

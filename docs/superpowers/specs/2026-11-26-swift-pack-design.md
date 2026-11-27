@@ -1525,7 +1525,7 @@ Guesses, each for the owner or the next lane to confirm or change:
 16. A changed file in the mutation scope but in no package is an error.
 17. A timed-out mutant counts as killed and is not re-tested alone (the
     Stryker analyzer re-tests its timeouts, #202); on a loaded machine a
-    slow run could read as a kill.
+    slow run could read as a kill. `QUESTIONS.md` entry 22.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
@@ -1537,8 +1537,12 @@ Guesses, each for the owner or the next lane to confirm or change:
 | GR-09   | `swift-test` and the interim coverage floor                                                  | done        |
 | GR-08   | `swift-settings`, `spm-lock`, `swift-imports`, `periphery`                                   | done        |
 | GR-11   | `init` detection, the SwiftLint seed, the seeded `stacks` block                              | done        |
-| GR-15   | the mutation runner, its report, lock, ledger and analyzer                                   | not started |
+| GR-15   | the mutation runner, its report, lock, ledger and analyzer                                   | done        |
+| -       | the import counts and the `sanctions-check` report (`QUESTIONS.md` entries 10 and 21)        | done        |
 | GR-10   | the app-target build adapter                                                                 | not started |
+
+GR-15 and the two owner decisions were built by a second session on the
+same branch (commits `2d9d7a9` to the head), after the first had finished.
 
 Nothing was pushed, released, tagged or versioned. No sanction was added and
 no suppression of any kind. No parity golden changed.
@@ -1555,6 +1559,16 @@ no suppression of any kind. No parity golden changed.
 - `guardrails-core/test/swift-tools/scenarios.ts`: every scenario that is
   recorded from a real tool; `test/fixtures/swift-tools/` holds the
   recordings; `test/swift-live/` is the live suite.
+- `guardrails-core/src/swift-mutate/`: the mutation runner, inside its
+  boundary. `request.ts` and `run.ts` are the only files the rest may
+  import; `worker.ts` is the loop, `sandbox.ts` the mirror, `plan.ts` what
+  runs where, `report.ts` what is written.
+- `guardrails-core/src/swift-pack/swift-mutate-analyzer.ts` and
+  `mutation-request.ts`: the analyzer and the request it writes;
+  `import-counts.ts` and `stack-changes.ts`: the held counts and what
+  `sanctions-check` prints.
+- `guardrails-core/test/swift-tools/mutation-fixture.ts`: the two packages
+  the runner is run over for real; `test/swift-live/mutate.live.ts` runs it.
 - `guardrails-core/upgrades/unreleased.md`: what an adopter is told.
 
 ### How to work on it
@@ -1566,6 +1580,9 @@ no suppression of any kind. No parity golden changed.
 - A new adapter: add a scenario, record it, write the parser against the
   recording, then the runner against a fake `exec` that replays it, then a
   case in `pack.live.ts`.
+- `mutate.live.ts`'s last case starts the **built** CLI
+  (`guardrails-core/dist/cli.mjs`): `npm run build` first, or it fails and
+  says so.
 - A new analyzer is one `analyzer({ … })` entry in `swiftAnalyzers`. A
   pinned tool also needs its name in `DEFAULT_MODES`
   (`verify/analyzer-policy.ts`) as `auto-if-declared`, and its version
@@ -1598,6 +1615,34 @@ no suppression of any kind. No parity golden changed.
   keys, SwiftPM's progress lines and anything with a timestamp. The recorder
   normalises each; a new tool will need its own line there or its recording
   will differ on every run.
+- **`swift test` runs its tests in a helper that is in a process group of
+  its own.** Killing `swift test`, or its group, with SIGKILL or SIGTERM
+  leaves `swiftpm-testing-helper` running for ever on a hanging mutant.
+  Only an **interrupt** makes `swift test` stop it. `spawnExec` with
+  `processGroup` and `timeoutMs` sends SIGINT first, which is why the
+  runner's every command goes through it that way; anything that starts
+  `swift test` with a time limit must do the same.
+- **A timed-out Swift mutant counts as killed, with no re-test alone.**
+  The TypeScript gate re-tests a timeout once before counting it (#202);
+  the Swift runner does not, because the programme's paragraph named no
+  re-test and it was built to that, not because Swift differs. On a loaded
+  machine a slow run could read as a kill. It is the first thing for the
+  owner to rule on before the runner gates a stack (`QUESTIONS.md` entry
+  22).
+- **The runner may not import `node:child_process`** (`exec-seam`), nor
+  anything outside its boundary. It declares the spawn it needs and
+  `cli-core.ts` supplies it. Do not loosen either rule to save a seam.
+- **Nothing in a Swift report is filtered by line range.** The Stryker
+  adapter's range filter is containment and the Swift generator's is
+  intersection; handing it ranges would drop a block mutant around a
+  changed line.
+- **A commit that adds a module before its caller is blocked for unused
+  exports**, and one with a new interface of `readonly` fields may be
+  paired with an unrelated one as a duplicate. Commit a module with what
+  uses it.
+- **PostToolUse autofix can break the build**: it rewrote a `.some(…)` over
+  a tuple into `.includes(unknown)`, a type error. Run `tsc` after an edit
+  the formatter touched.
 - **The diff auditor reads this repository's own files.** A committed
   `.swift` fixture with a force cast, or a seed with an `excluded:` line,
   blocks the commit that adds it. Fixtures are strings in TypeScript for
@@ -1679,6 +1724,21 @@ Lint, format, structure:
   between runs; `--skip-build` reads whatever index a past build left and
   exits 1 when there is none.
 
+Mutation (GR-15):
+
+- A package mirrored with `rsync -a --delete --exclude .build` builds at
+  the mirror's path; a `.package(path: "../X")` dependency resolves only
+  when `X` is mirrored at the same relative place. `/usr/bin/rsync` is
+  openrsync.
+- Per mutant, warm, on a tiny package: build 1.1 to 2.7 s, test about 1 s.
+  A same-length mutant written straight after a restore is rebuilt.
+- `swift test --filter` given twice is a union; a filter that matches
+  nothing runs no test and exits 0.
+- With warnings as errors, a condition made constant (`if true`, `while
+false`) still compiles: no unreachable-code warning is raised, so such a
+  mutant is an ordinary one, not a compile error.
+- `swift test`'s helper and its process group: see Traps.
+
 The machine and the repository:
 
 - A fresh `npm install` or `npm ci` leaves no
@@ -1750,6 +1810,12 @@ Rules whose edges are judgment:
     `swift-settings/` and `ast-grep/` are not.
 21. `init` seeds only `.swiftlint.yml` and the `stacks` block, and no pins.
 
+22 to 38. GR-15's and the counts': the seventeen under "GR-15 open
+questions", among them the three places the runner departs from the
+programme's paragraph (the package at its repo-relative path inside the
+sandbox with its local dependencies beside it; `localDependencies` and
+`testFilter` as request fields; no `child_process` inside the boundary).
+
 ### Dogfooding findings (in `plan.md`, "Roadmap: fixer-loop hardening")
 
 1. The fixer's scope-lock refused a new file, so a duplication fix put the
@@ -1762,6 +1828,13 @@ Rules whose edges are judgment:
 4. An ESLint autofix turned one error into another
    (`unicorn/no-useless-undefined` into `no-empty-function`).
 5. A fresh install has no `node_modules/.bin/guardrails-core`.
+
+6. An autofix turned working code into a type error
+   (`unicorn/prefer-includes` over a tuple).
+7. Findings 1 and 2 recurred on every commit of the second session, with
+   the counts; and the duplication check again paired two unrelated
+   interfaces.
+8. Committing a module before its caller is blocked for unused exports.
 
 ### What was and was not re-run at the end
 
@@ -1783,69 +1856,32 @@ mutation run to that push rung, so **the first push will mutate every
 changed line of this lane at once**. The scoped runs say it should pass; it
 has not been seen to.
 
-### Where GR-15 starts
+### Where GR-15 stands, and where GR-10 starts
 
-The generator is done (`src/swift-mutate/generate.ts`, `generateMutants`
-and `applyMutant`, exported from `swift-mutate/index.ts`). GR-15 is
-everything from a list of mutants to a verdict.
+GR-15 is built as its design section says. What it does **not** do, each
+for the owner or a later package:
 
-**The seam** is two dependency-cruiser rules that already exist:
+- **It gates nothing until a repository turns it on**
+  (`"swift-mutate": "required"`), and the coverage floor is untouched
+  whether or not it runs. That swap is the owner's, with timings from a
+  real package: the only timings here are a nine-mutant fixture's.
+- **Tripwires (GR-16):** the ledger row is written
+  (`.guardrails/mutation/ledger.jsonl`), nothing reads it.
+- **Whole-scope runs at ci (GR-19):** at ci the analyzer mutates the
+  branch's changed lines, as at push.
+- **No re-test of a timed-out mutant**, no incremental cache, no entry in
+  the machine-wide run log, and no holder file while it holds the lock (a
+  waiting run sees "another checkout holds it", not a progress line).
+- **It has never run over a real package**, only the fixture. The first
+  run over one needs the machine's lock and the coordinator's go.
 
-- `swift-mutate-is-standalone`: nothing under `src/swift-mutate/` or
-  `src/swift-lexer/` may import anything but Node built-ins and each other.
-  The runner therefore cannot use `exec.ts`, `mutation-lock.ts` or
-  `json-file.ts`: it spawns through `node:child_process` behind its own
-  injected seam.
-- `swift-mutate-entry-points`: the rest of guardrails may import only
-  `src/swift-mutate/request.ts` and `src/swift-mutate/run.ts`. Neither file
-  exists yet; creating them is the first production code of GR-15.
-
-**Files to add**, inside the boundary: `request.ts` (the request a caller
-hands over: files and line ranges in, where the report goes), `sandbox.ts`,
-`run.ts`, `report.ts`, `cli.ts`. The
-loop itself (how a sandbox is kept, synced and reused, what a baseline is,
-how a mutant's build and test outcomes map to statuses) is specified in the
-programme's plan, which the coordinator holds; it is not in this
-repository, and this lane did not build or measure any of it.
-
-**Outside the boundary**, one analyzer entry in `swiftAnalyzers`
-(`swift-pack/analyzers.ts`): `swift-mutate`, provider `swift`, rung `push`,
-scope `changed-files`. What it can reuse as it stands:
-
-- the changed line ranges: `verify/mutate-ranges.ts` (`parseDiffHunks`);
-- the scope: `isInMutationScope` (`swift-pack/mutation-scope.ts`);
-- the packages a change touches: `packagesToBuild` in `analyzers.ts`;
-- the lock: `runUnderLock` (`mutation-lock.ts`), around the runner call
-  only. The Swift runners' options (`SwiftRunOptions`) do not carry
-  `mutationLock` yet; `VerifyOptions` does, so it is one field to add;
-- the report reader: `parseStrykerJson` and `isStrykerReportJson`
-  (`verify/stryker-adapter.ts`) already read the mutation-testing-elements
-  schema and count `Killed` and `Timeout` as good.
-
-**The first test to write** needs no toolchain: in a new
-`test/swift-mutate-report.test.ts`, build a report from a handful of
-mutants with each status and assert that `isStrykerReportJson` accepts it
-and that `parseStrykerJson` turns exactly the `Survived` and `NoCoverage`
-ones into violations at the right file and line. That pins the runner's
-output contract against the reader that will consume it before any Swift
-is built. The second is `request.ts`'s parser. Only then the sandbox loop,
-and for it: record first (a mutant that does not compile, one the tests
-kill, one that survives, one that hangs), as every adapter here was.
-
-**Also this lane's to build, by the owner's decision of 2026-11-27**
-(`QUESTIONS.md` entry 10): a count of the rules in
-`guardrails-imports.json`, held where sanctions are counted, so that a
-deleted rule fails a check and needs approval like any other loosening. The
-diff auditor reads added lines only and cannot see one. It goes with the
-runner-config half of the same `tool-config-escape` rule. The count
-re-derivation in `sanctions.ts` (`sanctionIntegrity`) is the model, and
-`parseImportRules` (`swift-pack/swift-imports.ts`) already reads the file.
-
-**When the runner gates a stack**, the coverage floor comes off for that
-stack. That swap, the tripwire ceilings and the deferred
-`tool-config-escape` rule for the runner's own config (`mutate`,
-`mutateExclude`, `operators`; `QUESTIONS.md` entry 10) are the owner's to
-see with real timings first.
+GR-10 (the app-target build adapter, `swift-app-build`, at push and ci,
+against a fixture XcodeGen project) is not started. XcodeGen 2.46.0 and
+xcbeautify 3.2.1 are pinned and version-checked by the live suite and have
+no analyzer yet. Start as every adapter here did: record `xcodegen
+generate` and `xcodebuild build` (generic iOS destination, no simulator)
+over a tiny fixture project, held as strings, then write the parser
+against the recordings.
 
 ### Open questions for the owner
 
@@ -1854,10 +1890,18 @@ Each is in `QUESTIONS.md`:
 - **20, the allowlist's contents: decided** (the owner, 2026-11-27). Each
   entry is settled with the consumer's lane that first adds the package, at
   GR-13; nothing is seeded meanwhile.
-- **10, edits to the import rules file: decided** (the owner, 2026-11-27).
-  Count the rules, where sanctions are counted, so a deletion fails a check;
-  a tightening line flagged like a loosening one is accepted. To build, at
-  GR-15.
+- **10, edits to the import rules file: decided and built** (the owner,
+  2026-11-27). Count the rules, where sanctions are counted, so a deletion
+  fails a check; a tightening line flagged like a loosening one is accepted.
+- **21, what the rule count does not see: decided and built** (the owner,
+  2026-11-27). A second count, of names; and `sanctions-check` prints a
+  change to what mutation testing covers. One gap is left for the release
+  call: a rule's `from`, `to` or `rule` deleted as a line of its own
+  changes neither count.
+- **22, a timed-out Swift mutant counts as killed with no re-test: open,
+  and the first to rule on** before the runner gates a stack.
+- **When `swift-mutate` gates a stack, and the coverage floor comes off**:
+  with real timings, at the runner's release.
 - **14 and 18, the macOS CI job** that would run the live suite and
   `--stack=swift`.
 - **19, XcodeGen 2.49.0.**

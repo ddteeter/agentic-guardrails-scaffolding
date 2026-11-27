@@ -6,7 +6,7 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 18's CI half, and 19. Entry 5 is verified (GR-07);
+the later lanes), 18's CI half, 19, 21's one residual gap, and 22. Entry 5 is verified (GR-07);
 entries 10, 20 and 21 are decided (10's rule count and 21's two checks are
 built with GR-15).
 
@@ -329,6 +329,18 @@ checked the same way as the rule count, with no structural diff. (b)
 `operators` differ from the merge base's, under its own heading, the way it
 prints a new grant.
 
+**Built** (GR-15's lane): `importCounts: { rules, names }` on the stack, and
+the `sanctions-check` report.
+
+**Still open, for the owner at the release call: one gap is left.** `names`
+counts layer members and rule modules, as decided. A rule's `from`, `to` or
+`rule`, deleted as a line of its own (a rule written one key per line),
+changes neither count and adds no line: the rule stays, and means something
+wider. Fix, if wanted: count every string of a rule instead of its modules
+only (its `name`, `rule`, `from`, `to` and each module). Cost: about an
+hour, one changed function and its tests; every adopter's `names` number
+changes once. Not built.
+
 The original entry follows.
 
 **What.** Entry 10's decision is a count of the rules in
@@ -359,3 +371,32 @@ parsed there.
 
 **Meanwhile.** The branch counts `forbidden` only, as decided, and flags
 added lines under the three runner keys.
+
+## 22. A timed-out Swift mutant counts as killed, with no re-test
+
+**What.** The mutation runner (GR-15) gives a mutant whose tests run past
+their limit the status `Timeout`, and the report's reader counts `Timeout`
+as killed. The limit is the unmutated run's time, times 1.5, plus five
+seconds. On a loaded machine a slow run that is not a hang would read as a
+kill: a mutant the tests do not catch would pass the gate. The TypeScript
+gate has the same status and, since 0.18, re-tests each timed-out mutant
+alone before counting it killed (#202). The Swift runner does not.
+
+**Why it is this way.** It was not chosen against the TypeScript gate. The
+programme's paragraph for the loop says a test over time is `Timeout`, and
+names no re-test; the runner was built to that paragraph.
+
+**Cost of leaving it.** A false kill, which is the one outcome the plan's
+tripwire treats as a defect on its first occurrence in a merged report.
+How often depends on load; the lock keeps other mutation runs out but not
+other builds. Not measured: the only runs so far are a nine-mutant fixture.
+
+**Recommendation.** Re-test once, alone, as the TypeScript gate does: after
+the workers finish, each `Timeout` is built and tested again with nothing
+else running in the runner, and is killed only if it times out again;
+otherwise its second verdict stands. Cost: about half a day; one more build
+and test per timed-out mutant, up to the limit each (6.5 s on the fixture).
+
+**Meanwhile.** A timed-out mutant counts as killed, and `swift-mutate` is
+off unless a repository turns it on. **This is the first thing for the
+owner to rule on before the runner gates a stack.**
