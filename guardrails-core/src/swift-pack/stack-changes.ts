@@ -2,10 +2,11 @@
  * What a branch did to a Swift stack's config that a reviewer should see
  * (`QUESTIONS.md` entries 10 and 21), for `sanctions-check` to print the
  * way it prints a new grant: an import count that went down (a rule or a
- * name was removed from the import rules), and any change to what
- * mutation testing covers (`mutate`, `mutateExclude`, the runner's
- * `operators`). The diff auditor flags a line added under those keys and
- * cannot see one deleted; both versions of the config are in hand here.
+ * name was removed from the import rules), any change to what mutation
+ * testing covers (`mutate`, `mutateExclude`, the runner's `operators`),
+ * and any change to another setting of the stack. The diff auditor flags a
+ * line added inside `stacks` and cannot see one deleted; both versions of
+ * the config are in hand here.
  *
  * Printed, never failed on: merging the pull request is the approval. A
  * repository with no Swift stack prints nothing.
@@ -68,17 +69,21 @@ function loweredCounts(pair: Pair): string[] {
 }
 
 /**
+A setting's name as it is printed, and how it is read off a stack.
+*/
+type SettingReader = [string, (stack: StackConfig | undefined) => unknown];
+
+/**
 What mutation testing covers: each key that says so, and how it is read.
 */
-const SCOPE: readonly [string, (stack: StackConfig | undefined) => unknown][] =
-  [
-    ['mutate', (stack) => stack?.mutate],
-    ['mutateExclude', (stack) => stack?.mutateExclude],
-    ['mutation.operators', (stack) => stack?.mutation?.operators],
-  ];
+const SCOPE: readonly SettingReader[] = [
+  ['mutate', (stack) => stack?.mutate],
+  ['mutateExclude', (stack) => stack?.mutateExclude],
+  ['mutation.operators', (stack) => stack?.mutation?.operators],
+];
 
-function scopeChanges(pair: Pair): string[] {
-  return SCOPE.flatMap(([key, read]) => {
+function changesIn(keys: typeof SCOPE, pair: Pair): string[] {
+  return keys.flatMap(([key, read]) => {
     const was = shown(read(pair.base));
     const is = shown(read(pair.head));
     return was === is ? [] : [`  - ${pair.root}: ${key} ${was} → ${is}`];
@@ -86,8 +91,54 @@ function scopeChanges(pair: Pair): string[] {
 }
 
 /**
- * The lines to print, each under its heading; none when neither a count
- * went down nor the mutation scope changed.
+ * Every other setting of a stack, and how it is read. Each can loosen a
+ * check (`exclude`, `debugTargets`, an emptied `requiredSettings`, an
+ * approval in `allowlist` or `allowPluginsIn`, a time limit no mutant's
+ * build can meet), and a deleted one adds no line for the diff auditor to
+ * see: a `tools` pin taken out turns its tool off, a glob taken out of
+ * `packages` narrows what ci covers.
+ */
+const SETTINGS: typeof SCOPE = [
+  ...(
+    [
+      'exclude',
+      'wholeProjectTrigger',
+      'debugTargets',
+      'developerDir',
+      'tools',
+      'packages',
+      'allowlist',
+      'allowPluginsIn',
+      'requiredSettings',
+      'importRules',
+    ] as const
+  ).map((key): SettingReader => [key, (stack) => stack?.[key]]),
+  ...(['workers', 'timeoutFactor', 'timeoutMs', 'buildTimeoutMs'] as const).map(
+    (key): SettingReader => [
+      `mutation.${key}`,
+      (stack) => stack?.mutation?.[key],
+    ],
+  ),
+];
+
+/**
+What says a stack is there at all.
+*/
+const PRESENCE: typeof SCOPE = [['pack', (stack) => stack?.pack]];
+
+/**
+ * A stack on both sides is compared setting by setting. One that is gone,
+ * or new, is one line: nothing gates its files as Swift any more, or
+ * everything it sets is new.
+ */
+function settingChanges(pair: Pair): string[] {
+  const isOnBothSides = pair.base !== undefined && pair.head !== undefined;
+  return changesIn(isOnBothSides ? SETTINGS : PRESENCE, pair);
+}
+
+/**
+ * The lines to print, each under its heading; none when no count went
+ * down and no setting of a Swift stack changed.
  */
 export function stackChangeReport(
   base: readonly StackConfig[],
@@ -95,7 +146,8 @@ export function stackChangeReport(
 ): string[] {
   const paired = pairs(base, head);
   const lowered = paired.flatMap((pair) => loweredCounts(pair));
-  const scope = paired.flatMap((pair) => scopeChanges(pair));
+  const scope = paired.flatMap((pair) => changesIn(SCOPE, pair));
+  const settings = paired.flatMap((pair) => settingChanges(pair));
   return [
     ...(lowered.length > 0
       ? [
@@ -110,6 +162,13 @@ export function stackChangeReport(
           `guardrails: ${String(scope.length)} change(s) on this branch to ` +
             `what Swift mutation testing covers ${REVIEWED}`,
           ...scope,
+        ]
+      : []),
+    ...(settings.length > 0
+      ? [
+          `guardrails: ${String(settings.length)} other change(s) on this ` +
+            `branch to a Swift stack’s settings ${REVIEWED}`,
+          ...settings,
         ]
       : []),
   ];

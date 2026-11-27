@@ -1659,6 +1659,26 @@ unsafe ones.
   owner's approval line by line, as a new import rule does. A rule file
   that cannot be read at audit time is not known for one. A deleted rule
   file, like any deleted line, adds nothing to see.
+- **`guardrails.config.json`: every added line inside `stacks`.** The rule
+  held three keys (`mutate`, `mutateExclude`, `operators`), by the owner's
+  decision on entry 10. A stack's other keys loosen as surely: `exclude`
+  and `debugTargets` take files out of a check, `requiredSettings: []`
+  requires nothing, `allowPluginsIn` and `allowlist` approve what
+  `spm-lock` refuses, `importRules` points at another file, the runner's
+  `buildTimeoutMs` set low makes every mutant one that did not build, a
+  `tools` pin that no longer matches turns its tool off. The block is now
+  followed by its brackets (strings aside, however it is laid out) and
+  every added line in it is a finding; the three keys are still flagged
+  wherever they stand. With the lines above a hunk unreadable, a hunk that
+  does not name `stacks` flags nothing, as before. **Guess 44:** this
+  holds a TypeScript stack's entry too (its `exclude` takes files out of
+  every TypeScript check), and a tool pin moved to a new version needs
+  the owner's approval like any other line there.
+- **`sanctions-check` prints every changed setting of a Swift stack**,
+  under a third heading, beside the lowered counts and the mutation scope:
+  a deleted line is invisible to the auditor, and a `tools` pin or a
+  `packages` glob taken out loosens by deletion. A stack that is gone, or
+  new, is one line (`pack "swift" → not set`).
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

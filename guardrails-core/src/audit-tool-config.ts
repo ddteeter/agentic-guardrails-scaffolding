@@ -121,7 +121,48 @@ const MUTATION_SCOPE_KEYS: ReadonlySet<string | undefined> = new Set([
 ]);
 
 /**
- * `guardrails.config.json`, for the three keys that say what Swift mutation
+A line of JSON with each string emptied, so that a bracket inside one is
+not counted as structure.
+*/
+function withoutStrings(text: string): string {
+  return text.replaceAll(/"(?:[^"\\]|\\.)*"/g, '""');
+}
+
+function count(text: string, pattern: RegExp): number {
+  return text.matchAll(pattern).toArray().length;
+}
+
+const STACKS_KEY = /"stacks"\s*:/;
+
+/**
+ * Follows `guardrails.config.json` a line at a time and answers, for each
+ * line, whether it is part of the `stacks` value: from the key's own line
+ * to the bracket that closes the list, however the block is laid out (on
+ * one line, or with the list opening on a later line than its key).
+ */
+function stacksTracker(): (text: string) => boolean {
+  let depth = 0;
+  let isAwaitingValue = false;
+  return (text) => {
+    const key = STACKS_KEY.exec(text);
+    if (key === null && depth === 0 && !isAwaitingValue) {
+      return false;
+    }
+    const value = key === null ? text : text.slice(key.index + key[0].length);
+    const shape = withoutStrings(value);
+    const opened = count(shape, /[[{]/g) - count(shape, /[\]}]/g);
+    // A bracket that closes more than the value opened closes the object
+    // the key is in, which is no part of the value.
+    depth = Math.max(0, depth + opened);
+    isAwaitingValue =
+      shape.trim() === '' && depth === 0 && (key !== null || isAwaitingValue);
+    return true;
+  };
+}
+
+/**
+ * `guardrails.config.json`, for everything inside `stacks` and, wherever
+ * they stand, the three keys that say what Swift mutation
  * testing covers: a stack's `mutate` and `mutateExclude`, and the runner's
  * `operators`. A line that names one of them, anywhere on it (a stack may
  * be written on one line), or that sits under one (the last key of the
@@ -130,21 +171,34 @@ const MUTATION_SCOPE_KEYS: ReadonlySet<string | undefined> = new Set([
  * nothing to see; `sanctions-check` prints the change against the merge
  * base.)
  *
+ * Every added line inside `stacks` is a finding as well. A stack's other
+ * keys loosen as surely as those three: `exclude` and `debugTargets` take
+ * files out of a check, `requiredSettings: []` requires nothing,
+ * `allowPluginsIn` and `allowlist` approve what `spm-lock` would refuse,
+ * `importRules` points the import rules at another file, the runner's
+ * time limits turn every mutant into one that did not build, a `tools`
+ * pin that does not match turns its tool off, and a misspelt `pack` drops
+ * the stack. Listing the keys would miss the next one, so the block is
+ * read as a whole.
+ *
  * This is every repository's config, and most have no Swift stack: when
- * the lines above a hunk cannot be read, the hunk begins under no key, so
- * it flags nothing rather than everything.
+ * the lines above a hunk cannot be read, the hunk begins under no key and
+ * outside `stacks`, so it flags nothing rather than everything.
  */
 function guardrailsConfigAuditor(
   before: readonly string[] | undefined,
 ): ToolConfigAuditor {
   let isUnderScope = false;
+  const isInStacks = stacksTracker();
   const isEscape = (text: string): boolean => {
     const keys = Array.from(text.matchAll(JSON_KEYS), (match) => match[1]);
     const hasScopeKey = keys.some((key) => MUTATION_SCOPE_KEYS.has(key));
     if (keys.length > 0) {
       isUnderScope = MUTATION_SCOPE_KEYS.has(keys.at(-1));
     }
-    return text.trim() !== '' && (hasScopeKey || isUnderScope);
+    // Asked of every line, blank ones included: it is what follows the file.
+    const isStackLine = isInStacks(text);
+    return text.trim() !== '' && (hasScopeKey || isUnderScope || isStackLine);
   };
   if (before !== undefined) {
     for (const line of before) {

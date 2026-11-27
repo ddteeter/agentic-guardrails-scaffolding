@@ -188,6 +188,9 @@ describe('sanctions-check and a Swift stack', () => {
       'guardrails: 1 change(s) on this branch to what Swift mutation ' +
         'testing covers (reviewed by merging this pull request):\n',
       '  - ios: mutateExclude not set → ["ios/UI/**"]\n',
+      'guardrails: 1 other change(s) on this branch to a Swift stack’s ' +
+        'settings (reviewed by merging this pull request):\n',
+      '  - ios: pack not set → "swift"\n',
     ]);
   });
 

@@ -506,9 +506,12 @@ describe('guardrails.config.json: what Swift mutation testing covers', () => {
         ' }',
       ]),
     ).toStrictEqual([
+      '+      "root": "ios",',
       '+        "ios/Packages/*/Sources/**",',
       '+      "mutateExclude": ["ios/Packages/FeatureUI/**"],',
+      '+        "workers": 4,',
       '+          "EqualityOperator"',
+      '+      "debugTargets": ["DialedDebugHooks"]',
     ]);
   });
 
@@ -525,7 +528,7 @@ describe('guardrails.config.json: what Swift mutation testing covers', () => {
   });
 
   it('reads the key a hunk begins under from the lines above it', () => {
-    const before = ['{', '  "stacks": [', '    {', '      "mutate": ['];
+    const before = ['{', '  "swift": [', '    {', '      "mutate": ['];
 
     expect(flagged(file, ['+        "ios/More/**",'], before)).toStrictEqual([
       '+        "ios/More/**",',
@@ -584,7 +587,7 @@ describe('guardrails.config.json: what Swift mutation testing covers', () => {
   it('flags a stack written on one line that names one of the keys, wherever on the line', () => {
     expect(
       flagged(file, [
-        '   "stacks": [',
+        '   "swift": [',
         '+    { "pack": "swift", "root": "ios", "mutate": ["ios/**"] },',
         '+    { "pack": "swift", "root": "mac", "packages": ["mac/*"] }',
         '   ]',
@@ -627,6 +630,132 @@ describe('guardrails.config.json: what Swift mutation testing covers', () => {
     expect(
       flagged(file, [
         String.raw`+  { "key": "a|b|c", "reason": "see \"mutate\": above, and mutate: too" }`,
+      ]),
+    ).toStrictEqual([]);
+  });
+});
+
+describe('guardrails.config.json: everything inside stacks', () => {
+  const file = 'guardrails.config.json';
+
+  it.each([
+    '"debugTargets": ["Sources"],',
+    '"requiredSettings": [],',
+    '"allowPluginsIn": ["**"],',
+    '"importRules": "Tools/loose.json",',
+    '"exclude": ["ios/Sources/Core/**"],',
+    '"buildTimeoutMs": 4000,',
+    '"tools": { "swiftlint": "0.66.0" },',
+    '"pack": "Swift",',
+    '"someKeyOfALaterVersion": true,',
+    '],',
+  ])(
+    'flags the added line %j: which way it goes cannot be read off it',
+    (line) => {
+      expect(
+        flagged(file, [
+          ' {',
+          '   "stacks": [',
+          '     {',
+          `+      ${line}`,
+          '       "root": "ios"',
+        ]),
+      ).toStrictEqual([`+      ${line}`]);
+    },
+  );
+
+  it('flags the line that opens stacks and the one that closes it, and nothing outside', () => {
+    expect(
+      flagged(file, [
+        '+{',
+        '+  "baseBranch": "main",',
+        '+  "stacks": [',
+        '+    { "pack": "swift", "root": "ios" }',
+        '+  ],',
+        '+  "analyzers": { "swiftlint": "required" }',
+        '+}',
+      ]),
+    ).toStrictEqual([
+      '+  "stacks": [',
+      '+    { "pack": "swift", "root": "ios" }',
+      '+  ],',
+    ]);
+  });
+
+  it('reads a whole stacks block written on one line, and nothing after it', () => {
+    expect(
+      flagged(file, [
+        '+{ "stacks": [{ "pack": "swift", "root": "ios" }] }',
+        '+  "x": [',
+        '+    1',
+      ]),
+    ).toStrictEqual(['+{ "stacks": [{ "pack": "swift", "root": "ios" }] }']);
+  });
+
+  it('does not count a bracket inside a string', () => {
+    expect(
+      flagged(file, [
+        '   "stacks": [',
+        '     { "root": "ios", "exclude": ["ios/[A-Z]*/]]]}}/**"] }',
+        '+    , { "root": "mac" }',
+        '   ],',
+        '+  "baseBranch": "main"',
+      ]),
+    ).toStrictEqual(['+    , { "root": "mac" }']);
+  });
+
+  it('follows a value that starts on a later line than its key', () => {
+    expect(
+      flagged(file, [
+        '+  "stacks":',
+        '+',
+        '+  [',
+        '+    { "root": "ios" }',
+        '+  ],',
+        '+  "baseBranch": "main"',
+      ]),
+    ).toStrictEqual([
+      '+  "stacks":',
+      '+  [',
+      '+    { "root": "ios" }',
+      '+  ],',
+    ]);
+  });
+
+  it('leaves alone what follows a stacks key whose value is no list', () => {
+    expect(
+      flagged(file, ['+  "stacks": null,', '+  "baseBranch": "main"']),
+    ).toStrictEqual(['+  "stacks": null,']);
+  });
+
+  it('knows from the lines above that a hunk is inside stacks, or past it', () => {
+    const open = ['{', '  "stacks": [', '    {', '      "pack": "swift",'];
+    expect(flagged(file, ['+      "root": "ios"'], open)).toStrictEqual([
+      '+      "root": "ios"',
+    ]);
+    expect(
+      flagged(file, ['+  "baseBranch": "main"'], [...open, '    }', '  ],']),
+    ).toStrictEqual([]);
+  });
+
+  it('flags nothing when the lines above cannot be read and the hunk does not name stacks', () => {
+    expect(flagged(file, ['+      "root": "ios"'], UNREADABLE)).toStrictEqual(
+      [],
+    );
+  });
+
+  it('ignores a blank line inside stacks', () => {
+    expect(flagged(file, ['   "stacks": [', '+', '+   '])).toStrictEqual([]);
+  });
+
+  it('does not take a key that merely contains the name, or the name inside a string', () => {
+    expect(
+      flagged(file, [
+        '+  "mystacks": [',
+        '+    1',
+        '+  ],',
+        String.raw`+  "reason": "see \"stacks\": [ above"`,
+        '+  "x": 1',
       ]),
     ).toStrictEqual([]);
   });

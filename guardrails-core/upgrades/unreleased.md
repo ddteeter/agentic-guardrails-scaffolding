@@ -123,13 +123,19 @@ version: unreleased
   to flag. A rules file with content and no `importCounts` is the same
   error. Changing a count is the developer's to approve: ask, as for a
   sanction.
-- **An added line under `mutate`, `mutateExclude` or `operators` in
-  `guardrails.config.json` is a `tool-config-escape`**: it changes what
-  Swift mutation testing covers.
-- **`sanctions-check` prints a Swift stack's loosenings since the merge
-  base**, after the new grants and under their own headings: an import
-  count that went down, and any change to `mutate`, `mutateExclude` or
-  `mutation.operators`. Printed, not failed on. A repository with no Swift
+- **An added line anywhere inside `stacks` in `guardrails.config.json` is
+  a `tool-config-escape`**, whichever pack the entry names: one line does
+  not say whether it loosens (`exclude`, `debugTargets`, an emptied
+  `requiredSettings`, an approval in `allowlist`, a time limit no mutant's
+  build can meet, a tool pin), so each is the developer's to approve. A
+  line under `mutate`, `mutateExclude` or `operators` is one wherever it
+  stands.
+- **`sanctions-check` prints what a branch changed in a Swift stack since
+  the merge base**, after the new grants and under their own headings: an
+  import count that went down, any change to `mutate`, `mutateExclude` or
+  `mutation.operators`, and any change to another setting of the stack (a
+  deleted line adds nothing for the auditor to see). A stack that is gone
+  or new is one line. Printed, not failed on. A repository with no Swift
   stack sees the same output as before.
 - **`periphery`, at the commit rung** (pinned in `tools`, like the other
   Swift tools; unpinned it is off). For each covered package it runs

@@ -42,7 +42,7 @@ describe('stackChangeReport', () => {
     expect(
       stackChangeReport(
         [same],
-        [{ ...same, mutation: { operators: ['MethodSwap'], workers: 8 } }],
+        [{ ...same, importCounts: { rules: 7, names: 19 } }],
       ),
     ).toStrictEqual([]);
     expect(stackChangeReport([], [])).toStrictEqual([]);
@@ -127,6 +127,83 @@ describe('stackChangeReport', () => {
     ]);
   });
 
+  it('lists every other setting of a stack that changed, under a heading of its own', () => {
+    const base = stack({
+      exclude: ['ios/Gen/**'],
+      debugTargets: ['Hooks'],
+      developerDir: '/Applications/Xcode.app/Contents/Developer',
+      tools: { swiftlint: '0.65.1', periphery: '3.8.0' },
+      packages: ['ios/Packages/*', 'ios/App'],
+      allowlist: [{ identity: 'a', version: '1.0.0' }],
+      allowPluginsIn: [],
+      importRules: 'ios/guardrails-imports.json',
+      mutation: {
+        operators: 'default',
+        workers: 2,
+        timeoutFactor: 1.5,
+        timeoutMs: 5000,
+        buildTimeoutMs: 120_000,
+      },
+    });
+    const head = stack({
+      exclude: ['ios/Gen/**', 'ios/Sources/Core/**'],
+      wholeProjectTrigger: 'always',
+      debugTargets: ['Hooks', 'Sources'],
+      developerDir: '/Applications/Xcode-beta.app/Contents/Developer',
+      tools: { swiftlint: '0.65.1' },
+      packages: ['ios/App'],
+      allowlist: [
+        { identity: 'a', version: '1.0.0' },
+        { identity: 'b', version: '2.0.0' },
+      ],
+      allowPluginsIn: ['**'],
+      requiredSettings: [],
+      importRules: 'Tools/loose.json',
+      mutation: {
+        operators: 'default',
+        workers: 8,
+        timeoutFactor: 9,
+        timeoutMs: 1,
+        buildTimeoutMs: 4000,
+      },
+    });
+
+    expect(stackChangeReport([base], [head])).toStrictEqual([
+      'guardrails: 14 other change(s) on this branch to a Swift stack’s ' +
+        'settings (reviewed by merging this pull request):',
+      '  - ios: exclude ["ios/Gen/**"] → ["ios/Gen/**","ios/Sources/Core/**"]',
+      '  - ios: wholeProjectTrigger "stack-changes" → "always"',
+      '  - ios: debugTargets ["Hooks"] → ["Hooks","Sources"]',
+      '  - ios: developerDir "/Applications/Xcode.app/Contents/Developer" → ' +
+        '"/Applications/Xcode-beta.app/Contents/Developer"',
+      '  - ios: tools {"swiftlint":"0.65.1","periphery":"3.8.0"} → ' +
+        '{"swiftlint":"0.65.1"}',
+      '  - ios: packages ["ios/Packages/*","ios/App"] → ["ios/App"]',
+      '  - ios: allowlist [{"identity":"a","version":"1.0.0"}] → ' +
+        '[{"identity":"a","version":"1.0.0"},' +
+        '{"identity":"b","version":"2.0.0"}]',
+      '  - ios: allowPluginsIn [] → ["**"]',
+      '  - ios: requiredSettings not set → []',
+      '  - ios: importRules "ios/guardrails-imports.json" → "Tools/loose.json"',
+      '  - ios: mutation.workers 2 → 8',
+      '  - ios: mutation.timeoutFactor 1.5 → 9',
+      '  - ios: mutation.timeoutMs 5000 → 1',
+      '  - ios: mutation.buildTimeoutMs 120000 → 4000',
+    ]);
+  });
+
+  it('says a Swift stack is gone, or new, by its pack', () => {
+    const heading =
+      'guardrails: 1 other change(s) on this branch to a Swift stack’s ' +
+      'settings (reviewed by merging this pull request):';
+    expect(
+      stackChangeReport([stack({ root: 'gone', exclude: ['a'] })], []),
+    ).toStrictEqual([heading, '  - gone: pack "swift" → not set']);
+    expect(
+      stackChangeReport([], [stack({ root: 'new', exclude: ['a'] })]),
+    ).toStrictEqual([heading, '  - new: pack not set → "swift"']);
+  });
+
   it('reads a key that was or is not set as not set', () => {
     expect(
       stackChangeReport(
@@ -166,6 +243,10 @@ describe('stackChangeReport', () => {
         'testing covers (reviewed by merging this pull request):',
       '  - new: mutateExclude not set → ["new/x/**"]',
       '  - gone: mutate ["gone/**"] → not set',
+      'guardrails: 2 other change(s) on this branch to a Swift stack’s ' +
+        'settings (reviewed by merging this pull request):',
+      '  - new: pack not set → "swift"',
+      '  - gone: pack "swift" → not set',
     ]);
   });
 });
