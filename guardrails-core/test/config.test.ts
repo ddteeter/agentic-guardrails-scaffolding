@@ -1438,6 +1438,47 @@ describe('stacks: the Swift keys (GR-07)', () => {
     ).toStrictEqual([ios]);
   });
 
+  it('reads app as a spec and a scheme, and drops it, named, when either is missing', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          app: { xcodegen: ' ios/project.yml ', scheme: ' DemoApp ' },
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, app: { xcodegen: 'ios/project.yml', scheme: 'DemoApp' } },
+      ],
+      warnings: [],
+    });
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', app: { xcodegen: 'ios/project.yml' } },
+        { pack: 'swift', root: 'mac', app: { xcodegen: ' ', scheme: 'Mac' } },
+        { pack: 'swift', root: 'tv', app: { xcodegen: 3, scheme: 'Tv' } },
+        { pack: 'swift', root: 'watch', app: { xcodegen: 'w.yml', scheme: 3 } },
+        { pack: 'swift', root: 'car', app: 'ios/project.yml' },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        ios,
+        { ...ios, root: 'mac' },
+        { ...ios, root: 'tv' },
+        { ...ios, root: 'watch' },
+        { ...ios, root: 'car' },
+      ],
+      warnings: [
+        'stacks entry 1: app needs an "xcodegen" spec and a "scheme"; ignored',
+        'stacks entry 2: app needs an "xcodegen" spec and a "scheme"; ignored',
+        'stacks entry 3: app needs an "xcodegen" spec and a "scheme"; ignored',
+        'stacks entry 4: app needs an "xcodegen" spec and a "scheme"; ignored',
+        'stacks entry 5: app is not an object; ignored',
+      ],
+    });
+  });
+
   it('reads the import counts, each a whole number that is not negative', () => {
     expect(
       stacksOf([

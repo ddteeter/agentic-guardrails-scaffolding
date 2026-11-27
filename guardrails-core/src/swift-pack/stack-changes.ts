@@ -96,7 +96,7 @@ function changesIn(keys: typeof SCOPE, pair: Pair): string[] {
  * approval in `allowlist` or `allowPluginsIn`, a glob in `dupesExclude`,
  * a time limit no mutant's build can meet), and a deleted one adds no line for the diff auditor to
  * see: a `tools` pin taken out turns its tool off, a glob taken out of
- * `packages` narrows what ci covers.
+ * `packages` narrows what ci covers, an `app` taken out builds no app.
  */
 const SETTINGS: typeof SCOPE = [
   ...(
@@ -112,6 +112,7 @@ const SETTINGS: typeof SCOPE = [
       'requiredSettings',
       'importRules',
       'dupesExclude',
+      'app',
     ] as const
   ).map((key): SettingReader => [key, (stack) => stack?.[key]]),
   ...(['workers', 'timeoutFactor', 'timeoutMs', 'buildTimeoutMs'] as const).map(

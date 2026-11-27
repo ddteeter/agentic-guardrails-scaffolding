@@ -160,6 +160,7 @@ describe('stackChangeReport', () => {
       requiredSettings: [],
       importRules: 'Tools/loose.json',
       dupesExclude: ['ios/**/Views/**'],
+      app: { xcodegen: 'ios/project.yml', scheme: 'Other' },
       mutation: {
         operators: 'default',
         workers: 8,
@@ -170,7 +171,7 @@ describe('stackChangeReport', () => {
     });
 
     expect(stackChangeReport([base], [head])).toStrictEqual([
-      'guardrails: 15 other change(s) on this branch to a Swift stack’s ' +
+      'guardrails: 16 other change(s) on this branch to a Swift stack’s ' +
         'settings (reviewed by merging this pull request):',
       '  - ios: exclude ["ios/Gen/**"] → ["ios/Gen/**","ios/Sources/Core/**"]',
       '  - ios: wholeProjectTrigger "stack-changes" → "always"',
@@ -187,6 +188,8 @@ describe('stackChangeReport', () => {
       '  - ios: requiredSettings not set → []',
       '  - ios: importRules "ios/guardrails-imports.json" → "Tools/loose.json"',
       '  - ios: dupesExclude not set → ["ios/**/Views/**"]',
+      '  - ios: app not set → ' +
+        '{"xcodegen":"ios/project.yml","scheme":"Other"}',
       '  - ios: mutation.workers 2 → 8',
       '  - ios: mutation.timeoutFactor 1.5 → 9',
       '  - ios: mutation.timeoutMs 5000 → 1',

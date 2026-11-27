@@ -65,6 +65,17 @@ export interface ImportCounts {
   names?: number;
 }
 
+/**
+The app a Swift stack builds: an XcodeGen spec, and the scheme of it to build.
+*/
+export interface AppTarget {
+  /**
+  The XcodeGen spec (`project.yml`), repo-relative.
+  */
+  xcodegen: string;
+  scheme: string;
+}
+
 export interface SwiftStackKeys {
   /**
    * The Xcode developer directory every Swift tool runs with, as
@@ -123,6 +134,11 @@ export interface SwiftStackKeys {
   What the import rules file is held to hold.
   */
   importCounts?: ImportCounts;
+  /**
+   * The app target `swift-app-build` generates and builds. Absent means the
+   * stack has none.
+   */
+  app?: AppTarget;
 }
 
 /**

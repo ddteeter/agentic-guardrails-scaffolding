@@ -12,7 +12,12 @@ import path from 'node:path';
 import { isRecord } from '../is-record.js';
 import { type RunnerSettings, parseSettings } from '../swift-mutate/request.js';
 import { namesIn } from './names.js';
-import type { Allowance, ImportCounts, SwiftStackKeys } from './pack.js';
+import type {
+  Allowance,
+  AppTarget,
+  ImportCounts,
+  SwiftStackKeys,
+} from './pack.js';
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 
@@ -21,21 +26,21 @@ interface Parsed<Value> {
   warnings: string[];
 }
 
-type ObjectKey =
-  { record: Readonly<Record<string, unknown>> } | { left: Parsed<never> };
-
 /**
- * A key whose value must be an object: absent leaves it out silently, any
- * other shape leaves it out and is named by `problem`.
+ * A key whose value must be an object, read by `read`: absent leaves it
+ * out silently, any other shape leaves it out and is named by `problem`.
  */
-function objectKey(value: unknown, problem: string): ObjectKey {
+function fromObject<Value>(
+  value: unknown,
+  problem: string,
+  read: (record: Readonly<Record<string, unknown>>) => Parsed<Value>,
+): Parsed<Value> {
   if (value === undefined) {
-    return { left: { value: undefined, warnings: [] } };
+    return { value: undefined, warnings: [] };
   }
-  if (!isRecord(value)) {
-    return { left: { value: undefined, warnings: [problem] } };
-  }
-  return { record: value };
+  return isRecord(value)
+    ? read(value)
+    : { value: undefined, warnings: [problem] };
 }
 
 function parseDeveloperDirectory(
@@ -63,28 +68,30 @@ function parseTools(
   value: unknown,
   label: string,
 ): Parsed<Record<string, string>> {
-  const object = objectKey(
+  return fromObject(
     value,
     `${label}: tools is not an object of tool to version; ignored`,
+    (record) => {
+      const pins: Record<string, string> = {};
+      const warnings: string[] = [];
+      for (const [name, version] of Object.entries(record)) {
+        const tool = name.trim();
+        if (
+          typeof version !== 'string' ||
+          !EXACT_VERSION.test(version.trim())
+        ) {
+          warnings.push(
+            `${label}: tools.${tool} is not an exact x.y.z version; ignored`,
+          );
+        } else if (tool === '') {
+          warnings.push(`${label}: tools has a pin with no tool name; ignored`);
+        } else {
+          pins[tool] = version.trim();
+        }
+      }
+      return { value: pins, warnings };
+    },
   );
-  if ('left' in object) {
-    return object.left;
-  }
-  const pins: Record<string, string> = {};
-  const warnings: string[] = [];
-  for (const [name, version] of Object.entries(object.record)) {
-    const tool = name.trim();
-    if (typeof version !== 'string' || !EXACT_VERSION.test(version.trim())) {
-      warnings.push(
-        `${label}: tools.${tool} is not an exact x.y.z version; ignored`,
-      );
-    } else if (tool === '') {
-      warnings.push(`${label}: tools has a pin with no tool name; ignored`);
-    } else {
-      pins[tool] = version.trim();
-    }
-  }
-  return { value: pins, warnings };
 }
 
 /**
@@ -147,22 +154,21 @@ function parseAllowlist(value: unknown, label: string): Parsed<Allowance[]> {
  * more-checking direction.
  */
 function parseMutation(value: unknown, label: string): Parsed<RunnerSettings> {
-  const object = objectKey(
+  return fromObject(
     value,
     `${label}: mutation is not an object of settings; ignored`,
+    (record) => {
+      const { settings, problems } = parseSettings(record);
+      return {
+        value: settings,
+        warnings: problems.map(
+          (problem) =>
+            `${label}: mutation.${problem}; ignored` +
+            (problem.startsWith('operators ') ? ' (every operator runs)' : ''),
+        ),
+      };
+    },
   );
-  if ('left' in object) {
-    return object.left;
-  }
-  const { settings, problems } = parseSettings(object.record);
-  return {
-    value: settings,
-    warnings: problems.map(
-      (problem) =>
-        `${label}: mutation.${problem}; ignored` +
-        (problem.startsWith('operators ') ? ' (every operator runs)' : ''),
-    ),
-  };
 }
 
 const COUNTED = ['rules', 'names'] as const;
@@ -185,27 +191,49 @@ function parseImportCounts(
   value: unknown,
   label: string,
 ): Parsed<ImportCounts> {
-  const object = objectKey(
+  return fromObject(
     value,
     `${label}: importCounts is not an object of counts; ignored`,
+    (record) => {
+      const counts: ImportCounts = {};
+      const warnings: string[] = [];
+      for (const what of COUNTED) {
+        const count = record[what];
+        if (isCount(count)) {
+          counts[what] = count;
+        } else if (count !== undefined) {
+          warnings.push(
+            `${label}: importCounts.${what} is not a whole number, 0 or ` +
+              `more; ignored`,
+          );
+        }
+      }
+      return { value: counts, warnings };
+    },
   );
-  if ('left' in object) {
-    return object.left;
-  }
-  const counts: ImportCounts = {};
-  const warnings: string[] = [];
-  for (const what of COUNTED) {
-    const count = object.record[what];
-    if (isCount(count)) {
-      counts[what] = count;
-    } else if (count !== undefined) {
-      warnings.push(
-        `${label}: importCounts.${what} is not a whole number, 0 or more; ` +
-          `ignored`,
-      );
-    }
-  }
-  return { value: counts, warnings };
+}
+
+/**
+ * `app`: the XcodeGen spec and the scheme `swift-app-build` builds. Half an
+ * app builds nothing, so one without both names is dropped whole.
+ */
+function parseApp(value: unknown, label: string): Parsed<AppTarget> {
+  return fromObject(
+    value,
+    `${label}: app is not an object; ignored`,
+    (record) => {
+      const xcodegen = nameOf(record.xcodegen);
+      const scheme = nameOf(record.scheme);
+      return xcodegen === '' || scheme === ''
+        ? {
+            value: undefined,
+            warnings: [
+              `${label}: app needs an "xcodegen" spec and a "scheme"; ignored`,
+            ],
+          }
+        : { value: { xcodegen, scheme }, warnings: [] };
+    },
+  );
 }
 
 /**
@@ -253,6 +281,7 @@ export function parseSwiftStackKeys(
   const allowlist = parseAllowlist(entry.allowlist, label);
   const importRules = nameOf(entry.importRules);
   const importCounts = parseImportCounts(entry.importCounts, label);
+  const app = parseApp(entry.app, label);
   return {
     keys: {
       ...(developerDirectory.value !== undefined && {
@@ -266,6 +295,7 @@ export function parseSwiftStackKeys(
       ...(importCounts.value !== undefined && {
         importCounts: importCounts.value,
       }),
+      ...(app.value !== undefined && { app: app.value }),
     },
     warnings: [
       ...developerDirectory.warnings,
@@ -273,6 +303,7 @@ export function parseSwiftStackKeys(
       ...mutation.warnings,
       ...allowlist.warnings,
       ...importCounts.warnings,
+      ...app.warnings,
     ],
   };
 }
