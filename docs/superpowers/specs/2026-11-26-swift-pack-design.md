@@ -1205,3 +1205,113 @@ would only wrap.
 - No `tools` pins are seeded: which versions is the adopter's decision, and
   `init` runs no tool. The cost is that a fresh Swift stack lints nothing
   until the pins are added, which the note says.
+
+## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
+
+### What this lane built
+
+| package | what                                                                                         | state       |
+| ------- | -------------------------------------------------------------------------------------------- | ----------- |
+| GR-07   | `swift-build`, `swiftlint`, `swiftformat`, `ast-grep`; autofix; `tools` pins; `developerDir` | done        |
+| GR-09   | `swift-test` and the interim coverage floor                                                  | done        |
+| GR-08   | `swift-settings`, `spm-lock`, `swift-imports`, `periphery`                                   | done        |
+| GR-11   | `init` detection, the SwiftLint seed, the seeded `stacks` block                              | done        |
+| GR-15   | the mutation runner, its report, lock, ledger and analyzer                                   | not started |
+| GR-10   | the app-target build adapter                                                                 | not started |
+
+Nothing was pushed, released, tagged or versioned. No sanction was added and
+no suppression of any kind. No parity golden changed.
+
+### Where things are
+
+- `guardrails-core/src/swift-pack/`: every adapter, rule and runner.
+  `analyzers.ts` is the table and the shared machinery (the toolchain check,
+  the pin check, the per-run memo, which packages a run covers);
+  `manifest-analyzers.ts` holds the three manifest-reading analyzers.
+- `guardrails-core/src/packs/swift.ts`, `swift-files.ts`,
+  `swift-stack-keys.ts`: the pack object, its file predicates and its config
+  keys.
+- `guardrails-core/test/swift-tools/scenarios.ts`: every scenario that is
+  recorded from a real tool; `test/fixtures/swift-tools/` holds the
+  recordings; `test/swift-live/` is the live suite.
+- `guardrails-core/upgrades/unreleased.md`: what an adopter is told.
+
+### How to work on it
+
+- `npm test` needs no toolchain. `npm run test:swift-live` needs macOS, Xcode
+  at `/Applications/Xcode.app` and the pinned tools; it fails without them.
+  `SWIFT_RECORD=1 npm run test:swift-live` re-records; with nothing changed
+  the diff is empty (checked at the end of this lane).
+- A new adapter: add a scenario, record it, write the parser against the
+  recording, then the runner against a fake `exec` that replays it, then a
+  case in `pack.live.ts`.
+- A new analyzer is one `analyzer({ … })` entry in `swiftAnalyzers`. A
+  pinned tool also needs its name in `DEFAULT_MODES`
+  (`verify/analyzer-policy.ts`) as `auto-if-declared`, and its version
+  command in `VERSION_ARGS` (`swift-pack/tool-versions.ts`).
+
+### Traps
+
+- **Never call the code under test while a test file is being collected**
+  (at module scope or directly in a `describe` body). A mutant that throws
+  there fails the whole file's collection, which Stryker reads as "no test
+  failed": the mutant survives and every other mutant of that code looks
+  uncovered. It cost three rounds here.
+- **`?? []` (and any fallback to an empty value) is an equivalent mutant
+  waiting to happen** when what follows ignores the default. Restructure it
+  away (a function that returns the empty list itself, a type that has no
+  absent case) rather than write a test that cannot fail.
+- **A commit-gate block runs none of a compound command's steps.**
+  `git add … ; git commit …` in one command is judged against the index
+  from before the `add`. Stage and commit as separate commands.
+- **A fresh worktree or clone has no `node_modules/.bin/guardrails-core`**
+  until `npm install` has run a second time, so `npx guardrails-core …`
+  resolves to another checkout and is refused.
+- **Take the machine's gate lock only through `npx guardrails-core lock --
+<cmd>`**, never a bare `lockf`: `lockf` without `-k` unlinks the lock file
+  when it exits and splits every waiter onto different files.
+- **SwiftLint dies by SIGTRAP without an Xcode developer directory**, which
+  reads as a kill, not a failure; the toolchain check runs before any tool
+  for that reason. Keep new Swift tools behind it.
+- **Tool output order is not stable**: ast-grep's stream, Periphery's JSON
+  keys, SwiftPM's progress lines and anything with a timestamp. The recorder
+  normalises each; a new tool will need its own line there or its recording
+  will differ on every run.
+- **The diff auditor reads this repository's own files.** A committed
+  `.swift` fixture with a force cast, or a seed with an `excluded:` line,
+  blocks the commit that adds it. Fixtures are strings in TypeScript for
+  that reason.
+
+### What the next lane needs to know for GR-15
+
+- The generator (`src/swift-mutate/`) is done and standalone; only
+  `swift-mutate/request.ts` and `run.ts` may be imported from outside it
+  (a dependency-cruiser rule).
+- What this lane measured that the runner will lean on: `swift build
+--build-tests` and `swift test` take `--package-path`; a compile error is
+  on stdout with `-Xswiftc -diagnostic-style=llvm` and a manifest error on
+  stderr; `swift test` exits 1 on a failure and writes no coverage export
+  then; a cold build of a two-file package is about 20 s with coverage.
+- `isInMutationScope` (`swift-pack/mutation-scope.ts`) is the stack's
+  `mutate` minus `mutateExclude`; the coverage floor uses it today and the
+  runner should use the same function.
+- The floor is the interim gate. When the runner gates a stack, the floor
+  comes off for that stack, and that is a decision to put to the owner with
+  the runner's real timings (the tripwires).
+- Any run of the mutation loop over a real package is a long job on a shared
+  machine: under `npx guardrails-core lock`, in the background, cleared with
+  whoever coordinates the machine first.
+
+### Open questions, in one place
+
+For the owner (each is in `QUESTIONS.md`): the allowlist's contents (20);
+how edits to the import rules file are policed, deletions above all (10);
+the macOS CI job that would run the live suite and `--stack=swift` (14, 18);
+XcodeGen 2.49.0 (19); a Swift duplication gate (6).
+
+Guesses this lane made, each under its package's open questions above: the
+`<package dir>:<target>` owner form; `requiredSettings` and its spelling;
+the untested-target rule of the coverage floor; test targets and covering
+tests by path convention; dependents through local path edges not built or
+tested below ci; the three lint tools diff-scoped at every rung; a Swift
+root as the top-level directory.

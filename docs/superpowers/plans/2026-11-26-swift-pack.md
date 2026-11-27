@@ -297,12 +297,13 @@ tool first.
 
 #### Live suite runs (`npm run test:swift-live`)
 
-| when (local)     | head                                    | versions                                                                                                                           | result                                                                                                             |
-| ---------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 2026-11-26 21:28 | `fa13278`                               | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay)                                                                         |
-| 2026-11-26 22:16 | `45a9127`                               | the same                                                                                                                           | 40 passed, three runs in a row (34 scenarios and pins, 6 end-to-end). One earlier run failed once: see GR-07 below |
-| 2026-11-26 22:47 | `cc0eb65` + GR-09 in the tree           | the same                                                                                                                           | 47 passed, twice (39 scenarios and pins, 8 end-to-end, two of them `swift-test`); 84 s                             |
-| 2026-11-26 23:42 | `286de30` + `swift-imports` in the tree | the same                                                                                                                           | 59 passed (45 scenarios and pins, 14 end-to-end); 106 s                                                            |
+| when (local)     | head                                    | versions                                                                                                                           | result                                                                                                               |
+| ---------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-26 21:28 | `fa13278`                               | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay)                                                                           |
+| 2026-11-26 22:16 | `45a9127`                               | the same                                                                                                                           | 40 passed, three runs in a row (34 scenarios and pins, 6 end-to-end). One earlier run failed once: see GR-07 below   |
+| 2026-11-26 22:47 | `cc0eb65` + GR-09 in the tree           | the same                                                                                                                           | 47 passed, twice (39 scenarios and pins, 8 end-to-end, two of them `swift-test`); 84 s                               |
+| 2026-11-26 23:42 | `286de30` + `swift-imports` in the tree | the same                                                                                                                           | 59 passed (45 scenarios and pins, 14 end-to-end); 106 s                                                              |
+| 2026-11-26 23:55 | `c438b5d`                               | the same                                                                                                                           | 60 passed (45 scenarios and pins, 15 end-to-end); 85 s. A full re-record straight after left every fixture unchanged |
 
 #### GR-07
 
@@ -427,3 +428,20 @@ tool first.
 - Existing tests changed: `test/verify/stacks.test.ts` (the Swift table's
   list) and `test/verify/analyzer-policy.test.ts` (one more pinned tool in a
   table of them). Nothing else.
+
+#### GR-11
+
+- `swiftlint rules`, on this machine, showed that five of the plan's ten
+  opt-in rules are on by default in 0.65.1 (`force_cast`, `force_try`,
+  `blanket_disable_command`, `superfluous_disable_command`,
+  `duplicate_conditions`); the seed lists the five that are opt-in.
+- Detection, the seed, the seeded `stacks` block and the plan's note:
+  `test/scaffold/detect.test.ts` and `test/scaffold/swift-init.test.ts`;
+  390 scaffold tests green; every mutant of the changed lines of
+  `scaffold/detect.ts`, `plan.ts`, `seeds.ts` and `templates.ts` killed.
+- Live: the seeded `.swiftlint.yml` is accepted by the real SwiftLint as
+  written, and both findings on the fixture come out as errors.
+- Existing tests changed: `test/scaffold/detect.test.ts` (the list of git
+  commands `detect` runs gained `ls-files`), and the three `RepoFacts`
+  literals in `templates.test.ts`, `plan.test.ts` and `apply.test.ts` (one
+  new field).
