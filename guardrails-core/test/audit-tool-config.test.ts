@@ -18,6 +18,13 @@ function noLines(): string[] {
 }
 
 /**
+The post-change file itself could not be read.
+*/
+function noSource(): undefined {
+  return;
+}
+
+/**
  * Feed `lines` (each `+added` or ` context`) through the auditor for `file`,
  * given the post-change lines above the hunk, and answer the added lines it
  * called a weakening, as `audit.ts` does.
@@ -27,8 +34,10 @@ function flagged(
   lines: readonly string[],
   before: readonly string[] | typeof UNREADABLE = [],
 ): string[] {
-  const auditor = toolConfigAuditor(file, () =>
-    before === UNREADABLE ? undefined : before,
+  const auditor = toolConfigAuditor(
+    file,
+    () => (before === UNREADABLE ? undefined : before),
+    noSource,
   );
   if (auditor === undefined) {
     throw new Error(`${file} has no tool-config auditor`);
@@ -51,8 +60,10 @@ describe('which files have a tool-config rule', () => {
     'guardrails-imports.json',
     'ios/guardrails-imports.json',
     'guardrails.config.json',
+    'sgconfig.yml',
+    'ios/sgconfig.yml',
   ])('%s does', (file) => {
-    expect(toolConfigAuditor(file, noLines)).toBeDefined();
+    expect(toolConfigAuditor(file, noLines, noSource)).toBeDefined();
   });
 
   it.each([
@@ -66,7 +77,7 @@ describe('which files have a tool-config rule', () => {
     'ios/my-guardrails-imports.json',
     'ios/guardrails-imports.json.bak',
   ])('%s does not', (file) => {
-    expect(toolConfigAuditor(file, noLines)).toBeUndefined();
+    expect(toolConfigAuditor(file, noLines, noSource)).toBeUndefined();
   });
 });
 
@@ -106,7 +117,7 @@ describe('the lines above the hunk', () => {
     ['asked for once by guardrails’ own config', 'guardrails.config.json', 1],
   ])('are %s', (_label, file, asked) => {
     const probe = counting();
-    toolConfigAuditor(file, probe.above);
+    toolConfigAuditor(file, probe.above, noSource);
     expect(probe.calls()).toBe(asked);
   });
 });
@@ -367,6 +378,103 @@ describe('.swiftformat', () => {
     expect(flagged(file, ['+--disable x'], UNREADABLE)).toEqual([
       '+--disable x',
     ]);
+  });
+});
+
+describe('sgconfig.yml', () => {
+  const file = 'ios/sgconfig.yml';
+
+  it('flags every added line that holds something: the file says which rules ast-grep loads', () => {
+    const lines = ['+ruleDirs:', '+  - empty-rules', '+"ruleDirs": [none]'];
+    expect(flagged(file, lines)).toEqual(lines);
+    expect(flagged('sgconfig.yml', lines)).toEqual(lines);
+  });
+
+  it('leaves a blank line, a comment and a context line alone', () => {
+    expect(flagged(file, ['+', '+# ruleDirs: x', ' ruleDirs:'])).toEqual([]);
+  });
+});
+
+describe('an ast-grep rule file', () => {
+  const RULE = [
+    'id: no-force-try',
+    'language: swift',
+    'severity: error',
+    'rule:',
+    '  pattern: try! $A',
+  ];
+
+  /**
+  The added lines the auditor for `file`, whose text is `source`, flags.
+  */
+  function flaggedIn(
+    file: string,
+    source: readonly string[] | undefined,
+    lines: readonly string[],
+  ): string[] | undefined {
+    const auditor = toolConfigAuditor(file, noLines, () => source?.join('\n'));
+    return auditor === undefined
+      ? undefined
+      : lines.filter(
+          (line) => auditor.line(line.slice(1)) && line.startsWith('+'),
+        );
+  }
+
+  it.each(['ios/rules/no-force-try.yml', 'rules/x.yaml', 'a.yml'])(
+    'is known by what it holds, wherever it is: %s',
+    (file) => {
+      const lines = ['+severity: hint', '+ignores:', '+  - Sources/**'];
+      expect(flaggedIn(file, [...RULE, ...lines], lines)).toEqual(lines);
+    },
+  );
+
+  it('flags every added line that holds something, the rule itself included', () => {
+    const lines = ['+  pattern: try! $NEVER_MATCHES', '+', '+# note', ' id: x'];
+    expect(flaggedIn('rules/a.yml', RULE, lines)).toEqual([
+      '+  pattern: try! $NEVER_MATCHES',
+    ]);
+  });
+
+  it('is known with its keys in quotes, and as one document of several', () => {
+    const quoted = ['"id": a', "'language': swift", '"rule":', '  kind: x'];
+    expect(flaggedIn('rules/a.yml', quoted, ['+severity: off'])).toEqual([
+      '+severity: off',
+    ]);
+    expect(
+      flaggedIn('rules/a.yml', [...RULE, '---', ...RULE], ['+severity: off']),
+    ).toEqual(['+severity: off']);
+  });
+
+  it.each([
+    ['one with no id', RULE.slice(1)],
+    [
+      'one with no language',
+      RULE.filter((line) => !line.startsWith('language')),
+    ],
+    ['one with no rule', RULE.slice(0, 3)],
+    ['one whose keys are nested', RULE.map((line) => `  ${line}`)],
+    ['one that cannot be read', undefined],
+  ])('a YAML file is not a rule file: %s', (_label, source) => {
+    expect(
+      flaggedIn('.github/workflows/ci.yml', source, ['+severity: off']),
+    ).toBeUndefined();
+  });
+
+  it('is never a file that is not YAML, whatever it holds', () => {
+    expect(flaggedIn('rules/a.json', RULE, ['+severity: off'])).toBeUndefined();
+    expect(flaggedIn('rules/yml', RULE, ['+severity: off'])).toBeUndefined();
+  });
+
+  it('is not asked for its text when its name already settles the rule', () => {
+    let asked = 0;
+    const source = (): string => {
+      asked += 1;
+      return RULE.join('\n');
+    };
+    for (const file of ['.swiftlint.yml', 'sgconfig.yml', 'src/a.ts']) {
+      toolConfigAuditor(file, noLines, source);
+    }
+    expect(asked).toBe(0);
   });
 });
 

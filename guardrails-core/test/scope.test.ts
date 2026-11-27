@@ -166,6 +166,7 @@ describe('collectManifestScope', () => {
     '.swiftlint.yml',
     'ios/.swiftformat',
     'ios/.periphery.yml',
+    'ios/sgconfig.yml',
     'ios/guardrails-imports.json',
     'ios/Packages/DialedDomain/.SwiftLint.yml',
   ])(

@@ -679,7 +679,9 @@ function hunkAuditor(
       .readSource?.(file)
       ?.split('\n')
       .slice(0, firstLine - 1);
-  const toolConfig = toolConfigAuditor(file, above);
+  const toolConfig = toolConfigAuditor(file, above, () =>
+    options.readSource?.(file),
+  );
   if (toolConfig !== undefined) {
     return {
       line: (text) => (toolConfig.line(text) ? TOOL_CONFIG_ESCAPE : undefined),

@@ -798,3 +798,43 @@ describe('a regex literal that holds string quotes', () => {
     ).toEqual(['swiftlint-disable', 'force-cast']);
   });
 });
+
+describe('an ast-grep rule file, through the diff auditor', () => {
+  const RULE = ['id: no-force-try', 'language: swift', 'rule:', '  kind: x'];
+  const diff = [
+    '+++ b/ios/rules/no-force-try.yml',
+    '@@ -4,0 +5,1 @@',
+    '+severity: hint',
+  ].join('\n');
+
+  it('is a tool config: an added line is a tool-config-escape', () => {
+    expect(
+      auditDiff(diff, {
+        readSource: () => [...RULE, 'severity: hint'].join('\n'),
+      }),
+    ).toEqual([
+      {
+        file: 'ios/rules/no-force-try.yml',
+        line: 5,
+        kind: 'tool-config-escape',
+        text: 'severity: hint',
+      },
+    ]);
+  });
+
+  it('is asked of the file the hunk is in', () => {
+    const asked: string[] = [];
+    auditDiff(diff, {
+      readSource: (file) => {
+        asked.push(file);
+        return '';
+      },
+    });
+    expect(asked).toEqual(['ios/rules/no-force-try.yml']);
+  });
+
+  it('is not one when the file cannot be read', () => {
+    expect(auditDiff(diff, { readSource: unreadable })).toEqual([]);
+    expect(auditDiff(diff)).toEqual([]);
+  });
+});

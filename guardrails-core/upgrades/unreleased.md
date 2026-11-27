@@ -179,7 +179,10 @@ version: unreleased
   `excluded`, `included`, a child or parent config and `strict: false` all
   need the owner's approval, since one line does not say whether it
   loosens; `--disable`, `--exclude` or `--rules` in `.swiftformat`; every
-  added line of `.periphery.yml`, where no key tightens the scan). Swift
+  added line of `.periphery.yml`, where no key tightens the scan; every
+  added line of ast-grep's `sgconfig.yml` and of an ast-grep rule file,
+  which is known by its `id`, `language` and `rule` keys wherever it
+  lives). Swift
   Testing's skips and `guardrails-mutate:disable` report under the existing
   `skipped-test` and `mutation-suppress` kinds. Each can be named in
   `sanctionedSuppressions`, and `guardrails sanction` says what granting it
@@ -188,7 +191,8 @@ version: unreleased
 - **`debugTargets`** on a `stacks` entry names Swift targets whose files may
   hold `#if DEBUG`; the `compile-escape` finding is not raised there.
 - **The fixer may never edit a Swift tool's config.** `.swiftlint.yml`,
-  `.swiftformat`, `.periphery.yml` and `guardrails-imports.json` join
+  `.swiftformat`, `.periphery.yml`, `sgconfig.yml` and
+  `guardrails-imports.json` join
   `package.json` and `guardrails.config.json` on the scope-lock denylist.
 
 - **`swift-mutate`, at the push rung: Swift mutation testing, off until

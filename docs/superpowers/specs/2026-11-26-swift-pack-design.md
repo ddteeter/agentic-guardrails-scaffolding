@@ -1648,6 +1648,17 @@ unsafe ones.
   `--reporter`, `--quiet`) are refused in a config file with exit 70,
   which the analyzer reports as a failure. An option is matched up to any
   character that cannot continue its name, so `--disable=all` counts.
+- **ast-grep's own files: every added line.** They had no rule at all.
+  `sgconfig.yml` (by name, in any directory) says where rules are loaded
+  from, and is now on the fixer denylist. A rule file is found by what it
+  holds, since where it lives is in `ruleDirs`: a `.yml` or `.yaml` file
+  whose post-change text has `id`, `language` and `rule` as top-level keys.
+  Its `severity` (the adapter blocks on `error` alone), its `ignores` and
+  `files`, and the pattern itself can each turn the rule off. **Guess 43:**
+  every added line of a rule file is a finding, so a new rule needs the
+  owner's approval line by line, as a new import rule does. A rule file
+  that cannot be read at audit time is not known for one. A deleted rule
+  file, like any deleted line, adds nothing to see.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

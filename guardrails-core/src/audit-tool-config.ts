@@ -6,9 +6,10 @@
  * line under `disabled_rules` turns it off.
  *
  * Covered: `.swiftlint.yml` (every line but a rule turned on and
- * `strict: true`), `.periphery.yml` (every line) and `.swiftformat`
- * (`--disable`, `--exclude`, `--rules`). All three are also on the fixer
- * denylist (`scope.ts`); this rule is what holds the main agent.
+ * `strict: true`), `.periphery.yml`, `sgconfig.yml` and an ast-grep rule
+ * file (every line) and `.swiftformat` (`--disable`, `--exclude`,
+ * `--rules`). The four named files are also on the fixer denylist
+ * (`scope.ts`); this rule is what holds the main agent.
  *
  * Imports nothing: pure over the lines it is fed.
  */
@@ -191,15 +192,47 @@ function importRulesAuditor(): ToolConfigAuditor {
 }
 
 /**
+ * A YAML file in which every added line that holds something is a finding,
+ * whatever its key and however the key is written.
+ *
  * `.periphery.yml` holds nothing that tightens the scan: its keys retain
  * declarations, exclude files and targets from the index or the report,
  * name the targets to scan at all, or filter the results through a
- * baseline. The gate passes the flags it needs itself. So every added line
- * that holds something is a finding, whatever its key and however the key
- * is written.
+ * baseline. The gate passes the flags it needs itself.
+ *
+ * `sgconfig.yml` says which directories ast-grep loads its rules from, and
+ * a rule file is the rule: its `severity` (only `error` blocks), the files
+ * it `ignores`, and the pattern itself, which one changed word can make
+ * match nothing. Neither had any rule here.
  */
-function peripheryAuditor(): ToolConfigAuditor {
+function everyLineAuditor(): ToolConfigAuditor {
   return { line: (text) => withoutComment(text).trim() !== '' };
+}
+
+/**
+The keys every ast-grep rule has, at the top level of its document.
+*/
+const AST_GREP_RULE_KEYS = ['id', 'language', 'rule'];
+
+/**
+ * True when `name` is a YAML file whose text holds an ast-grep rule. Rule
+ * files are found by what they hold, because where they live is in
+ * `sgconfig.yml`'s `ruleDirs`, which nothing here reads: any directory,
+ * any name. A YAML file that cannot be read is not one.
+ */
+function isAstGrepRuleFile(
+  name: string,
+  source: () => string | undefined,
+): boolean {
+  if (!/\.ya?ml$/.test(name)) {
+    return false;
+  }
+  const keys = new Set(
+    (source() ?? '')
+      .split('\n')
+      .map((line) => /^(["']?)([\w-]+)\1\s*:/.exec(line)?.[2]),
+  );
+  return AST_GREP_RULE_KEYS.every((key) => keys.has(key));
 }
 
 /**
@@ -242,11 +275,14 @@ function isSwiftlintEscape({ key, value, opensKey }: YamlPlace): boolean {
  *
  * `above` answers the post-change lines above the hunk. It is a function
  * because most files are not tool configs and the answer costs a file read:
- * it is called only for a YAML config, whose rule needs it.
+ * it is called only for a YAML config, whose rule needs it. `source`
+ * answers the whole post-change file, and is asked only of a YAML file no
+ * name here settles, to see whether it is an ast-grep rule.
  */
 export function toolConfigAuditor(
   file: string,
   above: () => readonly string[] | undefined,
+  source: () => string | undefined,
 ): ToolConfigAuditor | undefined {
   const name = file.slice(file.lastIndexOf('/') + 1);
   if (name === '.swiftformat') {
@@ -258,10 +294,11 @@ export function toolConfigAuditor(
   if (file === GUARDRAILS_CONFIG) {
     return guardrailsConfigAuditor(above());
   }
-  if (name === '.periphery.yml') {
-    return peripheryAuditor();
+  if (name === '.periphery.yml' || name === 'sgconfig.yml') {
+    return everyLineAuditor();
   }
-  return name === '.swiftlint.yml'
-    ? yamlAuditor(isSwiftlintEscape, above())
-    : undefined;
+  if (name === '.swiftlint.yml') {
+    return yamlAuditor(isSwiftlintEscape, above());
+  }
+  return isAstGrepRuleFile(name, source) ? everyLineAuditor() : undefined;
 }
