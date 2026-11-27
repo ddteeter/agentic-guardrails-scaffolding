@@ -80,7 +80,7 @@ describe('analyzerMode', () => {
     expect(analyzerMode({}, 'complexity', false)).toBe('off');
   });
 
-  it.each(['swiftlint', 'swiftformat', 'ast-grep'])(
+  it.each(['swiftlint', 'swiftformat', 'ast-grep', 'periphery'])(
     'defaults %s to auto where the stack pins it, and off where it does not',
     (tool) => {
       expect(analyzerMode({}, tool, true)).toBe('auto');

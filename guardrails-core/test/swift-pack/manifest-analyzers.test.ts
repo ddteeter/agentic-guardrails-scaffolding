@@ -147,7 +147,11 @@ describe('the manifest analyzers in the Swift table', () => {
         .map(({ tool, provider, minRung }) =>
           [tool, provider, minRung].join(' '),
         ),
-    ).toStrictEqual(['swift-settings swift commit', 'spm-lock swift commit']);
+    ).toStrictEqual([
+      'swift-settings swift commit',
+      'spm-lock swift commit',
+      'periphery periphery commit',
+    ]);
   });
 });
 

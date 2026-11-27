@@ -104,6 +104,9 @@ const LOOSE_PREFIXES = [
   // stack allows, and the cheapest green edit is to allow it: loosen a
   // requirement, or add an allowlist entry that is the owner's to add.
   'spm-lock/',
+  // Swift dead code (GR-08), as `knip/` is: deleting what is reached in a
+  // way the indexer cannot see is green and wrong.
+  'periphery/',
 ];
 
 /**

@@ -42,6 +42,7 @@ import {
   swiftSettingsOver,
 } from './manifest-analyzers.js';
 import { parseDumpPackage } from './manifest.js';
+import { parsePeripheryJson } from './periphery-adapter.js';
 import { isInMutationScope } from './mutation-scope.js';
 import { touchedPackages } from './packages.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
@@ -237,6 +238,30 @@ async function runOverFiles(
   return withExitCodeCheck(name, result, parse(result.stdout));
 }
 
+const PERIPHERY_SCAN = [
+  'scan',
+  '--format',
+  'json',
+  '--retain-public',
+  '--quiet',
+  '--disable-update-check',
+] as const;
+
+/**
+ * `each`, over one package after another, never two at once: SwiftPM is
+ * CPU-heavy, and the gate shares its machine with whatever else is running.
+ */
+async function inTurn(
+  directories: readonly string[],
+  each: (directory: string) => Promise<Violation[]>,
+): Promise<Violation[]> {
+  const violations: Violation[] = [];
+  for (const directory of directories) {
+    violations.push(...(await each(directory)));
+  }
+  return violations;
+}
+
 /**
  * The Swift analyzer table. Built by a function so a test can hand it
  * seams, and so each table has its own per-run memory.
@@ -359,6 +384,30 @@ export function swiftAnalyzers(
   }
 
   /**
+   * One spawn of the tool per package, and what `read` makes of each
+   * answer. `args` and `cwd` are handed the package's absolute directory.
+   */
+  function overPackages(
+    tool: ToolRun,
+    directories: readonly string[],
+    spawn: {
+      args: (absolute: string) => string[];
+      cwd: (absolute: string) => string;
+      read: (result: ExecResult, roots: readonly string[]) => Violation[];
+    },
+  ): Promise<Violation[]> {
+    const roots = rootsOf(tool.repoRoot);
+    return inTurn(directories, async (directory) => {
+      const absolute = path.join(tool.repoRoot, directory);
+      const result = await tool.exec(tool.bin, spawn.args(absolute), {
+        cwd: spawn.cwd(absolute),
+        env: tool.env,
+      });
+      return spawn.read(result, roots);
+    });
+  }
+
+  /**
    * The packages a build covers: those the change touched, and at ci every
    * package the stack's `packages` globs name, whatever changed.
    */
@@ -416,6 +465,29 @@ export function swiftAnalyzers(
     );
   }
 
+  /**
+   * Periphery over each covered package, from the package's own directory.
+   * It builds the package itself (an incremental build when `swift-test`
+   * has just run), so what it indexes is what is on disk now; reading an
+   * index a past build left would be faster and could be stale.
+   */
+  function runPeriphery(tool: ToolRun): Promise<Violation[]> {
+    return overPackages(tool, coveredPackages(tool), {
+      args: () => [...PERIPHERY_SCAN],
+      cwd: (absolute) => absolute,
+      read: (result, roots) => {
+        const report = parsePeripheryJson(result.stdout, roots);
+        // Periphery exits 0 with or without findings, so a scan that
+        // printed no report did not run, whatever it exited with. One that
+        // could not be started is the orchestrator's to report.
+        const hasFailed = result.signal !== undefined || !report.isReport;
+        return hasFailed && result.spawnFailed !== true
+          ? [...report.violations, analyzerFailedViolation('periphery', result)]
+          : report.violations;
+      },
+    });
+  }
+
   function packageRun(tool: ToolRun, analyzer: string): PackageRun {
     return {
       repoRoot: tool.repoRoot,
@@ -426,33 +498,24 @@ export function swiftAnalyzers(
     };
   }
 
-  async function runSwiftBuild(tool: ToolRun): Promise<Violation[]> {
-    const roots = rootsOf(tool.repoRoot);
-    const violations: Violation[] = [];
-    // One build at a time: SwiftPM is CPU-heavy, and the gate shares its
-    // machine with whatever else is running.
-    for (const directory of packagesToBuild(tool)) {
-      const result = await tool.exec(
-        tool.bin,
-        [
-          'build',
-          '--build-tests',
-          '-Xswiftc',
-          '-diagnostic-style=llvm',
-          '--package-path',
-          path.join(tool.repoRoot, directory),
-        ],
-        { cwd: tool.cwd, env: tool.env },
-      );
-      violations.push(
-        ...withExitCodeCheck(
+  function runSwiftBuild(tool: ToolRun): Promise<Violation[]> {
+    return overPackages(tool, packagesToBuild(tool), {
+      args: (absolute) => [
+        'build',
+        '--build-tests',
+        '-Xswiftc',
+        '-diagnostic-style=llvm',
+        '--package-path',
+        absolute,
+      ],
+      cwd: () => tool.cwd,
+      read: (result, roots) =>
+        withExitCodeCheck(
           'swift-build',
           result,
           parseSwiftBuildOutput(result.stdout, result.stderr, roots),
         ),
-      );
-    }
-    return violations;
+    });
   }
 
   /**
@@ -541,12 +604,10 @@ export function swiftAnalyzers(
       : floorOf(tool, directory);
   }
 
-  async function runSwiftTest(tool: ToolRun): Promise<Violation[]> {
-    const violations: Violation[] = [];
-    for (const directory of packagesToBuild(tool)) {
-      violations.push(...(await testPackage(tool, directory)));
-    }
-    return violations;
+  function runSwiftTest(tool: ToolRun): Promise<Violation[]> {
+    return inTurn(packagesToBuild(tool), (directory) =>
+      testPackage(tool, directory),
+    );
   }
 
   return [
@@ -627,6 +688,14 @@ export function swiftAnalyzers(
       scope: 'whole-project',
       needsSwiftFiles: false,
       run: (tool) => spmLockOver(packageRun(tool, 'spm-lock')),
+    }),
+    analyzer({
+      tool: 'periphery',
+      provider: 'periphery',
+      minRung: 'commit',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: runPeriphery,
     }),
   ];
 }

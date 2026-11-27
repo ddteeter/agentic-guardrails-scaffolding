@@ -24,6 +24,8 @@ import { stackPacks } from '../../src/verify/index.js';
 import type { Violation } from '../../src/violation.js';
 import { TOOL_PINS, XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
 import {
+  CORE_MANIFEST,
+  DEAD_CODE,
   FAILING_TESTS,
   LIVE_PACKAGE,
   PARTLY_COVERED,
@@ -59,6 +61,21 @@ function materialise(files: Readonly<Record<string, string>>): string {
     writeFileSync(path.join(directory, file), content);
   }
   return directory;
+}
+
+/**
+ * A package on disk for the tests of the enclosing `describe`: written
+ * before them, removed after. The function it returns says where.
+ */
+function packageOnDisk(files: Readonly<Record<string, string>>): () => string {
+  let directory = '';
+  beforeAll(() => {
+    directory = materialise(files);
+  });
+  afterAll(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return () => directory;
 }
 
 /**
@@ -186,26 +203,18 @@ describe('the Swift pack against the real tools', () => {
 });
 
 describe('swift-test against the real toolchain', () => {
-  let packageRoot = '';
+  const packageRoot = packageOnDisk(PARTLY_COVERED);
 
   const scoped = stack({ mutate: ['Sources/**'] });
 
   function test(): Promise<Violation[]> {
     return analyze(
       'swift-test',
-      packageRoot,
+      packageRoot(),
       ['Sources/Demo/Tier.swift'],
       scoped,
     );
   }
-
-  beforeAll(() => {
-    packageRoot = materialise(PARTLY_COVERED);
-  });
-
-  afterAll(() => {
-    rmSync(packageRoot, { recursive: true, force: true });
-  });
 
   it('holds passing tests to the floor: the unrun regions, and the target nothing tests', async () => {
     expect(places(await test())).toStrictEqual([
@@ -217,7 +226,7 @@ describe('swift-test against the real toolchain', () => {
 
   it('reports a failure of each test library at its own line, and leaves no event stream behind', async () => {
     writeFileSync(
-      path.join(packageRoot, 'Tests/DemoTests/TierTests.swift'),
+      path.join(packageRoot(), 'Tests/DemoTests/TierTests.swift'),
       FAILING_TESTS,
     );
     expect(places(await test())).toStrictEqual([
@@ -226,7 +235,7 @@ describe('swift-test against the real toolchain', () => {
     ]);
     expect(
       existsSync(
-        path.join(packageRoot, '.build', 'guardrails-test-events.jsonl'),
+        path.join(packageRoot(), '.build', 'guardrails-test-events.jsonl'),
       ),
     ).toBe(false);
   });
@@ -239,50 +248,74 @@ function rulesOf(violations: readonly Violation[]): string[] {
   return [...new Set(violations.map(({ ruleId }) => ruleId))];
 }
 
-describe('the manifest analyzers against the real toolchain', () => {
-  let packageRoot = '';
-
-  beforeAll(() => {
-    packageRoot = materialise({ 'Package.swift': RICH_MANIFEST });
+describe('the commit-rung package analyzers against the real tools', () => {
+  const manifestOnly = packageOnDisk({ 'Package.swift': RICH_MANIFEST });
+  const deadCode = packageOnDisk({
+    'Package.swift': CORE_MANIFEST,
+    'Sources/Core/Core.swift': DEAD_CODE,
+  });
+  const allowed = stack({
+    allowlist: [{ identity: 'swift-tagged', version: '0.10.0' }],
   });
 
-  afterAll(() => {
-    rmSync(packageRoot, { recursive: true, force: true });
+  it.each([
+    {
+      tool: 'swift-settings',
+      root: manifestOnly,
+      over: stack(),
+      found: [
+        'swift-settings/language-mode',
+        'swift-settings/missing',
+        'swift-settings/downgrade',
+      ],
+    },
+    {
+      tool: 'spm-lock',
+      root: manifestOnly,
+      over: allowed,
+      found: [
+        'spm-lock/not-exact',
+        'spm-lock/not-allowlisted',
+        'spm-lock/branch-pin',
+        'spm-lock/revision-pin',
+        'spm-lock/plugin',
+        'spm-lock/unsafe-flags',
+        'spm-lock/binary-target',
+        'spm-lock/unresolved',
+      ],
+    },
+    {
+      tool: 'periphery',
+      root: deadCode,
+      over: stack(),
+      found: ['periphery/unused'],
+    },
+  ])('$tool reports $found', async ({ tool, root, over, found }) => {
+    const violations = await analyze(tool, root(), ['Package.swift'], over);
+    expect(rulesOf(violations)).toStrictEqual(found);
   });
 
-  it('swift-settings reads the real manifest: the loose target, and the one with no settings', async () => {
-    const violations = await analyze(
+  it('swift-settings passes the target that carries the strict set', async () => {
+    const strict = await analyze(
       'swift-settings',
-      packageRoot,
+      manifestOnly(),
       ['Package.swift'],
       stack(),
     );
-    expect(rulesOf(violations)).toStrictEqual([
-      'swift-settings/language-mode',
-      'swift-settings/missing',
-      'swift-settings/downgrade',
-    ]);
     expect(
-      violations.filter(({ message }) => message.startsWith('target App ')),
+      strict.filter(({ message }) => message.startsWith('target App ')),
     ).toStrictEqual([]);
   });
 
-  it('spm-lock reads the real manifest: every requirement that is not exact, the plugin, the flags, the binary', async () => {
-    const violations = await analyze(
-      'spm-lock',
-      packageRoot,
-      ['Package.swift'],
-      stack({ allowlist: [{ identity: 'swift-tagged', version: '0.10.0' }] }),
-    );
-    expect(rulesOf(violations)).toStrictEqual([
-      'spm-lock/not-exact',
-      'spm-lock/not-allowlisted',
-      'spm-lock/branch-pin',
-      'spm-lock/revision-pin',
-      'spm-lock/plugin',
-      'spm-lock/unsafe-flags',
-      'spm-lock/binary-target',
-      'spm-lock/unresolved',
+  it('periphery names the three unused internals, and none of the public API', async () => {
+    expect(
+      places(
+        await analyze('periphery', deadCode(), ['Package.swift'], stack()),
+      ),
+    ).toStrictEqual([
+      'periphery/unused Sources/Core/Core.swift:11',
+      'periphery/unused Sources/Core/Core.swift:15',
+      'periphery/unused Sources/Core/Core.swift:19',
     ]);
   });
 });

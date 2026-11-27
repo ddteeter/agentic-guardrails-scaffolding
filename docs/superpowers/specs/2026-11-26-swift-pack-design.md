@@ -1076,9 +1076,12 @@ file (QUESTIONS.md entry 10) is built here: an added line in
 
 Provider `periphery`, pinned like the other tools (default
 `auto-if-declared`). Per covered package, from the package directory:
-`periphery scan --format json --retain-public --quiet --disable-update-check`,
-plus `--skip-build --index-store-path .build/debug/index/store` when that
-directory exists (the commit rung's `swift-test` has just built it). Each
+`periphery scan --format json --retain-public --quiet --disable-update-check`.
+It is **not** run with `--skip-build`: Periphery's own build is incremental
+when `swift-test` has just run, and reading an index a past build left
+(measured: 1.0 s against 6.7 s cold) can report on code that is no longer
+on disk. Output that is not a JSON list fails the gate whatever the exit
+code, because Periphery exits 0 with or without findings. Each
 result is `periphery/<hint>` at its location, the message naming the kind
 and the declaration. `periphery/` is a loose prefix, as `knip/` is: deleting
 "unused" code that is reached through a path the indexer cannot see is green

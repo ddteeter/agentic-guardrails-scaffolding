@@ -92,6 +92,14 @@ version: unreleased
     allowlist**: with none configured, every remote package is a finding.
     The allowlist is the owner's decision; an agent asks, and does not add
     an entry. All `spm-lock/` rules route to the thorough fixer.
+- **`periphery`, at the commit rung** (pinned in `tools`, like the other
+  Swift tools; unpinned it is off). For each covered package it runs
+  `periphery scan --format json --retain-public` from the package directory
+  and reports each result as `periphery/<hint>` (`periphery/unused`, …) at
+  its file and line. Public API is retained; an unused `import` is not
+  something Periphery reports. `periphery/` rules route to the thorough
+  fixer: removing code that is reached in a way the index cannot see is
+  green and wrong.
 - **Autofix covers Swift.** After an edit to a `.swift` file in a Swift
   stack, `guardrails autofix` runs `swiftformat` and then
   `swiftlint lint --fix` on it.

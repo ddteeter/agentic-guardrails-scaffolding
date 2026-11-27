@@ -149,6 +149,7 @@ const DEFAULT_MODES: Readonly<Record<string, DefaultMode>> = {
   swiftlint: 'auto-if-declared',
   swiftformat: 'auto-if-declared',
   'ast-grep': 'auto-if-declared',
+  periphery: 'auto-if-declared',
 };
 
 function resolveDefault(

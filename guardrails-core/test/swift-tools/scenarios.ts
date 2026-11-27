@@ -355,7 +355,7 @@ let package = Package(
 )
 `;
 
-const CORE_MANIFEST = `// swift-tools-version: 6.2
+export const CORE_MANIFEST = `// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
@@ -392,7 +392,7 @@ export const RESOLVED_FILE = `{
 /**
 A public entry point, what it uses, and three things nothing uses.
 */
-const DEAD_CODE = `import Foundation
+export const DEAD_CODE = `import Foundation
 
 public func core() -> Int {
     return used()
