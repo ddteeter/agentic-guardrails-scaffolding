@@ -113,9 +113,10 @@ export interface MutationSeams {
   */
   writeFile: (file: string, text: string) => void;
   /**
-  What the mutation runner is started with, when there is a built CLI.
-  */
-  runner: () => RunnerCommand | undefined;
+   * What the mutation runner is started with, when there is a built CLI
+   * beside the module at `moduleUrl`.
+   */
+  runner: (moduleUrl: string) => RunnerCommand | undefined;
 }
 
 export const nodeMutationSeams: MutationSeams = {
@@ -123,7 +124,7 @@ export const nodeMutationSeams: MutationSeams = {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, text);
   },
-  runner: () => runnerBeside(import.meta.url),
+  runner: runnerBeside,
 };
 
 /**
@@ -665,7 +666,7 @@ export function swiftAnalyzers(
     const { options, repoRoot } = tool;
     const hasManifest = manifestProbe(repoRoot);
     const rung = tool.profile ?? 'stop';
-    const runner = mutation.runner();
+    const runner = mutation.runner(import.meta.url);
     const { baseBranch } = options;
     return swiftMutateOver({
       repoRoot,

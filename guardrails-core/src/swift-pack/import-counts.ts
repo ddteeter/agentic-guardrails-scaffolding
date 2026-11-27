@@ -51,7 +51,7 @@ function sum(numbers: readonly number[]): number {
 export function countImportRules(text: string): Required<ImportCounts> {
   const { parsed } = parseJsonText(text);
   const file = isRecord(parsed) ? parsed : {};
-  const layers = isRecord(file.layers) ? Object.values(file.layers) : [];
+  const layers = Object.values(isRecord(file.layers) ? file.layers : {});
   const forbidden = Array.isArray(file.forbidden) ? file.forbidden : [];
   return {
     rules: forbidden.length,

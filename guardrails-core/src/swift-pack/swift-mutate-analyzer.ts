@@ -221,7 +221,7 @@ async function mutatePackage(
     directory,
     files: mutated.map(({ path: file, changed }) => ({
       path: file,
-      ...(changed !== undefined && { ranges: changed }),
+      ranges: changed,
     })),
     localDependencies: local.directories,
     testFilter: testTargetsOf(

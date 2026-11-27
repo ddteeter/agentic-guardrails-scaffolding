@@ -454,4 +454,43 @@ describe('guardrails.config.json: what Swift mutation testing covers', () => {
   it('ignores blank lines', () => {
     expect(flagged(file, ['   "mutate": [', '+', '+   '])).toStrictEqual([]);
   });
+
+  it('flags a stack written on one line that names one of the keys, wherever on the line', () => {
+    expect(
+      flagged(file, [
+        '   "stacks": [',
+        '+    { "pack": "swift", "root": "ios", "mutate": ["ios/**"] },',
+        '+    { "pack": "swift", "root": "mac", "packages": ["mac/*"] }',
+        '   ]',
+      ]),
+    ).toStrictEqual([
+      '+    { "pack": "swift", "root": "ios", "mutate": ["ios/**"] },',
+    ]);
+  });
+
+  it('reads a key with space before its colon, and takes the last key of a line for what follows', () => {
+    expect(
+      flagged(file, [
+        '+  "mutateExclude" : [',
+        '+    "ios/Gen/**"',
+        '+  ], "packages": [',
+        '+    "ios/Packages/*"',
+        '+  ], "tools": {}, "operators": [',
+        '+    "MethodSwap"',
+      ]),
+    ).toStrictEqual([
+      '+  "mutateExclude" : [',
+      '+    "ios/Gen/**"',
+      '+  ], "tools": {}, "operators": [',
+      '+    "MethodSwap"',
+    ]);
+  });
+
+  it('does not read a name inside a string as a key', () => {
+    expect(
+      flagged(file, [
+        String.raw`+  { "key": "a|b|c", "reason": "see \"mutate\": above, and mutate: too" }`,
+      ]),
+    ).toStrictEqual([]);
+  });
 });

@@ -68,21 +68,19 @@ function loweredCounts(pair: Pair): string[] {
 }
 
 /**
-What mutation testing covers, by the key that says so.
+What mutation testing covers: each key that says so, and how it is read.
 */
-function scopeOf(stack: StackConfig | undefined): [string, unknown][] {
-  return [
-    ['mutate', stack?.mutate],
-    ['mutateExclude', stack?.mutateExclude],
-    ['mutation.operators', stack?.mutation?.operators],
+const SCOPE: readonly [string, (stack: StackConfig | undefined) => unknown][] =
+  [
+    ['mutate', (stack) => stack?.mutate],
+    ['mutateExclude', (stack) => stack?.mutateExclude],
+    ['mutation.operators', (stack) => stack?.mutation?.operators],
   ];
-}
 
 function scopeChanges(pair: Pair): string[] {
-  const before = scopeOf(pair.base);
-  return scopeOf(pair.head).flatMap(([key, after], index) => {
-    const was = shown(before[index]?.[1]);
-    const is = shown(after);
+  return SCOPE.flatMap(([key, read]) => {
+    const was = shown(read(pair.base));
+    const is = shown(read(pair.head));
     return was === is ? [] : [`  - ${pair.root}: ${key} ${was} → ${is}`];
   });
 }

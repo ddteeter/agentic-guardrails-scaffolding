@@ -280,7 +280,7 @@ describe('runWorker', () => {
   it.each([
     [
       'exits non-zero',
-      { ms: 1, code: 1, stdout: 'one\n\ntwo\n', stderr: 'three\n' },
+      { ms: 1, code: 1, stdout: 'one\n\n   \t\ntwo\n', stderr: 'three\n' },
       'the package does not build before any mutant (swift build ' +
         '--build-tests exited 1):\none\ntwo\nthree',
     ],
@@ -387,6 +387,19 @@ describe('runWorker', () => {
       });
       // Not tested: there is nothing to run.
       expect(calls).toHaveLength(4);
+    });
+
+    it('gives the error without the white space around it', async () => {
+      const { outcome } = await outcomeOf({
+        ms: 1,
+        code: 1,
+        stdout: '/box/Tier.swift:5:16: error: cannot convert X to Y \t\r\n',
+      });
+
+      expect(outcome).toHaveProperty(
+        'statusReason',
+        'error: cannot convert X to Y',
+      );
     });
 
     it('reads the error from stderr too', async () => {

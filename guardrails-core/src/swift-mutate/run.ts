@@ -55,22 +55,33 @@ export interface RunSeams {
   readonly now?: () => number;
 }
 
-type Failure = Exclude<WorkerResult, { kind: 'done' }>;
+type Done = Extract<WorkerResult, { kind: 'done' }>;
+
+type Failure = Exclude<WorkerResult, Done>;
 
 type RunOutcome =
   Failure | { readonly kind: 'report'; report: MutationReport; row: LedgerRow };
 
-function isFailure(result: WorkerResult): result is Failure {
-  return result.kind !== 'done';
-}
-
 /**
- * The failure a run ends with, if any worker had one: an error before a
- * failed baseline, since an error says nothing can be trusted.
+ * The workers that finished, or the failure the run ends with if any
+ * worker had one: an error before a failed baseline, since an error says
+ * nothing can be trusted.
  */
-function failureOf(results: readonly WorkerResult[]): Failure | undefined {
-  const failures = results.filter((result) => isFailure(result));
-  return failures.find((failure) => failure.kind === 'error') ?? failures.at(0);
+function settle(results: readonly WorkerResult[]): Done[] | Failure {
+  const done: Done[] = [];
+  const failures: Failure[] = [];
+  for (const result of results) {
+    if (result.kind === 'done') {
+      done.push(result);
+    } else {
+      failures.push(result);
+    }
+  }
+  return (
+    failures.find((failure) => failure.kind === 'error') ??
+    failures.at(0) ??
+    done
+  );
 }
 
 async function runRequest(
@@ -89,11 +100,10 @@ async function runRequest(
       runWorker(seams, request, worker, planned),
     ),
   );
-  const failure = failureOf(results);
-  if (failure !== undefined) {
-    return failure;
+  const done = settle(results);
+  if (!Array.isArray(done)) {
+    return done;
   }
-  const done = results.filter((result) => result.kind === 'done');
   const ran = new Map(done.flatMap((result) => [...result.outcomes]));
   const report = buildReport(
     plan.files.map((file) => ({

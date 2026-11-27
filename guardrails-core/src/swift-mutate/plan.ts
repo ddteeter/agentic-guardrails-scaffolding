@@ -102,7 +102,7 @@ export function planRun(
     const mutants = generateMutants({
       source,
       operators: request.operators,
-      ...(file.ranges !== undefined && { ranges: file.ranges }),
+      ranges: file.ranges,
     });
     files.push({ path: file.path, source, mutants });
   }

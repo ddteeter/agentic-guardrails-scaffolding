@@ -51,7 +51,7 @@ export interface GenerateOptions {
   /**
   Inclusive 1-indexed line ranges to keep mutants in. Absent: the whole file.
   */
-  readonly ranges?: readonly (readonly [number, number])[];
+  readonly ranges?: readonly (readonly [number, number])[] | undefined;
   /**
   The operators to run, by name. Absent or `'default'`: all of them. A name
   that is not an operator's selects nothing.

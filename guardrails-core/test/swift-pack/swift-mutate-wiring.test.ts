@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -115,12 +116,18 @@ interface Given {
   */
   isLockBusy?: boolean;
   hasRunner?: boolean;
+  hasXcode?: boolean;
+  /**
+  The stack's changed files; one Swift file in scope unless given.
+  */
+  files?: string[];
 }
 
 function world(given: Given = {}) {
   const spawned: { line: string; cwd: string | undefined }[] = [];
   const written = new Map<string, string>();
   const removed: string[] = [];
+  const askedBeside: string[] = [];
   const exec: Exec = (command, args, options) => {
     const line = [command, ...args].join(' ');
     spawned.push({ line, cwd: options?.cwd });
@@ -152,7 +159,7 @@ function world(given: Given = {}) {
     env: () => ({ PATH: '/bin' }),
     exists: (file) =>
       [
-        `${XCODE}/usr/bin/xcodebuild`,
+        ...(given.hasXcode === false ? [] : [`${XCODE}/usr/bin/xcodebuild`]),
         '/repo/ios/Packages/Core/Package.swift',
       ].includes(file),
     realpath: (given_) => given_,
@@ -166,10 +173,12 @@ function world(given: Given = {}) {
     writeFile: (file, text) => {
       written.set(file, text);
     },
-    runner: () =>
-      given.hasRunner === false
+    runner: (moduleUrl) => {
+      askedBeside.push(moduleUrl);
+      return given.hasRunner === false
         ? undefined
-        : { command: '/usr/bin/node', args: ['/pkg/dist/cli.mjs'] },
+        : { command: '/usr/bin/node', args: ['/pkg/dist/cli.mjs'] };
+    },
   };
   const analyzer = swiftAnalyzers(seams, mutation).find(
     (candidate) => candidate.tool === 'swift-mutate',
@@ -189,7 +198,7 @@ function world(given: Given = {}) {
     analyzer.run(
       { exec, repoRoot: '/repo', ...options },
       (tool) => tool,
-      [TIER],
+      given.files ?? [TIER],
       STACK,
     );
   const request = (): Record<string, unknown> =>
@@ -197,7 +206,7 @@ function world(given: Given = {}) {
       string,
       unknown
     >;
-  return { analyzer, run, spawned, written, removed, request };
+  return { analyzer, run, spawned, written, removed, request, askedBeside };
 }
 
 const RUNNER = `/usr/bin/node /pkg/dist/cli.mjs swift-mutate --request ${REQUEST}`;
@@ -353,6 +362,38 @@ describe('swift-mutate in the Swift table', () => {
     expect(said.join('')).toMatch(/waiting for the mutation lock.*\n/);
   });
 
+  it('looks for the built CLI beside its own module', async () => {
+    const made = world();
+
+    await made.run({ profile: 'push' });
+
+    expect(made.askedBeside).toHaveLength(1);
+    expect(made.askedBeside[0]).toMatch(/^file:.*\/swift-pack\/analyzers\.ts$/);
+  });
+
+  it('does nothing at all, not even look for an Xcode, when no Swift file changed', async () => {
+    const made = world({
+      hasXcode: false,
+      files: ['ios/.swiftlint.yml', 'ios/Packages/Core/README.md'],
+    });
+
+    expect(
+      await made.run({ profile: 'push', baseBranch: 'main' }),
+    ).toStrictEqual([]);
+    expect(made.spawned).toStrictEqual([]);
+  });
+
+  it('reports the missing Xcode once a Swift file did change', async () => {
+    const made = world({ hasXcode: false });
+
+    const violations = await made.run({ profile: 'push', baseBranch: 'main' });
+
+    expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
+      'guardrails/analyzer-failed',
+    ]);
+    expect(violations[0]?.message).toContain('has no Xcode');
+  });
+
   it('says there is no runner when the built CLI is not there', async () => {
     const made = world({ hasRunner: false });
 
@@ -377,6 +418,17 @@ describe('nodeMutationSeams', () => {
   });
 
   it('finds no runner beside the source, which has no built CLI', () => {
-    expect(nodeMutationSeams.runner()).toBeUndefined();
+    expect(nodeMutationSeams.runner(import.meta.url)).toBeUndefined();
+  });
+
+  it('finds the runner beside a module that has a CLI next to it', () => {
+    const cli = path.join(directory, 'cli.mjs');
+    nodeMutationSeams.writeFile(cli, '');
+
+    expect(
+      nodeMutationSeams.runner(
+        pathToFileURL(path.join(directory, 'x.mjs')).href,
+      ),
+    ).toStrictEqual({ command: process.execPath, args: [cli] });
   });
 });

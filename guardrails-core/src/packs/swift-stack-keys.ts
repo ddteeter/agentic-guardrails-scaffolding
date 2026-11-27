@@ -168,6 +168,14 @@ function parseMutation(value: unknown, label: string): Parsed<RunnerSettings> {
 const COUNTED = ['rules', 'names'] as const;
 
 /**
+A whole number, zero or more. `Number.isSafeInteger` does not coerce, so it
+is the type check too.
+*/
+function isCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+/**
  * `importCounts`: how many rules and names the import rules file is held to
  * hold. A count that is not a whole number of zero or more is left out, and
  * the check then holds the file to none: a stack whose file has rules is
@@ -188,11 +196,7 @@ function parseImportCounts(
   const warnings: string[] = [];
   for (const what of COUNTED) {
     const count = object.record[what];
-    if (
-      typeof count === 'number' &&
-      Number.isSafeInteger(count) &&
-      count >= 0
-    ) {
+    if (isCount(count)) {
       counts[what] = count;
     } else if (count !== undefined) {
       warnings.push(

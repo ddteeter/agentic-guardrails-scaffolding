@@ -138,7 +138,8 @@ function isOperatorName(value: unknown): boolean {
 }
 
 function isAtLeast(value: unknown, least: number): boolean {
-  return typeof value === 'number' && Number.isFinite(value) && value >= least;
+  // `Number.isFinite` does not coerce, so it is the type check too.
+  return Number.isFinite(value) && (value as number) >= least;
 }
 
 const INSIDE = 'a path inside the working directory';
@@ -252,9 +253,8 @@ export function parseSettings(raw: Readonly<Record<string, unknown>>): {
   problems: string[];
 } {
   const rules = RULES.filter((rule) => SETTING_KEYS.has(rule.key));
-  const valid = rules.filter(
-    (rule) => raw[rule.key] !== undefined && rule.isValid(raw[rule.key]),
-  );
+  // No rule of a setting accepts `undefined`, so an absent key is not kept.
+  const valid = rules.filter((rule) => rule.isValid(raw[rule.key]));
   return {
     // Narrowed by the rules, one key at a time, as `isRequestInput` is.
     settings: Object.fromEntries(
@@ -268,8 +268,9 @@ function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    return undefined;
+    // Not JSON: answered below, as nothing.
   }
+  return undefined;
 }
 
 /**

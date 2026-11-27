@@ -485,6 +485,25 @@ describe('swiftMutateOver', () => {
     ]);
   });
 
+  it('shows a baseline failure of exactly 600 characters whole', async () => {
+    const made = world({
+      runs: [
+        {
+          kind: 'ran',
+          result: { code: 2, stdout: '', stderr: 'x'.repeat(600) },
+        },
+      ],
+    });
+
+    const [violation] = await swiftMutateOver(made.run);
+
+    expect(violation?.message).toBe(
+      `NO mutant of ios/Packages/Core was tested: ${'x'.repeat(600)}. Fix ` +
+        'the package’s build and tests first; a mutation run that did not ' +
+        'happen is a failed gate, not a clean one.',
+    );
+  });
+
   it('shows no more than the first 600 characters of a long baseline failure', async () => {
     const made = world({
       runs: [

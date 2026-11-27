@@ -141,7 +141,7 @@ export interface FileToMutate {
   /**
   The changed lines; absent means the whole file.
   */
-  ranges?: readonly LineRange[];
+  ranges?: readonly LineRange[] | undefined;
 }
 
 /**
