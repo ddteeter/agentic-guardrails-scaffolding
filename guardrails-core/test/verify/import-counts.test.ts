@@ -20,7 +20,7 @@ const IOS: StackConfig = {
   exclude: [],
   wholeProjectTrigger: 'stack-changes',
   debugTargets: [],
-  importCounts: { rules: 2, names: 3 },
+  importCounts: { rules: 2, names: 7 },
 };
 
 const TYPESCRIPT: StackConfig = {
@@ -69,14 +69,17 @@ describe('runVerify and the import counts', () => {
   });
 
   it('reports a rule deleted from the file, against the config, though nothing changed', async () => {
+    // The rule is gone, and its two names with it.
     expect(await drifts([TYPESCRIPT, IOS], ONE_RULE)).toStrictEqual([
       'guardrails.config.json: The Swift stack at "ios" declares 2 import ' +
         'rule(s) (importCounts',
+      'guardrails.config.json: The Swift stack at "ios" declares 7 import ' +
+        'name(s) (importCounts',
     ]);
   });
 
   it('reports it at the staged scope too, where the commit rung reads it', async () => {
-    expect(await drifts([IOS], ONE_RULE, 'staged')).toHaveLength(1);
+    expect(await drifts([IOS], ONE_RULE, 'staged')).toHaveLength(2);
   });
 
   it('asks nothing of a repository with no stacks', async () => {

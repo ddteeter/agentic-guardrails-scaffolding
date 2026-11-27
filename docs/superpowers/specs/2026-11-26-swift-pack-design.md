@@ -1462,10 +1462,12 @@ A Swift stack declares what its import rules file holds:
 ```
 
 `rules` is the number of entries in the file's `forbidden` list. `names` is
-every layer's members and every rule's `modules`, added up. Both are counted
-from the raw JSON (a rule the rules parser rejects is still a rule someone
-wrote). They are checked beside the sanction counts (`runVerify`, every
-rung; and `sanctions-check`), by reading two files and nothing else:
+every layer's members, plus every name of every rule: one for each of a
+rule's keys (`name`, `rule`, `from`, `to`) and one for each of its
+`modules`. Both are counted from the raw JSON (a rule the rules parser
+rejects is still a rule someone wrote). They are checked beside the
+sanction counts (`runVerify`, every rung; and `sanctions-check`), by
+reading two files and nothing else:
 
 - a declared count and the file differ, in either direction:
   `guardrails/import-count-drift`, an error filed against
@@ -1474,7 +1476,7 @@ rung; and `sanctions-check`), by reading two files and nothing else:
   the same error (a count nobody wrote protects nothing);
 - no rules file and no count: nothing.
 
-A deleted rule, layer member or module therefore fails every rung until the
+A deleted rule, layer member, module or rule key therefore fails every rung until the
 count is lowered, and lowering it is an edit to `guardrails.config.json`,
 which is where a sanction is granted and where the developer is asked
 first. There is no structural diff: an addition has to raise the count too.
@@ -1519,9 +1521,9 @@ Guesses, each for the owner or the next lane to confirm or change:
     whole-scope runs are GR-19's.
 12. A count the stack does not declare is held to zero, so a rules file
     with content and no `importCounts` is an error rather than unchecked.
-13. `names` counts layer members and rule modules, as decided. A rule's
-    `from`, `to` or `rule` deleted as a line of its own (a rule written
-    one key per line) changes neither count and adds no line.
+13. `names` counts one for each key of a rule whatever its value, and one
+    for each entry of a key that holds a list, so a key this version does
+    not know is counted too.
 14. In `guardrails.config.json`, a line under an unknown key (the file
     above the hunk could not be read) is **not** flagged, unlike in the
     Swift tools' own configs: it is every repository's config, and most
@@ -1900,9 +1902,8 @@ Each is in `QUESTIONS.md`:
   fails a check; a tightening line flagged like a loosening one is accepted.
 - **21, what the rule count does not see: decided and built** (the owner,
   2026-11-27). A second count, of names; and `sanctions-check` prints a
-  change to what mutation testing covers. One gap is left for the release
-  call: a rule's `from`, `to` or `rule` deleted as a line of its own
-  changes neither count.
+  change to what mutation testing covers. `names` counts every key and
+  module of a rule, so a key deleted on its own is seen too.
 - **22, a timed-out Swift mutant: decided and built** (the owner,
   2026-11-27). It is re-tested alone before it counts as killed.
 - **When `swift-mutate` gates a stack, and the coverage floor comes off**:

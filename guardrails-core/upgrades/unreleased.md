@@ -110,9 +110,10 @@ version: unreleased
   for the diff auditor: the file holds only the stack's boundaries, and an
   agent does not move them. (The file was already on the fixer denylist.)
 - **A Swift stack declares what its import rules hold:**
-  `"importCounts": { "rules": 6, "names": 19 }` on the stack (the entries of
-  the file's `forbidden`; and every layer's members and every rule's
-  `modules`, added up). Every rung and `sanctions-check` compare them with
+  `"importCounts": { "rules": 6, "names": 19 }` on the stack. `rules` is the
+  entries of the file's `forbidden`. `names` is every layer's members, plus
+  for every rule one for each of its keys (`name`, `rule`, `from`, `to`)
+  and one for each of its `modules`. Every rung and `sanctions-check` compare them with
   the file, and a difference is `guardrails/import-count-drift`, an error
   on `guardrails.config.json`. This is what catches a rule or a name
   **deleted** from the rules file, which adds no line for the diff auditor

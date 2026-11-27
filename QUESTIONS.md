@@ -6,8 +6,7 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 18's CI half, 19, and 21's one
-residual gap. Entry 5 is verified (GR-07);
+the later lanes), 18's CI half, and 19. Entry 5 is verified (GR-07);
 entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built with
 GR-15.
 
@@ -333,14 +332,12 @@ prints a new grant.
 **Built** (GR-15's lane): `importCounts: { rules, names }` on the stack, and
 the `sanctions-check` report.
 
-**Still open, for the owner at the release call: one gap is left.** `names`
-counts layer members and rule modules, as decided. A rule's `from`, `to` or
-`rule`, deleted as a line of its own (a rule written one key per line),
-changes neither count and adds no line: the rule stays, and means something
-wider. Fix, if wanted: count every string of a rule instead of its modules
-only (its `name`, `rule`, `from`, `to` and each module). Cost: about an
-hour, one changed function and its tests; every adopter's `names` number
-changes once. Not built.
+**The one gap that was left, decided too (Owner, 2026-11-27): build it.**
+`names` first counted layer members and rule modules only, so a rule's
+`from`, `to` or `rule` deleted as a line of its own changed neither count.
+`names` now counts every name of a rule: one for each of its keys (`name`,
+`rule`, `from`, `to`) and one for each module, plus the layer members as
+before. A key deleted on its own therefore changes the count. Built.
 
 The original entry follows.
 

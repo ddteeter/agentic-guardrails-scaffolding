@@ -59,8 +59,9 @@ export interface ImportCounts {
   */
   rules?: number;
   /**
-  Every layer's members and every rule's `modules`, added up.
-  */
+   * Every layer's members, and every rule's names (one for each of its
+   * keys, and one for each module), added up.
+   */
   names?: number;
 }
 

@@ -44,11 +44,32 @@ function reader(files: Record<string, string>) {
   return (file: string) => files[file];
 }
 
+/**
+The names a file holding only `rule` is counted to hold.
+*/
+function namesOfRule(rule: unknown): number {
+  return countImportRules(JSON.stringify({ forbidden: [rule] })).names;
+}
+
 describe('countImportRules', () => {
-  it('counts the entries of forbidden, and the names in the layers and in each rule’s modules', () => {
-    // Rules: all five entries, read or not. Names: 3 + 1 layer members and
-    // 2 + 1 modules; a layer or a modules that is not a list holds none.
-    expect(countImportRules(RULES)).toStrictEqual({ rules: 5, names: 7 });
+  it('counts the entries of forbidden, and the names in the layers and in each rule', () => {
+    // Rules: all five entries, read or not. Names: 3 + 1 layer members (a
+    // layer that is not a list holds none); then per rule one for each key
+    // and one for each module: 2, 2 + 2, 2 + 1, 2 (a `modules` that is not
+    // a list is one value), and none for an entry that is not an object.
+    expect(countImportRules(RULES)).toStrictEqual({ rules: 5, names: 15 });
+  });
+
+  it('counts a rule’s every key, so a key deleted on its own changes the count', () => {
+    const rule = { name: 'only-debug', from: '!debug', to: 'debug' };
+    const without = { name: 'only-debug', from: '!debug' };
+    expect([namesOfRule(rule), namesOfRule(without)]).toStrictEqual([3, 2]);
+  });
+
+  it('counts a key that holds an empty list as holding nothing', () => {
+    expect(
+      countImportRules('{"forbidden": [{"name": "a", "modules": []}]}'),
+    ).toStrictEqual({ rules: 1, names: 1 });
   });
 
   it.each([
@@ -78,7 +99,7 @@ describe('importCountDrift', () => {
   it('is none when each declared count is the file’s', () => {
     expect(
       importCountDrift(
-        [stack({ importCounts: { rules: 5, names: 7 } })],
+        [stack({ importCounts: { rules: 5, names: 15 } })],
         reader({ [FILE]: RULES }),
       ),
     ).toStrictEqual([]);
@@ -92,7 +113,7 @@ describe('importCountDrift', () => {
       ),
     ).toStrictEqual([
       { root: 'ios', file: FILE, what: 'rules', declared: 6, found: 5 },
-      { root: 'ios', file: FILE, what: 'names', declared: 5, found: 7 },
+      { root: 'ios', file: FILE, what: 'names', declared: 5, found: 15 },
     ]);
   });
 
@@ -101,7 +122,13 @@ describe('importCountDrift', () => {
       importCountDrift([stack()], reader({ [FILE]: RULES })),
     ).toStrictEqual([
       { root: 'ios', file: FILE, what: 'rules', declared: undefined, found: 5 },
-      { root: 'ios', file: FILE, what: 'names', declared: undefined, found: 7 },
+      {
+        root: 'ios',
+        file: FILE,
+        what: 'names',
+        declared: undefined,
+        found: 15,
+      },
     ]);
   });
 
@@ -112,7 +139,13 @@ describe('importCountDrift', () => {
         reader({ [FILE]: RULES }),
       ),
     ).toStrictEqual([
-      { root: 'ios', file: FILE, what: 'names', declared: undefined, found: 7 },
+      {
+        root: 'ios',
+        file: FILE,
+        what: 'names',
+        declared: undefined,
+        found: 15,
+      },
     ]);
   });
 
@@ -135,12 +168,12 @@ describe('importCountDrift', () => {
   it('reads a deleted file as every rule gone', () => {
     expect(
       importCountDrift(
-        [stack({ importCounts: { rules: 5, names: 7 } })],
+        [stack({ importCounts: { rules: 5, names: 15 } })],
         reader({}),
       ),
     ).toStrictEqual([
       { root: 'ios', file: FILE, what: 'rules', declared: 5, found: 0 },
-      { root: 'ios', file: FILE, what: 'names', declared: 7, found: 0 },
+      { root: 'ios', file: FILE, what: 'names', declared: 15, found: 0 },
     ]);
   });
 
@@ -192,7 +225,7 @@ describe('toImportCountViolations', () => {
             file: 'ios/guardrails-imports.json',
             what: 'names',
             declared: undefined,
-            found: 7,
+            found: 15,
           },
         ],
         'guardrails.config.json',
@@ -217,11 +250,12 @@ describe('toImportCountViolations', () => {
         file: 'guardrails.config.json',
         message:
           'The Swift stack at "ios" declares no count of import name(s) ' +
-          '(importCounts.names) and ios/guardrails-imports.json has 7 ' +
-          '(layer members and rule modules). A count nobody wrote ' +
-          'protects nothing: a name deleted from the file would loosen a ' +
-          'boundary with no line added for the diff auditor to see. Ask ' +
-          'the developer before adding it, as for a sanction.',
+          '(importCounts.names) and ios/guardrails-imports.json has 15 ' +
+          '(layer members, and each rule’s keys and modules). A count ' +
+          'nobody wrote protects nothing: a name deleted from the file ' +
+          'would loosen a boundary with no line added for the diff ' +
+          'auditor to see. Ask the developer before adding it, as for a ' +
+          'sanction.',
         severity: 'error',
         fixable: false,
         tool: 'guardrails',
@@ -237,7 +271,7 @@ describe('toImportCountViolations', () => {
           file: 'ios/guardrails-imports.json',
           what: 'names',
           declared: 9,
-          found: 7,
+          found: 15,
         },
       ],
       'guardrails.config.json',
@@ -245,11 +279,11 @@ describe('toImportCountViolations', () => {
 
     expect(violation?.message).toBe(
       'The Swift stack at "ios" declares 9 import name(s) ' +
-        '(importCounts.names) and ios/guardrails-imports.json has 7. A ' +
-        'layer member or a rule’s module was removed or added without the ' +
-        'count being changed with it. Removing one loosens a boundary, and ' +
-        'the count is where that is approved: ask the developer before ' +
-        'changing it, as for a sanction.',
+        '(importCounts.names) and ios/guardrails-imports.json has 15. A ' +
+        'layer member, or a key or a module of a rule, was removed or ' +
+        'added without the count being changed with it. Removing one ' +
+        'loosens a boundary, and the count is where that is approved: ask ' +
+        'the developer before changing it, as for a sanction.',
     );
   });
 });

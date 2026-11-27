@@ -44,8 +44,24 @@ function sum(numbers: readonly number[]): number {
 }
 
 /**
+ * The names a rule holds: one for each of its keys (`name`, `rule`, `from`,
+ * `to`), and for a key that holds a list (`modules`), one for each entry.
+ * So a key deleted as a line of its own changes the count, as a deleted
+ * module does. An entry that is not an object holds none.
+ */
+function namesIn(rule: unknown): number {
+  return isRecord(rule)
+    ? sum(
+        Object.values(rule).map((value) =>
+          Array.isArray(value) ? value.length : 1,
+        ),
+      )
+    : 0;
+}
+
+/**
  * What a rules file holds: `rules`, the entries of `forbidden`; and
- * `names`, every layer's members and every rule's `modules`, added up.
+ * `names`, every layer's members and every name of every rule, added up.
  * Text that is not a JSON object holds none of either.
  */
 export function countImportRules(text: string): Required<ImportCounts> {
@@ -57,11 +73,7 @@ export function countImportRules(text: string): Required<ImportCounts> {
     rules: forbidden.length,
     names:
       sum(layers.map((members) => lengthOf(members))) +
-      sum(
-        forbidden.map((rule: unknown) =>
-          isRecord(rule) ? lengthOf(rule.modules) : 0,
-        ),
-      ),
+      sum(forbidden.map((rule: unknown) => namesIn(rule))),
   };
 }
 
@@ -116,8 +128,8 @@ const WHAT = {
   rules: { counted: 'import rule(s)', one: 'A rule', detail: '' },
   names: {
     counted: 'import name(s)',
-    one: 'A layer member or a rule’s module',
-    detail: ' (layer members and rule modules)',
+    one: 'A layer member, or a key or a module of a rule,',
+    detail: ' (layer members, and each rule’s keys and modules)',
   },
 };
 

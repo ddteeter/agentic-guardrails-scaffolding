@@ -45,7 +45,7 @@ function swiftStack(keys: Record<string, unknown> = {}) {
   return {
     pack: 'swift',
     root: 'ios',
-    importCounts: { rules: 2, names: 3 },
+    importCounts: { rules: 2, names: 7 },
     ...keys,
   };
 }
@@ -120,7 +120,9 @@ describe('sanctions-check and a Swift stack', () => {
     expect(errors.join('')).toBe(
       '  - ios: importCounts.rules declares 2, ios/guardrails-imports.json ' +
         'has 1\n' +
-        'guardrails: 1 import count(s) in guardrails.config.json no longer ' +
+        '  - ios: importCounts.names declares 7, ios/guardrails-imports.json ' +
+        'has 5\n' +
+        'guardrails: 2 import count(s) in guardrails.config.json no longer ' +
         'match a Swift stack’s import rules. A rule or a name was removed ' +
         'or added without its count: change the count only with the ' +
         'developer’s approval, as for a sanction.\n',
@@ -137,7 +139,7 @@ describe('sanctions-check and a Swift stack', () => {
     );
     expect(errors[1]).toBe(
       '  - ios: importCounts.names declares nothing, ' +
-        'ios/guardrails-imports.json has 3\n',
+        'ios/guardrails-imports.json has 7\n',
     );
   });
 
@@ -146,7 +148,7 @@ describe('sanctions-check and a Swift stack', () => {
 
     expect(
       await check({
-        stacks: [swiftStack({ importCounts: { rules: 3, names: 3 } })],
+        stacks: [swiftStack({ importCounts: { rules: 3, names: 7 } })],
       }),
     ).toBe(0);
     expect(errors).toStrictEqual([
