@@ -23,6 +23,7 @@ describe('isBuiltinLoose', () => {
     // both wrong; the right answer depends on whether the two sites should
     // evolve together, which is exactly the judgment the fast tier skips.
     expect(isBuiltinLoose('fallow/code-duplication')).toBe(true);
+    expect(isBuiltinLoose('jscpd/code-duplication')).toBe(true);
   });
 
   it('classifies the complexity ids as loose (where to split is judgment)', () => {

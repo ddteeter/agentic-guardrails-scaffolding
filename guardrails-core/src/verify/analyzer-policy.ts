@@ -154,6 +154,12 @@ const DEFAULT_MODES: Readonly<Record<string, DefaultMode>> = {
   // when it gates a stack, and whether the coverage floor then comes off,
   // is decided with that stack's own timings.
   'swift-mutate': 'off',
+  // The Swift duplication scan, on jscpd. Off until a repository turns it
+  // on, whatever its `package.json` names: jscpd reads 224 languages, so a
+  // repository that installed it for its JavaScript has not asked for a
+  // Swift gate, and one at another version than this package's pin would
+  // be blocked by it.
+  'swift-dupes': 'off',
 };
 
 function resolveDefault(

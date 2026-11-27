@@ -1,12 +1,15 @@
 /**
  * The Swift pack's analyzers: `swift-build`, `swiftlint`, `swiftformat` and
- * `ast-grep` (GR-07), and `swift-test` with the coverage floor (GR-09).
+ * `ast-grep` (GR-07), `swift-test` with the coverage floor (GR-09), the
+ * manifest analyzers and Periphery (GR-08), `swift-dupes` and
+ * `swift-mutate` (GR-15).
  *
  * Every one runs from the stack root with no `--config`, so each tool finds
  * the consumer's own configuration the way it does on the command line, and
  * with `DEVELOPER_DIR` set to an Xcode. Before a tool is spawned its
  * stack's developer directory is resolved and its version is held to the
- * stack's pin; both are worked out once per run.
+ * stack's pin; both are worked out once per run. `swift-dupes` is the
+ * exception to both: see `dupesAnalyzer`.
  *
  * The runners take a structural slice of the orchestrator's options rather
  * than importing its types: the orchestrator imports the packs.
@@ -16,11 +19,13 @@ import {
   existsSync,
   globSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -53,6 +58,7 @@ import { packageCheckFailed } from './package-failure.js';
 import { isInMutationScope } from './mutation-scope.js';
 import { packageOf, touchedPackages } from './packages.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
+import { jscpdPinMismatch, swiftDupesOver } from './swift-dupes-analyzer.js';
 import {
   type RunnerCommand,
   runnerBeside,
@@ -125,6 +131,29 @@ export const nodeMutationSeams: MutationSeams = {
     writeFileSync(file, text);
   },
   runner: runnerBeside,
+};
+
+/**
+Where an analyzer that writes its report to a file is given to write it.
+*/
+export interface ScratchSeams {
+  /**
+  Run `use` with a new empty directory, which is gone when it returns.
+  */
+  withScratch: <Result>(
+    use: (directory: string) => Promise<Result>,
+  ) => Promise<Result>;
+}
+
+export const nodeScratchSeams: ScratchSeams = {
+  withScratch: async (use) => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-scratch-'));
+    try {
+      return await use(directory);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
 };
 
 /**
@@ -324,6 +353,7 @@ async function inTurn(
 export function swiftAnalyzers(
   seams: SwiftSeams = nodeSwiftSeams,
   mutation: MutationSeams = nodeMutationSeams,
+  scratch: ScratchSeams = nodeScratchSeams,
 ): SwiftAnalyzer[] {
   const memos = new WeakMap<Exec, RunMemo>();
 
@@ -372,12 +402,7 @@ export function swiftAnalyzers(
     if (pin === undefined) {
       return [unpinnedViolation(provider, stack)];
     }
-    let probed = memo.versions.get(probe.bin);
-    if (probed === undefined) {
-      probed = probeVersion(probe.exec, provider, probe.bin, probe.env);
-      memo.versions.set(probe.bin, probed);
-    }
-    const { isStarted, version } = await probed;
+    const { isStarted, version } = await versionOf(memo, probe, provider);
     if (!isStarted) {
       return [];
     }
@@ -427,6 +452,69 @@ export function swiftAnalyzers(
           files,
           options,
         });
+      },
+    };
+  }
+
+  /**
+   * `provider`'s version, asked for once per run however many analyzers
+   * and stacks are held to it.
+   */
+  function versionOf(
+    memo: RunMemo,
+    probe: { exec: Exec; bin: string; env: NodeJS.ProcessEnv },
+    provider: string,
+  ): Promise<ProbedVersion> {
+    let probed = memo.versions.get(probe.bin);
+    if (probed === undefined) {
+      probed = probeVersion(probe.exec, provider, probe.bin, probe.env);
+      memo.versions.set(probe.bin, probed);
+    }
+    return probed;
+  }
+
+  /**
+   * `swift-dupes`. Not built by `analyzer`, which puts a tool behind the
+   * stack's Xcode and its `tools` pin: jscpd reads text, runs without a
+   * developer directory, and is held to guardrails-core's own pin.
+   */
+  function dupesAnalyzer(): SwiftAnalyzer {
+    return {
+      tool: 'swift-dupes',
+      provider: 'jscpd',
+      minRung: 'commit',
+      scope: 'changed-files',
+      run: async (options, resolveBin, files, stack) => {
+        const changed = files.filter((file) => isSwiftFile(file));
+        if (changed.length === 0) {
+          return [];
+        }
+        const { exec, repoRoot } = options;
+        const tool = { exec, bin: resolveBin('jscpd'), env: seams.env() };
+        const { isStarted, version } = await versionOf(
+          memoOf(exec),
+          tool,
+          'jscpd',
+        );
+        if (!isStarted) {
+          return [];
+        }
+        const mismatch = jscpdPinMismatch(version);
+        if (mismatch !== undefined) {
+          return [mismatch];
+        }
+        return scratch.withScratch((directory) =>
+          swiftDupesOver({
+            ...tool,
+            repoRoot,
+            stack,
+            changed,
+            roots: rootsOf(repoRoot),
+            exists: seams.exists,
+            readFile: seams.readFile,
+            scratch: directory,
+          }),
+        );
       },
     };
   }
@@ -824,6 +912,7 @@ export function swiftAnalyzers(
       needsSwiftFiles: false,
       run: runPeriphery,
     }),
+    dupesAnalyzer(),
     analyzer({
       tool: 'swift-mutate',
       provider: TOOLCHAIN,

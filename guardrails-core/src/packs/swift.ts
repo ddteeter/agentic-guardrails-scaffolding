@@ -3,7 +3,9 @@
  * analyzer table, which lives with its runners in `swift-pack/analyzers.ts`.
  *
  * A Swift stack's tools are not npm packages: a tool is "declared" when the
- * stack's `tools` block pins it, and it is installed with Homebrew.
+ * stack's `tools` block pins it, and it is installed with Homebrew. jscpd
+ * (`swift-dupes`) is the one that is: it is declared by the repository's
+ * `package.json`, and installed with npm at guardrails-core's own pin.
  */
 
 import path from 'node:path';
@@ -11,6 +13,7 @@ import path from 'node:path';
 import { CONFIG_FILE_NAME } from '../config.js';
 import type { SwiftSeams } from '../swift-pack/analyzers.js';
 import { conventionalTests, ownerIn } from '../swift-pack/packages.js';
+import { JSCPD_VERSION } from '../swift-pack/tool-versions.js';
 import type { PackAnalyzer, StackPack } from './pack.js';
 import {
   isSwiftBuildInput,
@@ -29,10 +32,20 @@ The provider that is the toolchain itself: it comes with Xcode.
 */
 const TOOLCHAIN = 'swift';
 
+/**
+The provider that is an npm package.
+*/
+const JSCPD = 'jscpd';
+
 function installHint(provider: string): string {
-  return provider === TOOLCHAIN
-    ? `install Xcode, and point the stack’s "developerDir" in ` +
-        `${CONFIG_FILE_NAME} at its developer directory`
+  if (provider === TOOLCHAIN) {
+    return (
+      `install Xcode, and point the stack’s "developerDir" in ` +
+      `${CONFIG_FILE_NAME} at its developer directory`
+    );
+  }
+  return provider === JSCPD
+    ? `\`npm install --save-dev --save-exact jscpd@${JSCPD_VERSION}\``
     : `\`brew install ${provider}\`, at the version the stack’s "tools" ` +
         `pins in ${CONFIG_FILE_NAME}`;
 }
@@ -56,10 +69,13 @@ export function swiftPack<Analyzer extends PackAnalyzer>(
     isConfigFile: isSwiftConfigFile,
     isBuildInput: isSwiftBuildInput,
     analyzers,
-    // The manifest is not consulted: what a Swift stack asked for is what
-    // it pinned, and every Swift stack asks for the toolchain.
-    isProviderDeclared: (stack, provider) =>
-      provider === TOOLCHAIN || stack.tools?.[provider] !== undefined,
+    // What a Swift stack asked for is what it pinned, and every Swift
+    // stack asks for the toolchain. The manifest is consulted for jscpd
+    // alone, which is an npm package and has no pin of the stack's.
+    isProviderDeclared: (stack, provider, manifest) =>
+      provider === JSCPD
+        ? manifest.has(JSCPD)
+        : provider === TOOLCHAIN || stack.tools?.[provider] !== undefined,
     installHint,
     // The format first, so the lint corrections are made to formatted code.
     // Neither is pin-checked or held to an Xcode here: autofix is silent and

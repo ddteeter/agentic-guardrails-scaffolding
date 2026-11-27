@@ -23,6 +23,14 @@ export const VERSION_ARGS: Readonly<Record<string, readonly string[]>> = {
   xcbeautify: ['--version'],
 };
 
+/**
+ * The one jscpd version `swift-dupes` runs with. It is guardrails-core's
+ * pin, not a stack's: the diff auditor's rules for jscpd were measured
+ * against it, so the two move together. `package.json` names the same
+ * version as an optional peer (`test/peer-dependencies.test.ts`).
+ */
+export const JSCPD_VERSION = '5.4.3';
+
 const VERSION_WORD = /^\d+\.\d+\.\d+$/;
 
 /**

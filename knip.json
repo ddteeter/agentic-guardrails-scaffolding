@@ -1,6 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
+    ".": {
+      // jscpd IS used: test/drift/swift-dupes-runner.test.ts runs its binary
+      // from node_modules/.bin, by a path it builds, to hold the Swift
+      // duplication analyzer to the real tool. Neither knip nor fallow can
+      // follow a path to a binary. Keep in sync with .fallowrc.jsonc.
+      "ignoreDependencies": ["jscpd"]
+    },
     "guardrails-core": {
       // The live Swift guard is a second vitest suite with its own config
       // (`npm run test:swift-live`, vitest.swift-live.config.ts). Its files

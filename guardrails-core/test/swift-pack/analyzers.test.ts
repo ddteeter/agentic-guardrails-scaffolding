@@ -6,8 +6,10 @@
  */
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -23,6 +25,7 @@ import type { StackConfig } from '../../src/packs/pack.js';
 import {
   type SwiftAnalyzer,
   type SwiftSeams,
+  nodeScratchSeams,
   nodeSwiftSeams,
   swiftAnalyzers,
 } from '../../src/swift-pack/analyzers.js';
@@ -346,6 +349,50 @@ describe('nodeSwiftSeams', () => {
   });
 });
 
+describe('nodeScratchSeams', () => {
+  it('lends a new empty directory, and removes it with what was written there', async () => {
+    let lent = '';
+
+    const answer = await nodeScratchSeams.withScratch((directory) => {
+      lent = directory;
+      expect(readdirSync(directory)).toStrictEqual([]);
+      writeFileSync(path.join(directory, 'dupes.json'), '{}');
+      return Promise.resolve('read');
+    });
+
+    expect(answer).toBe('read');
+    expect(path.dirname(lent)).toBe(tmpdir());
+    expect(path.basename(lent)).toMatch(/^guardrails-scratch-./);
+    expect(existsSync(lent)).toBe(false);
+  });
+
+  it('lends a different directory each time', async () => {
+    const lent: string[] = [];
+    const keep = (directory: string): Promise<void> => {
+      lent.push(directory);
+      return Promise.resolve();
+    };
+
+    await nodeScratchSeams.withScratch(keep);
+    await nodeScratchSeams.withScratch(keep);
+
+    expect(new Set(lent).size).toBe(2);
+  });
+
+  it('removes the directory when what it was lent to fails', async () => {
+    let lent = '';
+
+    await expect(
+      nodeScratchSeams.withScratch((directory) => {
+        lent = directory;
+        return Promise.reject(new Error('the scan failed'));
+      }),
+    ).rejects.toThrow('the scan failed');
+    expect(lent).not.toBe('');
+    expect(existsSync(lent)).toBe(false);
+  });
+});
+
 describe('before a pinned tool runs', () => {
   const files = ['ios/Sources/Demo/Tier.swift'];
 
@@ -457,7 +504,12 @@ describe('before a pinned tool runs', () => {
       'xcode-select': { stdout: '/Library/CLT\n' },
     });
     const { developerDir: _developerDirectory, ...elsewhere } = stack();
-    const table = swiftAnalyzers(seams());
+    // Every analyzer but `swift-dupes`, which reads text and needs no
+    // Xcode (`swift-dupes-analyzer.test.ts` holds that it runs without one).
+    const table = swiftAnalyzers(seams()).filter(
+      (each) => each.tool !== 'swift-dupes',
+    );
+    expect(table).toHaveLength(swiftAnalyzers(seams()).length - 1);
     const results = [];
     for (const each of table) {
       results.push(

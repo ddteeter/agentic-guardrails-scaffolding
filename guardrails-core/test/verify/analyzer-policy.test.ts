@@ -99,6 +99,14 @@ describe('analyzerMode', () => {
     ).toBe('required');
   });
 
+  it('defaults swift-dupes to off, whatever package.json names, until the repository turns it on', () => {
+    expect(analyzerMode({}, 'swift-dupes', true)).toBe('off');
+    expect(analyzerMode({}, 'swift-dupes', false)).toBe('off');
+    expect(analyzerMode({ 'swift-dupes': 'auto' }, 'swift-dupes', true)).toBe(
+      'auto',
+    );
+  });
+
   it('lets an explicit complexity setting win over both defaults', () => {
     for (const isDeclared of [true, false]) {
       expect(

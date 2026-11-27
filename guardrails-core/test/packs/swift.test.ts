@@ -78,6 +78,19 @@ describe('the Swift pack', () => {
     ).toBe(false);
   });
 
+  it('calls jscpd declared when package.json names it, whatever the stack pins', () => {
+    expect(pack.isProviderDeclared(stack(), 'jscpd', new Set(['jscpd']))).toBe(
+      true,
+    );
+    expect(
+      pack.isProviderDeclared(
+        stack({ tools: { jscpd: '5.4.3' } }),
+        'jscpd',
+        new Set(['fallow']),
+      ),
+    ).toBe(false);
+  });
+
   it('calls the toolchain itself declared by every Swift stack', () => {
     expect(pack.isProviderDeclared(stack(), 'swift', new Set())).toBe(true);
   });
@@ -85,6 +98,9 @@ describe('the Swift pack', () => {
   it('says how a tool is installed, and that the toolchain comes with Xcode', () => {
     expect(pack.installHint('swiftlint')).toBe(
       '`brew install swiftlint`, at the version the stack’s "tools" pins in guardrails.config.json',
+    );
+    expect(pack.installHint('jscpd')).toBe(
+      '`npm install --save-dev --save-exact jscpd@5.4.3`',
     );
     expect(pack.installHint('swift')).toBe(
       'install Xcode, and point the stack’s "developerDir" in guardrails.config.json at its developer directory',
