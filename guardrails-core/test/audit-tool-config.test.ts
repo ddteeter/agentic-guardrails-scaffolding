@@ -50,6 +50,7 @@ describe('which files have a tool-config rule', () => {
     'ios/.periphery.yml',
     'guardrails-imports.json',
     'ios/guardrails-imports.json',
+    'guardrails.config.json',
   ])('%s does', (file) => {
     expect(toolConfigAuditor(file, noLines)).toBeDefined();
   });
@@ -60,7 +61,8 @@ describe('which files have a tool-config rule', () => {
     'ios/.swiftlint.yml.bak',
     'ios/not.swiftformat',
     'project.yml',
-    'guardrails.config.json',
+    'ios/guardrails.config.json',
+    'my-guardrails.config.json',
     'ios/my-guardrails-imports.json',
     'ios/guardrails-imports.json.bak',
   ])('%s does not', (file) => {
@@ -96,6 +98,7 @@ describe('the lines above the hunk', () => {
       0,
     ],
     ['asked for once by a YAML config', '.swiftlint.yml', 1],
+    ['asked for once by guardrails’ own config', 'guardrails.config.json', 1],
   ])('are %s', (_label, file, asked) => {
     const probe = counting();
     toolConfigAuditor(file, probe.above);
@@ -346,5 +349,109 @@ describe('.swiftformat', () => {
     expect(flagged(file, ['+--disable x'], UNREADABLE)).toEqual([
       '+--disable x',
     ]);
+  });
+});
+
+describe('guardrails.config.json: what Swift mutation testing covers', () => {
+  const file = 'guardrails.config.json';
+
+  it('flags an added line under mutate, mutateExclude or operators, and the key’s own line', () => {
+    expect(
+      flagged(file, [
+        ' {',
+        '   "stacks": [',
+        '     {',
+        '       "pack": "swift",',
+        '+      "root": "ios",',
+        '       "mutate": [',
+        '+        "ios/Packages/*/Sources/**",',
+        '         "ios/Packages/Features/*/Sources/**"',
+        '       ],',
+        '+      "mutateExclude": ["ios/Packages/FeatureUI/**"],',
+        '       "mutation": {',
+        '+        "workers": 4,',
+        '         "operators": [',
+        '+          "EqualityOperator"',
+        '         ]',
+        '       },',
+        '+      "debugTargets": ["DialedDebugHooks"]',
+        '     }',
+        '   ]',
+        ' }',
+      ]),
+    ).toStrictEqual([
+      '+        "ios/Packages/*/Sources/**",',
+      '+      "mutateExclude": ["ios/Packages/FeatureUI/**"],',
+      '+          "EqualityOperator"',
+    ]);
+  });
+
+  it('flags a line that only closes a list it sits under, and nothing after the next key', () => {
+    expect(
+      flagged(file, [
+        '       "mutateExclude": [',
+        '+        "ios/Gen/**"',
+        '+      ],',
+        '+      "tools": { "swiftlint": "0.65.1" },',
+        '+      "packages": ["ios/Packages/*"]',
+      ]),
+    ).toStrictEqual(['+        "ios/Gen/**"', '+      ],']);
+  });
+
+  it('reads the key a hunk begins under from the lines above it', () => {
+    const before = ['{', '  "stacks": [', '    {', '      "mutate": ['];
+
+    expect(flagged(file, ['+        "ios/More/**",'], before)).toStrictEqual([
+      '+        "ios/More/**",',
+    ]);
+    expect(
+      flagged(
+        file,
+        ['+        "ios/More/**",'],
+        [...before, '      ],', '      "packages": ['],
+      ),
+    ).toStrictEqual([]);
+  });
+
+  it('flags nothing in a config that never names those keys', () => {
+    expect(
+      flagged(file, [
+        ' {',
+        '+  "baseBranch": "main",',
+        '   "sanctionedSuppressions": [',
+        '+    { "key": "src/a.ts|cast-any|x as any", "reason": "mutate nothing" }',
+        '   ],',
+        '+  "analyzers": { "swift-mutate": "required" }',
+        ' }',
+      ]),
+    ).toStrictEqual([]);
+  });
+
+  it('does not take a key that merely contains one of the names', () => {
+    expect(
+      flagged(file, [
+        '+  "mutateMore": ["a"],',
+        '+  "premutate": ["b"],',
+        '+  "operatorsList": ["c"]',
+      ]),
+    ).toStrictEqual([]);
+  });
+
+  it('flags nothing when the lines above the hunk cannot be read: this file is every repository’s, and most have no Swift', () => {
+    expect(
+      flagged(file, ['+    "ios/More/**",', '+  ],'], UNREADABLE),
+    ).toStrictEqual([]);
+    // A key inside the hunk is still read.
+    expect(
+      flagged(
+        file,
+        ['+    "x",', '+  "mutate": [', '+    "ios/**"'],
+        UNREADABLE,
+      ),
+    ).toStrictEqual(['+  "mutate": [', '+    "ios/**"']);
+  });
+
+  it('ignores blank lines', () => {
+    expect(flagged(file, ['   "mutate": [', '+', '+   '])).toStrictEqual([]);
   });
 });

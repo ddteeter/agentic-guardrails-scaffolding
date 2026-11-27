@@ -38,6 +38,7 @@ import { changedLineRanges } from '../verify/mutate-ranges.js';
 import type { Violation } from '../violation.js';
 import { parseAstGrepStream } from './ast-grep-adapter.js';
 import { coverageFloor, parseCoverageExport } from './coverage-floor.js';
+import { importRulesOf } from './import-counts.js';
 import { rootForms } from './diagnostic-paths.js';
 import {
   type ManifestRead,
@@ -225,11 +226,6 @@ Where a package's Swift Testing event stream is written, under its `.build`.
 const EVENT_STREAM_FILE = 'guardrails-test-events.jsonl';
 
 /**
-The import rules file a stack has at its root unless it names another.
-*/
-const IMPORT_RULES_FILE = 'guardrails-imports.json';
-
-/**
  * A package whose tests passed and whose coverage could not be read. The
  * floor was not applied, which must not read as the floor being met.
  */
@@ -285,13 +281,6 @@ async function runOverFiles(
     env: tool.env,
   });
   return withExitCodeCheck(name, result, parse(result.stdout));
-}
-
-/**
-The stack's import rules file, repo-relative: the one it names, else its root's.
-*/
-function importRulesOf(stack: StackConfig): string {
-  return stack.importRules ?? path.posix.join(stack.root, IMPORT_RULES_FILE);
 }
 
 const PERIPHERY_SCAN = [

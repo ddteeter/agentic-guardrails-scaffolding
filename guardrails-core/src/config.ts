@@ -13,6 +13,7 @@ import { auditKinds, type AuditKind } from './audit.js';
 import { DEFAULT_STOP_GRACE_SECONDS } from './exec.js';
 import type { GateConfig } from './gate-decision.js';
 import { makeIsLoose } from './loose-rules.js';
+import { parseJsonText } from './json-file.js';
 import type { StackConfig, WholeProjectTrigger } from './packs/pack.js';
 import {
   STACK_PACK_IDS,
@@ -1037,6 +1038,24 @@ A shell command, or `undefined` for anything that is not a non-blank string.
 */
 function pickCommand(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+}
+
+/**
+ * The stacks a `guardrails.config.json` TEXT configures, for a caller that
+ * reads the file out of git rather than off disk (`sanctions-check`, which
+ * compares a branch's stacks with its merge base's). Empty when the text
+ * configures none, whatever the reason: no key, no usable entry, or a text
+ * that is not a config at all.
+ */
+export function parseStacksJson(text: string): StackConfig[] {
+  const { parsed } = parseJsonText(text);
+  const { configured } = pickStacks(
+    isRecord(parsed) ? parsed.stacks : undefined,
+  );
+  // `Object.values` of nothing rather than a `?? []` default: an empty
+  // array literal here carries a mutant no caller can tell from the
+  // original (a stack list holding one non-stack reads as no Swift stack).
+  return Object.values(configured ?? {});
 }
 
 /** The policy file's name, exported so the modules that read it, name it in a

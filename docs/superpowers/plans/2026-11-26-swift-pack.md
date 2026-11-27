@@ -459,3 +459,84 @@ tool first.
   leaving every fixture unchanged.
 - Never run on this branch: the push gate (`gate --mode=push`,
   `test:coverage`, `check:graph`). Nothing was pushed.
+
+## GR-15 (macOS lane, continued by a second session on `sprint/swift-pack-2`)
+
+Design: the same document, "GR-15 — the mutation runner". Order: measure by
+hand, design, then the report (against the reader that consumes it), the
+request, the sandbox, the worker loop, the plan, the entry point, the CLI
+command, the live case; then the analyzer; then the owner's two decisions
+(`QUESTIONS.md` entries 10 and 21).
+
+### Verification log, GR-15
+
+#### Measured by hand, before the design (Xcode 26.6, Swift 6.3.3)
+
+A package `Core` with a local dependency `../Base`, in a scratch directory:
+
+- mirrored with `rsync -a --delete --exclude .build` (openrsync, protocol
+  29), it builds at the mirror's path, and `../Base` resolves only when
+  `Base` is mirrored beside it;
+- cold `swift build --build-tests` 6.6 s; `swift test --skip-build --filter
+CoreTests` 1.7 s; per mutant, warm, build 1.1 to 2.7 s and test 1.0 s;
+- a mutant of the original's byte length, written straight after a restore,
+  is rebuilt;
+- `--filter` twice is a union; a filter that matches nothing runs no test
+  and exits 0;
+- an anchored `--exclude /.guardrails/mutation` keeps a sandbox store out
+  of a mirror of the directory that holds it, and a nested directory of the
+  same name is still copied;
+- **`swift test` runs its tests in `swiftpm-testing-helper`, which is in a
+  process group of its own.** After SIGKILL or SIGTERM to `swift test`'s
+  group the helper is still running (reparented to launchd, spinning on the
+  hanging mutant). After SIGINT to the group, `swift test` stops it: closed
+  in about 50 ms, nothing left.
+
+#### The runner (`fdbbd9d`)
+
+- `test/swift-mutate-{report,request,sandbox,worker,plan,run}.test.ts` and
+  `test/cli-swift-mutate.test.ts`: the toolchain is a script of results.
+  The report is held against `isStrykerReportJson` and `parseStrykerJson`,
+  the reader that consumes it.
+- Live, `test/swift-live/mutate.live.ts`, through `runCommand` and
+  `spawnExec`: nine mutants of two files over a package with a local
+  dependency, two workers. Six killed, one survived (`>=` to `>`, the
+  boundary the tests miss), one timed out (`while left > 0` to `while
+true`) with nothing left running out of the sandboxes afterwards, one
+  compile error (`first + second` over two strings to `-`, with the
+  compiler's own words as its reason). The package itself is untouched and
+  has no `.build`; each sandbox ends holding the original sources. A second
+  run from the warm sandboxes, after a change to the package, gives the
+  same verdicts. A package whose tests fail exits 2 with what they said.
+- **A fact the design had guessed wrong:** with warnings as errors on the
+  target, a condition made constant (`if true`, `while false`) still
+  compiles. The compiler does not warn of the branch it makes unreachable,
+  so those mutants are killed or survive on the tests, and do not count
+  toward the compile-error share.
+- Both boundary rules hold (`npm run depcruise`); the runner imports no
+  `child_process`.
+
+#### The analyzer (`086dc97`)
+
+- `test/swift-pack/{mutation-request,swift-mutate-analyzer,swift-mutate-wiring}.test.ts`.
+- Live: the registered analyzer, started through the **built** CLI as a
+  process of its own, over the same fixture: the request it wrote names
+  `Packages/Base` as a local dependency and `CoreTests` as the filter, both
+  read from the real `swift package dump-package`; one violation,
+  `swift-mutate/survived` at `Tier.swift:4`.
+- Existing tests changed: `test/verify/stacks.test.ts` (the Swift table's
+  list gained `swift-mutate`). The lock's two violation builders moved from
+  `verify/index.ts` to `verify/lock-violations.ts` unchanged;
+  `test/verify/stryker-lock.test.ts` passes as it was.
+
+#### The counts and the report (entries 10 and 21)
+
+- `test/swift-pack/{import-counts,stack-changes}.test.ts`,
+  `test/verify/import-counts.test.ts`, `test/cli-swift-approvals.test.ts`,
+  and new cases in `test/audit-tool-config.test.ts` and
+  `test/config.test.ts`.
+- Existing tests changed: `test/audit-tool-config.test.ts`
+  (`guardrails.config.json` moved from the files with no rule to the files
+  with one).
+- Parity: `test/parity.test.ts` passed after each of the three code
+  commits' changes; `git status` shows no golden changed.

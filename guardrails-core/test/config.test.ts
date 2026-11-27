@@ -1422,6 +1422,55 @@ describe('stacks: the Swift keys (GR-07)', () => {
     ).toStrictEqual([{ ...ios, mutateExclude: [] }]);
   });
 
+  it('reads the import counts, each a whole number that is not negative', () => {
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', importCounts: { rules: 6, names: 0 } },
+        { pack: 'swift', root: 'mac', importCounts: { names: 19, extra: 1 } },
+        { pack: 'swift', root: 'tv', importCounts: {} },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, importCounts: { rules: 6, names: 0 } },
+        { ...ios, root: 'mac', importCounts: { names: 19 } },
+        { ...ios, root: 'tv', importCounts: {} },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('drops an import count of the wrong shape, by name', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          importCounts: { rules: -1, names: 2.5 },
+        },
+        { pack: 'swift', root: 'mac', importCounts: { rules: '6', names: 4 } },
+        { pack: 'swift', root: 'tv', importCounts: 6 },
+        { pack: 'swift', root: 'car', importCounts: [6, 19] },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, importCounts: {} },
+        { ...ios, root: 'mac', importCounts: { names: 4 } },
+        { ...ios, root: 'tv' },
+        { ...ios, root: 'car' },
+      ],
+      warnings: [
+        'stacks entry 1: importCounts.rules is not a whole number, 0 or ' +
+          'more; ignored',
+        'stacks entry 1: importCounts.names is not a whole number, 0 or ' +
+          'more; ignored',
+        'stacks entry 2: importCounts.rules is not a whole number, 0 or ' +
+          'more; ignored',
+        'stacks entry 3: importCounts is not an object of counts; ignored',
+        'stacks entry 4: importCounts is not an object of counts; ignored',
+      ],
+    });
+  });
+
   it('reads the mutation runner’s settings', () => {
     expect(
       stacksOf([

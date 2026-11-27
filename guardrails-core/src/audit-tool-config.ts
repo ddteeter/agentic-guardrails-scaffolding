@@ -38,19 +38,22 @@ export function withoutComment(text: string): string {
 
 const YAML_KEY = /^\s*([\w-]+)\s*:/;
 
+const JSON_KEY = /^\s*"([\w-]+)"\s*:/;
+
 /**
- * A YAML file in which some keys are escapes. Tracks the last key seen, at
- * any indentation: every non-key line (a list item, a continuation) belongs
- * to it.
+ * A file of keys in which some keys are escapes. Tracks the last key seen,
+ * at any indentation: every non-key line (a list item, a continuation, a
+ * closing bracket) belongs to it.
  *
  * `before` holds the post-change lines above the hunk. Without it the key a
- * hunk begins under is unknown, and a line under an unknown key is treated as
- * an escape: an over-match rather than a miss, the same choice the Swift
- * lexer makes for a hunk that begins inside a comment.
+ * hunk begins under is unknown, and `isEscapeWhenUnknown` says how a line
+ * under an unknown key is read.
  */
-function yamlAuditor(
-  isEscapeKey: (key: string) => boolean,
+function keyedAuditor(
+  key: RegExp,
+  isEscapeKey: (name: string) => boolean,
   before: readonly string[] | undefined,
+  isEscapeWhenUnknown: boolean,
 ): ToolConfigAuditor {
   let isUnderEscape: boolean | undefined;
   const isEscape = (text: string): boolean => {
@@ -58,11 +61,11 @@ function yamlAuditor(
     if (content.trim() === '') {
       return false;
     }
-    const key = YAML_KEY.exec(content)?.[1];
-    if (key !== undefined) {
-      isUnderEscape = isEscapeKey(key);
+    const name = key.exec(content)?.[1];
+    if (name !== undefined) {
+      isUnderEscape = isEscapeKey(name);
     }
-    return isUnderEscape ?? true;
+    return isUnderEscape ?? isEscapeWhenUnknown;
   };
   if (before !== undefined) {
     // A readable file starts under no key at all, and its lines above the
@@ -73,6 +76,48 @@ function yamlAuditor(
     }
   }
   return { line: isEscape };
+}
+
+/**
+ * A YAML tool config. A line under an unknown key is treated as an escape:
+ * an over-match rather than a miss, the same choice the Swift lexer makes
+ * for a hunk that begins inside a comment.
+ */
+function yamlAuditor(
+  isEscapeKey: (key: string) => boolean,
+  before: readonly string[] | undefined,
+): ToolConfigAuditor {
+  return keyedAuditor(YAML_KEY, isEscapeKey, before, true);
+}
+
+/**
+guardrails' own config, by the name it is read under at the repository root.
+*/
+const GUARDRAILS_CONFIG = 'guardrails.config.json';
+
+const MUTATION_SCOPE_KEYS = new Set(['mutate', 'mutateExclude', 'operators']);
+
+/**
+ * `guardrails.config.json`, for the three keys that say what Swift mutation
+ * testing covers: a stack's `mutate` and `mutateExclude`, and the runner's
+ * `operators`. A line added under one changes the scope, and which way
+ * cannot be read off one line, so each is the owner's to pass. (A line
+ * deleted from one adds nothing to see; `sanctions-check` prints the
+ * change against the merge base.)
+ *
+ * This is every repository's config, and most have no Swift stack: a line
+ * under an unknown key is NOT an escape here, so a hunk whose file cannot
+ * be read flags nothing rather than everything.
+ */
+function guardrailsConfigAuditor(
+  before: readonly string[] | undefined,
+): ToolConfigAuditor {
+  return keyedAuditor(
+    JSON_KEY,
+    (name) => MUTATION_SCOPE_KEYS.has(name),
+    before,
+    false,
+  );
 }
 
 /**
@@ -144,6 +189,9 @@ export function toolConfigAuditor(
   }
   if (name === IMPORT_RULES_FILE) {
     return importRulesAuditor();
+  }
+  if (file === GUARDRAILS_CONFIG) {
+    return guardrailsConfigAuditor(above());
   }
   const isEscapeKey = yamlEscapeKeys(name);
   return isEscapeKey === undefined

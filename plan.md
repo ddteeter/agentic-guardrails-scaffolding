@@ -427,6 +427,36 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **An autofix turned working code into a type error (2026-11-27, open;
+  found on the Swift-pack lane, GR-15).** PostToolUse `eslint --fix`
+  rewrote `OPERATOR_NAMES.some((name) => name === value)` to
+  `OPERATOR_NAMES.includes(value)` (`unicorn/prefer-includes`). `value` is
+  `unknown` and the list is a tuple of string literals, so `includes`
+  does not accept it: `tsc` failed on a line the author never wrote. The
+  second case of the silent class converting a finding rather than removing
+  it (the first is the `no-useless-undefined` pair below), and this one
+  breaks the build instead of trading lint errors. Candidate: run `tsc` on
+  the file after a fix that changed it and revert the fix when it adds an
+  error; or drop the fix for rules whose rewrite changes a call's types.
+- **The same three findings, on every commit of a second day (2026-11-27,
+  open; same lane).** Four code commits were each blocked once. What the
+  pointer counted against what blocked: 7 and 4, 14 and 5, 17 and 2, 13
+  and 4; the rest were `guardrails/mutation-deferred` warnings
+  that say "Nothing to do". Twice the fixer wanted a new file for shared
+  code and was refused it by the scope-lock, put the helper in a file that
+  happened to be in the manifest (`recording.ts`, `mutation-request.ts`),
+  and said so; the main agent moved one. And `fallow/code-duplication`
+  again paired two unrelated runs of `readonly` interface fields
+  (`packs/pack.ts` and the runner's `report.ts`); the green fix was to
+  rewrite one interface as a `Record` of its keys, which reads worse and
+  documents less. All three are recorded below from the first day; this
+  entry is the count.
+- **Committing in small steps fights the unused-export check (2026-11-27,
+  open; same lane).** A commit that adds a module before its caller is
+  blocked by `knip/types` for the exports the next commit needs. The fixer
+  removes the `export`; the next commit puts it back. Harmless, and it
+  pushes toward larger commits than the house rule asks for. Candidate:
+  none cheap; noted so the pattern is recognised.
 - **The scope-lock kept a fixer from putting shared code where it belonged
   (2026-11-26, open; found on the Swift-pack lane, second half).** Four
   `fallow/code-duplication` findings between two new adapters

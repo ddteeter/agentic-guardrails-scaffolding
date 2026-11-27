@@ -109,6 +109,24 @@ version: unreleased
 - **An added line in `guardrails-imports.json` is a `tool-config-escape`**
   for the diff auditor: the file holds only the stack's boundaries, and an
   agent does not move them. (The file was already on the fixer denylist.)
+- **A Swift stack declares what its import rules hold:**
+  `"importCounts": { "rules": 6, "names": 19 }` on the stack (the entries of
+  the file's `forbidden`; and every layer's members and every rule's
+  `modules`, added up). Every rung and `sanctions-check` compare them with
+  the file, and a difference is `guardrails/import-count-drift`, an error
+  on `guardrails.config.json`. This is what catches a rule or a name
+  **deleted** from the rules file, which adds no line for the diff auditor
+  to flag. A rules file with content and no `importCounts` is the same
+  error. Changing a count is the developer's to approve: ask, as for a
+  sanction.
+- **An added line under `mutate`, `mutateExclude` or `operators` in
+  `guardrails.config.json` is a `tool-config-escape`**: it changes what
+  Swift mutation testing covers.
+- **`sanctions-check` prints a Swift stack's loosenings since the merge
+  base**, after the new grants and under their own headings: an import
+  count that went down, and any change to `mutate`, `mutateExclude` or
+  `mutation.operators`. Printed, not failed on. A repository with no Swift
+  stack sees the same output as before.
 - **`periphery`, at the commit rung** (pinned in `tools`, like the other
   Swift tools; unpinned it is off). For each covered package it runs
   `periphery scan --format json --retain-public` from the package directory

@@ -1446,26 +1446,43 @@ the YAML configs are (the last key seen owns the lines after it). Like the
 import rules, one line does not say which way it moves the scope, so each
 is the owner's to pass. The file was already on the fixer denylist.
 
-### The import-rule count (`QUESTIONS.md` entry 10, the owner's decision)
+### The import counts (`QUESTIONS.md` entries 10 and 21, the owner's decisions)
 
-A Swift stack declares `importRuleCount`: the number of entries in its
-import rules file's `forbidden` list. It is checked beside the sanction
-counts (`runVerify`, every rung; and `sanctions-check`), by reading two
-files and nothing else:
+A Swift stack declares what its import rules file holds:
 
-- declared and found differ, in either direction:
-  `guardrails/import-rule-count-drift`, an error filed against
+```jsonc
+"importCounts": { "rules": 6, "names": 19 }
+```
+
+`rules` is the number of entries in the file's `forbidden` list. `names` is
+every layer's members and every rule's `modules`, added up. Both are counted
+from the raw JSON (a rule the rules parser rejects is still a rule someone
+wrote). They are checked beside the sanction counts (`runVerify`, every
+rung; and `sanctions-check`), by reading two files and nothing else:
+
+- a declared count and the file differ, in either direction:
+  `guardrails/import-count-drift`, an error filed against
   `guardrails.config.json`, which the fixer scope-lock denies;
-- the file has rules and the stack declares no count: the same error (a
-  count nobody wrote protects nothing);
+- the file holds rules or names and the stack declares no count of them:
+  the same error (a count nobody wrote protects nothing);
 - no rules file and no count: nothing.
 
-A deleted rule therefore fails every rung until the count is lowered, and
-lowering it is an edit to `guardrails.config.json`, which is where a
-sanction is granted and where the developer is asked first.
-`sanctions-check` prints a count lower than the merge base's under its own
-heading and passes, as it does for a new grant: the pull request is where
-it is approved.
+A deleted rule, layer member or module therefore fails every rung until the
+count is lowered, and lowering it is an edit to `guardrails.config.json`,
+which is where a sanction is granted and where the developer is asked
+first. There is no structural diff: an addition has to raise the count too.
+
+### What `sanctions-check` prints (entry 21)
+
+After the new grants, and like them printed for the reviewer and never
+failed on, from the stacks of the config at the merge base and at the head:
+
+- each import count that went **down** (to a lower number, or to not set);
+- each change, either way, to what Swift mutation testing covers: a
+  stack's `mutate`, `mutateExclude`, or `mutation.operators`.
+
+Stacks are matched by `root`. A repository with no Swift stack prints
+nothing more than it did.
 
 ### GR-15 open questions
 
@@ -1493,11 +1510,22 @@ Guesses, each for the owner or the next lane to confirm or change:
     repository; the run is not added to the machine-wide run log.
 11. At ci the analyzer mutates the branch's changed lines, as at push;
     whole-scope runs are GR-19's.
-12. The rule count is the length of `forbidden`. **A deleted layer member,
-    or a deleted module inside a rule written one per line, is still
-    invisible** (`QUESTIONS.md` entry 21).
-13. **A deleted `mutate` glob or operator name is invisible in the same
-    way** (entry 21).
+12. A count the stack does not declare is held to zero, so a rules file
+    with content and no `importCounts` is an error rather than unchecked.
+13. `names` counts layer members and rule modules, as decided. A rule's
+    `from`, `to` or `rule` deleted as a line of its own (a rule written
+    one key per line) changes neither count and adds no line.
+14. In `guardrails.config.json`, a line under an unknown key (the file
+    above the hunk could not be read) is **not** flagged, unlike in the
+    Swift tools' own configs: it is every repository's config, and most
+    have no Swift stack.
+15. The runner's directory is kept out of git by a `.gitignore` of its own
+    (`*`), written by the analyzer, rather than by a new line in the
+    seeded `.gitignore` block.
+16. A changed file in the mutation scope but in no package is an error.
+17. A timed-out mutant counts as killed and is not re-tested alone (the
+    Stryker analyzer re-tests its timeouts, #202); on a loaded machine a
+    slow run could read as a kill.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

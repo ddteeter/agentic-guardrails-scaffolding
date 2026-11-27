@@ -22,6 +22,7 @@ import {
   type RepoConfig,
   type SanctionedFile,
   parseSanctionsJson,
+  parseStacksJson,
   readConfigText,
   seedSettingsOf,
   toGateConfig,
@@ -148,6 +149,11 @@ import { parseRuns, runLogPath } from './run-log.js';
 import { formatStats, parseSince, summarizeRuns } from './run-stats.js';
 import { resolveBaseReference } from './verify/git.js';
 import { swiftMutate } from './swift-mutate/run.js';
+import {
+  type ImportCountDrift,
+  importCountDrift,
+} from './swift-pack/import-counts.js';
+import { stackChangeReport } from './swift-pack/stack-changes.js';
 
 export interface CliDependencies {
   exec: Exec;
@@ -1426,6 +1432,32 @@ function reportPlacementIssues(
   );
 }
 
+/**
+ * A Swift stack's import count that its rules file no longer matches
+ * (`swift-pack/import-counts.ts`). Factual, like a sanction count that
+ * drifted, so it blocks: a deleted rule is a boundary nobody approved
+ * loosening.
+ */
+function reportImportCountDrift(
+  dependencies: CliDependencies,
+  drifts: readonly ImportCountDrift[],
+): void {
+  for (const drift of drifts) {
+    const declared =
+      drift.declared === undefined ? 'nothing' : String(drift.declared);
+    dependencies.stderr(
+      `  - ${drift.root}: importCounts.${drift.what} declares ${declared}, ` +
+        `${drift.file} has ${drift.found}\n`,
+    );
+  }
+  dependencies.stderr(
+    `guardrails: ${drifts.length} import count(s) in ${CONFIG_FILE} no ` +
+      `longer match a Swift stack’s import rules. A rule or a name was ` +
+      `removed or added without its count: change the count only with the ` +
+      `developer’s approval, as for a sanction.\n`,
+  );
+}
+
 async function sanctionsCheckCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
@@ -1462,6 +1494,12 @@ async function sanctionsCheckCommand(
   }
 
   const config = loadConfig(dependencies.cwd);
+  const stacks = Object.values(config.stacks.configured ?? {});
+  const importDrift = importCountDrift(stacks, readSource);
+  if (importDrift.length > 0) {
+    reportImportCountDrift(dependencies, importDrift);
+    return 1;
+  }
   // Resolve the base branch first: in a CI checkout it exists only as
   // `origin/<branch>`, and an unresolved merge-base would silently make every
   // entry read as newly granted -- turning the one report a reviewer relies on
@@ -1495,12 +1533,19 @@ async function sanctionsCheckCommand(
   // ArrayDeclaration mutant would be provably equivalent and need a sanctioned
   // suppression. (StringLiteral is globally excluded in stryker.conf.json, so
   // the literal introduces no mutant of its own.)
-  const baseParsed = parseSanctionsJson(base.code === 0 ? base.stdout : '{}');
+  const baseText = base.code === 0 ? base.stdout : '{}';
+  const baseParsed = parseSanctionsJson(baseText);
   const known = baseParsed.valid;
   const knownFiles = baseParsed.files;
   const grants = newlySanctioned(known, headSanctions);
   const fileGrants = newlySanctionedFiles(knownFiles, headFiles);
   reportNewGrants(dependencies, grants, fileGrants);
+  // What the branch did to a Swift stack that the diff auditor cannot see
+  // as an added line. Printed like a grant, and for the same reader.
+  const changes = stackChangeReport(parseStacksJson(baseText), stacks);
+  for (const line of changes) {
+    dependencies.stderr(`${line}\n`);
+  }
   return 0;
 }
 

@@ -49,6 +49,21 @@ export interface Allowance {
  * set it (and always absent for another pack), so its reader supplies the
  * default.
  */
+/**
+ * How many rules and names a stack's import rules file holds, declared so
+ * that a deletion from the file fails a check (`swift-pack/import-counts.ts`).
+ */
+export interface ImportCounts {
+  /**
+  The entries of the file's `forbidden`.
+  */
+  rules?: number;
+  /**
+  Every layer's members and every rule's `modules`, added up.
+  */
+  names?: number;
+}
+
 export interface SwiftStackKeys {
   /**
    * The Xcode developer directory every Swift tool runs with, as
@@ -98,6 +113,10 @@ export interface SwiftStackKeys {
   The import rules file, repo-relative. Absent means the one at the stack root.
   */
   importRules?: string;
+  /**
+  What the import rules file is held to hold.
+  */
+  importCounts?: ImportCounts;
 }
 
 /**

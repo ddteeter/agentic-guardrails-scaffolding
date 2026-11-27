@@ -83,6 +83,10 @@ import { npmInstallHint, typescriptPack } from '../packs/typescript.js';
 import { nodeSwiftSeams, swiftAnalyzers } from '../swift-pack/analyzers.js';
 import { repoSourceReader } from '../repo-source.js';
 import { sanctionIntegrity, toIntegrityViolations } from '../sanctions.js';
+import {
+  importCountDrift,
+  toImportCountViolations,
+} from '../swift-pack/import-counts.js';
 import type { Violation } from '../violation.js';
 import { withPackages } from '../workspaces.js';
 import {
@@ -2905,7 +2909,16 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
   // checked-in policy file, not of this run's change set.
   const readSource = options.readSource ?? repoSourceReader(options.repoRoot);
   const integrity = sanctionIntegrity(readSource(CONFIG_FILE_NAME), readSource);
-  violations.push(...toIntegrityViolations(integrity, CONFIG_FILE_NAME));
+  // With them, the import counts of a Swift stack, for the same reason: two
+  // file reads say whether a rule was deleted from the stack's import
+  // rules, which no diff shows as an added line.
+  violations.push(
+    ...toIntegrityViolations(integrity, CONFIG_FILE_NAME),
+    ...toImportCountViolations(
+      importCountDrift(stacks, readSource),
+      CONFIG_FILE_NAME,
+    ),
+  );
 
   const selection = selectStacks(stacks, packs, options.stack);
   violations.push(...selection.violations);
