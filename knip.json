@@ -2,6 +2,11 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     "guardrails-core": {
+      // The live Swift guard is a second vitest suite with its own config
+      // (`npm run test:swift-live`, vitest.swift-live.config.ts). Its files
+      // end in `.live.ts` so the default suite does not pick them up, which
+      // also means knip's vitest plugin does not: they are named here.
+      "entry": ["test/swift-live/**/*.live.ts"],
       "project": ["src/**/*.ts", "test/**/*.ts"],
       // Self-contained knip drift-probe fixture, excluded the same way it's
       // excluded from tsconfig.json/eslint.config.js/.fallowrc.jsonc — keep

@@ -23,6 +23,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:swift-live": "vitest run --config vitest.swift-live.config.ts",
     "check:graph": "fallow --coverage coverage/coverage-final.json --fail-on-issues",
     "check:graph:full": "fallow --coverage coverage/coverage-final.json",
     "depcruise": "depcruise --output-type err .",

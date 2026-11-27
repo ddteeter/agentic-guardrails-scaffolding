@@ -72,3 +72,32 @@ A consumer-visible change gets a line in `upgrades/unreleased.md`; cutting a
 release renames that file to `<version>.md`. A release that changes no
 verdict still says so, in one line, so an agent reading the notes between two
 pins is told there is nothing to do.
+
+## The live Swift guard (`npm run test:swift-live`)
+
+The Swift adapters are unit-tested against tool output recorded on a Mac
+(`guardrails-core/test/fixtures/swift-tools/`). Nothing in `npm test` runs a
+Swift tool, because the CI job is Ubuntu. The check that the recordings
+still match the real tools is a separate suite:
+
+```sh
+npm run test:swift-live                 # run every scenario through the real tool
+SWIFT_RECORD=1 npm run test:swift-live  # re-record, then read `git diff`
+```
+
+It needs macOS, Xcode at `/Applications/Xcode.app` and the pinned tools
+(`guardrails-core/test/swift-tools/pins.ts`). Without them, or with a tool at
+another version, it **fails**; it never skips.
+
+Run it:
+
+- **on every Swift tool bump** (Xcode, SwiftLint, SwiftFormat, ast-grep,
+  Periphery, XcodeGen, xcbeautify): move the pin, re-record, and review the
+  diff of the recordings the way a lockfile-only golden change is reviewed.
+  The upgrade review in `CLAUDE.md` (loose rules, suppression syntax) applies
+  to these tools too;
+- **before a release that changes anything under
+  `guardrails-core/src/swift-pack/`**;
+- **in the macOS CI job**, once there is one (the runner decision is the
+  owner's; `QUESTIONS.md` entry 18). Until then nothing runs it
+  automatically.

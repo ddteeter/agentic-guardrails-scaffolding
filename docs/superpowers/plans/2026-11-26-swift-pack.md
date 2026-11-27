@@ -285,3 +285,33 @@ b` over two string variables still becomes `a - b`, and `.first` on a
 - Baseline (`QUESTIONS.md` entry 3): the 0.14.2 CLI, built from tag
   `v0.14.2` in a scratch directory, was run over all 20 fixtures and four
   commands. 80 of 80 results are identical to the 0.19.0 goldens.
+
+## The second half (macOS lane, branch `sprint/swift-pack-2`)
+
+Design: the same document, "The Swift pack, second half". Order: GR-07,
+GR-09, GR-08, GR-11, then GR-15 and GR-10 if time allows. Every step is
+test-first; each adapter is written against output recorded from the real
+tool first.
+
+### Verification log, second half
+
+#### Live suite runs (`npm run test:swift-live`)
+
+| when (local)     | head      | versions                                                                                                                           | result                                     |
+| ---------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| 2026-11-26 21:28 | `fa13278` | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay) |
+
+#### GR-07
+
+- Recorded first: 21 scenarios (`test/swift-tools/scenarios.ts`), each run
+  through the real tool into `test/fixtures/swift-tools/`.
+- What the recordings showed that the plan did not say: SwiftLint without an
+  Xcode developer directory dies by SIGTRAP (the exit code reads 0 with a
+  signal, or 133 through a shell); SwiftLint reports `/tmp/…` for a file
+  passed as `/private/tmp/…`; a broken `Package.swift` is reported on stderr
+  in the default diagnostic style, twice, whatever `-diagnostic-style` says;
+  an error stops the build before later warnings are printed; ast-grep's
+  stream order differs between runs; ast-grep exits 3 with no `sgconfig.yml`.
+- The four parsers and the version reader (`src/swift-pack/`): 57 tests,
+  Stryker over `src/swift-pack/**` 255 killed, 0 survived, 0 without
+  coverage (`StringLiteral` excluded, as everywhere).

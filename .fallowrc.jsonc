@@ -9,7 +9,15 @@
   // imports it and its exports are read by stryker's plugin loader. knip finds
   // it through its tsup plugin (it is a tsup entry); fallow does not, so it is
   // named here.
-  "entry": ["guardrails-core/src/stryker-progress-plugin.ts"],
+  //
+  // The live Swift guard (`npm run test:swift-live`) is a second vitest suite
+  // whose files end in `.live.ts`, outside the default suite's include, so
+  // nothing reaches them from an entry fallow knows. Keep in sync with
+  // knip.json's matching entry.
+  "entry": [
+    "guardrails-core/src/stryker-progress-plugin.ts",
+    "guardrails-core/test/swift-live/**/*.live.ts",
+  ],
   "ignorePatterns": [
     "dist/",
     "coverage/",
