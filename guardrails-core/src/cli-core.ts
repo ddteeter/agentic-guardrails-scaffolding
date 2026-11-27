@@ -147,6 +147,7 @@ import { STACK_PACK_IDS, isStackPackId } from './packs/stacks.js';
 import { parseRuns, runLogPath } from './run-log.js';
 import { formatStats, parseSince, summarizeRuns } from './run-stats.js';
 import { resolveBaseReference } from './verify/git.js';
+import { swiftMutate } from './swift-mutate/run.js';
 
 export interface CliDependencies {
   exec: Exec;
@@ -2840,6 +2841,29 @@ function statsCommand(dependencies: CliDependencies, rest: string[]): number {
 }
 
 /**
+ * `swift-mutate --request <file>`: the Swift mutation runner (GR-15), which
+ * the `swift-mutate` analyzer starts as a process of its own so that it can
+ * hold the machine's lock around it. The runner imports no `child_process`;
+ * this hands it the CLI's `exec`, with every command in a process group of
+ * its own: one that runs out of time is then stopped with an interrupt
+ * first, and only an interrupted `swift test` stops its test helper.
+ */
+function swiftMutateCommand(
+  dependencies: CliDependencies,
+  rest: string[],
+): Promise<number> {
+  return swiftMutate(rest, {
+    cwd: dependencies.cwd,
+    env: dependencies.env ?? process.env,
+    log: (line) => {
+      dependencies.stderr(`${line}\n`);
+    },
+    spawn: (command, args, options) =>
+      dependencies.exec(command, args, { ...options, processGroup: true }),
+  });
+}
+
+/**
 The commands that take nothing but the dependencies and their own arguments.
 */
 type PlainCommand = (
@@ -2861,6 +2885,7 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['mutation-fingerprint', mutationFingerprintCommand],
   ['lock', lockCommand],
   ['preflight', preflightCommand],
+  ['swift-mutate', swiftMutateCommand],
 ]);
 
 export async function runCommand(
@@ -2930,6 +2955,7 @@ export async function runCommand(
           '  lock [--timeout=<seconds>] -- <cmd> [args…]\n' +
           '  lock-status | mutation-fingerprint\n' +
           '  stats [--since=7d|24h|90m] [--project=<name>] [--repo=<folder>] [--json]\n' +
+          '  swift-mutate --request <file>\n' +
           '  autofix | audit | sanctions-check | install-hooks\n' +
           '  state | report | scope-check | session-start | session-end\n',
       );

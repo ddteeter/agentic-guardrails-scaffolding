@@ -6,8 +6,9 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 18's CI half, 19, and 21. Entry 5 is verified (GR-07);
-entries 10 and 20 are decided (10's rule count is still to build, at GR-15).
+the later lanes), 18's CI half, and 19. Entry 5 is verified (GR-07);
+entries 10, 20 and 21 are decided (10's rule count and 21's two checks are
+built with GR-15).
 
 ## 1. Release numbering for the pack — DECIDED
 
@@ -318,7 +319,17 @@ owner approved, rather than in advance.
 
 **Meanwhile.** Nothing is seeded, in the code or in `init`'s seeds.
 
-## 21. What the rule count does not see, and the runner's config has the same gap
+## 21. What the rule count does not see, and the runner's config has the same gap — DECIDED
+
+**Decision (Owner, 2026-11-27): both checks,** built in the lane that builds
+GR-15, after the runner is green. (a) A second held number, the count of
+names in the import rules file (layer members plus every rule's modules),
+checked the same way as the rule count, with no structural diff. (b)
+`sanctions-check` prints any stack whose `mutate`, `mutateExclude` or
+`operators` differ from the merge base's, under its own heading, the way it
+prints a new grant.
+
+The original entry follows.
 
 **What.** Entry 10's decision is a count of the rules in
 `guardrails-imports.json`, built at GR-15 as `importRuleCount` on the

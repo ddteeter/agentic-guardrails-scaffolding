@@ -121,6 +121,20 @@ export function normaliseRecorded(text: string, root: string): string {
 }
 
 /**
+Write each of `files` (relative path to content) under `directory`, making
+the directories between.
+*/
+export function writeFiles(
+  directory: string,
+  files: Readonly<Record<string, string>>,
+): void {
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+    writeFileSync(path.join(directory, file), content);
+  }
+}
+
+/**
  * Run `scenario` through the real tool in a fresh directory, which is
  * removed afterwards (a Swift build leaves a `.build` of some megabytes).
  * `inspect` sees the run while its directory still exists.
@@ -132,10 +146,7 @@ export async function runScenario<Result>(
   const root = mkdtempSync(path.join(tmpdir(), 'guardrails-swift-'));
   const emptyDeveloperDirectory = path.join(root, '.no-xcode');
   try {
-    for (const [file, content] of Object.entries(scenario.files)) {
-      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-      writeFileSync(path.join(root, file), content);
-    }
+    writeFiles(root, scenario.files);
     mkdirSync(emptyDeveloperDirectory);
     const developerDirectory =
       scenario.developerDir === 'no-xcode'

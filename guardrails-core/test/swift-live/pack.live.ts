@@ -7,7 +7,6 @@
 
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -24,6 +23,7 @@ import type { StackConfig } from '../../src/packs/pack.js';
 import { stackPacks } from '../../src/verify/index.js';
 import type { Violation } from '../../src/violation.js';
 import { TOOL_PINS, XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
+import { writeFiles } from '../swift-tools/recording.js';
 import {
   CORE_MANIFEST,
   DEAD_CODE,
@@ -59,10 +59,7 @@ Write `files` to a new temporary directory, and say where.
 */
 function materialise(files: Readonly<Record<string, string>>): string {
   const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-swift-pack-'));
-  for (const [file, content] of Object.entries(files)) {
-    mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
-    writeFileSync(path.join(directory, file), content);
-  }
+  writeFiles(directory, files);
   return directory;
 }
 
