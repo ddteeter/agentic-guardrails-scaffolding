@@ -13,6 +13,7 @@ import type { SwiftSeams } from '../swift-pack/analyzers.js';
 import { conventionalTests, ownerIn } from '../swift-pack/packages.js';
 import type { PackAnalyzer, StackPack } from './pack.js';
 import {
+  isSwiftBuildInput,
   isSwiftConfigFile,
   isSwiftFile,
   isSwiftTestFile,
@@ -53,6 +54,7 @@ export function swiftPack<Analyzer extends PackAnalyzer>(
     isSourceFile: isSwiftFile,
     isTestFile: isSwiftTestFile,
     isConfigFile: isSwiftConfigFile,
+    isBuildInput: isSwiftBuildInput,
     analyzers,
     // The manifest is not consulted: what a Swift stack asked for is what
     // it pinned, and every Swift stack asks for the toolchain.

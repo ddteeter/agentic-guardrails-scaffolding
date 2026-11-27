@@ -2855,7 +2855,10 @@ async function runStack(
     (file) => stackOf(file, pass.stacks) === stack,
   );
   const files = owned.filter(
-    (file) => pack.isSourceFile(file) || pack.isConfigFile(file),
+    (file) =>
+      pack.isSourceFile(file) ||
+      pack.isConfigFile(file) ||
+      pack.isBuildInput?.(file) === true,
   );
   const selected = selectAnalyzers({
     pack,

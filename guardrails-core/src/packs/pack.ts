@@ -199,6 +199,13 @@ export interface StackPack<Analyzer extends PackAnalyzer = PackAnalyzer> {
   */
   isConfigFile(file: string): boolean;
   /**
+   * A file that is neither of those and whose change still has to reach
+   * the pack's analyzers, because something they build or test reads it.
+   * A pack whose source and config files are all its analyzers read
+   * leaves this out.
+   */
+  isBuildInput?(file: string): boolean;
+  /**
   The pack's analyzer table, in the order its violations are reported.
   */
   analyzers: readonly Analyzer[];

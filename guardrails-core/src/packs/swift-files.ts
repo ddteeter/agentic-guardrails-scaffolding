@@ -46,3 +46,18 @@ const CONFIG_FILE_NAMES: ReadonlySet<string> = new Set([
 export function isSwiftConfigFile(file: string): boolean {
   return CONFIG_FILE_NAMES.has(path.posix.basename(file));
 }
+
+/**
+ * A file a Swift package builds or tests with that is not Swift: a C or
+ * Objective-C source or header of a mixed package, a resource, a test
+ * fixture. A change to one alone has to build and test the package like a
+ * change to a `.swift` file: left out of the change set, it reached no
+ * analyzer, and a C edit that broke the build passed every rung.
+ *
+ * Which files a package reads is its manifest's to say, so this takes
+ * every file but plain documentation; the analyzers then find the package
+ * a file is in, and a file in none builds nothing.
+ */
+export function isSwiftBuildInput(file: string): boolean {
+  return !/\.(?:md|markdown|txt)$/i.test(file);
+}

@@ -1784,6 +1784,17 @@ unsafe ones.
   arguments are not behaviour (`@Environment(\.dismiss)`) is mutated
   where an operator applies; such a mutant that does not compile costs a
   build, and one that survives is a finding to answer.
+- **A change to a package file that is not Swift.** A stack's analyzers
+  were handed the changed files its pack calls source or config, which
+  for Swift is `.swift` and the named configs. A change to a C shim, a
+  header or a resource alone was therefore an empty change set: no build
+  and no test at any rung, ci included. A pack may now name build inputs
+  (`isBuildInput`), and the Swift pack names every file of the stack but
+  plain documentation (`.md`, `.markdown`, `.txt`). The linters still get
+  only the `.swift` files, autofix still goes by `isSourceFile`, and a
+  file in no package builds nothing. **Guess 46:** by extension rather
+  than by the manifest's target directories, so a stray non-Swift file
+  under a package costs that package a build and a test run.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

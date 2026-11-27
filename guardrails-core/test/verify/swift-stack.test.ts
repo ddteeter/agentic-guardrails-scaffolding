@@ -269,6 +269,29 @@ describe('a Swift stack at the Stop rung', () => {
     ]);
   });
 
+  it('builds on a change to a file of the package that is not Swift, and lints nothing', async () => {
+    // A C shim, a resource: the package is built from it, so its change
+    // alone has to reach the build.
+    for (const file of [
+      'ios/Sources/CShim/shim.c',
+      'ios/Sources/Demo/Resources/table.json',
+    ]) {
+      const { spawned } = await verify({ staged: [file] }, { stacks: [ios()] });
+      expect(spawned).toContain('swift');
+      expect(spawned).not.toContain('swiftlint');
+      expect(spawned).not.toContain('swiftformat');
+      expect(spawned).not.toContain('ast-grep');
+    }
+  });
+
+  it('runs no Swift tool on a change to documentation alone', async () => {
+    const { spawned } = await verify(
+      { staged: ['ios/README.md', 'ios/Sources/Demo/Notes.TXT'] },
+      { stacks: [ios()] },
+    );
+    expect(spawned).toStrictEqual([]);
+  });
+
   it('runs no Swift tool on a web-only change', async () => {
     // Only the Swift pack is in this registry, so the web stack itself is
     // reported as unsupported; what matters here is that nothing spawned.
