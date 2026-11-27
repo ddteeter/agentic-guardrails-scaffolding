@@ -5,6 +5,7 @@ import {
   STACK_PACK_IDS,
   debugTargetsOf,
   importRulesFilesOf,
+  jscpdConfigFilesOf,
   defaultTrigger,
   implicitStack,
   implicitStacks,
@@ -229,6 +230,31 @@ describe('debugTargetsOf', () => {
 
   it('has none when no stacks are configured', () => {
     expect(debugTargetsOf(undefined)).toEqual([]);
+  });
+});
+
+describe('jscpdConfigFilesOf', () => {
+  it('names the four places under each Swift stack’s root, and none for another pack', () => {
+    expect(
+      jscpdConfigFilesOf([
+        stack({}),
+        stack({ pack: 'swift', root: 'ios' }),
+        stack({ pack: 'swift', root: '.' }),
+      ]),
+    ).toEqual([
+      'ios/.jscpd.json',
+      'ios/.config/jscpd.json',
+      'ios/.config/.jscpd.json',
+      'ios/package.json',
+      '.jscpd.json',
+      '.config/jscpd.json',
+      '.config/.jscpd.json',
+      'package.json',
+    ]);
+  });
+
+  it('has none when no stacks are configured', () => {
+    expect(jscpdConfigFilesOf(undefined)).toEqual([]);
   });
 });
 

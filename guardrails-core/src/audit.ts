@@ -651,6 +651,12 @@ export interface AuditOptions {
    * `guardrails-imports.json`, which is known by its name.
    */
   importRules?: readonly string[] | undefined;
+  /**
+   * The files the repository's Swift stacks' duplication scan reads jscpd's
+   * config from (`jscpdConfigFilesOf`). Absent, a caller that does not know
+   * the stacks: each is then known by its name.
+   */
+  jscpdConfigs?: readonly string[] | undefined;
 }
 
 /**
@@ -693,6 +699,7 @@ function hunkAuditor(
     isImportRules ? IMPORT_RULES_FILE : file,
     above,
     () => options.readSource?.(file),
+    { jscpdConfigs: options.jscpdConfigs },
   );
   if (toolConfig !== undefined) {
     return {

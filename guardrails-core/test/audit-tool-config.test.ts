@@ -783,6 +783,36 @@ describe('guardrails.config.json: everything inside stacks', () => {
   });
 });
 
+describe('which files are jscpd’s config, for a caller that knows the Swift stacks', () => {
+  const known = { jscpdConfigs: ['ios/.jscpd.json', 'ios/package.json'] };
+
+  it.each(['ios/.jscpd.json', 'ios/package.json'])(
+    '%s is one: a stack’s scan reads it',
+    (file) => {
+      expect(toolConfigAuditor(file, noLines, noSource, known)).toBeDefined();
+    },
+  );
+
+  it.each(['.jscpd.json', 'package.json', 'web/.config/jscpd.json'])(
+    '%s is not: no stack’s scan is run there',
+    (file) => {
+      expect(toolConfigAuditor(file, noLines, noSource, known)).toBeUndefined();
+    },
+  );
+
+  it('still knows every other tool’s config by its name', () => {
+    expect(
+      toolConfigAuditor('web/.swiftlint.yml', noLines, noSource, known),
+    ).toBeDefined();
+  });
+
+  it('holds none in a repository with no Swift stack', () => {
+    expect(
+      toolConfigAuditor('.jscpd.json', noLines, noSource, { jscpdConfigs: [] }),
+    ).toBeUndefined();
+  });
+});
+
 describe('a jscpd config file', () => {
   it.each(['.jscpd.json', 'ios/.config/jscpd.json', 'ios/.config/.jscpd.json'])(
     '%s: every added line that holds something is flagged, since the gate’s flags win over every key that could tighten',
@@ -954,10 +984,14 @@ describe('package.json: the lines of its top-level jscpd value', () => {
     ).toStrictEqual(['+  "jscpd": { "maxLines": 10 },']);
   });
 
-  it('flags nothing when the lines above cannot be read: this file is every repository’s, and how deep a hunk begins is not known', () => {
+  it('reads a hunk whose lines above cannot be read as the top of the file: a key inside it is not known to be at the top level', () => {
     expect(
       flagged(file, ['+  "jscpd": { "maxLines": 10 },'], UNREADABLE),
     ).toStrictEqual([]);
+    // A whole file audited as one hunk is the top of the file.
+    expect(
+      flagged(file, ['+{', '+  "jscpd": { "maxLines": 10 }', '+}'], UNREADABLE),
+    ).toStrictEqual(['+  "jscpd": { "maxLines": 10 }']);
   });
 
   it('is held in a package.json at any depth: jscpd reads the one in its working directory', () => {

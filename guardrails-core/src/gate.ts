@@ -41,6 +41,7 @@ import {
   debugTargetsOf,
   implicitStacks,
   importRulesFilesOf,
+  jscpdConfigFilesOf,
   perPack,
 } from './packs/stacks.js';
 import { repoSourceReader } from './repo-source.js';
@@ -689,8 +690,9 @@ function settleLeaseCycle(
  * The diff auditor, told what only the repository knows: each file as it
  * stands after the change (a hunk can begin inside a multi-line Swift
  * comment, or under a YAML key the diff does not show), the targets
- * where `#if DEBUG` is not an escape, and the files a stack names as its
- * import rules.
+ * where `#if DEBUG` is not an escape, the files a stack names as its
+ * import rules, and the files a Swift stack's duplication scan reads its
+ * config from.
  */
 function audited(
   diff: string,
@@ -700,6 +702,7 @@ function audited(
     readSource: repoSourceReader(options.repoRoot),
     debugTargets: debugTargetsOf(options.stacks),
     importRules: importRulesFilesOf(options.stacks),
+    jscpdConfigs: jscpdConfigFilesOf(options.stacks),
   });
 }
 

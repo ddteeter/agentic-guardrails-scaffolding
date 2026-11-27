@@ -490,6 +490,26 @@ describe('the commit gate audits Swift', () => {
     ).toEqual(['tool-config-escape']);
   });
 
+  it('holds jscpd’s config where a Swift stack’s scan reads it, and nowhere else', async () => {
+    // jscpd reads its config from the directory it is run in, which is the
+    // stack root. A repository with no Swift stack runs no such scan: its
+    // own jscpd config is not this gate's to hold.
+    const atStackRoot = swiftHunk('ios/.jscpd.json', 1, ['{ "maxLines": 10 }']);
+    const elsewhere = swiftHunk('.jscpd.json', 1, ['{ "maxLines": 10 }']);
+    const inManifest = swiftHunk('ios/package.json', 1, [
+      '{ "jscpd": { "maxLines": 10 } }',
+    ]);
+    expect(await kinds(atStackRoot, [swiftStack])).toEqual([
+      'tool-config-escape',
+    ]);
+    expect(await kinds(inManifest, [swiftStack])).toEqual([
+      'tool-config-escape',
+    ]);
+    expect(await kinds(elsewhere, [swiftStack])).toEqual([]);
+    expect(await kinds(atStackRoot)).toEqual([]);
+    expect(await kinds(atStackRoot, [])).toEqual([]);
+  });
+
   it('reads the file to learn that a hunk begins inside a comment', async () => {
     const file = 'ios/App/Model.swift';
     const diff = swiftHunk(file, 2, [' let data = try! load()']);

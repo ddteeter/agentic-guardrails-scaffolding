@@ -280,11 +280,48 @@ function everyLineAuditor(): ToolConfigAuditor {
  * `pattern`, `maxLines`, `maxSize`, `kind`, `formatsExts`, an
  * `ignorePattern` that makes any text a marker).
  */
-function isJscpdConfig(file: string, name: string): boolean {
+function isJscpdConfigFile(file: string, name: string): boolean {
   return (
     name === '.jscpd.json' ||
     (name === 'jscpd.json' && file.split('/').at(-2) === '.config')
   );
+}
+
+const PACKAGE_MANIFEST = 'package.json';
+
+/**
+What the caller knows of the repository that a file's name does not say.
+*/
+export interface KnownConfigs {
+  /**
+   * Every file a Swift stack's duplication scan reads its config from,
+   * repo-relative: the four places under each stack's root. jscpd reads
+   * the ones in its working directory and no other, so the gate, which
+   * knows the stacks, holds exactly these, and none in a repository with
+   * no Swift stack, whose own use of jscpd is not this gate's. Absent
+   * (a caller that does not know the stacks), each is known by its name
+   * wherever it is: an over-match rather than a miss.
+   */
+  jscpdConfigs?: readonly string[] | undefined;
+}
+
+/**
+The rule for `file` as jscpd's config, or none when it is not one.
+*/
+function jscpdConfigAuditor(
+  place: { file: string; name: string },
+  above: () => readonly string[] | undefined,
+  known: KnownConfigs,
+): ToolConfigAuditor | undefined {
+  const { file, name } = place;
+  const isManifest = name === PACKAGE_MANIFEST;
+  const isConfig =
+    known.jscpdConfigs?.includes(file) ??
+    (isManifest || isJscpdConfigFile(file, name));
+  if (!isConfig) {
+    return undefined;
+  }
+  return isManifest ? packageJsonAuditor(above()) : everyAddedLineAuditor();
 }
 
 /**
@@ -341,18 +378,18 @@ function topLevelValueTracker(key: string): (text: string) => boolean {
  * config wherever it stands.
  *
  * This is every Node repository's file. When the lines above a hunk cannot
- * be read, how deep the hunk begins is not known, and it flags nothing
- * rather than every line of a manifest.
+ * be read, the hunk is read as the top of the file: a whole file audited
+ * as one hunk is, and in any other a key is not known to be at the top
+ * level and is left alone, rather than every line of a manifest flagged.
  */
 function packageJsonAuditor(
   before: readonly string[] | undefined,
 ): ToolConfigAuditor {
-  if (before === undefined) {
-    return { line: () => false };
-  }
   const isInConfig = topLevelValueTracker('"jscpd"');
-  for (const line of before) {
-    isInConfig(line);
+  if (before !== undefined) {
+    for (const line of before) {
+      isInConfig(line);
+    }
   }
   return {
     // Asked of every line, blank ones included: it is what follows the file.
@@ -428,12 +465,14 @@ function isSwiftlintEscape({ key, value, opensKey }: YamlPlace): boolean {
  * because most files are not tool configs and the answer costs a file read:
  * it is called only for a YAML config, whose rule needs it. `source`
  * answers the whole post-change file, and is asked only of a YAML file no
- * name here settles, to see whether it is an ast-grep rule.
+ * name here settles, to see whether it is an ast-grep rule. `known` is
+ * what the caller knows of the repository's stacks.
  */
 export function toolConfigAuditor(
   file: string,
   above: () => readonly string[] | undefined,
   source: () => string | undefined,
+  known: KnownConfigs = {},
 ): ToolConfigAuditor | undefined {
   const name = file.slice(file.lastIndexOf('/') + 1);
   if (name === '.swiftformat') {
@@ -451,11 +490,8 @@ export function toolConfigAuditor(
   if (name === '.swiftlint.yml') {
     return yamlAuditor(isSwiftlintEscape, above());
   }
-  if (isJscpdConfig(file, name)) {
-    return everyAddedLineAuditor();
-  }
-  if (name === 'package.json') {
-    return packageJsonAuditor(above());
-  }
-  return isAstGrepRuleFile(name, source) ? everyLineAuditor() : undefined;
+  return (
+    jscpdConfigAuditor({ file, name }, above, known) ??
+    (isAstGrepRuleFile(name, source) ? everyLineAuditor() : undefined)
+  );
 }

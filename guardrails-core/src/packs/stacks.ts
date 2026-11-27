@@ -161,6 +161,32 @@ export function debugTargetsOf(
 }
 
 /**
+The places jscpd reads its config from, under its working directory.
+*/
+const JSCPD_CONFIG_PLACES = [
+  '.jscpd.json',
+  '.config/jscpd.json',
+  '.config/.jscpd.json',
+  'package.json',
+];
+
+/**
+ * Every file a Swift stack's duplication scan (`swift-dupes`) reads jscpd's
+ * config from, repo-relative, as the diff auditor is told them: jscpd is
+ * run from the stack root and reads the config there and nowhere else, so
+ * a repository with no Swift stack has none.
+ */
+export function jscpdConfigFilesOf(
+  stacks: readonly StackConfig[] | undefined,
+): string[] {
+  return (stacks ?? [])
+    .filter((stack) => stack.pack === 'swift')
+    .flatMap((stack) =>
+      JSCPD_CONFIG_PLACES.map((place) => path.posix.join(stack.root, place)),
+    );
+}
+
+/**
  * The import rules file of every stack that names one of its own
  * (`importRules`), repo-relative, as the diff auditor is told them: a rules
  * file under the default name is known by that name, and one under any
