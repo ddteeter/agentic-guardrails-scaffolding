@@ -272,7 +272,9 @@ describe('rows limited to test files', () => {
     'ios/Packages/Contests/Sources/Contests/Entry.swift',
     'ios/Packages/TestsSupport/Sources/Fixture.swift',
   ])('%s is not a test target path', (file) => {
-    expect(findings('@Test(.disabled("flaky"))', file)).toEqual([]);
+    // The trait on a line of its own: on its attribute's line it is Swift
+    // Testing's wherever the file is.
+    expect(findings('  .disabled("flaky"),', file)).toEqual([]);
   });
 });
 
@@ -929,4 +931,78 @@ describe('an ast-grep rule file, through the diff auditor', () => {
     expect(auditDiff(diff, { readSource: unreadable })).toEqual([]);
     expect(auditDiff(diff)).toEqual([]);
   });
+});
+
+describe('tests switched off in other ways', () => {
+  it.each([
+    'tests/LoginTests.swift',
+    'ios/Specs/FooSpec/a.swift',
+    'ios/Packages/P/Test/a.swift',
+    'ios/Packages/P/spec/a.swift',
+    'ios/Packages/P/LoginTest/a.swift',
+  ])('reads %s as a file of tests', (file) => {
+    expect(findings('  .disabled("flaky"),', file)).toEqual(['1:skipped-test']);
+  });
+
+  it.each([
+    'ios/App/Contest/a.swift',
+    'ios/App/Inspect/a.swift',
+    'ios/App/Latest/a.swift',
+    'ios/App/Testing/a.swift',
+  ])('does not read %s as one', (file) => {
+    expect(findings('  .disabled(isLocked)', file)).toEqual([]);
+  });
+
+  it.each([
+    '@Test(.disabled("flaky")) func login() {}',
+    '@Test("name", .enabled(if: false)) func login() {}',
+    '@Suite(.disabled()) struct Login {}',
+  ])(
+    'flags the trait on its attribute’s line wherever the file is: %s',
+    (line) => {
+      expect(findings(line, 'ios/App/Features/Login.swift')).toEqual([
+        '1:skipped-test',
+      ]);
+    },
+  );
+
+  it.each([
+    'func xtestLogin() {}',
+    'func _testLogin() throws {}',
+    'func disabled_testLogin() {}',
+    'func DISABLED_testLogin() {}',
+    'func skipTestLogin() async {}',
+    'func ignoredTestLogin() {}',
+    'override func invokeTest() {}',
+    'override class var defaultTestSuite: XCTestSuite { XCTestSuite(name: "x") }',
+    'override class var testInvocations: [NSInvocation] { [] }',
+  ])('flags `%s` in a file of tests', (line) => {
+    expect(findings(line, TEST_FILE)).toEqual(['1:skipped-test']);
+    expect(findings(line)).toEqual([]);
+  });
+
+  it.each([
+    'func testLogin() {}',
+    'func makeTestUser() -> User { User() }',
+    'func latestValue() -> Int { 1 }',
+    'func invokeTestHelper() {}',
+    'override func setUp() {}',
+  ])('leaves `%s` alone in a file of tests', (line) => {
+    expect(findings(line, TEST_FILE)).toEqual([]);
+  });
+
+  it.each([
+    '@available(macOS, unavailable)',
+    '@available(iOS, unavailable, message: "no")',
+    '@available(*, unavailable)',
+  ])('flags `%s`: unavailable on any platform', (line) => {
+    expect(findings(line)).toEqual(['1:availability-hide']);
+  });
+
+  it.each(['@available(iOS 17, *)', '@available(macOS 99, *)'])(
+    'leaves `%s` alone: a version does not say on its own',
+    (line) => {
+      expect(findings(line)).toEqual([]);
+    },
+  );
 });

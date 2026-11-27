@@ -215,7 +215,21 @@ function allRows(): ScopedRow[] {
     code('test-time-limit', /\.timeLimit\s*\(/),
     within(
       'tests',
-      code('skipped-test', /\.disabled\s*\(/, /\.enabled\s*\(\s*if:/),
+      code(
+        'skipped-test',
+        /\.disabled\s*\(/,
+        /\.enabled\s*\(\s*if:/,
+        // XCTest runs the methods whose names start with `test`: one
+        // renamed out of that, or a hook that decides whether any runs.
+        /\bfunc\s+(?:x|_+|disabled_?|skip(?:ped)?_?|ignored?_?)test\w*\s*\(/i,
+        /\boverride\s+(?:class\s+)?(?:func|var)\s+(?:invokeTest|defaultTestSuite|testInvocations)\b/,
+      ),
+    ),
+    // The same two traits on the line of the attribute they are given to
+    // are Swift Testing's wherever the file is.
+    code(
+      'skipped-test',
+      /@(?:Test|Suite)\b.*\.(?:disabled\s*\(|enabled\s*\(\s*if:)/,
     ),
     within(
       'outside-debug-targets',
@@ -232,6 +246,9 @@ function allRows(): ScopedRow[] {
     code(
       'availability-hide',
       /@available\s*\(\s*\*\s*,\s*(?:unavailable|deprecated)\b/,
+      // Unavailable on a named platform: Swift Testing skips a test so
+      // marked on that platform, with nothing said.
+      /@available\s*\([^()]*\bunavailable\b/,
     ),
     within('manifest', {
       kind: 'build-setting-escape',
@@ -404,11 +421,19 @@ export interface SwiftHunk {
 }
 
 /**
+ * A path segment that names a test target or a directory of tests:
+ * `Tests`, `DialedDomainTests`, `LoginTest`, `Specs`, `FooSpec`, and the
+ * lowercase `tests`, `test`, `specs`, `spec` on their own. A capital starts
+ * the word when it ends a longer name, so `Contest` and `Inspect` are not.
+ */
+const TEST_DIRECTORY = /(?:Tests?|Specs?)$|^(?:tests?|specs?)$/;
+
+/**
  * The auditor for one hunk of the Swift file `file` (a repo-relative POSIX
  * path).
  *
- * A file is under a test target when one of its path segments ends in
- * `Tests` (`Tests/`, `DialedDomainTests/`), and under a debug target when
+ * A file is under a test target when one of its path segments is a test
+ * directory's name (`TEST_DIRECTORY`), and under a debug target when
  * one of them IS a debug target's name. Path segments, because the auditor
  * has no build graph to ask: SwiftPM puts a target's sources in a directory
  * named for it.
@@ -417,7 +442,7 @@ export function swiftAuditor(file: string, hunk: SwiftHunk): SwiftLineAuditor {
   const segments = file.split('/');
   const traits: FileTraits = {
     isPackageManifest: segments.at(-1) === 'Package.swift',
-    isTestFile: segments.some((segment) => segment.endsWith('Tests')),
+    isTestFile: segments.some((segment) => TEST_DIRECTORY.test(segment)),
     isDebugTarget: segments.some(
       (segment) => hunk.debugTargets?.includes(segment) === true,
     ),

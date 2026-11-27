@@ -1745,6 +1745,22 @@ unsafe ones.
   the directory that holds it. Held to it: `regular`, `executable` and
   `macro` targets. It costs the `swift-test` analyzer one `dump-package`
   per package, shared with the other analyzers of the run.
+- **Tests switched off in other ways.** Four shapes passed. A test
+  directory not named `…Tests`: a file of tests is now one under a
+  segment that ends in `Tests`, `Test`, `Specs` or `Spec` (a capital
+  starts the word, so `Contest` is not one) or is one of those words in
+  lowercase. `.disabled(…)` or `.enabled(if:)` on the line of its `@Test`
+  or `@Suite` is a `skipped-test` wherever the file is (entry 12's scope
+  still holds for the trait on a line of its own, where it may be
+  SwiftUI's). In a file of tests, an XCTest method renamed out of the
+  `test` prefix (`xtestLogin`, `_testLogin`, `disabled_test…`, `skipTest…`)
+  and an override of `invokeTest`, `defaultTestSuite` or `testInvocations`
+  are `skipped-test`. `@available(<platform>, unavailable)` is an
+  `availability-hide`, as `@available(*, unavailable)` was. **Not closed,
+  by choice:** `@available(macOS 99, *)` skips a test too, and a version
+  says nothing without the target's deployment version; and a test
+  target under a directory of any other name is still read as app code
+  (entry 12: the real test targets, from `dump-package`, are the answer).
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
