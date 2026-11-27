@@ -8,6 +8,7 @@
 import path from 'node:path';
 
 import type { Exec } from '../exec.js';
+import { unquoteGitPath } from '../git-path.js';
 import { TEST_DIRECTORIES, isConfigFile } from '../packs/typescript-files.js';
 
 /**
@@ -131,10 +132,14 @@ async function ifResolves(
   return result.code === 0 && result.signal === undefined ? [ref] : [];
 }
 
+/**
+The names in a list git printed, one a line; a name git quoted is read back
+(`unquoteGitPath`).
+*/
 export function parseFileList(stdout: string): string[] {
   return stdout
     .split('\n')
-    .map((line) => line.trim().replace(/^\.\//, ''))
+    .map((line) => unquoteGitPath(line.trim()).replace(/^\.\//, ''))
     .filter((line) => line.length > 0);
 }
 

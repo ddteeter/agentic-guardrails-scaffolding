@@ -331,6 +331,24 @@ describe('auditDiff', () => {
     expect(auditDiff(diff('as-any-helper.ts', '+  const ok = 1;'))).toEqual([]);
   });
 
+  it('audits a file whose name git printed quoted, under its real name', () => {
+    const patch = [
+      String.raw`diff --git "a/src/caf\303\251.ts" "b/src/caf\303\251.ts"`,
+      String.raw`--- "a/src/caf\303\251.ts"`,
+      String.raw`+++ "b/src/caf\303\251.ts"`,
+      '@@ -1,0 +2,1 @@',
+      '+  const x = foo as any;',
+    ].join('\n');
+    expect(auditDiff(patch)).toEqual([
+      {
+        file: 'src/café.ts',
+        line: 2,
+        kind: 'cast-any',
+        text: 'const x = foo as any;',
+      },
+    ]);
+  });
+
   it('reports the correct new-file line number', () => {
     const patch = [
       'diff --git a/a.ts b/a.ts',

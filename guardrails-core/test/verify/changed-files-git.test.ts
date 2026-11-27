@@ -119,3 +119,43 @@ describe('a file renamed and edited in one change', () => {
     expect(ranges.get('src/sum.ts')).toEqual([{ start: 6, end: 6 }]);
   });
 });
+
+describe('a file whose name git prints quoted', () => {
+  // Under the default `core.quotePath` a name with a byte above 0x7f is
+  // printed inside double quotes with that byte in octal.
+  const NAME = 'src/café.ts';
+
+  beforeEach(() => {
+    writeFileSync(path.join(root, NAME), SOURCE);
+  });
+
+  it('is in the change set under its real name while untracked', async () => {
+    const { exec, analyzerArguments } = recordingExec();
+    await runVerify({ repoRoot: root, baseBranch: 'main', exec });
+    expect(analyzerArguments()).toContain(NAME);
+  });
+
+  it('is in the staged change set under its real name', async () => {
+    await git('add', '.');
+    const { exec, analyzerArguments } = recordingExec();
+    await runVerify({
+      repoRoot: root,
+      baseBranch: 'main',
+      exec,
+      changedScope: 'staged',
+    });
+    expect(analyzerArguments()).toContain(NAME);
+  });
+
+  it('has its changed lines as ranges under its real name', async () => {
+    await git('add', '.');
+    await git('commit', '-m', 'add');
+    writeFileSync(
+      path.join(root, NAME),
+      SOURCE.replace('return sum;', 'return sum + 1;'),
+    );
+    const { exec } = recordingExec();
+    const ranges = await changedLineRanges(exec, root, { baseBranch: 'work' });
+    expect(ranges.get(NAME)).toEqual([{ start: 6, end: 6 }]);
+  });
+});

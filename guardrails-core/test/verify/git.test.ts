@@ -25,6 +25,14 @@ describe('parseFileList', () => {
     ]);
   });
 
+  it('reads a name git quoted back to the name itself', () => {
+    expect(
+      parseFileList(
+        String.raw`  "Sources/Core/Caf\303\251.swift"` + '\nsrc/a.ts\n',
+      ),
+    ).toEqual(['Sources/Core/Café.swift', 'src/a.ts']);
+  });
+
   it('is empty for empty output', () => {
     expect(parseFileList('')).toEqual([]);
   });

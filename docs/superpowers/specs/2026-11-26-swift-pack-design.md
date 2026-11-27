@@ -1563,6 +1563,15 @@ section says otherwise, this one is the later word.
   the ones whose default is the stricter reading (an `allowlist` entry with
   no version); one rule is easier to hold than a list of which drops matter.
 
+- **A file whose name git prints quoted.** git writes a name with a byte
+  above 0x7f (under `core.quotePath`, its default), a quote, a backslash or
+  a control character inside double quotes, C-style:
+  `"Sources/Core/Caf\303\251.swift"`. Read literally that ends in a quote,
+  so no pack called it source and the auditor had no reader for it.
+  `unquoteGitPath` (`src/git-path.ts`) reads such a name back, in the
+  changed-file lists, in the auditor's `+++` headers and in the line-range
+  diff. Shared code again: the same holds for a TypeScript file.
+
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
 ### For the session that takes GR-10: read this first

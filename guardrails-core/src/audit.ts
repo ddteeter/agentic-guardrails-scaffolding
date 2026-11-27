@@ -35,6 +35,7 @@ import {
   xcodegenAuditor,
 } from './audit-swift.js';
 import { toolConfigAuditor } from './audit-tool-config.js';
+import { unquoteGitPath } from './git-path.js';
 
 export type AuditKind =
   | 'eslint-disable' // TS: eslint-disable[-next-line]
@@ -699,13 +700,13 @@ function hunkAuditor(
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 /**
-The `b/path` (or `a/path`) target of a `+++`/`---` header, prefix stripped.
-*/
+ * The `b/path` (or `a/path`) target of a `+++`/`---` header, prefix stripped.
+ * git quotes the whole field, prefix included, when the name needs it
+ * (`+++ "b/Caf\303\251.swift"`), so the quoting is undone first: read
+ * literally the name ends in a quote, and no reader takes the file.
+ */
 function headerPath(line: string): string {
-  return line
-    .slice(4)
-    .replace(/^[ab]\//, '')
-    .trim();
+  return unquoteGitPath(line.slice(4).trim()).replace(/^[ab]\//, '');
 }
 
 /**
