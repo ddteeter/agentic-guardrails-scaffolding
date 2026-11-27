@@ -6,9 +6,9 @@
  * line under `disabled_rules` turns it off.
  *
  * Covered: `.swiftlint.yml` (every line but a rule turned on and
- * `strict: true`), `.periphery.yml` (`retain_*`) and `.swiftformat`
- * (`--disable`, `--exclude`). All three are also on the fixer denylist
- * (`scope.ts`); this rule is what holds the main agent.
+ * `strict: true`), `.periphery.yml` (every line) and `.swiftformat`
+ * (`--disable`, `--exclude`, `--rules`). All three are also on the fixer
+ * denylist (`scope.ts`); this rule is what holds the main agent.
  *
  * Imports nothing: pure over the lines it is fed.
  */
@@ -154,9 +154,14 @@ function guardrailsConfigAuditor(
 }
 
 /**
-`--disable` or `--exclude`, as a whole option name, anywhere on the line.
-*/
-const SWIFTFORMAT_ESCAPE = /--(?:disable|exclude)(?!\S)/;
+ * `--disable`, `--exclude` or `--rules` (which keeps only the rules it
+ * lists), as a whole option name, anywhere on the line. Measured with
+ * SwiftFormat 0.64.7: these are the options that narrow what `--lint`
+ * reports from a config file. The ones that would silence it outright
+ * (`--lenient`, `--report`, `--reporter`, `--quiet`) are refused there, and
+ * the run fails.
+ */
+const SWIFTFORMAT_ESCAPE = /--(?:disable|exclude|rules)(?![\w-])/;
 
 /**
 A `.swiftformat` options file: every line stands alone.
@@ -183,6 +188,18 @@ const IMPORT_RULES_FILE = 'guardrails-imports.json';
  */
 function importRulesAuditor(): ToolConfigAuditor {
   return { line: (text) => text.trim() !== '' };
+}
+
+/**
+ * `.periphery.yml` holds nothing that tightens the scan: its keys retain
+ * declarations, exclude files and targets from the index or the report,
+ * name the targets to scan at all, or filter the results through a
+ * baseline. The gate passes the flags it needs itself. So every added line
+ * that holds something is a finding, whatever its key and however the key
+ * is written.
+ */
+function peripheryAuditor(): ToolConfigAuditor {
+  return { line: (text) => withoutComment(text).trim() !== '' };
 }
 
 /**
@@ -218,22 +235,6 @@ function isSwiftlintEscape({ key, value, opensKey }: YamlPlace): boolean {
   return !(SWIFTLINT_RULE_LISTS.has(key) && RULE_NAMES.test(value));
 }
 
-function isPeripheryEscape({ key }: YamlPlace): boolean {
-  return key?.startsWith('retain_') === true;
-}
-
-/**
-The YAML configs this module knows, and which of their lines are escapes.
-*/
-function yamlEscapeKeys(
-  name: string,
-): ((place: YamlPlace) => boolean) | undefined {
-  if (name === '.swiftlint.yml') {
-    return isSwiftlintEscape;
-  }
-  return name === '.periphery.yml' ? isPeripheryEscape : undefined;
-}
-
 /**
  * The rule for `file`, or none when it is not a tool config this module
  * knows. Matched on the base name, so a nested `.swiftlint.yml` (SwiftLint
@@ -257,8 +258,10 @@ export function toolConfigAuditor(
   if (file === GUARDRAILS_CONFIG) {
     return guardrailsConfigAuditor(above());
   }
-  const isEscapeKey = yamlEscapeKeys(name);
-  return isEscapeKey === undefined
-    ? undefined
-    : yamlAuditor(isEscapeKey, above());
+  if (name === '.periphery.yml') {
+    return peripheryAuditor();
+  }
+  return name === '.swiftlint.yml'
+    ? yamlAuditor(isSwiftlintEscape, above())
+    : undefined;
 }

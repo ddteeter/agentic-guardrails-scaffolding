@@ -98,6 +98,11 @@ describe('the lines above the hunk', () => {
       0,
     ],
     ['asked for once by a YAML config', '.swiftlint.yml', 1],
+    [
+      'not asked for by .periphery.yml, where every added line counts',
+      '.periphery.yml',
+      0,
+    ],
     ['asked for once by guardrails’ own config', 'guardrails.config.json', 1],
   ])('are %s', (_label, file, asked) => {
     const probe = counting();
@@ -291,52 +296,48 @@ describe('.swiftlint.yml', () => {
 describe('.periphery.yml', () => {
   const file = 'ios/.periphery.yml';
 
-  it('flags an added retain_* key', () => {
-    expect(
-      flagged(file, [
-        '+retain_public: true',
-        '+retain_objc_accessible: true',
-        '+  retain_assign_only_property_types:',
-        '+    - CGFloat',
-      ]),
-    ).toEqual([
+  it('flags every added line that holds something: no key of this file tightens the scan', () => {
+    const lines = [
       '+retain_public: true',
-      '+retain_objc_accessible: true',
-      '+  retain_assign_only_property_types:',
-      '+    - CGFloat',
-    ]);
+      '+report_exclude:',
+      '+  - "**/*.swift"',
+      '+index_exclude: [Sources/**]',
+      '+exclude_targets: [Core]',
+      '+exclude_tests: true',
+      '+targets:',
+      '+  - App',
+      '+baseline: baseline.json',
+      '+"retain_objc_accessible": true',
+    ];
+    expect(flagged(file, lines)).toEqual(lines);
   });
 
-  it('leaves every other key alone', () => {
+  it('leaves a blank line, a comment and a context line alone', () => {
     expect(
-      flagged(file, [
-        '+schemes:',
-        '+  - DialedApp',
-        '+not_retain_public: true',
-      ]),
+      flagged(file, ['+', '+   ', '+# report_exclude: x', ' skip_build: true']),
     ).toEqual([]);
   });
 
-  it('does not borrow SwiftLint’s keys', () => {
-    expect(flagged(file, ['+excluded:', '+  - Pods'])).toEqual([]);
+  it('needs no lines above the hunk', () => {
+    expect(flagged(file, ['+  - App'], UNREADABLE)).toEqual(['+  - App']);
   });
 });
 
 describe('.swiftformat', () => {
   const file = 'ios/.swiftformat';
 
-  it('flags an added --disable or --exclude', () => {
-    expect(
-      flagged(file, [
-        '+--disable redundantSelf,trailingCommas',
-        '+  --exclude Generated',
-        '+--exclude',
-      ]),
-    ).toEqual([
+  // Measured with SwiftFormat 0.64.7: of its options, these three narrow
+  // what `--lint` reports when a config file holds them. (`--lenient`,
+  // `--report`, `--reporter` and `--quiet` are refused in a config file.)
+  it('flags an added --disable, --exclude or --rules', () => {
+    const lines = [
       '+--disable redundantSelf,trailingCommas',
       '+  --exclude Generated',
       '+--exclude',
-    ]);
+      '+--rules indent',
+      '+--disable=all',
+    ];
+    expect(flagged(file, lines)).toEqual(lines);
   });
 
   it('leaves every other option alone', () => {
@@ -344,12 +345,14 @@ describe('.swiftformat', () => {
       flagged(file, [
         '+--indent 2',
         '+--enable isEmpty',
-        '+--swiftversion 6.2',
+        '+--swift-version 6.2',
         '+--disabled-thing x',
         '+--excluded x',
+        '+--rules-of-thumb x',
         '+--unexclude Generated',
+        '+--lint-only indent',
         '+# --disable redundantSelf',
-        '+--rules indent # --disable nothing',
+        '+--indent 4 # --disable nothing',
       ]),
     ).toEqual([]);
   });

@@ -1635,6 +1635,19 @@ unsafe ones.
   like a loosening one and needs the owner's approval, the cost the owner
   accepted for the import rules file (`QUESTIONS.md` entry 10); the seed
   `init` writes holds only lines that pass.
+- **`.periphery.yml`: every added line.** Its keys retain declarations,
+  exclude files and targets from the index or the report, name the targets
+  scanned, or filter results through a baseline; none tightens, and the
+  gate passes the flags it needs itself. `report_exclude`,
+  `index_exclude`, `exclude_targets` and a key in quotes were unseen while
+  only `retain_*` was listed.
+- **`.swiftformat`: `--rules` joins `--disable` and `--exclude`.**
+  Measured with SwiftFormat 0.64.7 over a one-line file: `--rules indent`
+  in a config file keeps only that rule and `--lint` reports nothing. The
+  options that would silence a run outright (`--lenient`, `--report`,
+  `--reporter`, `--quiet`) are refused in a config file with exit 70,
+  which the analyzer reports as a failure. An option is matched up to any
+  character that cannot continue its name, so `--disable=all` counts.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

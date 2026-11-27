@@ -178,8 +178,8 @@ version: unreleased
   `strict: true`: a rule's own settings, `disabled_rules`, `only_rules`,
   `excluded`, `included`, a child or parent config and `strict: false` all
   need the owner's approval, since one line does not say whether it
-  loosens; `--disable` or `--exclude` in `.swiftformat`; `retain_*` in
-  `.periphery.yml`). Swift
+  loosens; `--disable`, `--exclude` or `--rules` in `.swiftformat`; every
+  added line of `.periphery.yml`, where no key tightens the scan). Swift
   Testing's skips and `guardrails-mutate:disable` report under the existing
   `skipped-test` and `mutation-suppress` kinds. Each can be named in
   `sanctionedSuppressions`, and `guardrails sanction` says what granting it
