@@ -395,10 +395,11 @@ const PARSEABLE_DIFF = [
   '--no-ext-diff',
   '--src-prefix=a/',
   '--dst-prefix=b/',
-  // The changed-file list's own filter (ACM), so both see the same files,
+  // The changed-file list's own filter (ACMR), so both see the same files,
   // plus deletions: a deleted file plans no ranges, but its removed lines
-  // name the exports it stopped calling.
-  '--diff-filter=ACMD',
+  // name the exports it stopped calling. A renamed file's hunks are the
+  // lines edited since its old name.
+  '--diff-filter=ACMRD',
 ];
 
 /**

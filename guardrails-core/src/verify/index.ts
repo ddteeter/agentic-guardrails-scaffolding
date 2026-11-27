@@ -374,6 +374,14 @@ function noFiles(violations: Violation[] = []): {
 }
 
 /**
+ * The statuses of a file a change leaves in the tree: added, copied, modified
+ * and renamed. Without the last, git's rename detection (on by default) gives
+ * a file moved and edited in one change the status `R`, and a list that asks
+ * only for `ACM` leaves it out: no analyzer was ever handed the file.
+ */
+const CHANGED_STATUSES = '--diff-filter=ACMR';
+
+/**
  * Every file the rung's change set holds, whatever its language. Each stack
  * takes its own share in `runVerify`: the files it owns that its pack calls
  * source or config.
@@ -389,7 +397,7 @@ async function changedFiles(
   if (options.changedScope === 'staged') {
     const staged = await exec(
       'git',
-      ['diff', '--cached', '--name-only', '--diff-filter=ACM'],
+      ['diff', '--cached', '--name-only', CHANGED_STATUSES],
       { cwd: repoRoot },
     );
     if (staged.spawnFailed === true) {
@@ -434,7 +442,7 @@ async function changedFiles(
   } else {
     tracked = await exec(
       'git',
-      ['diff', '--name-only', '--diff-filter=ACM', base.ref],
+      ['diff', '--name-only', CHANGED_STATUSES, base.ref],
       { cwd: repoRoot },
     );
   }

@@ -199,7 +199,7 @@ describe('runVerify', () => {
 
   it('short-circuits to clean when no TS files changed', async () => {
     const noTs = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'README.md\ndocs/guide.md',
         stderr: '',
         code: 0,
@@ -264,7 +264,7 @@ describe('runVerify', () => {
 
   it('still runs knip at the commit profile when zero TS files changed (whole-graph, not diff-scoped)', async () => {
     const noTs = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'README.md\ndocs/guide.md',
         stderr: '',
         code: 0,
@@ -348,7 +348,7 @@ describe('runVerify', () => {
 
   it('runs dependency-cruiser at the commit profile even when zero TS files changed', async () => {
     const noTs = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'README.md',
         stderr: '',
         code: 0,
@@ -508,7 +508,7 @@ describe('runVerify', () => {
 describe('runVerify scope policy', () => {
   it('skips changed-files analyzers (eslint/tsc) when no .ts changed, runs whole-project (knip) at commit', async () => {
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'README.md\n',
         stderr: '',
         code: 0,
@@ -548,7 +548,7 @@ function reportWithMutants(mutants: unknown[]): string {
 
 async function verifyWithReport(report: string): Promise<Violation[]> {
   const { exec } = fakeExec({
-    'git diff --name-only --diff-filter=ACM main': {
+    'git diff --name-only --diff-filter=ACMR main': {
       stdout: 'guardrails-core/src/foo.ts\n',
       stderr: '',
       code: 0,
@@ -595,7 +595,7 @@ describe('runStryker', () => {
 
   it('mutates changed production files, is consumer-generic, and maps survivors', async () => {
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout:
           'guardrails-core/src/foo.ts\nguardrails-core/test/foo.test.ts\n',
         stderr: '',
@@ -645,7 +645,7 @@ describe('runStryker', () => {
     // tsc still check it, which is where its real defects surface. Same
     // treatment, and same reasoning, as `isConfigFile`.
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'guardrails-core/src/cli.ts\nguardrails-core/src/foo.ts\n',
         stderr: '',
         code: 0,
@@ -735,7 +735,7 @@ describe('runStryker', () => {
 
   it('returns no stryker violations when only test files changed', async () => {
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'guardrails-core/test/foo.test.ts\n',
         stderr: '',
         code: 0,
@@ -764,7 +764,7 @@ describe('runStryker', () => {
     // honestly do, and the only exits left are a sanction or a stryker
     // exclusion the adopter has to know to write.
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout:
           'guardrails-core/src/foo.ts\nvitest.config.ts\neslint.config.ts\npackages/web/playwright.config.mts\n',
         stderr: '',
@@ -794,7 +794,7 @@ describe('runStryker', () => {
 
   it('does not run stryker at all when only config-as-TypeScript files changed', async () => {
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'vitest.config.ts\n',
         stderr: '',
         code: 0,
@@ -846,7 +846,7 @@ async function strykerMutateArgument(
   configFileName = 'stryker.conf.json',
 ): Promise<string> {
   const { exec, calls } = fakeExec({
-    'git diff --name-only --diff-filter=ACM main': {
+    'git diff --name-only --diff-filter=ACMR main': {
       stdout: changed,
       stderr: '',
       code: 0,
@@ -1018,7 +1018,7 @@ async function didRunStrykerAt(
   analyzerRungs?: Record<string, Rung>,
 ): Promise<boolean> {
   const { exec, calls } = fakeExec({
-    'git diff --name-only --diff-filter=ACM main': {
+    'git diff --name-only --diff-filter=ACMR main': {
       stdout: 'guardrails-core/src/foo.ts\n',
       stderr: '',
       code: 0,
@@ -1237,7 +1237,7 @@ describe('per-analyzer rung override', () => {
   it('leaves other analyzers on their own rungs', async () => {
     // Moving stryker must not move knip, which shares the commit rung.
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'guardrails-core/src/foo.ts\n',
         stderr: '',
         code: 0,
@@ -1513,7 +1513,7 @@ async function strykerScopeViolations(
   changed: string,
 ): Promise<Violation[]> {
   const { exec } = fakeExec({
-    'git diff --name-only --diff-filter=ACM main': {
+    'git diff --name-only --diff-filter=ACMR main': {
       stdout: changed,
       stderr: '',
       code: 0,
@@ -1558,7 +1558,7 @@ describe('stryker honours the project’s declared mutation scope', () => {
 
   it('runs stryker at all only when something is left in scope', async () => {
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'e2e/support/demo.ts\n',
         stderr: '',
         code: 0,
@@ -2253,7 +2253,7 @@ describe('runVerify analyzer invocation contract', () => {
   it('returns no violations when stryker has nothing to mutate', async () => {
     // Kills the `return []` -> non-empty mutant on runStryker's early exit.
     const { exec } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'guardrails-core/test/foo.test.ts\n',
         stderr: '',
         code: 0,
@@ -2281,7 +2281,7 @@ describe('runVerify analyzer invocation contract', () => {
     // Kills the catch-block and `return []` mutants on the missing-report path:
     // a stryker crash must not fabricate or drop violations.
     const { exec } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'guardrails-core/src/foo.ts\n',
         stderr: '',
         code: 0,
@@ -2316,7 +2316,7 @@ describe('runVerify default readFile/removeFile seams', () => {
     // reader reads that same default path runStryker reads back.
     const repoRoot = await mkdtemp(path.join(tmpdir(), 'guardrails-stryker-'));
     const { exec: base } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'src/foo.ts\n',
         stderr: '',
         code: 0,
@@ -2379,7 +2379,7 @@ describe('runVerify default readFile/removeFile seams', () => {
     await mkdir(path.dirname(fullPath), { recursive: true });
     await writeFile(fullPath, JSON.stringify({ files: {} }), 'utf8');
     const { exec: base } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: 'src/foo.ts\n',
         stderr: '',
         code: 0,
@@ -2581,7 +2581,7 @@ describe('package attribution', () => {
       },
     ]);
     const { exec } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: `${changedFile}\n`,
         stderr: '',
         code: 0,
@@ -3022,7 +3022,7 @@ describe('analyzer-failed output detail', () => {
 describe('git exit code ignored (defect 2)', () => {
   it('flags analyzer-failed naming git — with its exit code and stderr — when the tracked-diff call exits non-zero with empty stdout (e.g. a missing/unfetched base branch)', async () => {
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: '',
         stderr: "fatal: bad revision 'main'",
         code: 128,
@@ -3078,7 +3078,7 @@ describe('git exit code ignored (defect 2)', () => {
     // changed" — so every diff-scoped analyzer is skipped for want of files and
     // the whole run comes back clean without checking anything.
     const { exec, calls } = fakeExec({
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: '',
         stderr: '',
         code: 0,
@@ -3239,7 +3239,7 @@ describe('stryker fails open twice (defect 3)', () => {
     };
   }
   const changedFilesOverrides: Record<string, ExecResult> = {
-    'git diff --name-only --diff-filter=ACM main': {
+    'git diff --name-only --diff-filter=ACMR main': {
       stdout: 'guardrails-core/src/foo.ts\n',
       stderr: '',
       code: 0,
@@ -3698,7 +3698,7 @@ describe('stryker fails open twice (defect 3)', () => {
   } {
     const { exec: base, calls } = fakeExec({
       ...changedFilesOverrides,
-      'git diff --name-only --diff-filter=ACM main': {
+      'git diff --name-only --diff-filter=ACMR main': {
         stdout: `guardrails-core/src/foo.ts\n${extra}\n`,
         stderr: '',
         code: 0,
@@ -4105,7 +4105,7 @@ describe('base branch resolution (the CI checkout case)', () => {
         stderr: '',
         code: 0,
       },
-      'git diff --name-only --diff-filter=ACM origin/main': {
+      'git diff --name-only --diff-filter=ACMR origin/main': {
         stdout: 'src/changed.ts',
         stderr: '',
         code: 0,
@@ -4381,12 +4381,12 @@ function worktreeAwareExec(worktreeStdout: string): Exec {
  *  unambiguously which scope was used. */
 function scopeExec(): { exec: Exec; calls: Call[] } {
   return fakeExec({
-    'git diff --name-only --diff-filter=ACM main': {
+    'git diff --name-only --diff-filter=ACMR main': {
       stdout: 'src/branch-only.ts',
       stderr: '',
       code: 0,
     },
-    'git diff --cached --name-only --diff-filter=ACM': {
+    'git diff --cached --name-only --diff-filter=ACMR': {
       stdout: 'src/staged.ts',
       stderr: '',
       code: 0,
@@ -4444,7 +4444,8 @@ describe('changed-file scope', () => {
     expect(
       calls.some(
         (call) =>
-          call.args.includes('--diff-filter=ACM') && call.args.includes('main'),
+          call.args.includes('--diff-filter=ACMR') &&
+          call.args.includes('main'),
       ),
     ).toBe(false);
   });
@@ -4466,7 +4467,7 @@ describe('changed-file scope', () => {
       ),
     ).toEqual({
       command: 'git',
-      args: ['diff', '--cached', '--name-only', '--diff-filter=ACM'],
+      args: ['diff', '--cached', '--name-only', '--diff-filter=ACMR'],
       options: { cwd: '/repo' },
     });
   });
@@ -4480,7 +4481,7 @@ describe('changed-file scope', () => {
     // by the ASSERTION rather than by the code, and the filter would go
     // unobserved.
     const { exec, calls } = fakeExec({
-      'git diff --cached --name-only --diff-filter=ACM': {
+      'git diff --cached --name-only --diff-filter=ACMR': {
         stdout: 'src/kept.ts\nsrc/notes.md\nsrc/data.json',
         stderr: '',
         code: 0,
@@ -4498,7 +4499,7 @@ describe('changed-file scope', () => {
   it('reports a git failure under staged scope rather than reading clean', async () => {
     // Fail closed: an unreadable index must not look like "nothing changed".
     const { exec, calls } = fakeExec({
-      'git diff --cached --name-only --diff-filter=ACM': {
+      'git diff --cached --name-only --diff-filter=ACMR': {
         stdout: '',
         stderr: 'fatal: not a git repository',
         code: 128,
@@ -4521,7 +4522,7 @@ describe('changed-file scope', () => {
     // A missing git is reported once by runVerify's own spawn tracker; this
     // path must not blame the index for it, nor invent a changed set.
     const { exec, calls } = fakeExec({
-      'git diff --cached --name-only --diff-filter=ACM': {
+      'git diff --cached --name-only --diff-filter=ACMR': {
         stdout: '',
         stderr: 'spawn git ENOENT',
         code: 1,

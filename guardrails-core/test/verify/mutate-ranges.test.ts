@@ -629,7 +629,7 @@ describe('changedLineRanges', () => {
     expect(diff).toEqual(
       expect.arrayContaining([
         '--unified=0',
-        '--diff-filter=ACMD',
+        '--diff-filter=ACMRD',
         '--no-color',
         '--no-ext-diff',
         '--src-prefix=a/',

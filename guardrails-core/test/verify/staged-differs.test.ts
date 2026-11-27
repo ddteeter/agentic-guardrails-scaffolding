@@ -223,7 +223,7 @@ describe('a staged file that differs on disk', () => {
       calls.filter((call) => call === 'git ls-files --modified'),
     ).toHaveLength(2);
     expect(calls.indexOf('git ls-files --modified')).toBeGreaterThan(
-      calls.indexOf('git diff --cached --name-only --diff-filter=ACM'),
+      calls.indexOf('git diff --cached --name-only --diff-filter=ACMR'),
     );
   });
 

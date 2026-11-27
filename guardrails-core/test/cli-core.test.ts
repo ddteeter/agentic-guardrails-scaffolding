@@ -1184,7 +1184,7 @@ async function preToolUseGitLines(command: string): Promise<string[]> {
   return lines;
 }
 
-const STAGED_FILES = 'git diff --cached --name-only --diff-filter=ACM';
+const STAGED_FILES = 'git diff --cached --name-only --diff-filter=ACMR';
 
 describe('pretooluse commit gate scope', () => {
   it('keeps branch scope for a push it gates itself', async () => {
@@ -3049,7 +3049,7 @@ describe('cli-core residual hardening', () => {
       return Promise.resolve(ok(''));
     };
     await runCommand('gate', ['--mode=commit'], dependencies({ exec }));
-    expect(calls).toContain('git diff --cached --name-only --diff-filter=ACM');
+    expect(calls).toContain('git diff --cached --name-only --diff-filter=ACMR');
   });
 
   it('defaults the session id for state and session-end', async () => {
