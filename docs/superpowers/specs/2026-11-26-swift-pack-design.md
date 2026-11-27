@@ -944,3 +944,165 @@ asserts nothing.
   is not built.
 - Dependents through local `.package(path:)` edges are still not tested or
   built (GR-07's open question; GR-08 reads `dump-package`).
+
+## GR-08 — Periphery, `swift-imports`, `spm-lock`, `swift-settings`
+
+### What the tools were measured to do
+
+- **`swift package dump-package`** prints the manifest as JSON without
+  resolving anything (no network; 0.6 s warm, 1.7 s cold). `dependencies[]`
+  is `{ "fileSystem": [{ identity, path }] }` or
+  `{ "sourceControl": [{ identity, location: { remote: [{ urlString }] },
+requirement }] }`, the requirement one of `{ "exact": ["0.10.0"] }`,
+  `{ "range": [{ lowerBound, upperBound }] }`, `{ "branch": ["main"] }`,
+  `{ "revision": ["<sha>"] }`. `targets[]` has `name`, `type` (`regular`,
+  `test`, `binary`, `plugin`, …), `dependencies`
+  (`{ "product": [name, package, …] }`, `{ "byName": [name, …] }`,
+  `{ "target": [name, …] }`), `pluginUsages` (`{ "plugin": [name, package] }`)
+  and `settings`, each `{ "tool": "swift", "kind": { "<name>": { "_0": …,
+"_1": … } } }`: `swiftLanguageMode` (`"6"`), `treatAllWarnings` (`"error"`),
+  `treatWarning` (`"<group>"`, `"warning"`), `strictMemorySafety`,
+  `defaultIsolation`, `enableUpcomingFeature`, `unsafeFlags` (a list),
+  `define`. `toolsVersion._version` is `"6.2.0"`.
+- **`Package.resolved`** (version 3) is
+  `{ "pins": [{ identity, kind, location, state: { revision, version } }] }`.
+  Recorded for an exact version pin; a branch or revision pin has no
+  `version` in its `state` (SwiftPM's documented format, not recorded: a
+  recording would need a live branch).
+- **Periphery 3.8.0** `scan --format json --retain-public --quiet
+--disable-update-check`: a JSON array of
+  `{ kind, name, accessibility, hints, location: "<abs path>:<line>:<col>",
+modules }`, hints such as `unused`. It exits 0 with findings (non-zero
+  only with `--strict`). It builds the package first (6.7 s for a one-file
+  package); with `--skip-build --index-store-path
+.build/debug/index/store` it reads the index a `swift build` left (1.0 s),
+  and exits 1 when that directory does not exist. An unused
+  `import Foundation` is not reported.
+
+### Shared: the manifest reader
+
+`swift-pack/manifest.ts` parses `dump-package` into what the three
+manifest-reading analyzers need: remote and local dependencies with their
+requirement, and each target's type, declared dependencies, plugin usages
+and settings. A run reads each package's manifest once (memoised on the
+run, like the tool versions). `swift package dump-package --package-path
+<pkg>` goes through the same toolchain check as every Swift tool.
+
+### Which packages each analyzer covers
+
+All four run at the **commit** rung, with scope `whole-project`: they run
+when the stack's `wholeProjectTrigger` allows (a change in the stack, and
+always at ci). Below ci each covers the packages the change touched; at ci,
+and whenever the stack's import rules file is in the change, every package
+the `packages` globs name. (A whole-stack run at every commit would cost a
+`dump-package` and a Periphery scan per package.)
+
+### `swift-settings`
+
+Each target that holds Swift source (`regular`, `executable`, `test`,
+`macro`) must be in Swift 6 language mode (an explicit
+`swiftLanguageMode`, else the tools version's major) and carry every
+required setting. The required set is the stack's `requiredSettings` (a
+list in the canonical form `name(value)`), defaulting to the plan's:
+`treatAllWarnings(error)`, `strictMemorySafety`, and
+`enableUpcomingFeature(…)` for `ExistentialAny`, `InternalImportsByDefault`,
+`MemberImportVisibility`, `NonisolatedNonsendingByDefault` and
+`InferIsolatedConformances`. A `treatWarning(…, warning)` or
+`treatAllWarnings(warning)` is a downgrade and is reported whatever the
+required set. Rule ids: `swift-settings/language-mode`,
+`swift-settings/missing`, `swift-settings/downgrade`, each against the
+package's `Package.swift`, naming the target.
+
+### `spm-lock`
+
+Config, per Swift stack: `allowlist` (`[{ identity, version, via? }]`) and
+`allowPluginsIn` (repo-relative globs of package directories). guardrails-core
+ships **no** default allowlist: which packages a consumer approves is its
+owner's decision.
+
+From the manifest of each covered package:
+
+- a remote dependency whose requirement is not `exact` is
+  `spm-lock/not-exact` (a range), `spm-lock/branch-pin` or
+  `spm-lock/revision-pin`;
+- one that is not on the allowlist is `spm-lock/not-allowlisted`, and one
+  allowlisted at another version `spm-lock/version-mismatch`;
+- a `binary` target is `spm-lock/binary-target`;
+- a plugin usage or a `plugin` target, in a package outside
+  `allowPluginsIn`, is `spm-lock/plugin`;
+- an `unsafeFlags` setting is `spm-lock/unsafe-flags`.
+
+From its `Package.resolved`, read as a file:
+
+- a pin with no `version` in its state is `spm-lock/unversioned-pin`;
+- a pin not on the allowlist (directly, or as a `via` entry whose parent is
+  itself allowlisted) is `spm-lock/not-allowlisted`; at another version,
+  `spm-lock/version-mismatch`;
+- a package with remote dependencies and no `Package.resolved` is
+  `spm-lock/unresolved`.
+
+`spm-lock/` is a loose prefix (the cheapest green fix is to add the package
+to the allowlist, which is not the fixer's file to touch: the config is on
+the fixer denylist).
+
+### `swift-imports`
+
+Reads the stack's `importRules` file (default `<root>/guardrails-imports.json`):
+`layers` maps a layer name to target-name patterns (`*` matches any run of
+characters), and `forbidden` is a list of rules. For each covered package,
+each target's Swift files are lexed with the Swift lexer (so an `import` in
+a comment or a string is not one) and each `import M` / `@testable import M`
+is held to the rules:
+
+- `{ "rule": "undeclared" }`: `M` is a target of a covered package, or a
+  product of a declared dependency, and the importing target does not
+  declare it;
+- `{ "from": L, "modules": […] }`: a target in layer `L` (`!L`: not in it)
+  imports one of the modules;
+- `{ "from": L, "to": M }`: a target in `L` imports a target in layer `M`
+  (`"rule": "different-target"` says the same, for a layer importing
+  itself);
+- `{ "rule": "testable-own" }`: a `@testable import` in a test target of
+  anything but the target it is named for (`<Target>Tests`).
+
+Each violation is `swift-imports/<rule name>` at the import's file and line.
+A rules file that cannot be read or has an entry the analyzer does not
+understand is `guardrails/analyzer-failed`: a rule that was skipped is not a
+rule that passed. The plan's deferred `tool-config-escape` rule for this
+file (QUESTIONS.md entry 10) is built here: an added line in
+`guardrails-imports.json` is a finding, since the file only holds bans.
+
+### `periphery`
+
+Provider `periphery`, pinned like the other tools (default
+`auto-if-declared`). Per covered package, from the package directory:
+`periphery scan --format json --retain-public --quiet --disable-update-check`,
+plus `--skip-build --index-store-path .build/debug/index/store` when that
+directory exists (the commit rung's `swift-test` has just built it). Each
+result is `periphery/<hint>` at its location, the message naming the kind
+and the declaration. `periphery/` is a loose prefix, as `knip/` is: deleting
+"unused" code that is reached through a path the indexer cannot see is green
+and wrong.
+
+### GR-08 open questions
+
+- **The allowlist's real contents are the owner's** (QUESTIONS.md entry 20):
+  which packages, at which exact versions, with which `via` parents. Nothing
+  is seeded.
+- `requiredSettings` as a stack key, and its canonical `name(value)` form,
+  are guesses; the plan names the settings and not how a consumer varies
+  them. `defaultIsolation(MainActor)` is not in the default set (it is per
+  target by design).
+- Package identity is compared lowercased, as SwiftPM derives it from the
+  URL's last component; a mirror or a fork with the same name is the same
+  identity.
+- `spm-lock/unresolved` assumes each package commits its own
+  `Package.resolved`; packages resolved only through an Xcode workspace would
+  need the workspace's file instead (GR-10).
+- `swift-imports` knows a module is a package's product only by the product
+  name equalling the import name, and reads target directories by
+  convention (`Sources/<Target>`, `Tests/<Target>`, or the target's `path`).
+- Dependents through local path edges are still not built or tested at the
+  Stop and commit rungs; the manifest reader now has the edges
+  (`fileSystem` dependencies), and the cost is one `dump-package` per
+  configured package, which is why it is not on yet.

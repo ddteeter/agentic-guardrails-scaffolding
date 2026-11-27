@@ -6,7 +6,8 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 18's CI half, and 19. Entry 5 is verified (GR-07).
+the later lanes), 18's CI half, 19, and 20 (the allowlist's contents). Entry 5
+is verified (GR-07).
 
 ## 1. Release numbering for the pack — DECIDED
 
@@ -260,3 +261,26 @@ Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1) unless the owner moves
 them. The other three are each the newest release. SwiftFormat (0.64.7) and
 ast-grep (0.51.3) were moved to the newest releases, as the owner asked for
 the two open pins.
+
+## 20. What is on the Swift dependency allowlist — OPEN, the owner's
+
+**What.** `spm-lock` (GR-08) holds every Swift package under a stack to an
+allowlist: `allowlist: [{ identity, version, via? }]` in the stack's config,
+each entry an exact version, `via` naming the allowlisted parent of a
+transitive pin. The mechanism is built and tested with made-up identities.
+Its real contents are not a technical question: the plan's decisions E-06
+and E-06a name swift-openapi-generator with its runtime and URLSession
+transport, Sentry Cocoa, and GoogleSignIn-iOS with its supporting packages,
+and leave the exact versions, and which supporting packages count, to the
+owner (entry 6 lists the same items).
+
+**Cost of not answering.** None for guardrails-core: it ships no default
+allowlist, so a Swift stack with no `allowlist` allows no remote package,
+and says so per dependency. The consumer cannot add its first third-party
+Swift package until the list exists.
+
+**Recommendation.** Decide it with the consumer's first lane that adds each
+package (GR-13), recording the exact version that lane resolved and the
+owner approved, rather than in advance.
+
+**Meanwhile.** Nothing is seeded, in the code or in `init`'s seeds.
