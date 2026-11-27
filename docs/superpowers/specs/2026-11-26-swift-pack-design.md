@@ -1141,9 +1141,11 @@ and wrong.
 - `spm-lock/unresolved` assumes each package commits its own
   `Package.resolved`; packages resolved only through an Xcode workspace would
   need the workspace's file instead (GR-10).
-- `swift-imports` knows a module is a package's product only by the product
-  name equalling the import name, and reads target directories by
-  convention (`Sources/<Target>`, `Tests/<Target>`, or the target's `path`).
+- `swift-imports` reads target directories by convention
+  (`Sources/<Target>`, `Tests/<Target>`, or the target's `path`), and knows
+  what a product vends only for the packages the run covers: a product of a
+  package outside the run brings nothing, so its targets read as modules the
+  stack does not define (and are therefore not held to `undeclared`).
 - The diff auditor cannot see a rule **removed** from the import rules
   file (it reads added lines), and flags a rule **added** to it as readily
   as a loosened one. Whether a tightening line should pass without the
@@ -1282,36 +1284,252 @@ no suppression of any kind. No parity golden changed.
   blocks the commit that adds it. Fixtures are strings in TypeScript for
   that reason.
 
-### What the next lane needs to know for GR-15
+### The pins, and how they are checked
 
-- The generator (`src/swift-mutate/`) is done and standalone; only
-  `swift-mutate/request.ts` and `run.ts` may be imported from outside it
-  (a dependency-cruiser rule).
-- What this lane measured that the runner will lean on: `swift build
---build-tests` and `swift test` take `--package-path`; a compile error is
-  on stdout with `-Xswiftc -diagnostic-style=llvm` and a manifest error on
-  stderr; `swift test` exits 1 on a failure and writes no coverage export
-  then; a cold build of a two-file package is about 20 s with coverage.
-- `isInMutationScope` (`swift-pack/mutation-scope.ts`) is the stack's
-  `mutate` minus `mutateExclude`; the coverage floor uses it today and the
-  runner should use the same function.
-- The floor is the interim gate. When the runner gates a stack, the floor
-  comes off for that stack, and that is a decision to put to the owner with
-  the runner's real timings (the tripwires).
-- Any run of the mutation loop over a real package is a long job on a shared
-  machine: under `npx guardrails-core lock`, in the background, cleared with
-  whoever coordinates the machine first.
+| tool        | pin                                                                 |
+| ----------- | ------------------------------------------------------------------- |
+| Xcode       | 26.6 (Swift 6.3.3), at `/Applications/Xcode.app/Contents/Developer` |
+| SwiftLint   | 0.65.1                                                              |
+| SwiftFormat | 0.64.7                                                              |
+| ast-grep    | 0.51.3                                                              |
+| Periphery   | 3.8.0                                                               |
+| XcodeGen    | 2.46.0 (2.49.0 exists; `QUESTIONS.md` entry 19)                     |
+| xcbeautify  | 3.2.1                                                               |
 
-### Open questions, in one place
+They are written once, in `guardrails-core/test/swift-tools/pins.ts`
+(`XCODE_DEVELOPER_DIR`, `SWIFT_VERSION`, `TOOL_PINS`). Two things hold a
+machine to them:
 
-For the owner (each is in `QUESTIONS.md`): the allowlist's contents (20);
-how edits to the import rules file are policed, deletions above all (10);
-the macOS CI job that would run the live suite and `--stack=swift` (14, 18);
-XcodeGen 2.49.0 (19); a Swift duplication gate (6).
+- **The live suite**, before any scenario: `usr/bin/xcodebuild` exists under
+  the developer directory; `swift --version` names Swift 6.3.3; and each
+  tool's own version command (`VERSION_ARGS` in
+  `swift-pack/tool-versions.ts`) prints exactly its pin. Any mismatch is a
+  failed test, never a skip. Each tool's version output is also a recorded
+  scenario (`*-version.json`), so a changed version line shows in a
+  re-record.
+- **Every run of a Swift stack**, in a consumer: the stack's `tools` block is
+  the consumer's own copy of the pins, and a tool whose installed version
+  differs does not run and reports `guardrails/analyzer-failed`. XcodeGen and
+  xcbeautify are pinned for GR-10 and have no analyzer yet.
 
-Guesses this lane made, each under its package's open questions above: the
-`<package dir>:<target>` owner form; `requiredSettings` and its spelling;
-the untested-target rule of the coverage floor; test targets and covering
-tests by path convention; dependents through local path edges not built or
-tested below ci; the three lint tools diff-scoped at every rung; a Swift
-root as the top-level directory.
+Moving a pin: change `pins.ts`, `SWIFT_RECORD=1 npm run test:swift-live`,
+read the diff of `test/fixtures/swift-tools/`, and do the upgrade review
+`CLAUDE.md` asks for (the loose SwiftLint rules are held by the
+`swiftlint-rule-*` scenarios; the auditor's suppression rows by
+`test/audit-swift.test.ts`).
+
+### Facts the plan did not have (all measured on this machine)
+
+Toolchain and runs:
+
+- SwiftLint without an Xcode developer directory dies by SIGTRAP: the exit
+  code reads 0 with a signal (133 through a shell), which the generic failure
+  path would call "killed".
+- SwiftLint reports `/tmp/…` for a file passed as `/private/tmp/…`.
+- A broken `Package.swift` is reported on stderr, in the default diagnostic
+  style, twice, whatever `-diagnostic-style` says; compile errors are on
+  stdout, one line each.
+- An error stops a build before later warnings are printed.
+- SwiftPM's `[n/m]` progress lines come out in a different order each run.
+- `swift package dump-package` resolves nothing and needs no network.
+
+Tests and coverage:
+
+- Swift Testing's stdout names only a file's base name, and its xUnit file
+  no location at all; the full path is only in the event stream
+  (`--event-stream-output-path`, accepted and undocumented in 6.3.3).
+- No coverage export is written when a test fails.
+- A file with no executable code, and every file of a target no test target
+  links, are absent from the coverage export.
+- A known issue (`withKnownIssue`) is in the event stream with
+  `isKnown: true`.
+- An event stream is written even when the package has no Swift Testing
+  test.
+
+Lint, format, structure:
+
+- ast-grep supports Swift. A suppression is a comment that starts with
+  `ast-grep-ignore`, in any comment form, optionally with rule ids; on line 1
+  followed by a blank line it suppresses the whole file. It exits 3 with no
+  `sgconfig.yml`, and its stream order differs between runs.
+- Five of the plan's ten SwiftLint "opt-in" rules are on by default in
+  0.65.1.
+- SwiftFormat's reporter gives no column and no severity, and exits 1 on
+  findings.
+- Periphery exits 0 with or without findings; its JSON key order differs
+  between runs; `--skip-build` reads whatever index a past build left and
+  exits 1 when there is none.
+
+The machine and the repository:
+
+- A fresh `npm install` or `npm ci` leaves no
+  `node_modules/.bin/guardrails-core` (the build runs after bins are linked).
+- `lockf` without `-k` unlinks the lock file on exit. Another repository's
+  lanes did this twice during this lane and split the machine's gate lock
+  across three files; this branch's lock code always passes `-k` and is
+  identical to `main`'s.
+
+### Every guess this lane made
+
+Each is also under its package's open questions. None is the owner's
+decision recorded as made; all are for the next lane or the owner to
+confirm or change.
+
+Scope and coverage of a run:
+
+1. Dependents through local `.package(path:)` edges are not built or tested
+   below ci, only the packages a change touches.
+2. SwiftLint, SwiftFormat and ast-grep are handed the changed `.swift`
+   files at every rung, ci included; a change to a tool's own config
+   re-checks nothing.
+3. The whole-project analyzers cover touched packages below ci, and every
+   configured package at ci or when the import rules file changes.
+4. Periphery always builds rather than read an existing index.
+
+Shapes and names:
+
+5. A violation's owner is `<package dir>:<target>`.
+6. `requiredSettings` is a stack key, its entries spelt `name(value)`; the
+   default set leaves out `defaultIsolation(MainActor)`.
+7. Rule ids: `swift-build/<group>`, `swiftlint/<id>`, `swiftformat/<id>`,
+   `ast-grep/<id>`, `swift-test/failed`, `swift-test/uncovered-region`,
+   `swift-test/uncovered-file`, `swift-test/untested-target`,
+   `swift-settings/…`, `spm-lock/…`, `swift-imports/<rule name>`,
+   `periphery/<hint>`.
+8. A compiler warning blocks like an error; SwiftLint's and ast-grep's own
+   severities are kept.
+9. An unpinned Swift tool is off by default, and `"required"` with no pin is
+   an error.
+
+Conventions read from the layout instead of the build graph:
+
+10. A test file is a Swift file under a directory whose name ends in
+    `Tests`.
+11. The tests that cover a file are the Swift files of `Tests/<Target>Tests`.
+12. A target's sources are `Sources/<Target>` or `Tests/<Target>` unless its
+    manifest names a `path`.
+13. A test target is named for the target it tests (`CoreTests` tests
+    `Core`), for `testable-own`.
+14. A Swift root, for `init`, is the top-level directory of a tracked
+    `Package.swift`.
+
+Rules whose edges are judgment:
+
+15. The coverage floor reports a target with files in scope and nothing in
+    the export as untested; a target made only of declarations would be
+    reported too.
+16. `spm-lock` expects each package to commit its own `Package.resolved`,
+    and compares package identities without regard to case.
+17. In `swift-imports`, "everything outside a layer" as a `to` means the
+    stack's other modules, not system frameworks.
+18. A stack with no import rules file is held to nothing by
+    `swift-imports`.
+19. Every added line of `guardrails-imports.json` is a `tool-config-escape`;
+    a rules file under another name gets no auditor rule.
+20. Which rules are loose: five SwiftLint rules, and the prefixes
+    `swift-test/`, `spm-lock/`, `periphery/`, `swift-imports/`;
+    `swift-settings/` and `ast-grep/` are not.
+21. `init` seeds only `.swiftlint.yml` and the `stacks` block, and no pins.
+
+### Dogfooding findings (in `plan.md`, "Roadmap: fixer-loop hardening")
+
+1. The fixer's scope-lock refused a new file, so a duplication fix put the
+   shared helper inside one of the two files that needed it; and with no
+   shell the fixer could not check its own rewrite.
+2. A blocked commit counted seven advisory `mutation-deferred` warnings in
+   its "9 violation(s)".
+3. `guardrails/staged-differs` was routed to a fixer, which cannot touch the
+   index.
+4. An ESLint autofix turned one error into another
+   (`unicorn/no-useless-undefined` into `no-empty-function`).
+5. A fresh install has no `node_modules/.bin/guardrails-core`.
+
+### What was and was not re-run at the end
+
+The last change to code is `c438b5d`; every commit after it is documents.
+
+| check                                                                                  | when                                     | result                                          |
+| -------------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------- |
+| the whole suite, under the gate lock, from a clean clone                               | at `6b07950`, after GR-07                | 137 files, 6,271 tests passed                   |
+| the whole suite again, at the final head                                               | see the plan's verification log          | recorded there when it finishes                 |
+| the parity goldens, with the Swift, scaffold, config, auditor and gate suites          | at `c438b5d`'s code                      | 73 files, 3,434 tests passed; no golden changed |
+| the live suite, and a full re-record                                                   | at `c438b5d`                             | 60 passed; every fixture unchanged              |
+| lint, typecheck, format check, knip, dependency-cruiser, duplication, generated agents | at `830ac04`                             | clean                                           |
+| Stryker                                                                                | scoped runs per file as each was written | every mutant killed                             |
+
+Not done: the push gate (`gate --mode=push`, `test:coverage`,
+`check:graph`) has never run on this branch, because nothing was pushed.
+Most commit gates found the machine's lock busy and deferred their own
+mutation run to that push rung, so **the first push will mutate every
+changed line of this lane at once**. The scoped runs say it should pass; it
+has not been seen to.
+
+### Where GR-15 starts
+
+The generator is done (`src/swift-mutate/generate.ts`, `generateMutants`
+and `applyMutant`, exported from `swift-mutate/index.ts`). GR-15 is
+everything from a list of mutants to a verdict.
+
+**The seam** is two dependency-cruiser rules that already exist:
+
+- `swift-mutate-is-standalone`: nothing under `src/swift-mutate/` or
+  `src/swift-lexer/` may import anything but Node built-ins and each other.
+  The runner therefore cannot use `exec.ts`, `mutation-lock.ts` or
+  `json-file.ts`: it spawns through `node:child_process` behind its own
+  injected seam.
+- `swift-mutate-entry-points`: the rest of guardrails may import only
+  `src/swift-mutate/request.ts` and `src/swift-mutate/run.ts`. Neither file
+  exists yet; creating them is the first production code of GR-15.
+
+**Files to add**, inside the boundary: `request.ts` (the request a caller
+hands over: files and line ranges in, where the report goes), `sandbox.ts`,
+`run.ts`, `report.ts`, `cli.ts`. The
+loop itself (how a sandbox is kept, synced and reused, what a baseline is,
+how a mutant's build and test outcomes map to statuses) is specified in the
+programme's plan, which the coordinator holds; it is not in this
+repository, and this lane did not build or measure any of it.
+
+**Outside the boundary**, one analyzer entry in `swiftAnalyzers`
+(`swift-pack/analyzers.ts`): `swift-mutate`, provider `swift`, rung `push`,
+scope `changed-files`. What it can reuse as it stands:
+
+- the changed line ranges: `verify/mutate-ranges.ts` (`parseDiffHunks`);
+- the scope: `isInMutationScope` (`swift-pack/mutation-scope.ts`);
+- the packages a change touches: `packagesToBuild` in `analyzers.ts`;
+- the lock: `runUnderLock` (`mutation-lock.ts`), around the runner call
+  only. The Swift runners' options (`SwiftRunOptions`) do not carry
+  `mutationLock` yet; `VerifyOptions` does, so it is one field to add;
+- the report reader: `parseStrykerJson` and `isStrykerReportJson`
+  (`verify/stryker-adapter.ts`) already read the mutation-testing-elements
+  schema and count `Killed` and `Timeout` as good.
+
+**The first test to write** needs no toolchain: in a new
+`test/swift-mutate-report.test.ts`, build a report from a handful of
+mutants with each status and assert that `isStrykerReportJson` accepts it
+and that `parseStrykerJson` turns exactly the `Survived` and `NoCoverage`
+ones into violations at the right file and line. That pins the runner's
+output contract against the reader that will consume it before any Swift
+is built. The second is `request.ts`'s parser. Only then the sandbox loop,
+and for it: record first (a mutant that does not compile, one the tests
+kill, one that survives, one that hangs), as every adapter here was.
+
+**When the runner gates a stack**, the coverage floor comes off for that
+stack. That swap, the tripwire ceilings and the deferred
+`tool-config-escape` rule for the runner's own config (`mutate`,
+`mutateExclude`, `operators`; `QUESTIONS.md` entry 10) are the owner's to
+see with real timings first.
+
+### Open questions for the owner
+
+Each is in `QUESTIONS.md`:
+
+- **20, the allowlist's contents: decided** (the owner, 2026-11-27). Each
+  entry is settled with the consumer's lane that first adds the package, at
+  GR-13; nothing is seeded meanwhile.
+- **10, edits to the import rules file**: a deleted rule is invisible to
+  the diff auditor and a tightening line is flagged like a loosening one.
+  With the owner; "as is" stands until answered.
+- **14 and 18, the macOS CI job** that would run the live suite and
+  `--stack=swift`.
+- **19, XcodeGen 2.49.0.**
+- **6, a Swift duplication gate.**

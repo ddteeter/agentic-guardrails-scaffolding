@@ -6,8 +6,8 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 10's two follow-ups, 18's CI half, 19, and 20 (the
-allowlist's contents). Entry 5 is verified (GR-07).
+the later lanes), 10's two follow-ups, 18's CI half, and 19. Entry 5 is
+verified (GR-07); entry 20 is decided.
 
 ## 1. Release numbering for the pack — DECIDED
 
@@ -279,7 +279,14 @@ them. The other three are each the newest release. SwiftFormat (0.64.7) and
 ast-grep (0.51.3) were moved to the newest releases, as the owner asked for
 the two open pins.
 
-## 20. What is on the Swift dependency allowlist — OPEN, the owner's
+## 20. What is on the Swift dependency allowlist — DECIDED
+
+**Decision (Owner, 2026-11-27): at GR-13.** Each entry is decided with the
+consumer's lane that first adds the package: that lane records the version
+it resolved, and the owner approves it then. Nothing is seeded now, in this
+repository or the consumer's.
+
+The original entry follows.
 
 **What.** `spm-lock` (GR-08) holds every Swift package under a stack to an
 allowlist: `allowlist: [{ identity, version, via? }]` in the stack's config,
