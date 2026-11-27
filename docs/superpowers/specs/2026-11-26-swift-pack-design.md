@@ -1859,12 +1859,23 @@ The last change to code is `c438b5d`; every commit after it is documents.
 | lint, typecheck, format check, knip, dependency-cruiser, duplication, generated agents | at `830ac04`                                     | clean                                           |
 | Stryker                                                                                | scoped runs per file as each was written         | every mutant killed                             |
 
-Not done: the push gate (`gate --mode=push`, `test:coverage`,
-`check:graph`) has never run on this branch, because nothing was pushed.
-Most commit gates found the machine's lock busy and deferred their own
-mutation run to that push rung, so **the first push will mutate every
-changed line of this lane at once**. The scoped runs say it should pass; it
-has not been seen to.
+The second session, after GR-15 (`2d9d7a9` to the head):
+
+| check                                                                 | when                                         | result                                                                                           |
+| --------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| the whole suite, under the gate lock, from a clean clone              | at `ffd6e21`                                 | 161 files, 6,766 tests passed; 81 s                                                              |
+| the push rung over the session's own lines (`--base=7ddc535`), locked | at `ffd6e21`                                 | failed: 2,132 mutants, 1,618 killed, 18 survived, 496 ignored; 10 timeouts, all re-scored; 4 min |
+| the parity goldens                                                    | after each code commit, to `d6d868e`         | no golden changed                                                                                |
+| the live suite, whole                                                 | at `ffd6e21`, and at the XcodeGen 2.49.0 pin | 71 passed both times (112 s, 124 s)                                                              |
+| the live suite on tools installed by `scripts/ci-swift-tools.sh`      | before `c2c9c96`                             | 71 passed                                                                                        |
+
+The 18 survivors were killed in `d6d868e`; the push rung's re-runs are in
+the plan's verification log.
+
+Still not done: `test:coverage` and `check:graph` (the rest of the pre-push
+hook) have never run on this branch, and **the first session's 17 commits
+have never been through the push rung**: the coordinator has that run to
+place. Nothing was pushed, so the `swift-live` CI job has never run.
 
 ### Where GR-15 stands, and where GR-10 starts
 

@@ -548,3 +548,51 @@ true`) with nothing left running out of the sandboxes afterwards, one
   with one).
 - Parity: `test/parity.test.ts` passed after each of the three code
   commits' changes; `git status` shows no golden changed.
+
+#### The whole suite and the push rung, locked, at `ffd6e21`
+
+- One lock command from a clean clone (`npx guardrails-core lock
+--timeout=14400 -- sh -c 'npm test && npx guardrails-core gate
+--mode=push --base=7ddc535'`), cleared by both coordinators. Queued 52 min
+  8 s behind other lanes' gates; held 5 min 29 s.
+- `npm test`: rc 0, **161 files, 6,766 tests passed**, 81 s.
+- `gate --mode=push --base=7ddc535` (this session's changed lines): rc 1,
+  4 min 7 s. **2,132 mutants over 23 files: 1,618 killed, 18 survived, 496
+  ignored** (`StringLiteral`), none without coverage. Ten timed out in the
+  full run and all ten were re-scored when re-tested alone. No other
+  push-rung analyzer reported anything.
+- The 18, killed in `d6d868e`: thirteen were guards that only satisfied
+  the compiler or fallbacks nothing could observe (a `typeof` beside a
+  `Number.isFinite`, a filter used only once every result had passed, an
+  optional chain on an index that is always there, an empty-array default
+  that reads as nothing either way) and were restructured away; five were
+  behaviour no test looked at, and got tests. One exposed a real miss: the
+  rule for `guardrails.config.json` read a key only at the start of a line,
+  so a stack written on one line that set `mutate` was not flagged.
+
+#### The push rung again, locked, at `d6d868e`
+
+- `gate --mode=push --base=7ddc535` from a clean clone: queued 18 min 43 s,
+  held 3 min 46 s, rc 1. **2,126 mutants: 1,631 killed, 1 survived, 494
+  ignored**; two timed out and both were re-scored. The one survivor: in
+  the rule for `guardrails.config.json`, a scope key that is not the last
+  key on its line was flagged by code no test reached. A test now holds it.
+
+#### The owner's four rulings of 2026-11-27, built after GR-15
+
+- **Entry 22, the re-test** (`273c4b4`): a timed-out mutant is run once
+  more, alone, after the workers finish. `test/swift-mutate-worker.test.ts`
+  and `-run.test.ts`; live, the fixture's endless loop times out twice and
+  stays killed, and the ledger row says `retested: 1, rescored: 0`.
+- **Entry 21's gap** (`ab63947`): `names` counts every key and module of a
+  rule.
+- **Entry 19, XcodeGen 2.49.0** (`98c275e`): `brew upgrade xcodegen`, the
+  pin, the re-recorded version line. Live suite at the new pin: 71 passed,
+  124 s. No project has been generated with 2.49.0.
+- **Entries 14 and 18, the macOS CI job** (`c2c9c96`): written, and never
+  run on a real runner. The runner-images README for `macos-26` (image 20261117) was read for what the image carries; the installer was run on
+  this machine as it is (all six tools left alone) and forced (all six
+  installed from their releases, checksums matching, each reporting its
+  pin); and the whole live suite passed, 71, with `PATH` led by those
+  installed copies and the developer directory named through
+  `SWIFT_LIVE_DEVELOPER_DIR`.

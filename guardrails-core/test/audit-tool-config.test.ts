@@ -486,6 +486,17 @@ describe('guardrails.config.json: what Swift mutation testing covers', () => {
     ]);
   });
 
+  it('flags a line that names one of the keys even when another key follows it, and nothing after', () => {
+    expect(
+      flagged(file, [
+        '+    { "mutate": ["ios/**"], "pack": "swift", "root": "ios" },',
+        '+    "ios/Next/**"',
+      ]),
+    ).toStrictEqual([
+      '+    { "mutate": ["ios/**"], "pack": "swift", "root": "ios" },',
+    ]);
+  });
+
   it('does not read a name inside a string as a key', () => {
     expect(
       flagged(file, [
