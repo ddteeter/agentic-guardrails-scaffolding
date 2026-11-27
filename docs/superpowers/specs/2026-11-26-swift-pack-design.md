@@ -1158,3 +1158,50 @@ and wrong.
   Stop and commit rungs; the manifest reader now has the edges
   (`fileSystem` dependencies), and the cost is one `dump-package` per
   configured package, which is why it is not on yet.
+
+## GR-11 — Swift `init` detection and seeds
+
+`guardrails init` learns three things about Swift, and no more.
+
+1. **Detection.** `detect` asks git for the tracked `Package.swift` files
+   (`git ls-files`), and a Swift root is the top-level directory of each
+   (`ios/Packages/Core/Package.swift` gives `ios`; a manifest at the top
+   gives `.`). It also reads whether `guardrails.config.json` already has a
+   `swift` stack.
+2. **Seeds, once, per root:** `<root>/.swiftlint.yml`, with `strict: true`
+   and the plan's opt-in rules that are not on by default. Seed-once, like
+   the other analyzer configs: an existing file is never touched. Nothing
+   else is seeded:
+   - no `.swiftformat` (there is nothing every repository needs in one, and
+     an `--exclude` line is itself a `tool-config-escape`);
+   - no `excluded:` in the SwiftLint seed, for the same reason (the analyzer
+     hands SwiftLint the changed files, so `.build` is never linted);
+   - no `guardrails-imports.json` and no `sgconfig.yml` (the rules are the
+     owner's), and no `allowlist`.
+3. **The config.** A `guardrails.config.json` seeded for a repository with
+   Swift gets a `stacks` block: a `swift` stack per root, and, when no root
+   is the repository itself, a `typescript` stack at `.` that excludes them.
+   An existing config is seed-once and is not edited; the plan then says
+   what to add.
+
+Either way the plan carries one note per run, because a Swift stack needs
+things `init` cannot install or decide: macOS with Xcode (and `developerDir`
+when the active developer directory is the Command Line Tools); a `tools`
+pin for each of SwiftLint, SwiftFormat, Periphery and ast-grep before any of
+them runs (an unpinned tool is off); `mutate` for the coverage floor; and a
+Linux CI job that passes `--stack=typescript`.
+
+The plan's `detect`/`seeds` pack members (deferred from GR-02) are still not
+on `StackPack`: `init` is one command with one set of facts, and the two
+Swift additions are a field of `RepoFacts` and one seed, which a pack method
+would only wrap.
+
+### GR-11 open questions
+
+- A repository whose Swift code is only an Xcode project, with no
+  `Package.swift`, is not detected.
+- The root is the top-level directory, so `apps/ios/…` is detected as
+  `apps`; the adopter narrows it.
+- No `tools` pins are seeded: which versions is the adopter's decision, and
+  `init` runs no tool. The cost is that a fresh Swift stack lints nothing
+  until the pins are added, which the note says.
