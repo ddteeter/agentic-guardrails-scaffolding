@@ -1422,6 +1422,119 @@ describe('stacks: the Swift keys (GR-07)', () => {
     ).toStrictEqual([{ ...ios, mutateExclude: [] }]);
   });
 
+  it('reads allowPluginsIn, requiredSettings and importRules', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          allowPluginsIn: [' ios/Tools/* ', 3],
+          requiredSettings: ['strictMemorySafety', ''],
+          importRules: ' ios/guardrails-imports.json ',
+        },
+      ]).configured,
+    ).toStrictEqual([
+      {
+        ...ios,
+        allowPluginsIn: ['ios/Tools/*'],
+        requiredSettings: ['strictMemorySafety'],
+        importRules: 'ios/guardrails-imports.json',
+      },
+    ]);
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          allowPluginsIn: 'ios/Tools/*',
+          requiredSettings: 3,
+          importRules: ['a.json'],
+        },
+        { pack: 'swift', root: 'mac', importRules: '  ', requiredSettings: [] },
+      ]).configured,
+    ).toStrictEqual([ios, { ...ios, root: 'mac', requiredSettings: [] }]);
+  });
+
+  it('reads the allowlist, each entry an identity at an exact version', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          allowlist: [
+            { identity: ' swift-openapi-runtime ', version: ' 1.8.2 ' },
+            {
+              identity: 'gtm-session-fetcher',
+              version: '3.5.0',
+              via: ' googlesignin-ios ',
+            },
+            { identity: 'no-via', version: '1.0.0', via: '  ' },
+            { identity: 'numeric-via', version: '1.0.0', via: 3 },
+          ],
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          ...ios,
+          allowlist: [
+            { identity: 'swift-openapi-runtime', version: '1.8.2' },
+            {
+              identity: 'gtm-session-fetcher',
+              version: '3.5.0',
+              via: 'googlesignin-ios',
+            },
+            { identity: 'no-via', version: '1.0.0' },
+            { identity: 'numeric-via', version: '1.0.0' },
+          ],
+        },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('drops an allowlist entry it cannot use, naming it by position', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          allowlist: [
+            'swift-log',
+            null,
+            { identity: 'a' },
+            { identity: 'b', version: '^1.0.0' },
+            { identity: '  ', version: '1.0.0' },
+            { identity: 3, version: '1.0.0' },
+            { identity: 'c', version: 1 },
+            { identity: 'kept', version: '10.20.30' },
+          ],
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, allowlist: [{ identity: 'kept', version: '10.20.30' }] },
+      ],
+      warnings: [1, 2, 3, 4, 5, 6, 7].map(
+        (position) =>
+          `stacks entry 1: allowlist entry ${String(position)} needs an ` +
+          'identity and an exact x.y.z version; ignored',
+      ),
+    });
+  });
+
+  it('drops an allowlist that is not a list, and says so', () => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', allowlist: { a: '1.0.0' } }]),
+    ).toStrictEqual({
+      configured: [ios],
+      warnings: ['stacks entry 1: allowlist is not a list; ignored'],
+    });
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', allowlist: [] }]).configured,
+    ).toStrictEqual([{ ...ios, allowlist: [] }]);
+  });
+
   it('names dropped entries first, then what was dropped inside kept ones', () => {
     expect(
       stacksOf([

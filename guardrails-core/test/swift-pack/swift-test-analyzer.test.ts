@@ -168,12 +168,14 @@ function ids(violations: readonly Violation[]): string[] {
 }
 
 describe('the swift-test analyzer', () => {
-  it('is the last of the Swift table, at the commit rung, on changed files', () => {
+  it('runs after the Stop-rung analyzers, at the commit rung, on changed files', () => {
     const table = swiftAnalyzers(world({ test: {} }).seams);
     expect(
-      table.map(({ tool, provider, minRung, scope }) =>
-        [tool, provider, minRung, scope].join(' '),
-      ),
+      table
+        .slice(0, 5)
+        .map(({ tool, provider, minRung, scope }) =>
+          [tool, provider, minRung, scope].join(' '),
+        ),
     ).toStrictEqual([
       'swift-build swift stop changed-files',
       'swiftlint swiftlint stop changed-files',

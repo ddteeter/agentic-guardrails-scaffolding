@@ -26,6 +26,7 @@ import {
 } from '../swift-tools/pins.js';
 import {
   type Recording,
+  canonicalJson,
   normaliseRecorded,
   readRecording,
   runScenario,
@@ -76,10 +77,15 @@ describe('the toolchain is the pinned one', () => {
 describe.each(SCENARIOS)('$name', (scenario) => {
   it(isRecording ? 'is recorded' : 'exits as recorded', async () => {
     const live = await runScenario(scenario, (run) => {
-      const tidy = (text: string): string =>
-        scenario.hasUnorderedOutput === true
-          ? sortedLines(normaliseRecorded(text, run.root))
-          : normaliseRecorded(text, run.root);
+      const tidy = (text: string): string => {
+        const normalised = normaliseRecorded(text, run.root);
+        if (scenario.hasUnorderedJson === true) {
+          return canonicalJson(normalised);
+        }
+        return scenario.hasUnorderedOutput === true
+          ? sortedLines(normalised)
+          : normalised;
+      };
       const files = Object.fromEntries(
         Object.entries(run.files).map(([file, text]) => [file, tidy(text)]),
       );

@@ -30,6 +30,20 @@ export type StackPackId = 'typescript' | 'swift';
 export type WholeProjectTrigger = 'always' | 'stack-changes';
 
 /**
+One approved Swift package: its identity and the exact version approved.
+*/
+export interface Allowance {
+  identity: string;
+  version: string;
+  /**
+   * For a package that arrives through another: the identity of the
+   * allowlisted package that brings it. The entry stands only while that
+   * parent is itself on the list.
+   */
+  via?: string;
+}
+
+/**
  * The keys only a Swift stack has. Each is absent when the entry does not
  * set it (and always absent for another pack), so its reader supplies the
  * default.
@@ -59,6 +73,24 @@ export interface SwiftStackKeys {
   Repo-relative globs taken back out of `mutate`.
   */
   mutateExclude?: readonly string[];
+  /**
+   * The third-party Swift packages the stack may use, each at one exact
+   * version. Absent means none: guardrails ships no list of its own.
+   */
+  allowlist?: readonly Allowance[];
+  /**
+  Repo-relative globs of the package directories that may hold or use plugins.
+  */
+  allowPluginsIn?: readonly string[];
+  /**
+   * The settings every Swift target must carry, each as `name` or
+   * `name(value)`. Absent means the default strict set.
+   */
+  requiredSettings?: readonly string[];
+  /**
+  The import rules file, repo-relative. Absent means the one at the stack root.
+  */
+  importRules?: string;
 }
 
 /**

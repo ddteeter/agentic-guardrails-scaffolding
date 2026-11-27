@@ -100,6 +100,10 @@ const LOOSE_PREFIXES = [
   // failing test is to weaken it, and of an unrun region a test that runs
   // the code and asserts nothing.
   'swift-test/',
+  // The Swift supply-chain gate (GR-08). Its findings are about what the
+  // stack allows, and the cheapest green edit is to allow it: loosen a
+  // requirement, or add an allowlist entry that is the owner's to add.
+  'spm-lock/',
 ];
 
 /**

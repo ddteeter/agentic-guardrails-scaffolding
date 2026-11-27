@@ -47,6 +47,12 @@ export interface Scenario {
    */
   hasUnorderedOutput?: true;
   /**
+   * The tool prints one JSON document whose object keys (and top-level
+   * list) come out in an order that differs from run to run (Periphery), so
+   * the recording holds it with keys and entries sorted.
+   */
+  hasUnorderedJson?: true;
+  /**
   Files the tool writes that the recording keeps, relative to the package.
   */
   captures?: readonly string[];
@@ -282,6 +288,149 @@ public struct Tick {
 };
 
 /**
+ * A manifest with one of everything the manifest-reading analyzers judge:
+ * the strict settings on one target and their opposites on another, a local
+ * dependency, a remote one under each kind of requirement, a binary target,
+ * a plugin and a use of it. `dump-package` resolves nothing, so no network
+ * is touched.
+ */
+export const RICH_MANIFEST = `// swift-tools-version: 6.2
+import PackageDescription
+
+let strict: [SwiftSetting] = [
+    .swiftLanguageMode(.v6),
+    .treatAllWarnings(as: .error),
+    .strictMemorySafety(),
+    .defaultIsolation(MainActor.self),
+    .enableUpcomingFeature("ExistentialAny"),
+    .enableUpcomingFeature("InternalImportsByDefault"),
+    .enableUpcomingFeature("MemberImportVisibility"),
+    .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+    .enableUpcomingFeature("InferIsolatedConformances"),
+]
+
+let package = Package(
+    name: "App",
+    platforms: [.macOS(.v14), .iOS(.v17)],
+    products: [.library(name: "App", targets: ["App"])],
+    dependencies: [
+        .package(path: "Core"),
+        .package(url: "https://github.com/pointfreeco/swift-tagged", exact: "0.10.0"),
+        .package(url: "https://github.com/apple/swift-numerics", from: "1.0.0"),
+        .package(url: "https://github.com/apple/swift-atomics", branch: "main"),
+        .package(
+            url: "https://github.com/apple/swift-log",
+            revision: "0123456789abcdef0123456789abcdef01234567"
+        ),
+    ],
+    targets: [
+        .target(
+            name: "App",
+            dependencies: [
+                .product(name: "Core", package: "Core"),
+                .product(name: "Tagged", package: "swift-tagged"),
+                "Loose",
+            ],
+            swiftSettings: strict,
+            plugins: [.plugin(name: "Gen")]
+        ),
+        .target(
+            name: "Loose",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+                .unsafeFlags(["-suppress-warnings"]),
+                .treatWarning("DeprecatedDeclaration", as: .warning),
+                .define("DEBUG_MENU"),
+            ]
+        ),
+        .target(name: "Plain", path: "Elsewhere/Plain"),
+        .binaryTarget(
+            name: "Blob",
+            url: "https://example.com/Blob.xcframework.zip",
+            checksum: "abc123"
+        ),
+        .plugin(name: "Gen", capability: .buildTool()),
+        .testTarget(name: "AppTests", dependencies: ["App"], swiftSettings: strict),
+    ]
+)
+`;
+
+const CORE_MANIFEST = `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Core",
+    products: [.library(name: "Core", targets: ["Core"])],
+    targets: [.target(name: "Core")]
+)
+`;
+
+/**
+ * `Package.resolved` as `swift package resolve` wrote it on 2026-11-26
+ * (Swift 6.3.3) for a package with one dependency,
+ * `.package(url: "https://github.com/pointfreeco/swift-tagged", exact:
+ * "0.10.0")`. Kept as text, not as a live scenario: resolving needs the
+ * network, and the live suite must not.
+ */
+export const RESOLVED_FILE = `{
+  "originHash" : "fd067232e74060264ef06a9da93fe7f8df78ddd03051080ef56730be4a51474e",
+  "pins" : [
+    {
+      "identity" : "swift-tagged",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/pointfreeco/swift-tagged",
+      "state" : {
+        "revision" : "3907a9438f5b57d317001dc99f3f11b46882272b",
+        "version" : "0.10.0"
+      }
+    }
+  ],
+  "version" : 3
+}
+`;
+
+/**
+A public entry point, what it uses, and three things nothing uses.
+*/
+const DEAD_CODE = `import Foundation
+
+public func core() -> Int {
+    return used()
+}
+
+func used() -> Int {
+    return 1
+}
+
+func unusedHelper() -> Int {
+    return 2
+}
+
+struct UnusedType {
+    let value: Int
+}
+
+public func unusedPublic(_ unusedParameter: Int) -> Int {
+    return 3
+}
+`;
+
+const PERIPHERY_ARGS = [
+  'scan',
+  '--format',
+  'json',
+  '--retain-public',
+  '--quiet',
+  '--disable-update-check',
+] as const;
+
+const INDEX_STORE_ARGS = [
+  '--skip-build',
+  '--index-store-path',
+  '.build/debug/index/store',
+] as const;
+
+/**
  * One package with a known finding for each analyzer, for the live suite's
  * end-to-end run of the pack (`swift-live/pack.live.ts`).
  */
@@ -432,6 +581,57 @@ final class TierTests: XCTestCase {
     tool: 'swift',
     args: ['test', '--show-codecov-path'],
     files: PACKAGE,
+  },
+  {
+    name: 'dump-package-rich',
+    tool: 'swift',
+    args: ['package', 'dump-package'],
+    files: {
+      'Package.swift': RICH_MANIFEST,
+      'Core/Package.swift': CORE_MANIFEST,
+    },
+  },
+  {
+    name: 'dump-package-minimal',
+    tool: 'swift',
+    args: ['package', 'dump-package'],
+    files: PACKAGE,
+  },
+  {
+    name: 'dump-package-broken',
+    tool: 'swift',
+    args: ['package', 'dump-package'],
+    files: { 'Package.swift': `${MANIFEST}let broken = \n` },
+  },
+  {
+    name: 'periphery-findings',
+    tool: 'periphery',
+    args: PERIPHERY_ARGS,
+    hasUnorderedJson: true,
+    files: {
+      'Package.swift': CORE_MANIFEST,
+      'Sources/Core/Core.swift': DEAD_CODE,
+    },
+  },
+  {
+    name: 'periphery-clean',
+    tool: 'periphery',
+    args: PERIPHERY_ARGS,
+    hasUnorderedJson: true,
+    files: {
+      'Package.swift': CORE_MANIFEST,
+      'Sources/Core/Core.swift':
+        'public func core() -> Int {\n    return 1\n}\n',
+    },
+  },
+  {
+    name: 'periphery-no-index-store',
+    tool: 'periphery',
+    args: [...PERIPHERY_ARGS, ...INDEX_STORE_ARGS],
+    files: {
+      'Package.swift': CORE_MANIFEST,
+      'Sources/Core/Core.swift': DEAD_CODE,
+    },
   },
   {
     name: 'swiftlint-version',

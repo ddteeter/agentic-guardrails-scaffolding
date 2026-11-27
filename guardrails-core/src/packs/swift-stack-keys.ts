@@ -10,7 +10,8 @@
 import path from 'node:path';
 
 import { isRecord } from '../is-record.js';
-import type { SwiftStackKeys } from './pack.js';
+import { namesIn } from './names.js';
+import type { Allowance, SwiftStackKeys } from './pack.js';
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 
@@ -76,12 +77,53 @@ function parseTools(
 A list of names or globs: the strings of `value` that are not blank.
 */
 function parseNames(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) {
+  return Array.isArray(value) ? namesIn(value) : undefined;
+}
+
+function nameOf(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function allowanceOf(entry: unknown): Allowance | undefined {
+  if (!isRecord(entry)) {
     return undefined;
   }
-  return value.flatMap((name: unknown) =>
-    typeof name === 'string' && name.trim() !== '' ? [name.trim()] : [],
-  );
+  const identity = nameOf(entry.identity);
+  const version = nameOf(entry.version);
+  const via = nameOf(entry.via);
+  return identity !== '' && EXACT_VERSION.test(version)
+    ? { identity, version, ...(via !== '' && { via }) }
+    : undefined;
+}
+
+/**
+ * `allowlist`: the approved packages. An entry with no identity, or with a
+ * version that is not exact, approves nothing and is named by its position.
+ */
+function parseAllowlist(value: unknown, label: string): Parsed<Allowance[]> {
+  if (value === undefined) {
+    return { value: undefined, warnings: [] };
+  }
+  if (!Array.isArray(value)) {
+    return {
+      value: undefined,
+      warnings: [`${label}: allowlist is not a list; ignored`],
+    };
+  }
+  const allowlist: Allowance[] = [];
+  const warnings: string[] = [];
+  for (const [index, entry] of value.entries()) {
+    const allowance = allowanceOf(entry);
+    if (allowance === undefined) {
+      warnings.push(
+        `${label}: allowlist entry ${String(index + 1)} needs an identity ` +
+          `and an exact x.y.z version; ignored`,
+      );
+    } else {
+      allowlist.push(allowance);
+    }
+  }
+  return { value: allowlist, warnings };
 }
 
 /**
@@ -97,6 +139,10 @@ export function parseSwiftStackKeys(
   const packages = parseNames(entry.packages);
   const mutate = parseNames(entry.mutate);
   const mutateExclude = parseNames(entry.mutateExclude);
+  const allowlist = parseAllowlist(entry.allowlist, label);
+  const allowPluginsIn = parseNames(entry.allowPluginsIn);
+  const requiredSettings = parseNames(entry.requiredSettings);
+  const importRules = nameOf(entry.importRules);
   return {
     keys: {
       ...(developerDirectory.value !== undefined && {
@@ -106,7 +152,15 @@ export function parseSwiftStackKeys(
       ...(packages !== undefined && { packages }),
       ...(mutate !== undefined && { mutate }),
       ...(mutateExclude !== undefined && { mutateExclude }),
+      ...(allowlist.value !== undefined && { allowlist: allowlist.value }),
+      ...(allowPluginsIn !== undefined && { allowPluginsIn }),
+      ...(requiredSettings !== undefined && { requiredSettings }),
+      ...(importRules !== '' && { importRules }),
     },
-    warnings: [...developerDirectory.warnings, ...tools.warnings],
+    warnings: [
+      ...developerDirectory.warnings,
+      ...tools.warnings,
+      ...allowlist.warnings,
+    ],
   };
 }

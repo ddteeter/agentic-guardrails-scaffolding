@@ -72,6 +72,26 @@ version: unreleased
   diff, so it assumes a baseline at 100%. All `swift-test/` rules route to
   the thorough fixer from the first attempt. A package's `.build/` gains and
   loses a `guardrails-test-events.jsonl` during the run.
+- **`swift-settings` and `spm-lock`, at the commit rung**, read each
+  covered package's manifest through `swift package dump-package` (the
+  packages a change touched; every package the stack's `packages` globs name
+  at ci, or when the import rules file changed). They run when the Swift
+  stack has a changed file (its `wholeProjectTrigger`), and always at ci.
+  - `swift-settings`: every Swift target builds in Swift 6 language mode and
+    carries the stack's `requiredSettings` (default: warnings as errors,
+    strict memory safety, and the upcoming features `ExistentialAny`,
+    `InternalImportsByDefault`, `MemberImportVisibility`,
+    `NonisolatedNonsendingByDefault`, `InferIsolatedConformances`), written
+    as `name` or `name(value)`. A `treatWarning(…, as: .warning)` is a
+    finding. Rules: `swift-settings/language-mode`, `/missing`, `/downgrade`.
+  - `spm-lock`: every remote package is required with `exact:` and is on
+    the stack's `allowlist` (`[{ identity, version, via? }]`) at that
+    version, in `Package.swift` and in `Package.resolved`; no branch or
+    revision pins, no binary targets, no `unsafeFlags`, and plugins only in
+    the package directories `allowPluginsIn` names. **There is no default
+    allowlist**: with none configured, every remote package is a finding.
+    The allowlist is the owner's decision; an agent asks, and does not add
+    an entry. All `spm-lock/` rules route to the thorough fixer.
 - **Autofix covers Swift.** After an edit to a `.swift` file in a Swift
   stack, `guardrails autofix` runs `swiftformat` and then
   `swiftlint lint --fix` on it.

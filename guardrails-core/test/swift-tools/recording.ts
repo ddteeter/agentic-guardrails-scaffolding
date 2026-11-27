@@ -199,3 +199,39 @@ export function sortedLines(text: string): string {
     .map((line) => `${line}\n`)
     .join('');
 }
+
+function withSortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => withSortedKeys(entry));
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  const entries = Object.entries(value).toSorted(([left], [right]) =>
+    left.localeCompare(right),
+  );
+  return Object.fromEntries(
+    entries.map(([key, entry]) => [key, withSortedKeys(entry)]),
+  );
+}
+
+/**
+ * `text`, a JSON document, with every object's keys sorted and a top-level
+ * list's entries in a fixed order; `text` itself when it is not JSON.
+ */
+export function canonicalJson(text: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const sorted = withSortedKeys(parsed);
+  const ordered = Array.isArray(sorted)
+    ? sorted
+        .map((entry) => JSON.stringify(entry))
+        .toSorted((left, right) => left.localeCompare(right))
+        .map((entry) => JSON.parse(entry) as unknown)
+    : sorted;
+  return `${JSON.stringify(ordered, undefined, 2)}\n`;
+}

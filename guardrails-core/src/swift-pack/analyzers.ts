@@ -23,15 +23,25 @@ import path from 'node:path';
 import process from 'node:process';
 
 import { CONFIG_FILE_NAME } from '../config.js';
-import type { Exec } from '../exec.js';
+import type { Exec, ExecResult } from '../exec.js';
 import type { PackAnalyzer, StackConfig } from '../packs/pack.js';
 import { isSwiftFile } from '../packs/swift-files.js';
-import { withExitCodeCheck } from '../verify/analyzer-failure.js';
+import {
+  analyzerFailedViolation,
+  withExitCodeCheck,
+} from '../verify/analyzer-failure.js';
 import type { Rung } from '../verify/analyzer-policy.js';
 import type { Violation } from '../violation.js';
 import { parseAstGrepStream } from './ast-grep-adapter.js';
 import { coverageFloor, parseCoverageExport } from './coverage-floor.js';
 import { rootForms } from './diagnostic-paths.js';
+import {
+  type ManifestRead,
+  type PackageRun,
+  spmLockOver,
+  swiftSettingsOver,
+} from './manifest-analyzers.js';
+import { parseDumpPackage } from './manifest.js';
 import { isInMutationScope } from './mutation-scope.js';
 import { touchedPackages } from './packages.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
@@ -108,6 +118,10 @@ interface RunMemo {
   toolchains: Map<StackConfig, Promise<Toolchain>>;
   versions: Map<string, Promise<ProbedVersion>>;
   /**
+  What `dump-package` answered for each package directory, absolute.
+  */
+  manifests: Map<string, Promise<ExecResult>>;
+  /**
   The stacks whose missing Xcode has already been reported.
   */
   reported: Set<StackConfig>;
@@ -160,6 +174,11 @@ Where a package's Swift Testing event stream is written, under its `.build`.
 const EVENT_STREAM_FILE = 'guardrails-test-events.jsonl';
 
 /**
+The import rules file a stack has at its root unless it names another.
+*/
+const IMPORT_RULES_FILE = 'guardrails-imports.json';
+
+/**
  * A package whose tests passed and whose coverage could not be read. The
  * floor was not applied, which must not read as the floor being met.
  */
@@ -179,6 +198,8 @@ function coverageUnread(directory: string, why: string): Violation {
   };
 }
 
+type PackageAnalyzerScope = PackAnalyzer['scope'];
+
 /**
 The provider that is the toolchain itself, and so has no pin of its own.
 */
@@ -188,6 +209,10 @@ interface Spec {
   tool: string;
   provider: string;
   minRung: Rung;
+  /**
+  Absent means `changed-files`.
+  */
+  scope?: PackageAnalyzerScope;
   /**
   Does it only read the changed Swift files? If so, none means no run.
   */
@@ -227,6 +252,7 @@ export function swiftAnalyzers(
       memo = {
         toolchains: new Map(),
         versions: new Map(),
+        manifests: new Map(),
         reported: new Set(),
       };
       memos.set(exec, memo);
@@ -283,7 +309,7 @@ export function swiftAnalyzers(
       tool: spec.tool,
       provider: spec.provider,
       minRung: spec.minRung,
-      scope: 'changed-files',
+      scope: spec.scope ?? 'changed-files',
       run: async (options, resolveBin, files, stack) => {
         const swiftFiles = files
           .filter((file) => isSwiftFile(file))
@@ -346,6 +372,58 @@ export function swiftAnalyzers(
       .glob(tool.stack.packages ?? [], tool.repoRoot)
       .filter((directory) => hasManifest(directory));
     return [...new Set([...touched, ...configured])];
+  }
+
+  /**
+   * The packages a manifest analyzer covers: as a build's, and every
+   * configured package too when the stack's import rules are in the change
+   * (a rule can now forbid what an untouched package already does).
+   */
+  function coveredPackages(tool: ToolRun): string[] {
+    const rules =
+      tool.stack.importRules ??
+      path.posix.join(tool.stack.root, IMPORT_RULES_FILE);
+    return packagesToBuild(
+      tool.files.includes(rules) ? { ...tool, profile: 'ci' } : tool,
+    );
+  }
+
+  /**
+   * One package's manifest, dumped once per run however many analyzers ask.
+   * A dump that did not yield a manifest is `analyzer`'s failure to report.
+   */
+  async function manifestOf(
+    tool: ToolRun,
+    analyzer: string,
+    directory: string,
+  ): Promise<ManifestRead> {
+    const { manifests } = memoOf(tool.exec);
+    const absolute = path.join(tool.repoRoot, directory);
+    let dumped = manifests.get(absolute);
+    if (dumped === undefined) {
+      dumped = tool.exec(
+        tool.bin,
+        ['package', 'dump-package', '--package-path', absolute],
+        { cwd: tool.cwd, env: tool.env },
+      );
+      manifests.set(absolute, dumped);
+    }
+    const result = await dumped;
+    return (
+      parseDumpPackage(result.stdout) ?? [
+        analyzerFailedViolation(analyzer, result),
+      ]
+    );
+  }
+
+  function packageRun(tool: ToolRun, analyzer: string): PackageRun {
+    return {
+      repoRoot: tool.repoRoot,
+      stack: tool.stack,
+      packages: coveredPackages(tool),
+      manifestOf: (directory) => manifestOf(tool, analyzer, directory),
+      readFile: seams.readFile,
+    };
   }
 
   async function runSwiftBuild(tool: ToolRun): Promise<Violation[]> {
@@ -533,6 +611,22 @@ export function swiftAnalyzers(
       minRung: 'commit',
       needsSwiftFiles: false,
       run: runSwiftTest,
+    }),
+    analyzer({
+      tool: 'swift-settings',
+      provider: TOOLCHAIN,
+      minRung: 'commit',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: (tool) => swiftSettingsOver(packageRun(tool, 'swift-settings')),
+    }),
+    analyzer({
+      tool: 'spm-lock',
+      provider: TOOLCHAIN,
+      minRung: 'commit',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: (tool) => spmLockOver(packageRun(tool, 'spm-lock')),
     }),
   ];
 }

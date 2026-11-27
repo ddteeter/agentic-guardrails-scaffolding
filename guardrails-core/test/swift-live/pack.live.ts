@@ -27,6 +27,7 @@ import {
   FAILING_TESTS,
   LIVE_PACKAGE,
   PARTLY_COVERED,
+  RICH_MANIFEST,
 } from '../swift-tools/scenarios.js';
 
 const FILES = Object.keys(LIVE_PACKAGE);
@@ -228,5 +229,60 @@ describe('swift-test against the real toolchain', () => {
         path.join(packageRoot, '.build', 'guardrails-test-events.jsonl'),
       ),
     ).toBe(false);
+  });
+});
+
+/**
+The rule ids `violations` hold, each once, in the order first seen.
+*/
+function rulesOf(violations: readonly Violation[]): string[] {
+  return [...new Set(violations.map(({ ruleId }) => ruleId))];
+}
+
+describe('the manifest analyzers against the real toolchain', () => {
+  let packageRoot = '';
+
+  beforeAll(() => {
+    packageRoot = materialise({ 'Package.swift': RICH_MANIFEST });
+  });
+
+  afterAll(() => {
+    rmSync(packageRoot, { recursive: true, force: true });
+  });
+
+  it('swift-settings reads the real manifest: the loose target, and the one with no settings', async () => {
+    const violations = await analyze(
+      'swift-settings',
+      packageRoot,
+      ['Package.swift'],
+      stack(),
+    );
+    expect(rulesOf(violations)).toStrictEqual([
+      'swift-settings/language-mode',
+      'swift-settings/missing',
+      'swift-settings/downgrade',
+    ]);
+    expect(
+      violations.filter(({ message }) => message.startsWith('target App ')),
+    ).toStrictEqual([]);
+  });
+
+  it('spm-lock reads the real manifest: every requirement that is not exact, the plugin, the flags, the binary', async () => {
+    const violations = await analyze(
+      'spm-lock',
+      packageRoot,
+      ['Package.swift'],
+      stack({ allowlist: [{ identity: 'swift-tagged', version: '0.10.0' }] }),
+    );
+    expect(rulesOf(violations)).toStrictEqual([
+      'spm-lock/not-exact',
+      'spm-lock/not-allowlisted',
+      'spm-lock/branch-pin',
+      'spm-lock/revision-pin',
+      'spm-lock/plugin',
+      'spm-lock/unsafe-flags',
+      'spm-lock/binary-target',
+      'spm-lock/unresolved',
+    ]);
   });
 });

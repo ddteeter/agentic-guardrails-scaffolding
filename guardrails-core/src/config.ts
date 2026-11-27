@@ -19,6 +19,7 @@ import {
   defaultTrigger,
   isStackPackId,
 } from './packs/stacks.js';
+import { namesIn } from './packs/names.js';
 import { parseSwiftStackKeys } from './packs/swift-stack-keys.js';
 import {
   type AnalyzerMode,
@@ -837,12 +838,7 @@ function pickMutationCache(
 The non-blank strings of an array, trimmed; anything else is none.
 */
 function pickNames(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.flatMap((name: unknown) =>
-    typeof name === 'string' && name.trim() !== '' ? [name.trim()] : [],
-  );
+  return Array.isArray(value) ? namesIn(value) : [];
 }
 
 /**

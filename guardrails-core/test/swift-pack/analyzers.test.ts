@@ -469,9 +469,9 @@ describe('before a pinned tool runs', () => {
         ),
       );
     }
-    expect(results.map((violations) => violations.length)).toStrictEqual([
-      1, 0, 0, 0, 0,
-    ]);
+    // The first analyzer of the table says so; none of the others repeats it.
+    expect(results[0]).toHaveLength(1);
+    expect(results.slice(1).flat()).toStrictEqual([]);
     expect(results[0]?.[0]?.message).toContain(
       '"/Library/CLT" (from `xcode-select -p`) holds no usr/bin/xcodebuild',
     );

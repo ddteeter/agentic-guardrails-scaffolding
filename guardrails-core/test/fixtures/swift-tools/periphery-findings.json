@@ -1,0 +1,12 @@
+{
+  "scenario": "periphery-findings",
+  "recordedWith": {
+    "tool": "3.8.0",
+    "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+    "developerDir": "/Applications/Xcode.app/Contents/Developer"
+  },
+  "command": "periphery scan --format json --retain-public --quiet --disable-update-check",
+  "exitCode": 0,
+  "stdout": "[\n  {\n    \"accessibility\": \"internal\",\n    \"attributes\": [],\n    \"hints\": [\n      \"unused\"\n    ],\n    \"ids\": [\n      \"param-unusedParameter-unusedPublic(_:)-s:4Core12unusedPublicyS2iF\"\n    ],\n    \"kind\": \"var.parameter\",\n    \"location\": \"<root>/Sources/Core/Core.swift:19:28\",\n    \"modifiers\": [],\n    \"modules\": [\n      \"Core\"\n    ],\n    \"name\": \"unusedParameter\"\n  },\n  {\n    \"accessibility\": \"internal\",\n    \"attributes\": [],\n    \"hints\": [\n      \"unused\"\n    ],\n    \"ids\": [\n      \"s:4Core10UnusedTypeV\"\n    ],\n    \"kind\": \"struct\",\n    \"location\": \"<root>/Sources/Core/Core.swift:15:8\",\n    \"modifiers\": [],\n    \"modules\": [\n      \"Core\"\n    ],\n    \"name\": \"UnusedType\"\n  },\n  {\n    \"accessibility\": \"internal\",\n    \"attributes\": [],\n    \"hints\": [\n      \"unused\"\n    ],\n    \"ids\": [\n      \"s:4Core12unusedHelperSiyF\"\n    ],\n    \"kind\": \"function.free\",\n    \"location\": \"<root>/Sources/Core/Core.swift:11:6\",\n    \"modifiers\": [],\n    \"modules\": [\n      \"Core\"\n    ],\n    \"name\": \"unusedHelper()\"\n  }\n]\n",
+  "stderr": ""
+}

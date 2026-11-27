@@ -74,6 +74,13 @@ describe('isBuiltinLoose', () => {
     expect(isBuiltinLoose('swift-test/untested-target')).toBe(true);
   });
 
+  it('classifies the Swift supply-chain gate as loose, and the settings gate not', () => {
+    expect(isBuiltinLoose('spm-lock/not-allowlisted')).toBe(true);
+    expect(isBuiltinLoose('spm-lock/branch-pin')).toBe(true);
+    // A missing strict setting has one fix, and it is the right one.
+    expect(isBuiltinLoose('swift-settings/missing')).toBe(false);
+  });
+
   it('leaves SwiftLint’s style rules and SwiftFormat to the fast tier', () => {
     expect(isBuiltinLoose('swiftlint/trailing_comma')).toBe(false);
     expect(isBuiltinLoose('swiftlint/line_length')).toBe(false);
