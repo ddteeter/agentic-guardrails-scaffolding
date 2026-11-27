@@ -1761,6 +1761,16 @@ unsafe ones.
   says nothing without the target's deployment version; and a test
   target under a directory of any other name is still read as app code
   (entry 12: the real test targets, from `dump-package`, are the answer).
+- **A registry dependency.** `.package(id: "acme.blob", from: "1.0.0")`
+  is written by `dump-package` (recorded) under `registry`, in the shape
+  of a source-control one with no location, and the manifest reader took
+  only `sourceControl`. With no `Package.resolved` committed the package
+  then had no remote dependency at all: no `not-exact`, no
+  `not-allowlisted`, no `unresolved`. It is now read as a remote
+  dependency with an empty location. The review held this one uncertain,
+  since a build writes a `Package.resolved` that the rule then reads; the
+  manifest half is closed either way. Not run: a resolution against a
+  real registry.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

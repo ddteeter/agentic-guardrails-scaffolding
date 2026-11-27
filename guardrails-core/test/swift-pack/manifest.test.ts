@@ -35,6 +35,15 @@ function modes(swiftLanguageVersions: unknown): number[] | undefined {
   return parseDumpPackage(manifestOf({ swiftLanguageVersions }))?.languageModes;
 }
 
+/**
+A registry dependency, as `dump-package` writes one.
+*/
+function registry(requirement: unknown): { registry: unknown[] } {
+  return {
+    registry: [{ identity: 'acme.blob', productFilter: null, requirement }],
+  };
+}
+
 function source(entry: unknown): { sourceControl: unknown[] } {
   return { sourceControl: [entry] };
 }
@@ -80,6 +89,34 @@ describe('parseDumpPackage', () => {
           kind: 'revision',
           text: '0123456789abcdef0123456789abcdef01234567',
         },
+      },
+    ]);
+  });
+
+  it('reads a registry dependency as a remote one, with no location', () => {
+    // As Swift 6.3.3's dump-package writes `.package(id:from:)` and
+    // `.package(id:exact:)`.
+    expect(
+      parseDumpPackage(
+        manifestOf({
+          dependencies: [
+            registry({
+              range: [{ lowerBound: '1.0.0', upperBound: '2.0.0' }],
+            }),
+            registry({ exact: ['2.0.0'] }),
+          ],
+        }),
+      )?.remote,
+    ).toStrictEqual([
+      {
+        identity: 'acme.blob',
+        url: '',
+        requirement: { kind: 'range', text: '1.0.0 ..< 2.0.0' },
+      },
+      {
+        identity: 'acme.blob',
+        url: '',
+        requirement: { kind: 'exact', text: '2.0.0' },
       },
     ]);
   });

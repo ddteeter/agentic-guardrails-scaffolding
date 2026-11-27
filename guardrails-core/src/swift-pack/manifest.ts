@@ -148,8 +148,18 @@ function urlOf(location: unknown): string {
     : '';
 }
 
+/**
+ * A dependency fetched from somewhere else: from source control, or from a
+ * package registry (`.package(id: "scope.name", …)`), which `dump-package`
+ * writes as the same shape under `registry`, with no location. Left out,
+ * a registry dependency was required by no rule: any range, and on no
+ * allowlist.
+ */
 function remoteOf(dependency: unknown): RemoteDependency | undefined {
-  const [entry] = payloadOf(dependency, 'sourceControl');
+  const [entry] = [
+    ...payloadOf(dependency, 'sourceControl'),
+    ...payloadOf(dependency, 'registry'),
+  ];
   return isRecord(entry) && typeof entry.identity === 'string'
     ? {
         identity: entry.identity,
