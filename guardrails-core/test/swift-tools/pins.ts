@@ -22,7 +22,7 @@ export const TOOL_PINS = {
   swiftformat: '0.64.7',
   'ast-grep': '0.51.3',
   periphery: '3.8.0',
-  xcodegen: '2.46.0',
+  xcodegen: '2.49.0',
   xcbeautify: '3.2.1',
 } as const;
 

@@ -28,7 +28,7 @@ const VERSION_WORD = /^\d+\.\d+\.\d+$/;
 /**
  * The first whitespace-separated word of `output` that is exactly
  * `major.minor.patch`. Every pinned tool prints its version as such a word
- * (`0.65.1`, `ast-grep 0.51.3`, `Version: 2.46.0`).
+ * (`0.65.1`, `ast-grep 0.51.3`, `Version: 2.49.0`).
  */
 export function versionIn(output: string): string | undefined {
   return output.split(/\s/).find((word) => VERSION_WORD.test(word));

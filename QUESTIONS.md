@@ -6,7 +6,7 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 18's CI half, and 19. Entry 5 is verified (GR-07);
+the later lanes) and 18's CI half. Entry 5 is verified (GR-07);
 entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built with
 GR-15.
 
@@ -280,7 +280,15 @@ gates. Conditions:
 the owner's runner decision (entry 14). Until then it runs only when someone
 invokes it.
 
-## 19. XcodeGen 2.49.0 exists — the pin stays 2.46.0 meanwhile
+## 19. XcodeGen 2.49.0 exists — DECIDED: the pin moves to 2.49.0
+
+**Decision (Owner, 2026-11-27): move to 2.49.0.** The pin, the installed
+tool on the recording machine and the recorded version line are 2.49.0.
+Nothing but `xcodegen --version` has run at it: the plan's spikes measured
+2.46.0, and no project has been generated with 2.49.0 yet. GR-10's first
+recording will be its first real use.
+
+The original entry follows.
 
 XcodeGen 2.49.0 was released on 2026-11-25. The plan's spikes measured
 2.46.0, and the brief keeps the four measured pins (SwiftLint 0.65.1,

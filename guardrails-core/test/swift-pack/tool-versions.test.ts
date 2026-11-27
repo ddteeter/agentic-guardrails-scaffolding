@@ -16,7 +16,7 @@ describe('versionIn', () => {
     ['swiftformat-version', '0.64.7'],
     ['ast-grep-version', '0.51.3'],
     ['periphery-version', '3.8.0'],
-    ['xcodegen-version', '2.46.0'],
+    ['xcodegen-version', '2.49.0'],
     ['xcbeautify-version', '3.2.1'],
   ])('reads the recorded %s output as %s', (scenario, version) => {
     expect(versionIn(readRecording(scenario).stdout)).toBe(version);

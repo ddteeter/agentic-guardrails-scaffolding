@@ -577,15 +577,15 @@ open questions (and in `QUESTIONS.md`).
 
 ## The toolchain this half was recorded with
 
-| tool        | pin    | how the version is read | note                                         |
-| ----------- | ------ | ----------------------- | -------------------------------------------- |
-| Xcode       | 26.6   | `swift --version`       | Swift 6.3.3; macOS 26.3, Apple M4            |
-| SwiftLint   | 0.65.1 | `swiftlint version`     | the plan's pin, current                      |
-| SwiftFormat | 0.64.7 | `swiftformat --version` | newest stable on 2026-11-27 (owner: latest)  |
-| ast-grep    | 0.51.3 | `ast-grep --version`    | newest stable on 2026-11-27 (owner: latest)  |
-| Periphery   | 3.8.0  | `periphery version`     | the plan's pin, current                      |
-| XcodeGen    | 2.46.0 | `xcodegen --version`    | the plan's pin; 2.49.0 exists (QUESTIONS.md) |
-| xcbeautify  | 3.2.1  | `xcbeautify --version`  | the plan's pin, current                      |
+| tool        | pin    | how the version is read | note                                        |
+| ----------- | ------ | ----------------------- | ------------------------------------------- |
+| Xcode       | 26.6   | `swift --version`       | Swift 6.3.3; macOS 26.3, Apple M4           |
+| SwiftLint   | 0.65.1 | `swiftlint version`     | the plan's pin, current                     |
+| SwiftFormat | 0.64.7 | `swiftformat --version` | newest stable on 2026-11-27 (owner: latest) |
+| ast-grep    | 0.51.3 | `ast-grep --version`    | newest stable on 2026-11-27 (owner: latest) |
+| Periphery   | 3.8.0  | `periphery version`     | the plan's pin, current                     |
+| XcodeGen    | 2.49.0 | `xcodegen --version`    | moved from the plan's 2.46.0 by the owner   |
+| xcbeautify  | 3.2.1  | `xcbeautify --version`  | the plan's pin, current                     |
 
 The active developer directory on the recording machine is the Command Line
 Tools, and SwiftLint dies there (exit 133, SIGTRAP: it cannot load
@@ -1665,7 +1665,7 @@ no suppression of any kind. No parity golden changed.
 | SwiftFormat | 0.64.7                                                              |
 | ast-grep    | 0.51.3                                                              |
 | Periphery   | 3.8.0                                                               |
-| XcodeGen    | 2.46.0 (2.49.0 exists; `QUESTIONS.md` entry 19)                     |
+| XcodeGen    | 2.49.0 (moved from 2.46.0 by the owner; `QUESTIONS.md` entry 19)    |
 | xcbeautify  | 3.2.1                                                               |
 
 They are written once, in `guardrails-core/test/swift-tools/pins.ts`
@@ -1883,9 +1883,12 @@ for the owner or a later package:
   run over one needs the machine's lock and the coordinator's go.
 
 GR-10 (the app-target build adapter, `swift-app-build`, at push and ci,
-against a fixture XcodeGen project) is not started. XcodeGen 2.46.0 and
+against a fixture XcodeGen project) is not started. XcodeGen 2.49.0 and
 xcbeautify 3.2.1 are pinned and version-checked by the live suite and have
-no analyzer yet. Start as every adapter here did: record `xcodegen
+no analyzer yet. **No project has been generated with XcodeGen 2.49.0
+yet**: the plan's spikes measured 2.46.0, the owner moved the pin on
+2026-11-27, and only `xcodegen --version` has run at the new one. GR-10's
+first recording is the first real use. Start as every adapter here did: record `xcodegen
 generate` and `xcodebuild build` (generic iOS destination, no simulator)
 over a tiny fixture project, held as strings, then write the parser
 against the recordings.
@@ -1910,5 +1913,5 @@ Each is in `QUESTIONS.md`:
   with real timings, at the runner's release.
 - **14 and 18, the macOS CI job** that would run the live suite and
   `--stack=swift`.
-- **19, XcodeGen 2.49.0.**
+- **19, XcodeGen: decided** (the owner, 2026-11-27). The pin is 2.49.0.
 - **6, a Swift duplication gate.**
