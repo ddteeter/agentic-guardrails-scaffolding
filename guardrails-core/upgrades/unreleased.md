@@ -33,9 +33,12 @@ version: unreleased
   is `always` (the TypeScript default: knip and dependency-cruiser run on
   every commit, as they do today) or `stack-changes` (run the stack's
   whole-project analyzers only when the stack owns a changed file; at ci
-  they always run). An entry that cannot be used is dropped and named on
-  stderr; a block with no usable entry falls back to the implicit TypeScript
-  stack, so a broken block never turns the TypeScript gates off.
+  they always run). An entry that cannot be used is dropped, and a block
+  with no usable entry falls back to the implicit TypeScript stack, so a
+  broken block never turns the TypeScript gates off. Whatever was dropped,
+  a whole entry or one key of one, is a `guardrails/stack-malformed` error
+  against `guardrails.config.json` at every rung: what the gate cannot read
+  in `stacks` is checked by nothing, so it does not pass.
 - **A Swift stack runs.** `"pack": "swift"` no longer reports
   `guardrails/stack-unsupported`: this version has the pack. It needs macOS
   with Xcode. A Swift stack's entry takes three keys of its own:
@@ -203,7 +206,7 @@ version: unreleased
   default 2), `timeoutFactor` and `timeoutMs` (a mutant's tests may take the
   unmutated run's time, times the factor, plus the allowance; defaults 1.5
   and 5000) and `buildTimeoutMs` (default 120000). A value of the wrong
-  shape is dropped with a warning, and the default stands.
+  shape is a `guardrails/stack-malformed` error.
 - **`guardrails swift-mutate --request <file>`** is the runner on its own:
   a JSON request in, a report in Stryker's JSON schema out. Exit 0 means a
   report was written, 2 that the package's baseline failed, 3 anything

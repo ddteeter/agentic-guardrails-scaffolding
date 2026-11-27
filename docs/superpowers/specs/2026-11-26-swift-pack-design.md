@@ -1536,6 +1536,33 @@ Guesses, each for the owner or the next lane to confirm or change:
     uses the limit the first baseline set and runs once; a mutant that
     times out twice is killed without a third look.
 
+## Closing silent passes (after GR-15)
+
+A read-only review of the pack at `98c275e` listed inputs that passed a
+rung without being checked. Each entry here is one that is now caught, in
+the order it was closed, with what was decided on the way. Where an earlier
+section says otherwise, this one is the later word.
+
+### Files that skipped every check
+
+- **A file renamed and edited in one change.** The changed-file lists asked
+  git for added, copied and modified files; rename detection gives such a
+  file the status `R`. The lists, and the line-range diff, now ask for
+  renamed files too (`ACMR`). The file's mutation ranges are the lines
+  edited since its old name; a file renamed with no edit has no hunk and is
+  mutated whole, as any file with no ranges is. This is shared code: a
+  renamed TypeScript file was skipped the same way and is now checked.
+- **A `stacks` entry the config parser dropped.** One wrong character in
+  `pack` or `root` dropped the entry with a line on stderr, and the
+  TypeScript stack beside it excludes the Swift root, so no stack gated
+  those files. Everything in `RepoConfig.stacks.warnings` (a dropped entry,
+  or a dropped key of a kept one: a pin that is not a version turns its
+  tool off) is now a `guardrails/stack-malformed` error against
+  `guardrails.config.json` at every rung, Stop included, and is no longer
+  printed as a warning. **Guess 39:** every such line is an error, including
+  the ones whose default is the stricter reading (an `allowlist` entry with
+  no version); one rule is easier to hold than a list of which drops matter.
+
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
 ### For the session that takes GR-10: read this first

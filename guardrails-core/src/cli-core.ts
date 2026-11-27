@@ -217,6 +217,7 @@ function verifySettingsOf(config: RepoConfig) {
     mutationScope: config.mutationScope,
     mutationCacheSeed: seedSettingsOf(config),
     stacks: config.stacks.configured,
+    stackProblems: config.stacks.warnings,
   };
 }
 
@@ -256,6 +257,7 @@ function commitGateOptionsFromConfig(
   | 'mutationScope'
   | 'mutationCacheSeed'
   | 'stacks'
+  | 'stackProblems'
   | 'config'
   | 'mutationLock'
 > {
@@ -297,18 +299,6 @@ function refusedStackFlag(
     return STACK_FLAG_SCOPE;
   }
   return isStackPackId(stack) ? undefined : STACK_FLAG_USAGE;
-}
-
-/**
-What `stacks` parsing dropped, one line each: said wherever a verdict is.
-*/
-function warnAboutStacks(
-  dependencies: CliDependencies,
-  config: RepoConfig,
-): void {
-  for (const warning of config.stacks.warnings) {
-    dependencies.stderr(`guardrails: ${warning}\n`);
-  }
 }
 
 function printViolations(
@@ -454,7 +444,7 @@ async function directContext(
 /**
  * `directContext` for the commands a `--stack` flag can reach: `undefined`
  * (having said why) when the flag cannot be honoured here, and otherwise the
- * context, with whatever `stacks` parsing dropped already reported.
+ * context.
  */
 async function stackAwareContext(
   dependencies: CliDependencies,
@@ -466,9 +456,7 @@ async function stackAwareContext(
     dependencies.stderr(refusal);
     return undefined;
   }
-  const context = await directContext(dependencies, rest);
-  warnAboutStacks(dependencies, context.config);
-  return context;
+  return directContext(dependencies, rest);
 }
 
 /**

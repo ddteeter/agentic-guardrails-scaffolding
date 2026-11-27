@@ -465,6 +465,54 @@ describe('--stack', () => {
   });
 });
 
+describe('something in stacks the config parser could not read', () => {
+  it('is one error each against the config file, and the stacks that were read still run', async () => {
+    const { runs, violations } = await verify({
+      staged: ['src/a.ts'],
+      stacks: [WEB],
+      over: {
+        stackProblems: [
+          'stacks entry 2 names no known pack (typescript, swift); ignored',
+          'stacks entry 1: tools.swiftlint is not an exact x.y.z version; ignored',
+        ],
+      },
+    });
+    expect(
+      violations.filter(
+        (violation) => violation.ruleId === 'guardrails/stack-malformed',
+      ),
+    ).toEqual(
+      [
+        'stacks entry 2 names no known pack (typescript, swift); ignored',
+        'stacks entry 1: tools.swiftlint is not an exact x.y.z version; ignored',
+      ].map((problem) => ({
+        ruleId: 'guardrails/stack-malformed',
+        file: 'guardrails.config.json',
+        message:
+          `${problem}. What "stacks" says and the gate cannot read is ` +
+          'checked by nothing, so this is a failed gate, not a warning. ' +
+          'Correct the entry in guardrails.config.json.',
+        severity: 'error',
+        fixable: false,
+        tool: 'guardrails',
+        package: 'typescript@.:guardrails.config.json',
+      })),
+    );
+    expect(tools(runs)).toContain('web-lint');
+  });
+
+  it('is nothing when the parser dropped nothing', async () => {
+    const { violations } = await verify({
+      staged: ['src/a.ts'],
+      stacks: [WEB],
+      over: { stackProblems: [] },
+    });
+    expect(violations.map((violation) => violation.ruleId)).not.toContain(
+      'guardrails/stack-malformed',
+    );
+  });
+});
+
 describe('a stack whose pack this version does not have', () => {
   it('is one error against the config file, and runs nothing of that stack', async () => {
     const runs: Run[] = [];

@@ -189,8 +189,9 @@ interface StacksConfig {
    */
   configured: StackConfig[] | undefined;
   /**
-   * What was dropped from `stacks` and why, one line each, for `verify` and
-   * the gates to report.
+   * What was dropped from `stacks` and why, one line each. Every rung
+   * reports each as an error (`guardrails/stack-malformed`): what was
+   * dropped gates nothing.
    */
   warnings: string[];
 }

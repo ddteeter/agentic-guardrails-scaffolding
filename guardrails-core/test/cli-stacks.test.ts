@@ -1,7 +1,7 @@
 /**
  * The CLI's side of stacks (GR-02, GR-03): `guardrails.config.json` `stacks`
- * reaching `verify`, the gates and `autofix`, the `--stack` flag, and the
- * warnings a dropped entry prints.
+ * reaching `verify`, the gates and `autofix`, the `--stack` flag, and what
+ * a dropped entry costs.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,11 +19,13 @@ delete process.env.CLAUDE_PROJECT_DIR;
 
 let root: string;
 let errors: string[];
+let output: string[];
 let spawned: string[];
 
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), 'guardrails-cli-stacks-'));
   errors = [];
+  output = [];
   spawned = [];
 });
 
@@ -61,8 +63,8 @@ function dependencies(changed: readonly string[], stdin = ''): CliDependencies {
     },
     readStdin: () => Promise.resolve(stdin),
     selfPath: path.join(root, 'node_modules', 'guardrails-core', 'cli.mjs'),
-    stdout: () => {
-      // Nothing these commands print to stdout is under test.
+    stdout: (text) => {
+      output.push(text);
     },
     stderr: (text) => {
       errors.push(text);
@@ -221,25 +223,47 @@ describe('a stacks entry that was dropped', () => {
     stacks: [{ pack: 'java', root: '.' }],
   };
   const lines =
-    'guardrails: stacks entry 1 names no known pack (typescript, swift); ' +
-    'ignored\n' +
-    'guardrails: stacks holds no usable entry; the TypeScript default applies\n';
+    'guardrails.config.json:? [guardrails/stack-malformed] stacks entry 1 ' +
+    'names no known pack (typescript, swift); ignored. What "stacks" says ' +
+    'and the gate cannot read is checked by nothing, so this is a failed ' +
+    'gate, not a warning. Correct the entry in guardrails.config.json. ' +
+    '(guardrails)\n' +
+    'guardrails.config.json:? [guardrails/stack-malformed] stacks holds no ' +
+    'usable entry; the TypeScript default applies. What "stacks" says and ' +
+    'the gate cannot read is checked by nothing, so this is a failed gate, ' +
+    'not a warning. Correct the entry in guardrails.config.json. ' +
+    '(guardrails)\n';
 
-  it('verify says so', async () => {
+  it('fails verify, which says what was dropped', async () => {
     writeConfig(broken);
-    await runCommand('verify', [], dependencies([]));
+    expect(await runCommand('verify', [], dependencies([]))).toBe(1);
     expect(errors.join('')).toContain(lines);
   });
 
-  it('the gate says so', async () => {
+  it.each(['commit', 'push', 'ci'])(
+    'fails the %s gate, which says what was dropped',
+    async (mode) => {
+      writeConfig(broken);
+      expect(
+        await runCommand('gate', [`--mode=${mode}`], dependencies([])),
+      ).toBe(1);
+      expect(errors.join('')).toContain(lines);
+    },
+  );
+
+  it('blocks the Stop gate', async () => {
     writeConfig(broken);
-    await runCommand('gate', ['--mode=ci'], dependencies([]));
-    expect(errors.join('')).toContain(lines);
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      dependencies([], JSON.stringify({ cwd: root, session_id: 's1' })),
+    );
+    expect(output.join('')).toContain('"decision":"block"');
   });
 
   it('a clean config says nothing about stacks', async () => {
     writeConfig(WEB_ONLY);
-    await runCommand('verify', [], dependencies([]));
+    expect(await runCommand('verify', [], dependencies([]))).toBe(0);
     expect(errors.join('')).not.toContain('stacks');
   });
 });

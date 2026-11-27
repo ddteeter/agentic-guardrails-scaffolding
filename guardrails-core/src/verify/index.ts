@@ -310,6 +310,12 @@ export interface VerifyOptions {
    */
   stacks?: readonly StackConfig[] | undefined;
   /**
+   * What config parsing could not read in `stacks`, one line each
+   * (`RepoConfig.stacks.warnings`). Each is reported as an error: see
+   * `malformedStackViolation`.
+   */
+  stackProblems?: readonly string[] | undefined;
+  /**
    * The packs this run knows. Defaults to `stackPacks()`; injected in tests
    * so a second stack can be exercised without its tools.
    */
@@ -2666,6 +2672,28 @@ function unsupportedStackViolation(stack: StackConfig): Violation {
 }
 
 /**
+ * Something in `stacks` the config parser could not read: an entry it
+ * dropped, or a key of a kept entry it dropped. An error, because what was
+ * dropped is checked by nothing: an entry whose `pack` is misspelt gates none
+ * of its files (the TypeScript stack beside it excludes them), and a tool
+ * whose pin is not a version does not run. Said on stderr alone it read as a
+ * pass at every rung.
+ */
+function malformedStackViolation(problem: string): Violation {
+  return {
+    ruleId: 'guardrails/stack-malformed',
+    file: CONFIG_FILE_NAME,
+    message:
+      `${problem}. What "stacks" says and the gate cannot read is checked ` +
+      `by nothing, so this is a failed gate, not a warning. Correct the ` +
+      `entry in guardrails.config.json.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
  * `--stack=<id>` named a pack no configured stack uses. An error, because the
  * alternative is a job that selects nothing and reads clean for ever: the
  * macOS job of a repository whose Swift stack was deleted from the config.
@@ -2929,7 +2957,12 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
   );
 
   const selection = selectStacks(stacks, packs, options.stack);
-  violations.push(...selection.violations);
+  violations.push(
+    ...(options.stackProblems ?? []).map((problem) =>
+      malformedStackViolation(problem),
+    ),
+    ...selection.violations,
+  );
   const pass: StackPass = {
     options: tracked,
     resolveBin,

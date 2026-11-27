@@ -138,6 +138,10 @@ interface ForwardedVerifyOptions {
    */
   stacks?: readonly StackConfig[] | undefined;
   /**
+  What `stacks` parsing dropped — see `VerifyOptions.stackProblems`.
+  */
+  stackProblems?: readonly string[] | undefined;
+  /**
   `--stack=<id>` — see `VerifyOptions.stack`.
   */
   stack?: string | undefined;
@@ -161,6 +165,7 @@ function forwardedMutationSettings(options: ForwardedVerifyOptions) {
     mutationScope: options.mutationScope,
     mutationCacheSeed: options.mutationCacheSeed,
     stacks: options.stacks,
+    stackProblems: options.stackProblems,
     stack: options.stack,
   };
 }
