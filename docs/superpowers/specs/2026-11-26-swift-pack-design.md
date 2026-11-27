@@ -1795,6 +1795,34 @@ unsafe ones.
   file in no package builds nothing. **Guess 46:** by extension rather
   than by the manifest's target directories, so a stray non-Swift file
   under a package costs that package a build and a test run.
+- **A local path dependency.** `spm-lock` and `swift-settings` read the
+  packages a change touched (and at ci the configured ones). A package
+  reached only by `.package(path:)`, unchanged or outside the stack's
+  root, was built into the product and read by neither: its binary
+  target, plugin or loosened settings passed. Both now follow each
+  covered package's local dependencies, theirs included, each read once.
+  One outside the repository is `spm-lock/outside-repository`, an error:
+  no gate here can read it.
+
+### Left open, and why
+
+- **A mutant whose build runs out of time is `CompileError`, with no
+  second look.** Under load, a slow build of a mutant in a widely
+  imported file is dropped from the verdict the way a mutant that does
+  not compile is. The config half is closed (a lowered `buildTimeoutMs`
+  is now a finding and is printed by `sanctions-check`). The rest needs a
+  decision this session did not take: what a mutant that cannot be built
+  in time, alone, should count as. Recommended: build it again alone, as
+  a timed-out test run is run again, and fail the gate on a second
+  timeout rather than drop it; it changes the report's counts, the
+  ledger's and the runner's summary wording, so it is the owner's call
+  with the runner's release.
+- **`#if os(Windows)` and `@available(macOS 99, *)`**: named above, each
+  under its own entry. Both need what the auditor does not have, a
+  target's platforms and deployment versions.
+- **A deleted rule file, config line or stack** adds no line. The stack
+  half is printed by `sanctions-check`; a deleted ast-grep rule file or
+  SwiftLint `opt_in_rules` entry is not seen anywhere.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

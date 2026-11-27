@@ -124,7 +124,20 @@ function rules(violations: readonly Violation[]): string[] {
   return violations.map(({ ruleId, file }) => `${ruleId} ${file}`);
 }
 
-const RICH = { '/repo/ios': recorded('dump-package-rich') };
+/**
+The recorded manifest's one local dependency, `../Core`: a package of
+nothing, so that it adds no finding of its own.
+*/
+const CORE: ExecResult = {
+  code: 0,
+  stdout: JSON.stringify({ name: 'Core', dependencies: [], targets: [] }),
+  stderr: '',
+};
+
+const RICH = {
+  '/repo/ios': recorded('dump-package-rich'),
+  '/repo/ios/Core': CORE,
+};
 
 /**
 How many plugin findings the recorded manifest gets under `allowPluginsIn`.
@@ -161,8 +174,13 @@ describe('swift-settings', () => {
     const { violations, made } = await run('swift-settings', {
       manifests: RICH,
     });
-    expect(made.log).toStrictEqual([`${DUMP} /repo/ios`]);
+    // The manifest's local dependency is read after it.
+    expect(made.log).toStrictEqual([
+      `${DUMP} /repo/ios`,
+      `${DUMP} /repo/ios/Core`,
+    ]);
     expect(made.options).toStrictEqual([
+      { cwd: '/repo/ios', developerDir: XCODE },
       { cwd: '/repo/ios', developerDir: XCODE },
     ]);
     expect(new Set(rules(violations))).toStrictEqual(
@@ -309,6 +327,8 @@ describe('spm-lock', () => {
     expect(made.log).toStrictEqual([
       `${DUMP} /repo/ios`,
       'read /repo/ios/Package.resolved',
+      `${DUMP} /repo/ios/Core`,
+      'read /repo/ios/Core/Package.resolved',
     ]);
     expect(rules(violations)).toStrictEqual([
       'spm-lock/not-exact ios/Package.swift',
@@ -414,7 +434,8 @@ describe('one manifest, read once per run', () => {
       const found = table.find((candidate) => candidate.tool === tool);
       await found?.run(options, (name) => name, ['ios/Package.swift'], stack());
     }
-    expect(first.log.filter((line) => line.startsWith(DUMP))).toHaveLength(1);
+    // Two manifests, the package's and its local dependency's, once each.
+    expect(first.log.filter((line) => line.startsWith(DUMP))).toHaveLength(2);
     const second = world({ manifests: RICH });
     await table
       .find((candidate) => candidate.tool === 'spm-lock')
@@ -424,6 +445,116 @@ describe('one manifest, read once per run', () => {
         ['ios/Package.swift'],
         stack(),
       );
-    expect(second.log.filter((line) => line.startsWith(DUMP))).toHaveLength(1);
+    expect(second.log.filter((line) => line.startsWith(DUMP))).toHaveLength(2);
+  });
+});
+
+/**
+`dump-package` for a package with `targets` that depends on the local
+packages at `local` (absolute paths).
+*/
+function dumpOf(targets: unknown[], local: string[] = []): ExecResult {
+  return {
+    code: 0,
+    stdout: JSON.stringify({
+      name: 'P',
+      toolsVersion: { _version: '6.0.0' },
+      dependencies: local.map((directory) => ({
+        fileSystem: [{ identity: 'x', path: directory }],
+      })),
+      targets,
+    }),
+    stderr: '',
+  };
+}
+
+describe('a local dependency (`.package(path:)`)', () => {
+  // Built into the package whether or not the change touched it, and
+  // wherever in the repository it lies.
+  const BLOB = [{ name: 'Blob', type: 'binary' }];
+
+  it('is held to spm-lock like the package that depends on it, and its own after it', async () => {
+    const { violations, made } = await run('spm-lock', {
+      manifests: {
+        '/repo/ios': dumpOf([], ['/repo/vendor/Kit']),
+        '/repo/vendor/Kit': dumpOf([], ['/repo/vendor/Blob']),
+        '/repo/vendor/Blob': dumpOf(BLOB),
+      },
+    });
+    expect(rules(violations)).toStrictEqual([
+      'spm-lock/binary-target vendor/Blob/Package.swift',
+    ]);
+    expect(made.log.filter((line) => line.startsWith(DUMP))).toStrictEqual([
+      `${DUMP} /repo/ios`,
+      `${DUMP} /repo/vendor/Kit`,
+      `${DUMP} /repo/vendor/Blob`,
+    ]);
+  });
+
+  it('is held to swift-settings too', async () => {
+    const { violations } = await run('swift-settings', {
+      manifests: {
+        '/repo/ios': dumpOf([], ['/repo/vendor/Kit']),
+        '/repo/vendor/Kit': dumpOf([{ name: 'Kit', type: 'regular' }]),
+      },
+    });
+    expect(
+      violations.every(({ file }) => file === 'vendor/Kit/Package.swift'),
+    ).toBe(true);
+    expect(violations.map(({ ruleId }) => ruleId)).toContain(
+      'swift-settings/missing',
+    );
+  });
+
+  it('is read once, however many packages depend on it and whichever way round', async () => {
+    const { violations, made } = await run('spm-lock', {
+      manifests: {
+        '/repo/ios': dumpOf([], ['/repo/vendor/A', '/repo/vendor/B']),
+        '/repo/vendor/A': dumpOf([], ['/repo/vendor/B', '/repo/ios']),
+        '/repo/vendor/B': dumpOf(BLOB, ['/repo/vendor/A']),
+      },
+    });
+    expect(rules(violations)).toStrictEqual([
+      'spm-lock/binary-target vendor/B/Package.swift',
+    ]);
+    expect(made.log.filter((line) => line.startsWith(DUMP))).toHaveLength(3);
+  });
+
+  it('outside the repository is an spm-lock finding, said once', async () => {
+    const manifests = { '/repo/ios': dumpOf([], ['/elsewhere/Blob']) };
+    const lock = await run('spm-lock', { manifests });
+    expect(lock.violations).toStrictEqual([
+      {
+        ruleId: 'spm-lock/outside-repository',
+        file: 'ios/Package.swift',
+        message:
+          'the package depends on the local package at /elsewhere/Blob, ' +
+          'which is outside this repository: it is built into the product, ' +
+          'and no gate here can read its manifest or its code. Bring it ' +
+          'into the repository, or depend on a released version on the ' +
+          'allowlist.',
+        severity: 'error',
+        fixable: false,
+        tool: 'spm-lock',
+      },
+    ]);
+    expect(lock.made.log).toStrictEqual([
+      `${DUMP} /repo/ios`,
+      'read /repo/ios/Package.resolved',
+    ]);
+    const settings = await run('swift-settings', { manifests });
+    expect(settings.violations).toStrictEqual([]);
+  });
+
+  it('whose manifest cannot be read says so', async () => {
+    const { violations } = await run('spm-lock', {
+      manifests: {
+        '/repo/ios': dumpOf([], ['/repo/vendor/Kit']),
+        '/repo/vendor/Kit': recorded('dump-package-broken', '/repo/vendor/Kit'),
+      },
+    });
+    expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
+      'guardrails/analyzer-failed',
+    ]);
   });
 });

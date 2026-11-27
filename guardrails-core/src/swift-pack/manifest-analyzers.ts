@@ -9,6 +9,7 @@ import path from 'node:path';
 
 import type { StackConfig } from '../packs/pack.js';
 import type { Violation } from '../violation.js';
+import { repoPathOf } from './diagnostic-paths.js';
 import {
   type ManifestTarget,
   type PackageManifest,
@@ -38,6 +39,10 @@ export interface PackageRun {
   The package directories this run covers, repo-relative.
   */
   packages: readonly string[];
+  /**
+  Every absolute form of the repository root (`rootForms`).
+  */
+  roots: readonly string[];
   manifestOf: (directory: string) => Promise<ManifestRead>;
   /**
   The text of an absolute file, or `undefined` when there is none.
@@ -46,17 +51,71 @@ export interface PackageRun {
 }
 
 /**
- * `judge`, over each covered package's manifest in turn. A manifest that
- * could not be read contributes the violations that say so.
+ * A local dependency that is not in the repository: its manifest, and so
+ * its binary targets, plugins, flags and settings, are read by no rule.
+ */
+function outsideViolation(directory: string, dependency: string): Violation {
+  return {
+    ruleId: 'spm-lock/outside-repository',
+    file: manifestFileOf(directory),
+    message:
+      `the package depends on the local package at ${dependency}, which ` +
+      `is outside this repository: it is built into the product, and no ` +
+      `gate here can read its manifest or its code. Bring it into the ` +
+      `repository, or depend on a released version on the allowlist.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'spm-lock',
+  };
+}
+
+/**
+What judging a package's manifest takes: the rule, and what a local
+dependency outside the repository comes to under it.
+*/
+interface Judgment {
+  judge: (manifest: PackageManifest, directory: string) => Violation[];
+  outside: (directory: string, dependency: string) => Violation[];
+}
+
+/**
+ * `judge`, over each covered package's manifest in turn, and then over
+ * every local package those depend on (`.package(path:)`), their own
+ * dependencies included, each once. A local dependency is built with the
+ * package whether or not the change touched it and wherever in the
+ * repository it lies, so its binary targets, plugins and settings are the
+ * package's own. A manifest that could not be read contributes the
+ * violations that say so.
  */
 async function overManifests(
   run: PackageRun,
-  judge: (manifest: PackageManifest, directory: string) => Violation[],
+  { judge, outside }: Judgment,
 ): Promise<Violation[]> {
   const violations: Violation[] = [];
-  for (const directory of run.packages) {
-    const read = await run.manifestOf(directory);
-    violations.push(...(Array.isArray(read) ? read : judge(read, directory)));
+  const judged = new Set<string>();
+  const waiting = [...run.packages];
+  for (
+    let directory = waiting.shift();
+    directory !== undefined;
+    directory = waiting.shift()
+  ) {
+    const read = judged.has(directory)
+      ? undefined
+      : await run.manifestOf(directory);
+    judged.add(directory);
+    if (Array.isArray(read)) {
+      violations.push(...read);
+    } else if (read !== undefined) {
+      violations.push(...judge(read, directory));
+      for (const { path: dependency } of read.local) {
+        const local = repoPathOf(dependency, run.roots);
+        if (local === undefined) {
+          violations.push(...outside(directory, dependency));
+        } else {
+          waiting.push(local);
+        }
+      }
+    }
   }
   return violations;
 }
@@ -67,14 +126,17 @@ function manifestFileOf(directory: string): string {
 
 export function swiftSettingsOver(run: PackageRun): Promise<Violation[]> {
   const required = run.stack.requiredSettings ?? DEFAULT_REQUIRED_SETTINGS;
-  return overManifests(run, (manifest, directory) =>
-    settingsViolations(manifest, manifestFileOf(directory), required),
-  );
+  return overManifests(run, {
+    judge: (manifest, directory) =>
+      settingsViolations(manifest, manifestFileOf(directory), required),
+    // Said once, by `spm-lock`.
+    outside: () => [],
+  });
 }
 
 export function spmLockOver(run: PackageRun): Promise<Violation[]> {
   const allowlist = run.stack.allowlist ?? [];
-  return overManifests(run, (manifest, directory) => {
+  const judge = (manifest: PackageManifest, directory: string): Violation[] => {
     const manifestFile = manifestFileOf(directory);
     const resolvedFile = path.posix.join(directory, 'Package.resolved');
     return [
@@ -96,6 +158,12 @@ export function spmLockOver(run: PackageRun): Promise<Violation[]> {
         },
       ),
     ];
+  };
+  return overManifests(run, {
+    judge,
+    outside: (directory, dependency) => [
+      outsideViolation(directory, dependency),
+    ],
   });
 }
 

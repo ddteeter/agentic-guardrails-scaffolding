@@ -549,6 +549,7 @@ export function swiftAnalyzers(
       repoRoot: tool.repoRoot,
       stack: tool.stack,
       packages: coveredPackages(tool),
+      roots: rootsOf(tool.repoRoot),
       manifestOf: (directory) => manifestOf(tool, analyzer, directory),
       readFile: seams.readFile,
     };
