@@ -61,7 +61,9 @@ export interface ManifestTarget {
    * Its Swift settings, each as `name` or `name(value, value)`:
    * `swiftLanguageMode(6)`, `strictMemorySafety`,
    * `treatWarning(DeprecatedDeclaration, warning)`,
-   * `unsafeFlags(-suppress-warnings)`.
+   * `unsafeFlags(-suppress-warnings)`. And the `unsafeFlags` of its C, C++
+   * and linker settings, each under its tool's name:
+   * `linker.unsafeFlags(-Xlinker -undefined)`.
    */
   settings: string[];
   /**
@@ -176,20 +178,12 @@ function dependencyNameOf(dependency: unknown): string | undefined {
 }
 
 /**
- * One setting as `name` or `name(value, value)`. A value that is a list
+ * A setting's kind as `name` or `name(value, value)`. A value that is a list
  * (`unsafeFlags`) is its strings joined by spaces; a value that is neither
- * a string nor a list of them is left out. Settings of another tool
- * (C, the linker) are not Swift's and are skipped.
+ * a string nor a list of them is left out.
  */
-function settingOf(setting: unknown): string | undefined {
-  if (
-    !isRecord(setting) ||
-    setting.tool !== 'swift' ||
-    !isRecord(setting.kind)
-  ) {
-    return undefined;
-  }
-  const [first] = Object.entries(setting.kind);
+function kindOf(kind: unknown): { name: string; text: string } | undefined {
+  const [first] = Object.entries(isRecord(kind) ? kind : {});
   if (first === undefined) {
     return undefined;
   }
@@ -201,7 +195,30 @@ function settingOf(setting: unknown): string | undefined {
       return text === '' ? [] : [text];
     },
   );
-  return values.length === 0 ? name : `${name}(${values.join(', ')})`;
+  return {
+    name,
+    text: values.length === 0 ? name : `${name}(${values.join(', ')})`,
+  };
+}
+
+/**
+ * One setting of a target. Swift's own is its kind as it stands. Of another
+ * tool's (`c`, `cxx`, `linker`: `dump-package`'s names) only `unsafeFlags`
+ * is kept, under the tool's name (`linker.unsafeFlags(-Xlinker …)`): flags
+ * handed to the linker or the C compiler are read by no gate either, and
+ * the rest of those tools' settings are not Swift's to judge.
+ */
+function settingOf(setting: unknown): string | undefined {
+  if (!isRecord(setting) || !isRecord(setting.kind)) {
+    return undefined;
+  }
+  const kind = kindOf(setting.kind);
+  if (kind === undefined || setting.tool === 'swift') {
+    return kind?.text;
+  }
+  return typeof setting.tool === 'string' && kind.name === 'unsafeFlags'
+    ? `${setting.tool}.${kind.text}`
+    : undefined;
 }
 
 /**

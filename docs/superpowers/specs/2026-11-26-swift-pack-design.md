@@ -1698,6 +1698,17 @@ unsafe ones.
   name, and the semantic half (what the generated project's settings come
   to), which belongs with the app-target build adapter.
 
+### The rest
+
+- **`unsafeFlags` of the linker and the C compilers.** The manifest reader
+  kept a target's Swift settings and dropped the rest, so
+  `linkerSettings: [.unsafeFlags(…)]` and `cSettings: [.unsafeFlags(["-w"])]`
+  reached no rule. `dump-package` (6.3.3, recorded) writes them as the
+  same kind under the tool `linker`, `c` or `cxx`; each is now kept under
+  its tool's name (`linker.unsafeFlags(-Xlinker …)`) and is
+  `spm-lock/unsafe-flags` like Swift's own. The other settings of those
+  tools are still left out: they are not Swift's to judge.
+
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
 ### For the session that takes GR-10: read this first

@@ -150,6 +150,11 @@ const PLUGINS_RUN_CODE =
   'the package directories its "allowPluginsIn" names; that list is the ' +
   'owner’s decision.';
 
+/**
+`unsafeFlags(…)`, Swift's own or another tool's (`linker.unsafeFlags(…)`).
+*/
+const UNSAFE_FLAGS = /^(?:\w+\.)?unsafeFlags\(/;
+
 function targetViolations(
   target: ManifestTarget,
   file: string,
@@ -165,12 +170,12 @@ function targetViolations(
         ),
       );
   const flags = target.settings
-    .filter((setting) => setting.startsWith('unsafeFlags('))
+    .filter((setting) => UNSAFE_FLAGS.test(setting))
     .map((setting) =>
       violation(
         'unsafe-flags',
         file,
-        `target ${target.name} sets ${setting}, which hands the compiler ` +
+        `target ${target.name} sets ${setting}, which hands the build ` +
           `flags no gate reads. Remove it.`,
       ),
     );

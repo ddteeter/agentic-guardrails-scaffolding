@@ -350,6 +350,17 @@ describe('parseDumpPackage', () => {
                 { tool: 'c', kind: { define: { _0: 'X' } } },
                 { tool: 'swift', kind: { define: { _0: 'A', _1: 'B' } } },
                 { tool: 'swift', kind: { unsafeFlags: { _0: ['-a', '-b'] } } },
+                // As Swift 6.3.3's dump-package writes a linker's and a C
+                // compiler's: the same kind, under another tool.
+                {
+                  tool: 'linker',
+                  kind: { unsafeFlags: { _0: ['-Xlinker', '-undefined'] } },
+                },
+                { tool: 'c', kind: { unsafeFlags: { _0: ['-w'] } } },
+                { tool: 'cxx', kind: { unsafeFlags: { _0: ['-fno-rtti'] } } },
+                { tool: 'linker', kind: { linkedLibrary: { _0: 'z' } } },
+                { tool: 3, kind: { unsafeFlags: { _0: ['-x'] } } },
+                { kind: { unsafeFlags: { _0: ['-y'] } } },
                 { tool: 'swift', kind: { odd: { _0: 3, _1: [4, 'x'] } } },
                 { tool: 'swift', kind: { bare: 3 } },
                 { tool: 'swift', kind: {} },
@@ -371,6 +382,9 @@ describe('parseDumpPackage', () => {
         'strictMemorySafety',
         'define(A, B)',
         'unsafeFlags(-a -b)',
+        'linker.unsafeFlags(-Xlinker -undefined)',
+        'c.unsafeFlags(-w)',
+        'cxx.unsafeFlags(-fno-rtti)',
         'odd(x)',
         'bare',
       ],

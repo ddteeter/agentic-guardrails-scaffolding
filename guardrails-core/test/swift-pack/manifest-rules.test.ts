@@ -434,6 +434,9 @@ describe('manifestLockViolations', () => {
           settings: [
             'unsafeFlags(-Onone -suppress-warnings)',
             'define(unsafeFlags(x))',
+            'linker.unsafeFlags(-Xlinker -undefined)',
+            'c.unsafeFlags(-w)',
+            'notunsafeFlags(x)',
           ],
         },
         {
@@ -447,8 +450,12 @@ describe('manifestLockViolations', () => {
     };
     expect(lock(risky, [], true)).toStrictEqual([
       'spm-lock/unsafe-flags: target A sets unsafeFlags(-Onone ' +
-        '-suppress-warnings), which hands the compiler flags no gate ' +
-        'reads. Remove it.',
+        '-suppress-warnings), which hands the build flags no gate reads. ' +
+        'Remove it.',
+      'spm-lock/unsafe-flags: target A sets linker.unsafeFlags(-Xlinker ' +
+        '-undefined), which hands the build flags no gate reads. Remove it.',
+      'spm-lock/unsafe-flags: target A sets c.unsafeFlags(-w), which hands ' +
+        'the build flags no gate reads. Remove it.',
       'spm-lock/binary-target: target Blob is a binary target: code this ' +
         'repository cannot read, build or audit. Depend on the source ' +
         'package instead, or ask the owner.',
