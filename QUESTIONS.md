@@ -5,10 +5,11 @@ recommendation, and what the branch does. The design is
 `docs/superpowers/specs/2026-11-26-swift-pack-design.md`.
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
-branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), and 23 and 24 (from closing the review's silent passes). Entry 5 is verified (GR-07);
-entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built with
-GR-15.
+branch reflects the answer. **Still open:** 14 and the rest of 6 (owner-only items for the later lanes),
+and 23 and 24 (from closing the review's silent passes). Entry 5 is verified
+(GR-07); entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built
+with GR-15. Entry 6's duplication gate is decided (jscpd) and is built as
+`swift-dupes`.
 
 ## 1. Release numbering for the pack — DECIDED
 
@@ -84,10 +85,26 @@ known finding, suppressed, run through the real binary (the live-guard shape
 
 **Meanwhile.** The row ships as written and is marked unverified in its test.
 
-## 6. Owner-only items from the plan, untouched here
+## 6. Owner-only items from the plan — the duplication gate is DECIDED; the rest stay with the owner
 
-- jscpd, PMD CPD, or no Swift duplication gate (the `dupes-ignore` row is left
-  out until this is decided).
+**Decision (the owner, 2026-11-27), the Swift duplication gate:**
+
+- The tool is **jscpd**, as the analyzer `swift-dupes`.
+- It is an **exact-pinned npm peer**, as fallow is, and it runs **outside
+  the developer-directory check**: it needs no Xcode, so a machine without
+  one still gets the check. This is a stated exception to "keep new Swift
+  tools behind the toolchain check"; the design records it.
+- jscpd reads its settings from four places (`.jscpd.json`,
+  `.config/jscpd.json`, `.config/.jscpd.json`, and the `jscpd` key of
+  `package.json`). All four are **watched by the diff auditor**, and the
+  gate does **not** pass `--config`.
+
+The `dupes-ignore` row for Swift is built with the analyzer. The design is
+"`swift-dupes`" in
+`docs/superpowers/specs/2026-11-26-swift-pack-design.md`.
+
+**Still the owner's, untouched here:**
+
 - swift-openapi-generator's supporting packages on the allowlist.
 - The exact pins of the approved third-party packages.
 - macOS runner usage in CI.

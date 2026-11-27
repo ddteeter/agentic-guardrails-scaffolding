@@ -417,8 +417,9 @@ kind), `ast-grep-ignore`, `unchecked-sendable`, `unsafe-isolation`,
 `force-cast`, `force-unwrap` (a token rule), `fatal-stub`, `skipped-test`
 (existing kind), `test-time-limit`, `compile-escape`, `underscored-attribute`,
 `unsafe-cast`, `retroactive`, `availability-hide`, `build-setting-escape`
-and `tool-config-escape` (a file rule). `dupes-ignore` is left out until
-a Swift duplication tool is approved.
+and `tool-config-escape` (a file rule). `dupes-ignore` was left out until
+a Swift duplication tool was approved, and is built with `swift-dupes`
+(below).
 
 Adaptations:
 
@@ -1823,6 +1824,163 @@ unsafe ones.
 - **A deleted rule file, config line or stack** adds no line. The stack
   half is printed by `sanctions-check`; a deleted ast-grep rule file or
   SwiftLint `opt_in_rules` entry is not seen anywhere.
+
+## `swift-dupes` — the Swift duplication analyzer
+
+`QUESTIONS.md` entry 6, decided by the owner on 2026-11-27: the tool is
+jscpd; it is an exact-pinned npm peer that runs outside the
+developer-directory check; its four config locations are watched by the
+diff auditor and the gate passes no `--config`.
+
+### What jscpd 5.4.3 was measured to do
+
+Every line here was run on this machine against the pinned version before
+the rule that depends on it was written, and `test/drift/swift-dupes-runner.test.ts`
+runs each again through the real tool on every `npm test`.
+
+- **The report is a file.** `-r json -o <dir> --report-name dupes` writes
+  `<dir>/dupes.json`: `{ duplicates: [{ kind, lines, firstFile: { name,
+start, end }, secondFile: { … }, … }] }`. What it prints is a banner and
+  a timing, and is not read. With no `--exit-code` it exits 0 with or
+  without clones. A path that does not exist exits 1 and writes no report.
+- **It reports pairs, not groups.** Four copies of one function come back
+  as three pairs off the first, and a pair the others imply is left out
+  (the copy and the renamed copy of one original are each paired with the
+  original, not with each other). The adapter joins pairs that share a
+  fragment into one group so every member is named.
+- **`-a` gives each file's canonical absolute path**, however the file was
+  named on the command line. Without it a file argument comes back as its
+  bare name, and two `View.swift` files read the same.
+- **Only `--similarity` finds a renamed copy** (reported as `similar`,
+  with the share of structure the two have in common). It compares whole
+  functions and leaves out a file whose name ends in `Tests`; an exact
+  copy in a test file is still found by the token pass.
+- **The token pass can be blinded.** It reads the body of a multi-line
+  string as code, so a `/*` in one opens a comment and hides what follows;
+  `--similarity`, which parses the file, still finds the copy. In the
+  default mode a few comment lines put into a copy hide it; `--mode weak`
+  drops comments first.
+- **A file named on the command line is scanned whatever an ignore file
+  says** (`.ignore`, `.gitignore`), where a directory argument is walked
+  through them.
+- **The marker is a substring of the line.** A line that contains
+  `jscpd:ignore-start` opens a region no clone is reported in, to the line
+  that contains `jscpd:ignore-end` or the end of the file. It is honoured
+  in a comment of any kind, after other words, inside another word, in a
+  string literal, in the body of a multi-line string, and as compiled
+  code: `mark(jscpd:ignore-start)` is a call with a labelled argument that
+  subtracts two names. `JSCPD:IGNORE-START`, `jscpd: ignore-start`,
+  `jscpd:ignore`, `cpd-disable` and `CPD-OFF` do nothing.
+- **Config is read from the working directory only**, the first found of
+  `.jscpd.json`, `.config/jscpd.json`, `.config/.jscpd.json` and the
+  `jscpd` key of `package.json`. A file of another name, one in a
+  directory below or above, and one that does not parse are not read. A
+  flag on the command line wins over the same key in a config; `ignore`,
+  `maxSize`, `maxLines`, `pattern`, `formatsExts` and `kind` have no flag
+  in the gate's command and each emptied the report from a config.
+  `exitCode` and `threshold` in a config make a run with clones exit
+  non-zero, which the gate reads as a failed run.
+
+### The run
+
+`swift-dupes` is a commit-rung analyzer over the changed Swift files, as
+the TypeScript `dupes` is. It needs a changed `.swift` file to run. From
+the stack root:
+
+```
+jscpd --no-tips --format swift --mode weak --min-tokens 70 --min-lines 5
+      --similarity=0.85 --no-gitignore -a -r json -o <temporary directory>
+      --report-name dupes <every Swift file of the stack>
+```
+
+- **The files are named one by one**: what `git ls-files --cached --others
+--exclude-standard` lists under the stack root that ends in `.swift`,
+  is still on disk (a deleted file is listed until its deletion is staged,
+  and one missing path costs the whole report), is the stack's own (not
+  under its `exclude`), is not a package manifest (`Package.swift`, or a
+  version-specific `Package@swift-6.0.swift`: two manifests are near
+  copies of each other by nature), and matches none of the stack's
+  `dupesExclude` globs. Naming files is what keeps `.ignore`,
+  `.gitignore` and `.git/info/exclude` from taking one out of the scan.
+- **The whole stack is scanned and the change decides what is reported**:
+  a group is kept when one of its members is a changed file, and then
+  every member is a violation that names the others, as `fallow-adapter`
+  does and for its reasons. jscpd's own `--changed` reads git itself and
+  writes a baseline into the repository.
+- **A run that exits non-zero, is killed, or leaves no report that
+  parses is `guardrails/analyzer-failed`.** Exit 0 means "read the report".
+- The rule id is `jscpd/code-duplication`, never fixable, and loose (the
+  `jscpd/` family in `loose-rules.ts`): the cheapest green edit to a clone
+  is rarely the right one.
+- `--ignore-literals` is never passed: with it a table of rows is a clone
+  of itself. `--semantic` is never passed: it downloads a model.
+
+### The pin, and why it is not a `tools` pin
+
+jscpd is the one Swift-pack tool that is an npm package, so it is declared
+the way the TypeScript pack's tools are: the repository's `package.json`
+names it. guardrails-core names it as an optional peer at **one exact
+version**, and the analyzer holds what `jscpd --version` prints to that
+same version (`JSCPD_VERSION`; a test holds the two and this repository's
+own `devDependencies` together). Any other version is
+`guardrails/analyzer-failed`.
+
+The pin is guardrails-core's and not the stack's, unlike SwiftLint's,
+because the auditor's rule is the tool's behaviour: which spellings of the
+marker suppress, and which files are config, were measured at this
+version, and the 5.x line has changed how markers are found. A stack that
+moved the pin on its own would be gated by a tool whose escapes the
+auditor had not been shown.
+
+It runs **without the developer-directory check**: it reads text and needs
+no Xcode, so a Linux machine, or a Mac whose Xcode is missing, still gets
+the check. Every other Swift tool stays behind that check.
+
+**Guess 47:** the default is `off`, like `dupes` and `swift-mutate`, and
+not `auto-if-declared`. jscpd reads 224 languages, so a repository that
+installed it for its JavaScript has not asked for a Swift gate, and one at
+another version would be blocked by the pin. `"swift-dupes": "auto"` or
+`"required"` in `analyzers` turns it on.
+
+**Guess 48:** `dupesExclude` is a new stack key, a list of repo-relative
+globs taken out of the scan, for generated Swift that is checked in. The
+stack's `exclude` would also do it, and takes the file out of every other
+check too.
+
+**Guess 49:** the thresholds (70 tokens, 5 lines, 0.85) are not
+configurable. They were chosen on a made-up corpus; a real app's SwiftUI
+views are the first real measurement, and a key to move them would be one
+more thing to audit.
+
+### What the auditor holds
+
+- **`dupes-ignore`**, a Swift row of a new class, `raw`: the pattern is
+  tested against the whole added line, not against its comments or its
+  code, because the tool honours the marker in a string and as code. Both
+  `jscpd:ignore-start` and `jscpd:ignore-end` are findings (the second
+  hides its own line).
+- **`tool-config-escape`** for the four config locations, every added
+  line: `.jscpd.json` in any directory, `jscpd.json` in a `.config`
+  directory, and in any `package.json` the lines of its `jscpd` value
+  (found the way the `stacks` block of `guardrails.config.json` is).
+  `"jscpd": "5.4.3"` under `devDependencies` is a version, not a config,
+  and is not flagged: a string cannot be a config. Nothing in a jscpd
+  config can make the gate's run stricter, since the flags it passes win.
+- The two file names are on the fixer denylist; `package.json` already is.
+- `dupesExclude` is inside `stacks`, where every added line is already a
+  finding, and `sanctions-check` prints a change to it.
+
+### Not covered
+
+- A real app's noise rate at these settings is unknown until there is an
+  app. A renamed copy inside a test file is not found (the tool skips test
+  files in that pass), and neither is a copied part of a function body
+  that is shorter than the token floor.
+- The command line names every Swift file of the stack. A stack with
+  enough files to pass the operating system's limit on arguments fails the
+  run as a tool that could not start; it does not pass.
+- A config in the user's home directory, and the global git excludes
+  file, were not tried.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
