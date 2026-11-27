@@ -249,7 +249,12 @@ function rulesOf(violations: readonly Violation[]): string[] {
 }
 
 describe('the commit-rung package analyzers against the real tools', () => {
-  const manifestOnly = packageOnDisk({ 'Package.swift': RICH_MANIFEST });
+  // With the local package it depends on beside it: the manifest rules
+  // follow a `.package(path:)` and read that manifest too.
+  const manifestOnly = packageOnDisk({
+    'Package.swift': RICH_MANIFEST,
+    'Core/Package.swift': CORE_MANIFEST,
+  });
   const deadCode = packageOnDisk({
     'Package.swift': CORE_MANIFEST,
     'Sources/Core/Core.swift': DEAD_CODE,
