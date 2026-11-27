@@ -1513,6 +1513,15 @@ is built. The second is `request.ts`'s parser. Only then the sandbox loop,
 and for it: record first (a mutant that does not compile, one the tests
 kill, one that survives, one that hangs), as every adapter here was.
 
+**Also this lane's to build, by the owner's decision of 2026-11-27**
+(`QUESTIONS.md` entry 10): a count of the rules in
+`guardrails-imports.json`, held where sanctions are counted, so that a
+deleted rule fails a check and needs approval like any other loosening. The
+diff auditor reads added lines only and cannot see one. It goes with the
+runner-config half of the same `tool-config-escape` rule. The count
+re-derivation in `sanctions.ts` (`sanctionIntegrity`) is the model, and
+`parseImportRules` (`swift-pack/swift-imports.ts`) already reads the file.
+
 **When the runner gates a stack**, the coverage floor comes off for that
 stack. That swap, the tripwire ceilings and the deferred
 `tool-config-escape` rule for the runner's own config (`mutate`,
@@ -1526,9 +1535,10 @@ Each is in `QUESTIONS.md`:
 - **20, the allowlist's contents: decided** (the owner, 2026-11-27). Each
   entry is settled with the consumer's lane that first adds the package, at
   GR-13; nothing is seeded meanwhile.
-- **10, edits to the import rules file**: a deleted rule is invisible to
-  the diff auditor and a tightening line is flagged like a loosening one.
-  With the owner; "as is" stands until answered.
+- **10, edits to the import rules file: decided** (the owner, 2026-11-27).
+  Count the rules, where sanctions are counted, so a deletion fails a check;
+  a tightening line flagged like a loosening one is accepted. To build, at
+  GR-15.
 - **14 and 18, the macOS CI job** that would run the live suite and
   `--stack=swift`.
 - **19, XcodeGen 2.49.0.**

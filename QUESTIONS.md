@@ -6,8 +6,8 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 10's two follow-ups, 18's CI half, and 19. Entry 5 is
-verified (GR-07); entry 20 is decided.
+the later lanes), 18's CI half, and 19. Entry 5 is verified (GR-07);
+entries 10 and 20 are decided (10's rule count is still to build, at GR-15).
 
 ## 1. Release numbering for the pack — DECIDED
 
@@ -144,7 +144,16 @@ auditor's `debugTargets` exemption is not reachable until `packs/swift.ts`
 exists; `#if DEBUG` in a debug target needs a sanction meanwhile. Once every
 known id has a pack, the path can be deleted.
 
-## 10. `tool-config-escape`: the import-rules file and the runner's config — DECIDED, and one part re-opened by GR-08
+## 10. `tool-config-escape`: the import-rules file and the runner's config — DECIDED
+
+**Decision (Owner, 2026-11-27), on what GR-08 re-opened: count the rules.**
+A count of the rules in `guardrails-imports.json` is held where sanctions
+are counted, so a deleted rule fails a check and needs approval like any
+other loosening. A tightening line being flagged like a loosening one is
+accepted: there is no structural diff. Not built yet: it is built by the
+lane that takes GR-15, with the runner-config half of the same rule
+(`mutate`, `mutateExclude`, `operators`). Until then the rule stands as
+GR-08 left it, described next.
 
 **Built at GR-08, with what it showed.** An added line in
 `guardrails-imports.json` that holds anything is now a `tool-config-escape`
