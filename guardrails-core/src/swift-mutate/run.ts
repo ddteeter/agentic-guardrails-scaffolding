@@ -213,3 +213,5 @@ export async function swiftMutate(
     return EXIT_ERROR;
   }
 }
+
+export { EXIT_BASELINE_FAILED } from './cli.js';

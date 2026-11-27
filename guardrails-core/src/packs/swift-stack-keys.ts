@@ -10,6 +10,7 @@
 import path from 'node:path';
 
 import { isRecord } from '../is-record.js';
+import { type RunnerSettings, parseSettings } from '../swift-mutate/request.js';
 import { namesIn } from './names.js';
 import type { Allowance, SwiftStackKeys } from './pack.js';
 
@@ -127,6 +128,61 @@ function parseAllowlist(value: unknown, label: string): Parsed<Allowance[]> {
 }
 
 /**
+ * `mutation`: how the mutation runner is run, read by the runner's own
+ * rules. A setting of the wrong shape is left out, so the runner's default
+ * stands; for `operators` that default is every operator, which is the
+ * more-checking direction.
+ */
+function parseMutation(value: unknown, label: string): Parsed<RunnerSettings> {
+  if (value === undefined) {
+    return { value: undefined, warnings: [] };
+  }
+  if (!isRecord(value)) {
+    return {
+      value: undefined,
+      warnings: [`${label}: mutation is not an object of settings; ignored`],
+    };
+  }
+  const { settings, problems } = parseSettings(value);
+  return {
+    value: settings,
+    warnings: problems.map(
+      (problem) =>
+        `${label}: mutation.${problem}; ignored` +
+        (problem.startsWith('operators ') ? ' (every operator runs)' : ''),
+    ),
+  };
+}
+
+/**
+ * The keys that are plain lists of names, each present only when the entry
+ * sets it to a list.
+ */
+function parseNameLists(
+  entry: Readonly<Record<string, unknown>>,
+): Pick<
+  SwiftStackKeys,
+  | 'packages'
+  | 'mutate'
+  | 'mutateExclude'
+  | 'allowPluginsIn'
+  | 'requiredSettings'
+> {
+  const packages = parseNames(entry.packages);
+  const mutate = parseNames(entry.mutate);
+  const mutateExclude = parseNames(entry.mutateExclude);
+  const allowPluginsIn = parseNames(entry.allowPluginsIn);
+  const requiredSettings = parseNames(entry.requiredSettings);
+  return {
+    ...(packages !== undefined && { packages }),
+    ...(mutate !== undefined && { mutate }),
+    ...(mutateExclude !== undefined && { mutateExclude }),
+    ...(allowPluginsIn !== undefined && { allowPluginsIn }),
+    ...(requiredSettings !== undefined && { requiredSettings }),
+  };
+}
+
+/**
  * The Swift keys of one `stacks` entry, and what was dropped from them.
  * `label` names the entry in a warning (`stacks entry 2`).
  */
@@ -136,12 +192,8 @@ export function parseSwiftStackKeys(
 ): { keys: SwiftStackKeys; warnings: string[] } {
   const developerDirectory = parseDeveloperDirectory(entry.developerDir, label);
   const tools = parseTools(entry.tools, label);
-  const packages = parseNames(entry.packages);
-  const mutate = parseNames(entry.mutate);
-  const mutateExclude = parseNames(entry.mutateExclude);
+  const mutation = parseMutation(entry.mutation, label);
   const allowlist = parseAllowlist(entry.allowlist, label);
-  const allowPluginsIn = parseNames(entry.allowPluginsIn);
-  const requiredSettings = parseNames(entry.requiredSettings);
   const importRules = nameOf(entry.importRules);
   return {
     keys: {
@@ -149,17 +201,15 @@ export function parseSwiftStackKeys(
         developerDir: developerDirectory.value,
       }),
       ...(tools.value !== undefined && { tools: tools.value }),
-      ...(packages !== undefined && { packages }),
-      ...(mutate !== undefined && { mutate }),
-      ...(mutateExclude !== undefined && { mutateExclude }),
+      ...parseNameLists(entry),
+      ...(mutation.value !== undefined && { mutation: mutation.value }),
       ...(allowlist.value !== undefined && { allowlist: allowlist.value }),
-      ...(allowPluginsIn !== undefined && { allowPluginsIn }),
-      ...(requiredSettings !== undefined && { requiredSettings }),
       ...(importRules !== '' && { importRules }),
     },
     warnings: [
       ...developerDirectory.warnings,
       ...tools.warnings,
+      ...mutation.warnings,
       ...allowlist.warnings,
     ],
   };

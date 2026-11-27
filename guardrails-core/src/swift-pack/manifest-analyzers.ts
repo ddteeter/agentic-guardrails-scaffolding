@@ -9,7 +9,11 @@ import path from 'node:path';
 
 import type { StackConfig } from '../packs/pack.js';
 import type { Violation } from '../violation.js';
-import type { ManifestTarget, PackageManifest } from './manifest.js';
+import {
+  type ManifestTarget,
+  type PackageManifest,
+  sourcesOf,
+} from './manifest.js';
 import { manifestLockViolations, resolvedLockViolations } from './spm-lock.js';
 import {
   type TargetImports,
@@ -115,17 +119,6 @@ const SWIFT_TARGET_TYPES: ReadonlySet<string> = new Set([
   'test',
   'macro',
 ]);
-
-/**
- * Where a target's sources are, relative to its package: where the
- * manifest says, else SwiftPM's default for its type.
- */
-function sourcesOf(target: ManifestTarget): string {
-  return (
-    target.path ??
-    path.posix.join(target.type === 'test' ? 'Tests' : 'Sources', target.name)
-  );
-}
 
 function rulesUnread(file: string, problems: readonly string[]): Violation {
   return {

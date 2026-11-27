@@ -22,6 +22,11 @@ import process from 'node:process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runCommand } from '../../src/cli-core.js';
+import {
+  nodeMutationSeams,
+  nodeSwiftSeams,
+  swiftAnalyzers,
+} from '../../src/swift-pack/analyzers.js';
 import { spawnExec } from '../../src/exec.js';
 import { XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
 import { writeFiles } from '../swift-tools/recording.js';
@@ -273,5 +278,80 @@ describe('swift-mutate over a package whose tests fail', () => {
     );
     expect(said).toContain('countdown(3)');
     expect(existsSync(path.join(root, REQUEST.reportPath))).toBe(false);
+  });
+});
+
+describe('the swift-mutate analyzer, through the built CLI', () => {
+  const builtCli = path.resolve(import.meta.dirname, '../../dist/cli.mjs');
+  let root = '';
+
+  beforeAll(() => {
+    root = materialise(MUTATION_FIXTURE, {});
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('has a built CLI to start (run `npm run build` first)', () => {
+    expect(existsSync(builtCli)).toBe(true);
+  });
+
+  it('writes the request from the real manifest, runs the runner as its own process, and reports the one survivor', async () => {
+    const analyzer = swiftAnalyzers(nodeSwiftSeams, {
+      ...nodeMutationSeams,
+      // The suite runs from source, which has no CLI beside it.
+      runner: () => ({ command: process.execPath, args: [builtCli] }),
+    }).find((candidate) => candidate.tool === 'swift-mutate');
+
+    const violations = await analyzer?.run(
+      { exec: spawnExec, repoRoot: root, profile: 'push' },
+      (name) => name,
+      [TIER, COUNT, 'Packages/Core/Tests/CoreTests/CoreTests.swift'],
+      {
+        pack: 'swift',
+        root: '.',
+        exclude: [],
+        wholeProjectTrigger: 'stack-changes',
+        debugTargets: [],
+        developerDir: XCODE_DEVELOPER_DIR,
+        mutate: ['Packages/*/Sources/**'],
+        mutation: { operators: REQUEST.operators, workers: 2 },
+      },
+    );
+
+    expect(
+      violations?.map(({ ruleId, file, line, message }) => ({
+        ruleId,
+        file,
+        line,
+        message,
+      })),
+    ).toStrictEqual([
+      {
+        ruleId: 'swift-mutate/survived',
+        file: TIER,
+        line: 4,
+        message:
+          'RelationalBoundary mutant survived — a test executes this line ' +
+          'but does not assert its behavior. It replaced the code with `>`.',
+      },
+    ]);
+    const request = JSON.parse(
+      readFileSync(
+        path.join(root, '.guardrails/mutation/Core/request.json'),
+        'utf8',
+      ),
+    ) as Record<string, unknown>;
+    // Read from `swift package dump-package`, not from the layout.
+    expect(request).toMatchObject({
+      packageRoot: 'Packages/Core',
+      localDependencies: ['Packages/Base'],
+      testFilter: ['CoreTests'],
+    });
+    expect(
+      readFileSync(path.join(root, '.guardrails/mutation/.gitignore'), 'utf8'),
+    ).toBe('*\n');
+    expect(await runningUnder(path.join(root, '.guardrails'))).toBe('');
   });
 });

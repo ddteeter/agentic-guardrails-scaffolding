@@ -11,6 +11,8 @@
  * `{ "treatAllWarnings": { "_0": "error" } }`.
  */
 
+import path from 'node:path';
+
 import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
 
@@ -66,6 +68,17 @@ export interface ManifestTarget {
   Its directory relative to the package, when the manifest sets one.
   */
   path?: string;
+}
+
+/**
+ * Where a target's sources are, relative to its package: where the
+ * manifest says, else SwiftPM's default for its type.
+ */
+export function sourcesOf(target: ManifestTarget): string {
+  return (
+    target.path ??
+    path.posix.join(target.type === 'test' ? 'Tests' : 'Sources', target.name)
+  );
 }
 
 /**

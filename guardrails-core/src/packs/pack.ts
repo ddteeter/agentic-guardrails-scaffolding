@@ -15,6 +15,7 @@
  */
 
 import type { Exec } from '../exec.js';
+import type { RunnerSettings } from '../swift-mutate/request.js';
 import type { Rung } from '../verify/analyzer-policy.js';
 
 /**
@@ -73,6 +74,12 @@ export interface SwiftStackKeys {
   Repo-relative globs taken back out of `mutate`.
   */
   mutateExclude?: readonly string[];
+  /**
+   * How the mutation runner is run for the stack (`swift-mutate`): its
+   * operators, workers and time limits. Each key left out is the runner's
+   * own default.
+   */
+  mutation?: RunnerSettings;
   /**
    * The third-party Swift packages the stack may use, each at one exact
    * version. Absent means none: guardrails ships no list of its own.

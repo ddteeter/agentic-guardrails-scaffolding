@@ -1422,6 +1422,69 @@ describe('stacks: the Swift keys (GR-07)', () => {
     ).toStrictEqual([{ ...ios, mutateExclude: [] }]);
   });
 
+  it('reads the mutation runner’s settings', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          mutation: {
+            operators: ['EqualityOperator', 'MethodSwap'],
+            workers: 3,
+            timeoutFactor: 2,
+            timeoutMs: 0,
+            buildTimeoutMs: 60_000,
+            unknown: true,
+          },
+        },
+        { pack: 'swift', root: 'mac', mutation: {} },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          ...ios,
+          mutation: {
+            operators: ['EqualityOperator', 'MethodSwap'],
+            workers: 3,
+            timeoutFactor: 2,
+            timeoutMs: 0,
+            buildTimeoutMs: 60_000,
+          },
+        },
+        { ...ios, root: 'mac', mutation: {} },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('drops a mutation setting of the wrong shape, by name, and keeps the rest', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          mutation: { operators: ['Nope'], workers: 2.5, timeoutMs: 100 },
+        },
+        { pack: 'swift', root: 'mac', mutation: ['workers'] },
+        { pack: 'swift', root: 'tv', mutation: 'default' },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, mutation: { timeoutMs: 100 } },
+        { ...ios, root: 'mac' },
+        { ...ios, root: 'tv' },
+      ],
+      warnings: [
+        'stacks entry 1: mutation.operators must be "default" or a list of ' +
+          'one or more operator names; ignored (every operator runs)',
+        'stacks entry 1: mutation.workers must be a whole number, 1 or ' +
+          'more; ignored',
+        'stacks entry 2: mutation is not an object of settings; ignored',
+        'stacks entry 3: mutation is not an object of settings; ignored',
+      ],
+    });
+  });
+
   it('reads allowPluginsIn, requiredSettings and importRules', () => {
     expect(
       stacksOf([

@@ -91,6 +91,14 @@ describe('analyzerMode', () => {
     },
   );
 
+  it('defaults swift-mutate to off, whatever is declared, until the repository turns it on', () => {
+    expect(analyzerMode({}, 'swift-mutate', true)).toBe('off');
+    expect(analyzerMode({}, 'swift-mutate', false)).toBe('off');
+    expect(
+      analyzerMode({ 'swift-mutate': 'required' }, 'swift-mutate', false),
+    ).toBe('required');
+  });
+
   it('lets an explicit complexity setting win over both defaults', () => {
     for (const isDeclared of [true, false]) {
       expect(

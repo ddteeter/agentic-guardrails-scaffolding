@@ -211,6 +211,7 @@ describe('the pack registry', () => {
         'spm-lock',
         'swift-imports',
         'periphery',
+        'swift-mutate',
       ],
     );
   });

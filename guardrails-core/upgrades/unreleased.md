@@ -165,10 +165,29 @@ version: unreleased
   `.swiftformat`, `.periphery.yml` and `guardrails-imports.json` join
   `package.json` and `guardrails.config.json` on the scope-lock denylist.
 
-- **Nothing to do for the Swift mutation generator.** `src/swift-mutate/`
-  (a lexer-based mutant generator with seventeen operators) is in the
-  package and nothing calls it yet: the runner that builds and tests each
-  mutant needs a Swift toolchain and arrives with a later release.
+- **`swift-mutate`, at the push rung: Swift mutation testing, off until
+  you turn it on** (`"analyzers": { "swift-mutate": "required" }`). For each
+  package with a changed file in the stack's `mutate` scope, guardrails
+  generates mutants of the changed lines itself (seventeen operators, from
+  its own Swift lexer), and for each one builds and tests the package in a
+  sandbox under `.guardrails/mutation/` (which ignores itself in git). A
+  mutant the tests do not catch is `swift-mutate/survived`, at its file and
+  line, with what the code was replaced by; a package whose own build or
+  tests fail first is `swift-mutate/baseline-failed`. Both go to the
+  thorough fixer. It holds the same machine-wide lock a Stryker run does,
+  and defers or times out on it in the same words. Runs cost seconds per
+  mutant: turn it on with the stack's own timings in hand. The coverage
+  floor is unchanged by it.
+- **`mutation` on a Swift stack** sets how that runs: `operators`
+  (`"default"` or a list of operator names), `workers` (sandboxes at once,
+  default 2), `timeoutFactor` and `timeoutMs` (a mutant's tests may take the
+  unmutated run's time, times the factor, plus the allowance; defaults 1.5
+  and 5000) and `buildTimeoutMs` (default 120000). A value of the wrong
+  shape is dropped with a warning, and the default stands.
+- **`guardrails swift-mutate --request <file>`** is the runner on its own:
+  a JSON request in, a report in Stryker's JSON schema out. Exit 0 means a
+  report was written, 2 that the package's baseline failed, 3 anything
+  else. The analyzer is what normally calls it.
 
 ## Instructions this supersedes
 

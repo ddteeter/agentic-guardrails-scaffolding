@@ -74,6 +74,11 @@ describe('isBuiltinLoose', () => {
     expect(isBuiltinLoose('swift-test/untested-target')).toBe(true);
   });
 
+  it('classifies a surviving Swift mutant as loose, as a Stryker one is', () => {
+    expect(isBuiltinLoose('swift-mutate/survived')).toBe(true);
+    expect(isBuiltinLoose('swift-mutate/baseline-failed')).toBe(true);
+  });
+
   it('classifies the Swift supply-chain gate as loose, and the settings gate not', () => {
     expect(isBuiltinLoose('spm-lock/not-allowlisted')).toBe(true);
     expect(isBuiltinLoose('spm-lock/branch-pin')).toBe(true);

@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { parseRequest } from '../src/swift-mutate/request.js';
+import { parseRequest, parseSettings } from '../src/swift-mutate/request.js';
 
 const MINIMAL = {
   packageRoot: 'ios/Packages/Core',
@@ -231,5 +231,62 @@ describe('parseRequest', () => {
       'workers must be a whole number, 1 or more',
       'reportPath is required',
     ]);
+  });
+});
+
+describe('parseSettings', () => {
+  it('keeps the runner settings that are valid, and nothing else', () => {
+    expect(
+      parseSettings({
+        operators: ['MethodSwap'],
+        workers: 4,
+        timeoutFactor: 2,
+        timeoutMs: 0,
+        buildTimeoutMs: 1000,
+        packageRoot: 'ios/Core',
+        reportPath: 'r.json',
+        extra: true,
+      }),
+    ).toStrictEqual({
+      settings: {
+        operators: ['MethodSwap'],
+        workers: 4,
+        timeoutFactor: 2,
+        timeoutMs: 0,
+        buildTimeoutMs: 1000,
+      },
+      problems: [],
+    });
+  });
+
+  it('is empty for an object that sets none', () => {
+    expect(parseSettings({})).toStrictEqual({ settings: {}, problems: [] });
+  });
+
+  it('leaves out each setting that is wrong, and says what it must be', () => {
+    expect(
+      parseSettings({
+        operators: ['NoSuchOperator'],
+        workers: 0,
+        timeoutFactor: 0.5,
+        timeoutMs: 250,
+        buildTimeoutMs: 'long',
+      }),
+    ).toStrictEqual({
+      settings: { timeoutMs: 250 },
+      problems: [
+        'operators must be "default" or a list of one or more operator names',
+        'workers must be a whole number, 1 or more',
+        'timeoutFactor must be a number, 1 or more',
+        'buildTimeoutMs must be a number above 0',
+      ],
+    });
+  });
+
+  it('keeps the word default for the operators', () => {
+    expect(parseSettings({ operators: 'default' })).toStrictEqual({
+      settings: { operators: 'default' },
+      problems: [],
+    });
   });
 });

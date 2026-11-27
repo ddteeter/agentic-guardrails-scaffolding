@@ -31,7 +31,7 @@ interface RequestFile {
 /**
 What a request file may hold. Only the first four are required.
 */
-interface RequestInput {
+export interface RequestInput {
   readonly packageRoot: string;
   readonly files: readonly RequestFile[];
   /**
@@ -224,6 +224,44 @@ function isRequestInput(
   problems: readonly string[],
 ): raw is Readonly<Record<string, unknown>> & RequestInput {
   return problems.length === 0;
+}
+
+/**
+The request fields that say how to run, rather than what to run on.
+*/
+export type RunnerSettings = Pick<
+  RequestInput,
+  'operators' | 'workers' | 'timeoutFactor' | 'timeoutMs' | 'buildTimeoutMs'
+>;
+
+const SETTING_KEYS: ReadonlySet<string> = new Set([
+  'operators',
+  'workers',
+  'timeoutFactor',
+  'timeoutMs',
+  'buildTimeoutMs',
+] satisfies (keyof RunnerSettings)[]);
+
+/**
+ * The runner settings `raw` holds, for a caller that keeps them in a
+ * config of its own: each one that is valid, and a problem for each that is
+ * not, by the rules a request is read with. Every other key is left out.
+ */
+export function parseSettings(raw: Readonly<Record<string, unknown>>): {
+  settings: RunnerSettings;
+  problems: string[];
+} {
+  const rules = RULES.filter((rule) => SETTING_KEYS.has(rule.key));
+  const valid = rules.filter(
+    (rule) => raw[rule.key] !== undefined && rule.isValid(raw[rule.key]),
+  );
+  return {
+    // Narrowed by the rules, one key at a time, as `isRequestInput` is.
+    settings: Object.fromEntries(
+      valid.map((rule) => [rule.key, raw[rule.key]]),
+    ),
+    problems: rules.flatMap((rule) => problemOf(rule, raw)),
+  };
 }
 
 function parseJson(text: string): unknown {

@@ -15,15 +15,18 @@
 import {
   existsSync,
   globSync,
+  mkdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
 import { CONFIG_FILE_NAME } from '../config.js';
 import type { Exec, ExecResult } from '../exec.js';
+import { type MutationLock, runUnderLock } from '../mutation-lock.js';
 import type { PackAnalyzer, StackConfig } from '../packs/pack.js';
 import { isSwiftFile } from '../packs/swift-files.js';
 import {
@@ -31,6 +34,7 @@ import {
   withExitCodeCheck,
 } from '../verify/analyzer-failure.js';
 import type { Rung } from '../verify/analyzer-policy.js';
+import { changedLineRanges } from '../verify/mutate-ranges.js';
 import type { Violation } from '../violation.js';
 import { parseAstGrepStream } from './ast-grep-adapter.js';
 import { coverageFloor, parseCoverageExport } from './coverage-floor.js';
@@ -44,9 +48,15 @@ import {
 } from './manifest-analyzers.js';
 import { parseDumpPackage } from './manifest.js';
 import { parsePeripheryJson } from './periphery-adapter.js';
+import { packageCheckFailed } from './package-failure.js';
 import { isInMutationScope } from './mutation-scope.js';
-import { touchedPackages } from './packages.js';
+import { packageOf, touchedPackages } from './packages.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
+import {
+  type RunnerCommand,
+  runnerBeside,
+  swiftMutateOver,
+} from './swift-mutate-analyzer.js';
 import { parseTestEvents, parseXctestFailures } from './swift-test-adapter.js';
 import { parseSwiftformatJson } from './swiftformat-adapter.js';
 import { parseSwiftlintJson } from './swiftlint-adapter.js';
@@ -94,12 +104,47 @@ export const nodeSwiftSeams: SwiftSeams = {
 };
 
 /**
+What only the mutation analyzer reaches the machine through.
+*/
+export interface MutationSeams {
+  /**
+  Write a file, making its directory first.
+  */
+  writeFile: (file: string, text: string) => void;
+  /**
+  What the mutation runner is started with, when there is a built CLI.
+  */
+  runner: () => RunnerCommand | undefined;
+}
+
+export const nodeMutationSeams: MutationSeams = {
+  writeFile: (file, text) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  },
+  runner: () => runnerBeside(import.meta.url),
+};
+
+/**
 What a Swift runner reads of the orchestrator's options.
 */
 interface SwiftRunOptions {
   exec: Exec;
   repoRoot: string;
   profile?: Rung;
+  /**
+  The branch the change is measured from; absent, no diff is read.
+  */
+  baseBranch?: string;
+  changedScope?: 'branch' | 'staged';
+  /**
+  The machine-wide lock a mutation run is held under; absent, it runs bare.
+  */
+  mutationLock?: MutationLock | undefined;
+  /**
+  Where the lock's own lines go. Defaults to stderr.
+  */
+  progress?: (line: string) => void;
 }
 
 export interface SwiftAnalyzer extends PackAnalyzer {
@@ -151,6 +196,10 @@ interface ToolRun {
   Every changed file of the stack, repo-relative.
   */
   files: string[];
+  /**
+  The run's options, for the analyzer that needs more of them than a tool.
+  */
+  options: SwiftRunOptions;
 }
 
 function unpinnedViolation(tool: string, stack: StackConfig): Violation {
@@ -185,19 +234,18 @@ const IMPORT_RULES_FILE = 'guardrails-imports.json';
  * floor was not applied, which must not read as the floor being met.
  */
 function coverageUnread(directory: string, why: string): Violation {
-  return {
-    ruleId: 'guardrails/analyzer-failed',
-    file: path.posix.join(directory, 'Package.swift'),
-    message:
-      `the tests of ${directory} passed, but their coverage could not be ` +
+  return packageCheckFailed(
+    directory,
+    `the tests of ${directory} passed, but their coverage could not be ` +
       `read (${why}), so the coverage floor was NOT checked. Run \`swift ` +
       `test --enable-code-coverage\` in the package to see why none was ` +
       `written. A floor that was not checked is a failed gate, not a clean ` +
       `one.`,
-    severity: 'error',
-    fixable: false,
-    tool: 'guardrails',
-  };
+  );
+}
+
+function writeStderrLine(line: string): void {
+  process.stderr.write(`${line}\n`);
 }
 
 type PackageAnalyzerScope = PackAnalyzer['scope'];
@@ -276,6 +324,7 @@ async function inTurn(
  */
 export function swiftAnalyzers(
   seams: SwiftSeams = nodeSwiftSeams,
+  mutation: MutationSeams = nodeMutationSeams,
 ): SwiftAnalyzer[] {
   const memos = new WeakMap<Exec, RunMemo>();
 
@@ -377,6 +426,7 @@ export function swiftAnalyzers(
           profile: options.profile,
           swiftFiles,
           files,
+          options,
         });
       },
     };
@@ -617,6 +667,51 @@ export function swiftAnalyzers(
     );
   }
 
+  /**
+   * Mutate the changed lines of the stack's mutation scope: the runner is
+   * this Node and guardrails-core's own CLI, started from the repository
+   * root with the machine's lock held around it and nothing else.
+   */
+  function runSwiftMutate(tool: ToolRun): Promise<Violation[]> {
+    const { options, repoRoot } = tool;
+    const hasManifest = manifestProbe(repoRoot);
+    const rung = tool.profile ?? 'stop';
+    const runner = mutation.runner();
+    const { baseBranch } = options;
+    return swiftMutateOver({
+      repoRoot,
+      stack: tool.stack,
+      rung,
+      files: tool.files,
+      roots: rootsOf(repoRoot),
+      developerDir: tool.env.DEVELOPER_DIR,
+      packageOf: (file) => packageOf(file, tool.stack.root, hasManifest),
+      manifestOf: (directory) => manifestOf(tool, 'swift-mutate', directory),
+      lineRanges: () =>
+        baseBranch === undefined
+          ? Promise.resolve(new Map())
+          : changedLineRanges(tool.exec, repoRoot, {
+              baseBranch,
+              changedScope: options.changedScope,
+            }),
+      launch:
+        runner &&
+        ((args) =>
+          runUnderLock({
+            exec: tool.exec,
+            rung,
+            lock: options.mutationLock,
+            command: runner.command,
+            args: [...runner.args, ...args],
+            cwd: repoRoot,
+            progress: options.progress ?? writeStderrLine,
+          })),
+      readFile: seams.readFile,
+      writeFile: mutation.writeFile,
+      removeFile: seams.removeFile,
+    });
+  }
+
   return [
     analyzer({
       tool: 'swift-build',
@@ -716,6 +811,13 @@ export function swiftAnalyzers(
       scope: 'whole-project',
       needsSwiftFiles: false,
       run: runPeriphery,
+    }),
+    analyzer({
+      tool: 'swift-mutate',
+      provider: TOOLCHAIN,
+      minRung: 'push',
+      needsSwiftFiles: true,
+      run: runSwiftMutate,
     }),
   ];
 }

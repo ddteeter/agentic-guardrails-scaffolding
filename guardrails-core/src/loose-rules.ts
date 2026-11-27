@@ -110,6 +110,9 @@ const LOOSE_PREFIXES = [
   // Swift architecture (GR-08), as `dependency-cruiser/` is: where the
   // code that needs a forbidden module should move is judgment.
   'swift-imports/',
+  // Swift mutants (GR-15), as `stryker/` is: an assertion that passes
+  // against the mutant is green and proves nothing.
+  'swift-mutate/',
 ];
 
 /**
