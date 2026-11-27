@@ -186,7 +186,7 @@ function tools(runs: readonly Run[]): string[] {
 describe('the pack registry', () => {
   it('holds the TypeScript pack, with the built-in analyzer table', () => {
     const packs = stackPacks();
-    expect(packs.map((pack) => pack.id)).toEqual(['typescript']);
+    expect(packs.map((pack) => pack.id)).toEqual(['typescript', 'swift']);
     expect(packs[0]?.analyzers.map((analyzer) => analyzer.tool)).toEqual([
       'eslint',
       'tsc',
@@ -197,6 +197,19 @@ describe('the pack registry', () => {
       'dupes',
       'complexity',
     ]);
+  });
+
+  it('holds the Swift pack, with its analyzer table', () => {
+    expect(stackPacks()[1]?.analyzers.map((analyzer) => analyzer.tool)).toEqual(
+      ['swift-build', 'swiftlint', 'swiftformat', 'ast-grep'],
+    );
+  });
+
+  it('gives no two analyzers the same name, across every pack', () => {
+    const names = stackPacks().flatMap((pack) =>
+      pack.analyzers.map((analyzer) => analyzer.tool),
+    );
+    expect(new Set(names).size).toBe(names.length);
   });
 });
 

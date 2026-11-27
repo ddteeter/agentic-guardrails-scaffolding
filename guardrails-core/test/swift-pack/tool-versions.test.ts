@@ -72,7 +72,7 @@ describe('probeVersion', () => {
     });
     await expect(
       probeVersion(exec, 'ast-grep', 'ast-grep', { DEVELOPER_DIR: '/x' }),
-    ).resolves.toBe('0.51.3');
+    ).resolves.toStrictEqual({ isStarted: true, version: '0.51.3' });
     expect(calls).toStrictEqual(['ast-grep --version']);
   });
 
@@ -92,7 +92,7 @@ describe('probeVersion', () => {
     });
     await expect(
       probeVersion(exec, 'periphery', 'periphery', {}),
-    ).resolves.toBe('3.8.0');
+    ).resolves.toStrictEqual({ isStarted: true, version: '3.8.0' });
   });
 
   it('runs the binary it is handed, which may be a resolved path', async () => {
@@ -107,12 +107,14 @@ describe('probeVersion', () => {
     });
     await expect(
       probeVersion(exec, 'swiftlint', 'swiftlint', {}),
-    ).resolves.toBeUndefined();
+    ).resolves.toStrictEqual({ isStarted: false });
   });
 
   it('asks a tool with no known version command for --version', async () => {
     const { exec, calls } = fakeExec({});
-    await probeVersion(exec, 'mystery', 'mystery', {});
+    await expect(
+      probeVersion(exec, 'mystery', 'mystery', {}),
+    ).resolves.toStrictEqual({ isStarted: true });
     expect(calls).toStrictEqual(['mystery --version']);
   });
 });

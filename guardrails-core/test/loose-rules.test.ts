@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LOOSE_SWIFTLINT_RULES } from './swift-tools/scenarios.js';
 
 import { isBuiltinLoose, makeIsLoose } from '../src/loose-rules.js';
 
@@ -55,6 +56,23 @@ describe('isBuiltinLoose', () => {
     // Repos alias plugin namespaces (`ts` for `@typescript-eslint`), so the
     // class matches on the rule *name*, as the test-integrity names do.
     expect(isBuiltinLoose('ts/no-unnecessary-condition')).toBe(true);
+  });
+
+  it.each(LOOSE_SWIFTLINT_RULES)(
+    'classifies swiftlint/%s as loose: its obvious fix changes what the code does',
+    (rule) => {
+      // `x!` to `x ?? 0`, `try!` to `try?`, `as!` to `as?` with a default,
+      // `T!` to `T?`, `Bool?` to `Bool`: each is green, and each decides what
+      // happens to the value the code could not get.
+      expect(isBuiltinLoose(`swiftlint/${rule}`)).toBe(true);
+    },
+  );
+
+  it('leaves SwiftLint’s style rules and SwiftFormat to the fast tier', () => {
+    expect(isBuiltinLoose('swiftlint/trailing_comma')).toBe(false);
+    expect(isBuiltinLoose('swiftlint/line_length')).toBe(false);
+    expect(isBuiltinLoose('swiftformat/indent')).toBe(false);
+    expect(isBuiltinLoose('swift-build/error')).toBe(false);
   });
 
   it('leaves tight, well-pinned rules to the fast tier', () => {

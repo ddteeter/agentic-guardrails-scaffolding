@@ -7,6 +7,6 @@
   },
   "command": "swift build --build-tests -Xswiftc -diagnostic-style=llvm",
   "exitCode": 0,
-  "stdout": "Building for debugging...\n[0/7] <root>/.build/arm64-apple-macosx/debug/DemoPackageTests.derived/runner.swift\n[1/7] Write sources\n[4/7] Write swift-version--58304C5D6DBC2206.txt\n[6/9] Compiling Demo Tier.swift\n[7/9] Emitting module Demo\n[8/11] Emitting module DemoTests\n[9/11] Compiling DemoTests TierTests.swift\n[10/13] Emitting module DemoPackageTests\n[11/13] Compiling DemoPackageTests runner.swift\n[11/13] Write Objects.LinkFileList\n[12/13] Linking DemoPackageTests\nBuild complete! (<seconds>)\n",
+  "stdout": "Building for debugging...\nBuild complete! (<seconds>)\n",
   "stderr": ""
 }

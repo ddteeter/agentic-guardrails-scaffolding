@@ -41,6 +41,11 @@ export interface Scenario {
    * whose active developer directory is the Command Line Tools.
    */
   developerDir?: 'xcode' | 'no-xcode';
+  /**
+   * The tool prints its stdout lines in an order that differs from run to
+   * run (ast-grep's `--json=stream`), so the recording holds them sorted.
+   */
+  hasUnorderedOutput?: true;
 }
 
 const MANIFEST = `// swift-tools-version: 6.2
@@ -166,7 +171,28 @@ const AST_GREP_PROJECT: Readonly<Record<string, string>> = {
   'rules/no-dump.yml': NO_DUMP_RULE,
 };
 
+/**
+ * The SwiftLint rules `loose-rules.ts` names (the behaviour-changing-fix
+ * class). `swiftlint rules <id>` exits 0 for a rule that exists and 1 for
+ * one that does not, so each of these recordings is the id-existence drift
+ * check `test/drift/registry.test.ts` makes for the ESLint plugins: a
+ * SwiftLint release that renames one fails the live suite.
+ */
+export const LOOSE_SWIFTLINT_RULES = [
+  'force_unwrapping',
+  'force_try',
+  'force_cast',
+  'implicitly_unwrapped_optional',
+  'discouraged_optional_boolean',
+] as const;
+
 export const SCENARIOS: readonly Scenario[] = [
+  ...LOOSE_SWIFTLINT_RULES.map((rule): Scenario => ({
+    name: `swiftlint-rule-${rule}`,
+    tool: 'swiftlint',
+    args: ['rules', rule],
+    files: {},
+  })),
   { name: 'swift-version', tool: 'swift', args: ['--version'], files: {} },
   {
     name: 'swift-build-clean',
@@ -336,6 +362,7 @@ export const SCENARIOS: readonly Scenario[] = [
       'Sources/Demo/Printing.swift',
       'Sources/Demo/Quiet.swift',
     ],
+    hasUnorderedOutput: true,
     files: {
       ...AST_GREP_PROJECT,
       'Sources/Demo/Printing.swift': PRINTING,

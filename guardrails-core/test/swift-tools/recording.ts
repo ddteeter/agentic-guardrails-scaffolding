@@ -72,7 +72,7 @@ interface LiveRun {
  * `text` with everything that names this machine or this run replaced: the
  * package's directory (in its real-path form first, which is the longer),
  * the temporary directory, the home directory, the package directory's
- * own name, SwiftPM's per-run temporary
+ * own name, SwiftPM's build progress lines, its per-run temporary
  * directory names, and the build's elapsed time.
  */
 export function normaliseRecorded(text: string, root: string): string {
@@ -89,10 +89,15 @@ export function normaliseRecorded(text: string, root: string): string {
   }
   // SwiftPM names a package by its directory, lowercased, when it reports a
   // broken manifest. The name is `guardrails-swift-` and word characters.
-  return normalised
-    .replaceAll(new RegExp(path.basename(root), 'gi'), '<root-name>')
-    .replaceAll(/TemporaryDirectory\.\w+/g, 'TemporaryDirectory.<id>')
-    .replaceAll(/\(\d+(?:\.\d+)?s\)/g, '(<seconds>)');
+  return (
+    normalised
+      .replaceAll(new RegExp(path.basename(root), 'gi'), '<root-name>')
+      // SwiftPM's build progress (`[3/7] Compiling Demo Tier.swift`): its
+      // order and counts differ from run to run, and no adapter reads it.
+      .replaceAll(/^\[\d+\/\d+\] .*\n/gm, '')
+      .replaceAll(/TemporaryDirectory\.\w+/g, 'TemporaryDirectory.<id>')
+      .replaceAll(/\(\d+(?:\.\d+)?s\)/g, '(<seconds>)')
+  );
 }
 
 /**
@@ -154,4 +159,15 @@ export function writeRecording(recording: Recording): void {
 export function readRecording(name: string, root = '/repo'): Recording {
   const text = readFileSync(recordingPath(name), 'utf8');
   return JSON.parse(text.replaceAll(ROOT_TOKEN, () => root)) as Recording;
+}
+
+/**
+`text`'s lines in a fixed order, for output whose own order is arbitrary.
+*/
+export function sortedLines(text: string): string {
+  const lines = text.split('\n').filter((line) => line !== '');
+  return lines
+    .toSorted((left, right) => left.localeCompare(right))
+    .map((line) => `${line}\n`)
+    .join('');
 }

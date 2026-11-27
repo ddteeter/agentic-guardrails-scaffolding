@@ -85,3 +85,33 @@ export function ownerIn(
       : owner;
   };
 }
+
+/**
+ * The tests that cover a source file, by SwiftPM's convention: the Swift
+ * files of the test target named for the file's target
+ * (`Tests/<Target>Tests/`), sorted. `undefined` (not worked out) for a file
+ * that is not under `Sources/<Target>/`; an empty list when the target has
+ * no test target of that name. A manifest can name its test targets
+ * anything; the build graph is read when the test analyzer needs it.
+ */
+export function conventionalTests(
+  stackRoot: string,
+  hasManifest: (directory: string) => boolean,
+  swiftFilesUnder: (directory: string) => readonly string[],
+): (file: string) => readonly string[] | undefined {
+  return (file) => {
+    const owner = packageOf(file, stackRoot, hasManifest);
+    if (owner === undefined) {
+      return;
+    }
+    const [parent, target = '', ...rest] = path.posix
+      .relative(owner, file)
+      .split('/');
+    if (parent !== 'Sources' || rest.length === 0) {
+      return;
+    }
+    return swiftFilesUnder(
+      path.posix.join(owner, 'Tests', `${target}Tests`),
+    ).toSorted((left, right) => left.localeCompare(right));
+  };
+}

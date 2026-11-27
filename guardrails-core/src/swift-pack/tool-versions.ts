@@ -35,22 +35,32 @@ export function versionIn(output: string): string | undefined {
 }
 
 /**
- * The version of `tool` the binary `bin` says it is, or `undefined` when it
- * could not be started or printed none.
+ * What asking a tool for its version came to: whether it started at all,
+ * and the version it printed, when it printed one.
+ */
+export interface ProbedVersion {
+  isStarted: boolean;
+  version?: string;
+}
+
+/**
+ * Ask the binary `bin` of `tool` for its version. A tool that could not be
+ * started is not a pin mismatch: the orchestrator reports it missing.
  */
 export async function probeVersion(
   exec: Exec,
   tool: string,
   bin: string,
   env: NodeJS.ProcessEnv,
-): Promise<string | undefined> {
+): Promise<ProbedVersion> {
   const result = await exec(bin, [...(VERSION_ARGS[tool] ?? ['--version'])], {
     env,
   });
   if (result.spawnFailed === true) {
-    return undefined;
+    return { isStarted: false };
   }
-  return versionIn(`${result.stdout}\n${result.stderr}`);
+  const version = versionIn(`${result.stdout}\n${result.stderr}`);
+  return { isStarted: true, ...(version !== undefined && { version }) };
 }
 
 /**

@@ -69,6 +69,18 @@ const BEHAVIOUR_CHANGING_FIX_RULE_NAMES = new Set([
   'no-null',
   'no-unnecessary-condition',
   'no-unnecessary-boolean-literal-compare',
+  // SwiftLint (GR-07). Each fires on code that says "this cannot fail", and
+  // the cheapest green edit decides what happens when it does: `x!` to
+  // `x ?? 0`, `try!` to `try?` (the error is swallowed), `as!` to `as?`
+  // with a default, `T!` to `T?` with a force at the use, `Bool?` to `Bool`
+  // (three states to two). Not measured in a fixer run yet; classed by the
+  // question above. Held to SwiftLint's own rule list by the live suite
+  // (`swiftlint rules <id>`, see `test/swift-tools/scenarios.ts`).
+  'force_unwrapping',
+  'force_try',
+  'force_cast',
+  'implicitly_unwrapped_optional',
+  'discouraged_optional_boolean',
 ]);
 
 /**

@@ -80,6 +80,17 @@ describe('analyzerMode', () => {
     expect(analyzerMode({}, 'complexity', false)).toBe('off');
   });
 
+  it.each(['swiftlint', 'swiftformat', 'ast-grep'])(
+    'defaults %s to auto where the stack pins it, and off where it does not',
+    (tool) => {
+      expect(analyzerMode({}, tool, true)).toBe('auto');
+      expect(analyzerMode({}, tool, false)).toBe('off');
+      expect(analyzerMode({ [tool]: 'required' }, tool, false)).toBe(
+        'required',
+      );
+    },
+  );
+
   it('lets an explicit complexity setting win over both defaults', () => {
     for (const isDeclared of [true, false]) {
       expect(

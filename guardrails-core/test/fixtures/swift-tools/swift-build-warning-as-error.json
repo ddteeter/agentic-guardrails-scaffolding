@@ -7,6 +7,6 @@
   },
   "command": "swift build --build-tests -Xswiftc -diagnostic-style=llvm",
   "exitCode": 1,
-  "stdout": "Building for debugging...\n[0/7] Write sources\n[2/7] <root>/.build/arm64-apple-macosx/debug/DemoPackageTests.derived/runner.swift\n[3/7] Write sources\n[4/7] Write swift-version--58304C5D6DBC2206.txt\n[6/10] Compiling Demo Unused.swift\n<root>/Sources/Demo/Unused.swift:2:9: error: initialization of immutable value 'spare' was never used; consider replacing with assignment to '_' or removing it [#no-usage]\n    let spare = 3\n    ~~~~^~~~~\n    _\n[7/10] Emitting module Demo\n[8/10] Compiling Demo Tier.swift\n",
+  "stdout": "Building for debugging...\n<root>/Sources/Demo/Unused.swift:2:9: error: initialization of immutable value 'spare' was never used; consider replacing with assignment to '_' or removing it [#no-usage]\n    let spare = 3\n    ~~~~^~~~~\n    _\n",
   "stderr": ""
 }

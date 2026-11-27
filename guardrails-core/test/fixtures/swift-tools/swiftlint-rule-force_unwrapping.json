@@ -1,0 +1,12 @@
+{
+  "scenario": "swiftlint-rule-force_unwrapping",
+  "recordedWith": {
+    "tool": "0.65.1",
+    "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+    "developerDir": "/Applications/Xcode.app/Contents/Developer"
+  },
+  "command": "swiftlint rules force_unwrapping",
+  "exitCode": 0,
+  "stdout": "Force Unwrapping (force_unwrapping): Force unwrapping should be avoided\n\nConfiguration (YAML):\n\n  force_unwrapping:\n    severity: warning\n    ignored_literal_argument_functions: [\"Data(hexString:)\", \"NSImage(named:)\", \"NSURL(string:)\", \"UIImage(named:)\", \"URL(string:)\"]\n\nTriggering Examples (violations are marked with '↓'):\n\nExample #1\n\n    let url = NSURL(string: query)↓!\n\nExample #2\n\n    navigationController↓!.pushViewController(viewController, animated: true)\n\nExample #3\n\n    let unwrapped = optional↓!\n\nExample #4\n\n    return cell↓!\n\nExample #5\n\n    let dict = [\"Boooo\": \"👻\"]\n    func bla() -> String {\n        return dict[\"Boooo\"]↓!\n    }\n\nExample #6\n\n    let dict = [\"Boooo\": \"👻\"]\n    func bla() -> String {\n        return dict[\"Boooo\"]↓!.contains(\"B\")\n    }\n\nExample #7\n\n    let a = dict[\"abc\"]↓!.contains(\"B\")\n\nExample #8\n\n    dict[\"abc\"]↓!.bar(\"B\")\n\nExample #9\n\n    if dict[\"a\"]↓!↓!↓!↓! {}\n\nExample #10\n\n    var foo: [Bool]! = dict[\"abc\"]↓!\n\nExample #11\n\n    realm.objects(SwiftUTF8Object.self).filter(\"%K == %@\", \"柱нǢкƱаم👍\", utf8TestString).first↓!\n\nExample #12\n\n    context(\"abc\") {\n      var foo: [Bool]! = dict[\"abc\"]↓!\n    }\n\nExample #13\n\n    open var computed: String { return foo.bar↓! }\n\nExample #14\n\n    return self↓!\n\nExample #15\n\n    [1, 3, 5, 6].first { $0.isMultiple(of: 2) }↓!\n\nExample #16\n\n    map[\"a\"]↓!↓!\n\nExample #17\n\n    let url = URL(string: variable)↓!\n\nExample #18\n\n    let url = URL(string: \"\\(dynamicValue)\")↓!\n\nExample #19\n\n    let result = someFunction(\"constant\")↓!\n\nExample #20\n\n    let url = URL(string: \"https://www.example.com\")↓!\n",
+  "stderr": ""
+}

@@ -29,6 +29,7 @@ import {
   normaliseRecorded,
   readRecording,
   runScenario,
+  sortedLines,
   writeRecording,
 } from '../swift-tools/recording.js';
 import { SCENARIOS, type ScenarioTool } from '../swift-tools/scenarios.js';
@@ -77,7 +78,10 @@ describe.each(SCENARIOS)('$name', (scenario) => {
     const live = await runScenario(scenario, (run) => ({
       exitCode: run.exitCode,
       ...(run.signal !== undefined && { signal: run.signal }),
-      stdout: normaliseRecorded(run.stdout, run.root),
+      stdout:
+        scenario.hasUnorderedOutput === true
+          ? sortedLines(normaliseRecorded(run.stdout, run.root))
+          : normaliseRecorded(run.stdout, run.root),
       stderr: normaliseRecorded(run.stderr, run.root),
     }));
     if (isRecording) {

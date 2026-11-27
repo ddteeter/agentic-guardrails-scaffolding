@@ -36,11 +36,35 @@ version: unreleased
   they always run). An entry that cannot be used is dropped and named on
   stderr; a block with no usable entry falls back to the implicit TypeScript
   stack, so a broken block never turns the TypeScript gates off.
-- **Only `typescript` has a pack in this version.** `"pack": "swift"` is
-  parsed, and reported as one **error**-severity
-  `guardrails/stack-unsupported` violation at every rung: none of its
-  analyzers exist yet, and a stack that ran nothing is a failed gate. Do not
-  add a Swift stack until a release ships its pack.
+- **A Swift stack runs.** `"pack": "swift"` no longer reports
+  `guardrails/stack-unsupported`: this version has the pack. It needs macOS
+  with Xcode. A Swift stack's entry takes three keys of its own:
+  - `developerDir`: the Xcode developer directory every Swift tool is run
+    with (as `DEVELOPER_DIR`). Absent, the environment's `DEVELOPER_DIR`,
+    then `xcode-select -p`. If the result holds no `usr/bin/xcodebuild` (the
+    Command Line Tools do not), the stack reports one
+    `guardrails/analyzer-failed` and runs nothing.
+  - `tools`: the exact version (`x.y.z`) of each tool the stack is gated
+    with. **A tool runs only if it is pinned here**, and only at that
+    version: any other installed version is `guardrails/analyzer-failed`
+    naming both. An unpinned tool defaults to off; `"required"` with no pin
+    is an error. Move a pin in a change of its own.
+  - `packages`: repo-relative globs of the directories that hold a
+    `Package.swift`; the ci rung builds all of them.
+- **Swift analyzers, all at the Stop rung, on the stack's changed files:**
+  `swift-build` (`swift build --build-tests` of each package a changed file
+  is in; compiler warnings block as errors do), `swiftlint`, `swiftformat`
+  (`--lint`) and `ast-grep` (`scan`, needs an `sgconfig.yml`). Each runs from
+  the stack root with the repository's own tool config. Rule ids are
+  `swift-build/<group>`, `swiftlint/<rule>`, `swiftformat/<rule>` and
+  `ast-grep/<rule>`. Install the tools with Homebrew; none is an npm package.
+- **Autofix covers Swift.** After an edit to a `.swift` file in a Swift
+  stack, `guardrails autofix` runs `swiftformat` and then
+  `swiftlint lint --fix` on it.
+- **Five SwiftLint rules route to the thorough fixer from the first
+  attempt** (`force_unwrapping`, `force_try`, `force_cast`,
+  `implicitly_unwrapped_optional`, `discouraged_optional_boolean`): the
+  cheapest green fix of each changes what the code does.
 - **`--stack=<id>`** on `verify` and `gate --mode=ci` runs only the stacks of
   that pack, so two CI jobs can each run their own tools. An id that is not
   a pack exits 2; one no configured stack uses is an error-severity

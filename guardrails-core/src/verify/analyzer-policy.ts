@@ -143,6 +143,12 @@ type DefaultMode = AnalyzerMode | 'auto-if-declared';
 const DEFAULT_MODES: Readonly<Record<string, DefaultMode>> = {
   dupes: 'off',
   complexity: 'auto-if-declared',
+  // The Swift tools that are held to a pin (GR-07). A Swift stack declares
+  // a tool by pinning it in `tools`, so an unpinned one resolves to `off`:
+  // it neither runs at whatever version is installed nor nags.
+  swiftlint: 'auto-if-declared',
+  swiftformat: 'auto-if-declared',
+  'ast-grep': 'auto-if-declared',
 };
 
 function resolveDefault(

@@ -340,10 +340,12 @@ const DIRECTIVE_ROWS: readonly DirectiveRow[] = [
   ['mutation-suppress', 'guardrails-mutate:disable'],
   ['mutation-suppress', 'muter:disable'],
   ['mutation-suppress', 'muter:enable'],
-  // Unverified against ast-grep itself: its documentation was unreachable
-  // from the build environment. See QUESTIONS.md.
+  // Verified against ast-grep 0.51.3 (the `ast-grep-findings` recording, and
+  // QUESTIONS.md entry 5): a comment that starts with the directive
+  // suppresses, with or without a rule list.
   ['ast-grep-ignore', 'ast-grep-ignore'],
   ['ast-grep-ignore', 'ast-grep-ignore: no-force-unwrap'],
+  ['ast-grep-ignore', 'ast-grep-ignore: no-print, no-dump'],
 ];
 
 describe.each(DIRECTIVE_ROWS)('%s: `%s`', (kind, directive) => {
@@ -387,6 +389,26 @@ describe.each(DIRECTIVE_ROWS)('%s: `%s`', (kind, directive) => {
 });
 
 describe('directive rows: where the directive has to sit', () => {
+  it('ast-grep-ignore is a finding in every form the real tool honours', () => {
+    // Each of these suppressed a finding in ast-grep 0.51.3 (GR-07, the
+    // `ast-grep-findings` recording and QUESTIONS.md entry 5).
+    expect(
+      findings(
+        [
+          '//ast-grep-ignore',
+          '/** ast-grep-ignore */',
+          '// ast-grep-ignore: no-print',
+          'print("e") // ast-grep-ignore',
+        ].join('\n'),
+      ),
+    ).toEqual([
+      '1:ast-grep-ignore',
+      '2:ast-grep-ignore',
+      '3:ast-grep-ignore',
+      '4:ast-grep-ignore',
+    ]);
+  });
+
   it.each([
     ['periphery-ignore', 'periphery:ignore'],
     ['swift-format-ignore', 'swift-format-ignore'],

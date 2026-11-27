@@ -7,6 +7,6 @@
   },
   "command": "swift build --build-tests -Xswiftc -diagnostic-style=llvm",
   "exitCode": 1,
-  "stdout": "Building for debugging...\n[0/7] <root>/.build/arm64-apple-macosx/debug/DemoPackageTests.derived/runner.swift\n[1/7] Write sources\n[4/7] Write swift-version--58304C5D6DBC2206.txt\n[6/9] Compiling Demo Tier.swift\n[7/9] Emitting module Demo\n[8/12] Compiling DemoTests TierTests.swift\n[9/12] Emitting module DemoTests\n[10/12] Compiling DemoTests BadTests.swift\n<root>/Tests/DemoTests/BadTests.swift:5:22: error: cannot convert value of type 'String' to specified type 'Int'\n    let count: Int = \"one\"\n                     ^~~~~\n",
+  "stdout": "Building for debugging...\n<root>/Tests/DemoTests/BadTests.swift:5:22: error: cannot convert value of type 'String' to specified type 'Int'\n    let count: Int = \"one\"\n                     ^~~~~\n",
   "stderr": ""
 }

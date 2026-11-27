@@ -383,7 +383,7 @@ describe('the manifest a blocked commit gate writes, across stacks', () => {
     ).toEqual([['packages/billing/src/a.ts', 'packages/billing']]);
   });
 
-  it('leaves a file unattributed when its stack has no pack in this version', async () => {
+  it('asks the Swift pack about a file a Swift stack owns: no package, no tests', async () => {
     writeWorkspace();
     const stacks: StackConfig[] = [
       {
@@ -412,12 +412,13 @@ describe('the manifest a blocked commit gate writes, across stacks', () => {
     expect(result.blocked).toBe(true);
     const written = readViolations(stateDirectory(root), 'nosession-commit');
     expect(written.map((violation) => violation.ruleId)).toEqual([
-      'guardrails/stack-unsupported',
       'guardrails/added-suppression',
     ]);
-    // The file is owned by the Swift stack, which nobody can answer for.
-    expect(written[1]).not.toHaveProperty('package');
-    expect(written[1]).not.toHaveProperty('relatedTests');
+    // The file is owned by the Swift stack, so the TypeScript workspace it
+    // sits in is not asked: no Swift package holds it, and the Swift pack
+    // does not work out covering tests yet.
+    expect(written[0]).not.toHaveProperty('package');
+    expect(written[0]).not.toHaveProperty('relatedTests');
   });
 });
 

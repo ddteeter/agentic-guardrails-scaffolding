@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  conventionalTests,
   ownerIn,
   packageOf,
   touchedPackages,
@@ -137,5 +138,44 @@ describe('ownerIn', () => {
     expect(ownerIn('.', manifestsIn('.'))('Sources/Demo/A.swift')).toBe(
       '.:Demo',
     );
+  });
+});
+
+describe('conventionalTests', () => {
+  const listed: string[] = [];
+  const tests = conventionalTests(
+    'ios',
+    manifestsIn('ios/Packages/Domain'),
+    (directory) => {
+      listed.push(directory);
+      return directory === 'ios/Packages/Domain/Tests/DomainTests'
+        ? [`${directory}/B.swift`, `${directory}/A.swift`]
+        : [];
+    },
+  );
+
+  it('lists the Swift files of the target’s test target, sorted', () => {
+    expect(
+      tests('ios/Packages/Domain/Sources/Domain/Deep/Verdict.swift'),
+    ).toStrictEqual([
+      'ios/Packages/Domain/Tests/DomainTests/A.swift',
+      'ios/Packages/Domain/Tests/DomainTests/B.swift',
+    ]);
+    expect(listed.at(-1)).toBe('ios/Packages/Domain/Tests/DomainTests');
+  });
+
+  it('finds none for a target with no test target of its name', () => {
+    expect(tests('ios/Packages/Domain/Sources/Other/A.swift')).toStrictEqual(
+      [],
+    );
+  });
+
+  it('is not worked out for a test file, a manifest or a file in no package', () => {
+    expect(
+      tests('ios/Packages/Domain/Tests/DomainTests/A.swift'),
+    ).toBeUndefined();
+    expect(tests('ios/Packages/Domain/Package.swift')).toBeUndefined();
+    expect(tests('ios/Packages/Domain/Sources/main.swift')).toBeUndefined();
+    expect(tests('ios/App/Main.swift')).toBeUndefined();
   });
 });
