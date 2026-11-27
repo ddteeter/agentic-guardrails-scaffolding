@@ -39,6 +39,16 @@ function rich(): PackageManifest {
 /**
 A manifest of one target. `tools` is the tools major; `'none'` for no version.
 */
+/**
+A package of one target that declares `languageModes` for all its targets.
+*/
+function declaring(
+  languageModes: number[],
+  settings: string[] = [],
+): PackageManifest {
+  return { ...target(settings, 'regular', 6), languageModes };
+}
+
 function target(
   settings: string[],
   type = 'regular',
@@ -132,6 +142,45 @@ describe('settingsViolations', () => {
         'which turns a diagnostic the stack treats as an error back into a ' +
         'warning. Remove it and fix what it was hiding.',
     ]);
+  });
+
+  it('reads the language mode from the package’s own list before the tools version', () => {
+    // `swiftLanguageModes: [.v5]` on the package drops every target that
+    // sets no mode of its own to Swift 5, whatever the tools version says.
+    expect(
+      said(settingsViolations(declaring([5]), MANIFEST, [])),
+    ).toStrictEqual([
+      'swift-settings/language-mode: target T builds in Swift language mode ' +
+        '5 (the newest of the package’s swiftLanguageModes, 5). The ' +
+        'stack’s contract is Swift 6: set .swiftLanguageMode(.v6) on the ' +
+        'target in Package.swift.',
+    ]);
+    expect(
+      said(settingsViolations(declaring([4, 5]), MANIFEST, [])),
+    ).toStrictEqual([
+      'swift-settings/language-mode: target T builds in Swift language mode ' +
+        '5 (the newest of the package’s swiftLanguageModes, 4 5). The ' +
+        'stack’s contract is Swift 6: set .swiftLanguageMode(.v6) on the ' +
+        'target in Package.swift.',
+    ]);
+    // SwiftPM builds in the newest mode of the list.
+    expect(
+      said(settingsViolations(declaring([5, 6]), MANIFEST, [])),
+    ).toStrictEqual([]);
+    // A target's own mode stands over the package's.
+    expect(
+      said(
+        settingsViolations(
+          declaring([5], ['swiftLanguageMode(6)']),
+          MANIFEST,
+          [],
+        ),
+      ),
+    ).toStrictEqual([]);
+    // A mode that cannot be read is no mode at all.
+    expect(
+      said(settingsViolations(declaring([6, NaN]), MANIFEST, [])),
+    ).toHaveLength(1);
   });
 
   it('reads the language mode from the tools version when the target sets none', () => {

@@ -31,6 +31,10 @@ function manifestOf(over: Record<string, unknown>): string {
   return JSON.stringify({ name: 'A', targets: [], dependencies: [], ...over });
 }
 
+function modes(swiftLanguageVersions: unknown): number[] | undefined {
+  return parseDumpPackage(manifestOf({ swiftLanguageVersions }))?.languageModes;
+}
+
 function source(entry: unknown): { sourceControl: unknown[] } {
   return { sourceControl: [entry] };
 }
@@ -240,6 +244,23 @@ describe('parseDumpPackage', () => {
         ?.toolsMajor,
     ).toBe(10);
   });
+
+  it('reads the language modes the package declares for every target', () => {
+    // `swiftLanguageModes: [.v5]` in Package.swift; Swift 6.3.3's
+    // dump-package writes it under the older name, as strings.
+    expect(modes(['5'])).toStrictEqual([5]);
+    expect(modes(['4.2', '6'])).toStrictEqual([4, 6]);
+    expect(modes(['next', 5])).toStrictEqual([NaN, NaN]);
+  });
+
+  it.each([[null], [undefined], [[]], ['5']])(
+    'declares no language modes for %j',
+    (swiftLanguageVersions) => {
+      const manifest = parseDumpPackage(manifestOf({ swiftLanguageVersions }));
+      expect(manifest).toBeDefined();
+      expect(manifest).not.toHaveProperty('languageModes');
+    },
+  );
 
   it('skips a dependency or a target it cannot read, and keeps the rest', () => {
     const good = {

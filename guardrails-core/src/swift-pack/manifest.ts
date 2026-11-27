@@ -97,6 +97,12 @@ export interface PackageManifest {
   The major of `swift-tools-version`, which sets the default language mode.
   */
   toolsMajor: number | undefined;
+  /**
+   * The language modes the package declares for all its targets
+   * (`swiftLanguageModes: [.v5]`), each by its major version, `NaN` for one
+   * that cannot be read. Absent when the manifest declares none.
+   */
+  languageModes?: number[];
   remote: RemoteDependency[];
   local: LocalDependency[];
   products: ManifestProduct[];
@@ -278,6 +284,20 @@ function toolsMajorOf(toolsVersion: unknown): number | undefined {
 }
 
 /**
+ * The package's own language modes, which `dump-package` writes as
+ * `swiftLanguageVersions`, a list of strings (`["5"]`, `["4.2", "6"]`), and
+ * as `null` when the manifest declares none.
+ */
+function languageModesOf(versions: unknown): number[] | undefined {
+  if (!Array.isArray(versions) || versions.length === 0) {
+    return undefined;
+  }
+  return versions.map((version: unknown) =>
+    typeof version === 'string' ? Number(version.split('.', 1).join('')) : NaN,
+  );
+}
+
+/**
 The manifest, or `undefined` when `stdout` is not a `dump-package`.
 */
 export function parseDumpPackage(stdout: string): PackageManifest | undefined {
@@ -290,9 +310,11 @@ export function parseDumpPackage(stdout: string): PackageManifest | undefined {
   ) {
     return undefined;
   }
+  const languageModes = languageModesOf(parsed.swiftLanguageVersions);
   return {
     name: parsed.name,
     toolsMajor: toolsMajorOf(parsed.toolsVersion),
+    ...(languageModes !== undefined && { languageModes }),
     remote: readAll(parsed.dependencies, remoteOf),
     local: readAll(parsed.dependencies, localOf),
     products: readAll(parsed.products, productOf),

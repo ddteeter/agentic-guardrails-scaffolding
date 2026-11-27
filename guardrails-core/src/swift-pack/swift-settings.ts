@@ -58,12 +58,14 @@ const MODE_SETTING = 'swiftLanguageMode(';
 
 /**
  * The language mode a target builds in, and where that comes from: its own
- * `swiftLanguageMode`, else the default of the manifest's tools version.
- * A mode that cannot be read is `NaN`, which is at least no mode at all.
+ * `swiftLanguageMode`; else the newest of the modes the package declares
+ * for all its targets (`swiftLanguageModes`), which is the one SwiftPM
+ * builds in; else the default of the manifest's tools version. A mode that
+ * cannot be read is `NaN`, which is at least no mode at all.
  */
 function languageModeOf(
   target: ManifestTarget,
-  toolsMajor: number | undefined,
+  { toolsMajor, languageModes }: PackageManifest,
 ): { mode: number; from: string } {
   const explicit = target.settings.find((setting) =>
     setting.startsWith(MODE_SETTING),
@@ -72,6 +74,14 @@ function languageModeOf(
     return {
       mode: Number(explicit.slice(MODE_SETTING.length, -1)),
       from: explicit,
+    };
+  }
+  if (languageModes !== undefined) {
+    return {
+      mode: Math.max(...languageModes),
+      from:
+        `the newest of the package’s swiftLanguageModes, ` +
+        languageModes.join(' '),
     };
   }
   return toolsMajor === undefined
@@ -84,10 +94,10 @@ function languageModeOf(
 
 function languageModeViolation(
   target: ManifestTarget,
-  toolsMajor: number | undefined,
+  manifest: PackageManifest,
   file: string,
 ): Violation[] {
-  const { mode, from } = languageModeOf(target, toolsMajor);
+  const { mode, from } = languageModeOf(target, manifest);
   if (mode >= REQUIRED_MODE) {
     return [];
   }
@@ -129,7 +139,7 @@ export function settingsViolations(
     SWIFT_TARGET_TYPES.has(target.type),
   );
   return targets.flatMap((target) => [
-    ...languageModeViolation(target, manifest.toolsMajor, manifestFile),
+    ...languageModeViolation(target, manifest, manifestFile),
     ...required
       .filter((setting) => !target.settings.includes(setting))
       .map((setting) =>

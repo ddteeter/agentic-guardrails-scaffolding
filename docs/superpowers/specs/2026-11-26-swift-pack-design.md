@@ -1708,6 +1708,15 @@ unsafe ones.
   its tool's name (`linker.unsafeFlags(-Xlinker …)`) and is
   `spm-lock/unsafe-flags` like Swift's own. The other settings of those
   tools are still left out: they are not Swift's to judge.
+- **The package's own language modes.** `swiftLanguageModes: [.v5]` on
+  the `Package(…)` call drops every target that names no mode to Swift 5,
+  and `swift-settings` went on reading the tools version and reported 6.
+  `dump-package` (recorded) writes the list as `swiftLanguageVersions`,
+  strings, `null` when unset. A target's mode is now its own setting, else
+  the newest of the package's list (the one SwiftPM builds in), else the
+  tools version's default. The auditor's manifest row flags an added
+  `swiftLanguageModes:` or `swiftLanguageVersions:` line too, whatever it
+  lists: one line may not hold the whole list.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 

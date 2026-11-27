@@ -109,6 +109,10 @@ function settingPatterns(): RegExp[] {
     /\btreatWarning\s*\(/,
     /\btreatAllWarnings\s*\(\s*as:\s*\.warning\b/,
     /\bswiftLanguageMode\s*\(\s*\.v[45]\b/,
+    // The package-level list, under either of its names: it sets the mode
+    // of every target that names none, and one line of it may not hold the
+    // whole list.
+    /\bswiftLanguage(?:Modes|Versions)\s*:/,
     /strict-concurrency=(?:minimal|targeted)\b/,
     /-Onone\b/,
     ...buildSettingPatterns(),

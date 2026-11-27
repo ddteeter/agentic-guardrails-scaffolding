@@ -471,6 +471,10 @@ describe('build-setting-escape: Package.swift and project.yml only', () => {
     'let flags = ["-strict-concurrency=minimal"]',
     'let flags = ["-strict-concurrency=targeted"]',
     'let flags = ["-Onone"]',
+    // The package's own list sets every target's default mode.
+    'swiftLanguageModes: [.v5]',
+    '  swiftLanguageModes : [.v5, .v6],',
+    'swiftLanguageVersions: [.v4_2]',
   ])('`%s` is a finding in Package.swift', (line) => {
     expect(findings(line, PACKAGE_FILE)).toEqual(['1:build-setting-escape']);
   });
@@ -508,6 +512,7 @@ describe('build-setting-escape: Package.swift and project.yml only', () => {
     'let flags = ["-strict-concurrency=complete"]',
     '.enableUpcomingFeature("ExistentialAny"),',
     'let optimised = "-O"',
+    'let swiftLanguageModesNote = 1',
   ])('`%s` is clean in Package.swift', (line) => {
     expect(findings(line, PACKAGE_FILE)).toEqual([]);
   });
