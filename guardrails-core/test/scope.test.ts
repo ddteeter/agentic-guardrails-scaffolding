@@ -168,6 +168,8 @@ describe('collectManifestScope', () => {
     'ios/.periphery.yml',
     'ios/sgconfig.yml',
     'ios/guardrails-imports.json',
+    'ios/.jscpd.json',
+    'ios/.config/jscpd.json',
     'ios/Packages/DialedDomain/.SwiftLint.yml',
   ])(
     'never makes the Swift tool config %s editable, whatever names it',

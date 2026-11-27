@@ -62,6 +62,13 @@ describe('which files have a tool-config rule', () => {
     'guardrails.config.json',
     'sgconfig.yml',
     'ios/sgconfig.yml',
+    '.jscpd.json',
+    'ios/.jscpd.json',
+    '.config/jscpd.json',
+    'ios/.config/jscpd.json',
+    'ios/.config/.jscpd.json',
+    'package.json',
+    'ios/package.json',
   ])('%s does', (file) => {
     expect(toolConfigAuditor(file, noLines, noSource)).toBeDefined();
   });
@@ -76,6 +83,15 @@ describe('which files have a tool-config rule', () => {
     'my-guardrails.config.json',
     'ios/my-guardrails-imports.json',
     'ios/guardrails-imports.json.bak',
+    'jscpd.json',
+    'ios/jscpd.json',
+    'ios/config/jscpd.json',
+    'ios/my.config/jscpd.json',
+    'ios/.config/my-jscpd.json',
+    'ios/.jscpd.json.bak',
+    'ios/.jscpdrc',
+    'ios/my-package.json',
+    'package-lock.json',
   ])('%s does not', (file) => {
     expect(toolConfigAuditor(file, noLines, noSource)).toBeUndefined();
   });
@@ -115,6 +131,12 @@ describe('the lines above the hunk', () => {
       0,
     ],
     ['asked for once by guardrails’ own config', 'guardrails.config.json', 1],
+    [
+      'not asked for by a jscpd config, where every added line counts',
+      'ios/.config/jscpd.json',
+      0,
+    ],
+    ['asked for once by a package.json', 'package.json', 1],
   ])('are %s', (_label, file, asked) => {
     const probe = counting();
     toolConfigAuditor(file, probe.above, noSource);
@@ -758,5 +780,189 @@ describe('guardrails.config.json: everything inside stacks', () => {
         '+  "x": 1',
       ]),
     ).toStrictEqual([]);
+  });
+});
+
+describe('a jscpd config file', () => {
+  it.each(['.jscpd.json', 'ios/.config/jscpd.json', 'ios/.config/.jscpd.json'])(
+    '%s: every added line that holds something is flagged, since the gate’s flags win over every key that could tighten',
+    (file) => {
+      const lines = [
+        '+{',
+        '+  "ignore": ["**/Generated/**"],',
+        '+  "minTokens": 30,',
+        '+',
+        ' "maxLines": 10,',
+        '+  "ignorePattern": ["#region"]',
+        '+}',
+      ];
+
+      expect(flagged(file, lines, UNREADABLE)).toStrictEqual([
+        '+{',
+        '+  "ignore": ["**/Generated/**"],',
+        '+  "minTokens": 30,',
+        '+  "ignorePattern": ["#region"]',
+        '+}',
+      ]);
+    },
+  );
+});
+
+describe('package.json: the lines of its top-level jscpd value', () => {
+  const file = 'package.json';
+
+  it('flags every line of the value, from the bracket that opens it to the one that closes it', () => {
+    expect(
+      flagged(file, [
+        '+{',
+        '+  "name": "app",',
+        '+  "jscpd": {',
+        '+    "ignore": [',
+        '+      "**/Views/**"',
+        '+    ],',
+        '+',
+        '+    "maxLines": 10',
+        '+  },',
+        '+  "scripts": { "test": "vitest" }',
+        '+}',
+      ]),
+    ).toStrictEqual([
+      '+  "jscpd": {',
+      '+    "ignore": [',
+      '+      "**/Views/**"',
+      '+    ],',
+      '+    "maxLines": 10',
+      '+  },',
+    ]);
+  });
+
+  it('reads a value written on one line, wherever the key stands, and nothing after it', () => {
+    expect(
+      flagged(file, [
+        '+{ "name": "app", "jscpd": { "maxLines": 10 }, "private": true,',
+        '+  "version": "1.0.0" }',
+      ]),
+    ).toStrictEqual([
+      '+{ "name": "app", "jscpd": { "maxLines": 10 }, "private": true,',
+    ]);
+  });
+
+  it('follows a value that opens on a later line than its key', () => {
+    expect(
+      flagged(file, [
+        '+{',
+        '+  "jscpd"',
+        '+  :',
+        '+  {',
+        '+    "maxLines": 10',
+        '+  }',
+        '+}',
+      ]),
+    ).toStrictEqual(['+  {', '+    "maxLines": 10', '+  }']);
+  });
+
+  it('leaves alone the dependency of that name: a version is not a config', () => {
+    expect(
+      flagged(file, [
+        '+{',
+        '+  "devDependencies": {',
+        '+    "jscpd": "5.4.3"',
+        '+  },',
+        '+  "jscpd": "5.4.3",',
+        '+  "name": "app"',
+        '+}',
+      ]),
+    ).toStrictEqual([]);
+  });
+
+  it('leaves alone a key of that name that is not at the top level', () => {
+    expect(
+      flagged(file, [
+        '+{',
+        '+  "peerDependenciesMeta": {',
+        '+    "jscpd": {',
+        '+      "optional": true',
+        '+    }',
+        '+  },',
+        '+  "overrides": [{ "jscpd": { "x": 1 } }]',
+        '+}',
+      ]),
+    ).toStrictEqual([]);
+  });
+
+  it('does not take a string that is a value, or a key that contains the name', () => {
+    expect(
+      flagged(file, [
+        '+{',
+        '+  "name": "jscpd",',
+        '+  "keywords": ["jscpd"],',
+        '+  "myjscpd": { "maxLines": 10 },',
+        '+  "jscpd2": { "maxLines": 10 },',
+        String.raw`+  "description": "\"jscpd\": { see",`,
+        '+  "private": true',
+        '+}',
+      ]),
+    ).toStrictEqual([]);
+  });
+
+  it('takes the name only as a key: in a file that is a list it is an item', () => {
+    expect(
+      flagged(file, ['+["jscpd", { "maxLines": 10 }, "jscpd"', '+, [1]]']),
+    ).toStrictEqual([]);
+  });
+
+  it('does not count a bracket inside a string', () => {
+    expect(
+      flagged(file, [
+        '+{',
+        '+  "description": "{{[",',
+        '+  "jscpd": {',
+        '+    "ignorePattern": ["}}}"],',
+        '+    "maxLines": 10',
+        '+  },',
+        '+  "private": true',
+        '+}',
+      ]),
+    ).toStrictEqual([
+      '+  "jscpd": {',
+      '+    "ignorePattern": ["}}}"],',
+      '+    "maxLines": 10',
+      '+  },',
+    ]);
+  });
+
+  it('knows from the lines above that a hunk is inside the value, nested, or past it', () => {
+    const open = ['{', '  "name": "app",', '  "jscpd": {', '    "ignore": ['];
+    expect(flagged(file, ['+      "**/Views/**"'], open)).toStrictEqual([
+      '+      "**/Views/**"',
+    ]);
+    expect(
+      flagged(file, ['+  "private": true'], [...open, '    ]', '  },']),
+    ).toStrictEqual([]);
+    expect(
+      flagged(
+        file,
+        ['+    "jscpd": { "optional": true }'],
+        ['{', '  "peerDependenciesMeta": {'],
+      ),
+    ).toStrictEqual([]);
+  });
+
+  it('flags a key added at the top level of a file read from above', () => {
+    expect(
+      flagged(file, ['+  "jscpd": { "maxLines": 10 },'], ['{', '  "a": 1,']),
+    ).toStrictEqual(['+  "jscpd": { "maxLines": 10 },']);
+  });
+
+  it('flags nothing when the lines above cannot be read: this file is every repository’s, and how deep a hunk begins is not known', () => {
+    expect(
+      flagged(file, ['+  "jscpd": { "maxLines": 10 },'], UNREADABLE),
+    ).toStrictEqual([]);
+  });
+
+  it('is held in a package.json at any depth: jscpd reads the one in its working directory', () => {
+    expect(
+      flagged('ios/package.json', ['+{', '+  "jscpd": { "maxLines": 10 }']),
+    ).toStrictEqual(['+  "jscpd": { "maxLines": 10 }']);
   });
 });

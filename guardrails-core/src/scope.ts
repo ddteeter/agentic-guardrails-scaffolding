@@ -48,7 +48,9 @@ import { isViolation, type Violation } from './violation.js';
  * The Swift tools' own configs are here for the same reason (GR-04):
  * `.swiftlint.yml`, `.swiftformat` and `.periphery.yml` each hold the list of
  * rules a tool does NOT apply, `sgconfig.yml` says where ast-grep's rules are
- * loaded from, and `guardrails-imports.json` is the import policy. A finding filed against one of them must not make it editable; the
+ * loaded from, `guardrails-imports.json` is the import policy, and
+ * `.jscpd.json` and `.config/jscpd.json` say what the Swift duplication scan
+ * leaves out. A finding filed against one of them must not make it editable; the
  * auditor's `tool-config-escape` row is what holds the main agent.
  *
  * Nothing legitimate is lost: the fixer's job is to fix code, and no honest fix
@@ -64,6 +66,8 @@ const DENIED_FILE_NAMES: ReadonlySet<string> = new Set([
   '.periphery.yml',
   'sgconfig.yml',
   'guardrails-imports.json',
+  '.jscpd.json',
+  'jscpd.json',
 ]);
 
 function isDeniedFile(normalizedPath: string): boolean {

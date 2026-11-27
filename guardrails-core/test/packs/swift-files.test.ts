@@ -49,6 +49,8 @@ describe('isSwiftConfigFile', () => {
     'ios/.periphery.yml',
     'ios/sgconfig.yml',
     'ios/guardrails-imports.json',
+    'ios/.jscpd.json',
+    'ios/.config/jscpd.json',
   ])('is %s', (file) => {
     expect(isSwiftConfigFile(file)).toBe(true);
   });

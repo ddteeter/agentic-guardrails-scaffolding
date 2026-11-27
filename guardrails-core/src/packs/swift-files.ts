@@ -41,6 +41,8 @@ const CONFIG_FILE_NAMES: ReadonlySet<string> = new Set([
   '.periphery.yml',
   'sgconfig.yml',
   'guardrails-imports.json',
+  '.jscpd.json',
+  'jscpd.json',
 ]);
 
 export function isSwiftConfigFile(file: string): boolean {

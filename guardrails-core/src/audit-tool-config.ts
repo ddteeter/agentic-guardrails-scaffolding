@@ -7,8 +7,10 @@
  *
  * Covered: `.swiftlint.yml` (every line but a rule turned on and
  * `strict: true`), `.periphery.yml`, `sgconfig.yml` and an ast-grep rule
- * file (every line) and `.swiftformat` (`--disable`, `--exclude`,
- * `--rules`). The four named files are also on the fixer denylist
+ * file (every line), `.swiftformat` (`--disable`, `--exclude`,
+ * `--rules`), and jscpd's config wherever it reads one (every line of
+ * `.jscpd.json`, of a `.config/jscpd.json`, and of the `jscpd` value of a
+ * `package.json`). The named files are also on the fixer denylist
  * (`scope.ts`); this rule is what holds the main agent.
  *
  * Imports nothing: pure over the lines it is fed.
@@ -240,8 +242,11 @@ export const IMPORT_RULES_FILE = 'guardrails-imports.json';
  * every added line that holds anything is a finding for the owner to pass.
  * A removed rule adds no line and is not seen here: the file is on the
  * fixer denylist, and its history is the record.
+ *
+ * It is a JSON file's rule: a line is held for what it is, with no comment
+ * to take off it.
  */
-function importRulesAuditor(): ToolConfigAuditor {
+function everyAddedLineAuditor(): ToolConfigAuditor {
   return { line: (text) => text.trim() !== '' };
 }
 
@@ -261,6 +266,98 @@ function importRulesAuditor(): ToolConfigAuditor {
  */
 function everyLineAuditor(): ToolConfigAuditor {
   return { line: (text) => withoutComment(text).trim() !== '' };
+}
+
+/**
+ * jscpd's own config file, in the places jscpd 5.4.3 was measured to read
+ * one from its working directory: `.jscpd.json`, and either name inside a
+ * `.config` directory. A `jscpd.json` anywhere else is not read.
+ *
+ * Every added line is a finding, as in the import rules: the gate passes
+ * the flags that decide what a clone is, and a flag wins over the same key
+ * in a config, so what a config can still set is what the gate does not
+ * pass, and each of those takes something out of the scan (`ignore`,
+ * `pattern`, `maxLines`, `maxSize`, `kind`, `formatsExts`, an
+ * `ignorePattern` that makes any text a marker).
+ */
+function isJscpdConfig(file: string, name: string): boolean {
+  return (
+    name === '.jscpd.json' ||
+    (name === 'jscpd.json' && file.split('/').at(-2) === '.config')
+  );
+}
+
+/**
+What a line of JSON is built from: each string, bracket and colon, in order.
+A comma, a number or a bare word is whatever is between them.
+*/
+const JSON_TOKENS = /"(?:[^"\\]|\\.)*"|[[\]{}:,]/g;
+
+const JSON_OPENERS: ReadonlySet<string> = new Set(['{', '[']);
+const JSON_CLOSERS: ReadonlySet<string> = new Set(['}', ']']);
+
+/**
+ * Follows a JSON file a line at a time and answers, for each line, whether
+ * any of it is inside the value of the top-level key `key` (given in its
+ * quotes): from the bracket that opens the value to the one that closes
+ * it. A key of that name deeper in the file is another thing, and a value
+ * that is not an object or a list has no lines.
+ */
+function topLevelValueTracker(key: string): (text: string) => boolean {
+  let depth = 0;
+  let closesAt: number | undefined;
+  let isAwaitingValue = false;
+  let previous = '';
+  const read = (token: string): void => {
+    const isValueOpening = isAwaitingValue;
+    isAwaitingValue = token === ':' && depth === 1 && previous === key;
+    previous = token;
+    if (JSON_OPENERS.has(token)) {
+      if (isValueOpening) {
+        closesAt = depth;
+      }
+      depth += 1;
+    } else if (JSON_CLOSERS.has(token)) {
+      depth -= 1;
+      if (depth === closesAt) {
+        closesAt = undefined;
+      }
+    }
+  };
+  return (text) => {
+    let isInValue = closesAt !== undefined;
+    for (const [token] of text.matchAll(JSON_TOKENS)) {
+      read(token);
+      isInValue ||= closesAt !== undefined;
+    }
+    return isInValue;
+  };
+}
+
+/**
+ * A `package.json`, for the lines of its top-level `jscpd` value: the
+ * fourth place jscpd reads its config from. `"jscpd": "5.4.3"` under
+ * `devDependencies` is a version at another depth, and a string is not a
+ * config wherever it stands.
+ *
+ * This is every Node repository's file. When the lines above a hunk cannot
+ * be read, how deep the hunk begins is not known, and it flags nothing
+ * rather than every line of a manifest.
+ */
+function packageJsonAuditor(
+  before: readonly string[] | undefined,
+): ToolConfigAuditor {
+  if (before === undefined) {
+    return { line: () => false };
+  }
+  const isInConfig = topLevelValueTracker('"jscpd"');
+  for (const line of before) {
+    isInConfig(line);
+  }
+  return {
+    // Asked of every line, blank ones included: it is what follows the file.
+    line: (text) => isInConfig(text) && text.trim() !== '',
+  };
 }
 
 /**
@@ -343,7 +440,7 @@ export function toolConfigAuditor(
     return swiftformatAuditor();
   }
   if (name === IMPORT_RULES_FILE) {
-    return importRulesAuditor();
+    return everyAddedLineAuditor();
   }
   if (file === GUARDRAILS_CONFIG) {
     return guardrailsConfigAuditor(above());
@@ -353,6 +450,12 @@ export function toolConfigAuditor(
   }
   if (name === '.swiftlint.yml') {
     return yamlAuditor(isSwiftlintEscape, above());
+  }
+  if (isJscpdConfig(file, name)) {
+    return everyAddedLineAuditor();
+  }
+  if (name === 'package.json') {
+    return packageJsonAuditor(above());
   }
   return isAstGrepRuleFile(name, source) ? everyLineAuditor() : undefined;
 }
