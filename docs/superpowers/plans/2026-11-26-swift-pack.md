@@ -445,3 +445,17 @@ tool first.
   commands `detect` runs gained `ls-files`), and the three `RepoFacts`
   literals in `templates.test.ts`, `plan.test.ts` and `apply.test.ts` (one
   new field).
+
+#### The whole suite, at the end (`eae1d6a`: GR-07, GR-09, GR-08 and GR-11)
+
+- `npx guardrails-core lock --timeout=14400 -- npm test`, from a clean clone
+  at `eae1d6a` (the handoff commit; its code is `c438b5d`'s): **147 files,
+  6,471 tests passed**, rc 0, 87 s. The lock was free: queued 11 ms, held
+  88 s. That is ten files and 200 tests more than at `6b07950`, all of them
+  this lane's.
+- Just before it, at the same code: the parity goldens with the Swift,
+  scaffold, config, auditor and gate suites, 73 files, 3,434 tests, no
+  golden changed; and the live suite, 60 passed, with a full re-record
+  leaving every fixture unchanged.
+- Never run on this branch: the push gate (`gate --mode=push`,
+  `test:coverage`, `check:graph`). Nothing was pushed.

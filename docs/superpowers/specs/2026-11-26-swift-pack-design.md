@@ -1448,14 +1448,14 @@ Rules whose edges are judgment:
 
 The last change to code is `c438b5d`; every commit after it is documents.
 
-| check                                                                                  | when                                     | result                                          |
-| -------------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------- |
-| the whole suite, under the gate lock, from a clean clone                               | at `6b07950`, after GR-07                | 137 files, 6,271 tests passed                   |
-| the whole suite again, at the final head                                               | see the plan's verification log          | recorded there when it finishes                 |
-| the parity goldens, with the Swift, scaffold, config, auditor and gate suites          | at `c438b5d`'s code                      | 73 files, 3,434 tests passed; no golden changed |
-| the live suite, and a full re-record                                                   | at `c438b5d`                             | 60 passed; every fixture unchanged              |
-| lint, typecheck, format check, knip, dependency-cruiser, duplication, generated agents | at `830ac04`                             | clean                                           |
-| Stryker                                                                                | scoped runs per file as each was written | every mutant killed                             |
+| check                                                                                  | when                                             | result                                          |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------- |
+| the whole suite, under the gate lock, from a clean clone                               | at `6b07950`, after GR-07                        | 137 files, 6,271 tests passed                   |
+| the whole suite again, under the gate lock, from a clean clone                         | at `eae1d6a`, the handoff (code as at `c438b5d`) | 147 files, 6,471 tests passed                   |
+| the parity goldens, with the Swift, scaffold, config, auditor and gate suites          | at `c438b5d`'s code                              | 73 files, 3,434 tests passed; no golden changed |
+| the live suite, and a full re-record                                                   | at `c438b5d`                                     | 60 passed; every fixture unchanged              |
+| lint, typecheck, format check, knip, dependency-cruiser, duplication, generated agents | at `830ac04`                                     | clean                                           |
+| Stryker                                                                                | scoped runs per file as each was written         | every mutant killed                             |
 
 Not done: the push gate (`gate --mode=push`, `test:coverage`,
 `check:graph`) has never run on this branch, because nothing was pushed.
