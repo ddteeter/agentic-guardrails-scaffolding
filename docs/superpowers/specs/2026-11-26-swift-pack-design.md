@@ -2017,6 +2017,223 @@ more thing to audit.
 dead-code` by hand reports one finding that is not this work's, the
   export name `RETESTED_REASON` in two files.
 
+## GR-10 — `swift-app-build`, the app-target build
+
+The Swift pack builds packages (`swift-build`). An app target is not in a
+package: its files are built by nobody until this analyzer, and code under
+`#if os(iOS)` in a package is compiled for the first time here. The stack
+names an XcodeGen spec and a scheme; the gate generates the project and
+builds the scheme for a generic iOS device, with no simulator and no
+signing.
+
+### What the tools were measured to do
+
+Measured on this machine with Xcode 26.6 (17F113), XcodeGen 2.49.0 and
+xcbeautify 3.2.1, over a one-file SwiftUI app, alone and with a local
+package. This is the first project XcodeGen 2.49.0 has generated here.
+
+XcodeGen:
+
+- `xcodegen generate --spec <file>` writes `<name>.xcodeproj` beside the
+  spec, in about 20 ms, and prints `Created project at <path>` as its last
+  line. With `--quiet` it prints nothing.
+- **A generated project is a list of files.** A source file added after the
+  last generation is not in it: the stale project built clean, exit 0, with
+  a type error sitting in the new file. A project that is on disk is
+  therefore never trusted.
+- `--project <dir>` writes the project elsewhere, and `<dir>` must exist
+  (a Cocoa "file doesn't exist" error otherwise). Source groups are then
+  written relative (`../../ios/App`), but a local package's
+  `XCLocalSwiftPackageReference` keeps `relativePath = Packages/Core`,
+  which is wrong from there; the build found the package only through its
+  folder reference. `SRCROOT` and `PROJECT_DIR` move with the project too.
+- A YAML `false` for a build setting is written `NO`
+  (`SWIFT_TREAT_WARNINGS_AS_ERRORS: false` becomes `= NO;`): what the
+  auditor's rule for `project.yml` assumed from the documentation holds.
+- A spec it refuses exits 1 with one message: `Parsing project spec
+failed: …` (an unknown target type; a YAML error, with its excerpt),
+  `Spec validation error: …` (a source directory that is not there), `No
+project spec found at …`.
+
+`xcodebuild build -project … -scheme … -destination generic/platform=iOS
+CODE_SIGNING_ALLOWED=NO`:
+
+- Clean, cold, the one-file app: 5.8 s and 74 MB of derived data. Exit 0;
+  exit 65 for a failed build and for a scheme the project does not have.
+- A compiler diagnostic is on stdout as `<path>:<line>:<col>: error: …`
+  among some 350 lines of command lines; `** BUILD FAILED **` and the
+  failed commands are on stderr. An error stops the build before later
+  warnings are printed, as with SwiftPM.
+- **A clean build prints warnings that are in no file**: the app-intents
+  metadata processor's, and for a minimal app two about orientations and a
+  launch screen. A failed link adds the linker's own.
+- A link failure has no located line at all: `Undefined symbols for
+architecture arm64:` and the symbol on the lines after it.
+- A scheme that is not there is `xcodebuild: error: The project named …
+does not contain a scheme named …` on stderr, and nothing is built.
+- With a local package, Xcode writes `.swiftpm/xcode/` inside the
+  package's directory.
+- Without `-derivedDataPath`, derived data goes to
+  `~/Library/Developer/Xcode/DerivedData/<name>-<hash of the project's
+path>`: one directory per checkout, shared with the Xcode a developer has
+  open, and left behind when the checkout is deleted.
+
+The result bundle (`-resultBundlePath <new path>`, then `xcrun
+xcresulttool get build-results --path <bundle>`):
+
+- One JSON document, whose schema `--schema` prints: `status`, and
+  `errors`, `warnings` and `analyzerWarnings`, each a list of issues with
+  an `issueType`, a `message` and, when the issue is somewhere, a
+  `sourceURL`.
+- `status` is `succeeded` or `failed`; `notRequested` when nothing was
+  built (the missing scheme), with one error, `xcodebuild encountered an
+error (65)`, that says less than stderr does.
+- A located issue's `sourceURL` is
+  `file://<path>#…&StartingLineNumber=<n>&…`, and **`n` counts from zero**
+  (line 3 is `StartingLineNumber=2`). The fragment also holds a timestamp.
+- A link failure is one error, `Undefined symbol: _name`, whose
+  `sourceURL` is the generated project, with no line.
+- The warnings that are in no file have no `sourceURL`.
+- A warning under warnings-as-errors is in `errors`, with its group as the
+  `issueType` (`No-usage`); a compiler error's is `Swift Compiler Error`.
+- A bundle that is not there: exit 64 and a usage message.
+
+xcbeautify reads the build log from a pipe and exits 0 whatever
+`xcodebuild` exited with. It prints the located diagnostics and nothing the
+bundle lacks.
+
+### Config
+
+One key, on a Swift stack:
+
+```jsonc
+"app": { "xcodegen": "ios/project.yml", "scheme": "DemoApp" }
+```
+
+`xcodegen` is the spec, repo-relative; `scheme` is what is built. Both are
+needed: an `app` with either missing or blank is dropped and named, like
+any other stack key of the wrong shape. A stack has one app.
+
+`swift-app-build`'s provider is `xcodegen`, and a stack declares it by
+setting `app`, pin or no pin. So an `app` whose stack does not pin
+`xcodegen` in `tools` is told so (the unpinned-tool error) instead of
+building nothing in silence. A stack that pins `xcodegen` and has no `app`
+builds nothing and says nothing.
+
+A change to `app` is printed by `sanctions-check` with the stack's other
+settings, and any added line inside `stacks` is already a finding.
+
+### The run
+
+| analyzer          | provider   | rung | scope         |
+| ----------------- | ---------- | ---- | ------------- |
+| `swift-app-build` | `xcodegen` | push | whole-project |
+
+Whole-project with the Swift stack's default trigger is the programme's
+rule: at push when a build input of the stack changed, at ci always. It is
+inside `analyzer(…)`, so it is behind the stack's Xcode and held to the
+`xcodegen` pin. Three spawns, each from the stack root with `DEVELOPER_DIR`
+set:
+
+1. `xcodegen generate --spec <spec, absolute>`. Every run, in place:
+   the project lands where a developer's own `xcodegen generate` puts it,
+   so `SRCROOT`, the package references and every path in a script phase
+   are the ones the developer builds with. Where it landed is read from
+   `Created project at`.
+2. `xcodebuild build -project <that> -scheme <scheme> -destination
+generic/platform=iOS -derivedDataPath <stack
+root>/.build/guardrails-app-build/DerivedData -resultBundlePath
+<scratch>/build.xcresult CODE_SIGNING_ALLOWED=NO`. The bundle is written
+   to a directory lent by the scratch seam, which is gone afterwards.
+3. `xcrun xcresulttool get build-results --path <scratch>/build.xcresult
+--compact`.
+
+The derived data is kept between runs, so a second push is an incremental
+build. It is under a `.build` directory because every reader of this pack
+already takes `.build` as not the consumer's: a diagnostic inside it is
+dropped, and the duplication scan leaves it out, which matters because
+Xcode checks remote packages out under the derived data. A `.gitignore`
+holding `*` is written beside it, as the mutation runner writes its own.
+
+### Reading the verdict
+
+`parseBuildResults(json, roots, spec, project)` answers whether the text
+was a report, its `status`, and the violations:
+
+- An issue is **located** when its `sourceURL` is a `file:` URL inside
+  the repository, not under `.build`, and not inside the generated
+  project. Its line is `StartingLineNumber` plus one, when there is one.
+- Every entry of `errors` is a violation: at its file when located, at the
+  spec otherwise (the link failure, a duplicate output, anything Xcode
+  reports against the project).
+- A located entry of `warnings` or `analyzerWarnings` is a violation and
+  blocks, as a compiler warning does in `swift-build`. One that is in no
+  file is dropped.
+- The rule id is `swift-app-build/` and the issue type in lower case with
+  each run of other characters a hyphen: `swift-app-build/swift-compiler-error`,
+  `swift-app-build/no-usage`, `swift-app-build/error`.
+
+What a run comes to:
+
+| what happened                                               | reported                                                            |
+| ----------------------------------------------------------- | ------------------------------------------------------------------- |
+| XcodeGen exits non-zero                                     | `swift-app-build/project-spec` at the spec, with what XcodeGen said |
+| XcodeGen exits 0 and names no project                       | `guardrails/analyzer-failed`                                        |
+| `xcodebuild` or `xcresulttool` is killed                    | `guardrails/analyzer-failed` (killed)                               |
+| the bundle cannot be read, whatever `xcodebuild` exited     | `guardrails/analyzer-failed`, with `xcodebuild`'s own output        |
+| status `succeeded` or `failed`                              | the violations above                                                |
+| `xcodebuild` non-zero and no violation (the missing scheme) | `guardrails/analyzer-failed`, with `xcodebuild`'s own output        |
+
+The last row is the general rule here (a non-zero exit with nothing
+parsed), and it is why a `notRequested` report's own error is not taken:
+stderr names the scheme, the report does not.
+
+### Not covered
+
+- **The generated project's settings.** The auditor reads `project.yml`
+  and `.xcconfig` text for a loosened setting. What the project's settings
+  come to (`xcodebuild -showBuildSettings -json`), held to
+  `requiredSettings` as `swift-settings` holds a package's, is not built:
+  `requiredSettings` is spelt in SwiftPM's terms and each needs a mapping
+  to a build setting. A spec that `include`s another under a name the
+  auditor does not know is not followed either.
+- **Which versions Xcode resolves.** The project is not committed, so
+  neither is its `Package.resolved`; a remote package of the app target
+  resolves inside its manifest's range on every cold build. `spm-lock`
+  holds each package's own manifest to exact pins, which is what stands
+  between that and a moving version.
+- Macro and plugin validation: neither `-skipMacroValidation` nor
+  `-skipPackagePluginValidation` is passed, so a project that needs one
+  fails with Xcode's own message. Not measured.
+- The Release configuration, archives, and anything about the built
+  bundle (GR-20).
+
+### GR-10 open questions
+
+Guesses, numbered on from the handoff's list:
+
+51. The verdict is read from the result bundle, not the build log. The
+    bundle has a schema and holds the errors the log has no located line
+    for.
+52. xcbeautify is on nobody's path. Its pin stays in the live suite and no
+    analyzer reads it; a stack need not pin it.
+53. The project is generated in place on every run, over whatever is
+    there. A repository that commits its generated project will see it
+    rewritten when it is stale.
+54. Derived data lives under `<stack root>/.build/guardrails-app-build/`
+    and the gate never deletes it. It is the size of a build, per checkout.
+55. `CODE_SIGNING_ALLOWED=NO` is the only build setting passed, and the
+    scheme's own configuration is built (Debug, for a scheme XcodeGen
+    makes).
+56. A warning located in the repository blocks; one in no file is dropped.
+57. An error in no file is filed against the spec.
+58. The rule ids above; none is loose.
+59. Setting `app` declares the analyzer, so `app` without an `xcodegen`
+    pin is an error.
+60. One app per stack.
+61. No lock and no time limit: the build is one process, and the push
+    rung's mutation run takes the lock after it.
+
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
 ### For the session that takes GR-10: read this first
