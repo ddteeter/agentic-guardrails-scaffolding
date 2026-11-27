@@ -98,6 +98,20 @@ const CODE_ROWS: readonly CodeRow[] = [
   ['compile-escape', '#if !canImport(UIKit)'],
   ['compile-escape', '#if TESTING'],
   ['compile-escape', '#if UNIT_TEST_BUILD'],
+  // Every other way of saying "never", or "only when a flag is set".
+  ['compile-escape', '#elseif false'],
+  ['compile-escape', '#if !true'],
+  ['compile-escape', '#if (false)'],
+  ['compile-escape', '#if true'],
+  ['compile-escape', '#if NEVER'],
+  ['compile-escape', '#if !TEST'],
+  ['compile-escape', '#if os(iOS) && FEATURE_X'],
+  ['compile-escape', '#if os(iOS) || false'],
+  ['compile-escape', '#elseif canImport(AppKit)'],
+  ['compile-escape', '#if DEBUG && NEVER'],
+  ['compile-escape', '#elseif DEBUG'],
+  ['compile-escape', '#if os(iOS) && DEBUG'],
+  ['compile-escape', '#if _runtime(_ObjC)'],
   ['underscored-attribute', '@_spi(Internal) import Core'],
   ['underscored-attribute', '@_exported import Core'],
   ['underscored-attribute', '@_optimize(none) func slow() {}'],
@@ -204,6 +218,13 @@ describe('code rows: what is not an escape', () => {
     '#if os(iOS)',
     '#if swift(>=6.0)',
     '#if targetEnvironment(simulator)',
+    '#if os(iOS) && !targetEnvironment(simulator)',
+    '#elseif os(macOS) || os(visionOS)',
+    '#if compiler(>=6.2) && hasFeature(StrictConcurrency)',
+    '#if !(arch(arm64) || arch(x86_64))',
+    '#if hasAttribute(retroactive)',
+    '#if',
+    'let iffy = "#if false"',
     '#else',
     '#endif',
     'let debug = DEBUG',
@@ -296,6 +317,20 @@ describe('compile-escape and debugTargets', () => {
       debugFindings('ios/Packages/DialedDebugHooksExtra/Sources/X.swift', [
         'DialedDebugHooks',
       ]),
+    ).toEqual(['compile-escape']);
+  });
+
+  it('exempts DEBUG wherever it stands in a condition of platform checks, and in #elseif', () => {
+    const inDebugTarget = { debugTargets: ['DialedDebugHooks'] };
+    expect(
+      auditSource(debugFile, '#if os(iOS) && DEBUG', inDebugTarget),
+    ).toEqual([]);
+    expect(auditSource(debugFile, '#elseif !DEBUG', inDebugTarget)).toEqual([]);
+    // A flag beside it is still a flag.
+    expect(
+      auditSource(debugFile, '#if DEBUG && NEVER', inDebugTarget).map(
+        (finding) => finding.kind,
+      ),
     ).toEqual(['compile-escape']);
   });
 

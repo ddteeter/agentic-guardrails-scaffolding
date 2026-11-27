@@ -45,7 +45,7 @@ export type SwiftAuditKind =
   | 'fatal-stub' // fatalError(…) and kin
   | 'skipped-test' // XCTSkip, .disabled(…), withKnownIssue
   | 'test-time-limit' // .timeLimit(…)
-  | 'compile-escape' // #if DEBUG | false | canImport | …TEST…
+  | 'compile-escape' // #if DEBUG | false | canImport | any flag
   | 'underscored-attribute' // @_spi, @_exported, …
   | 'unsafe-cast' // unsafeBitCast, Unmanaged, …
   | 'retroactive' // @retroactive
@@ -61,6 +61,8 @@ export type SwiftAuditKind =
  *   a compiler flag in `Package.swift` is a string (`["-Onone"]`). Only ever
  *   applied to a package manifest or an XcodeGen project file.
  * - `token`: a rule over the token stream, for what no pattern can say.
+ * - `condition`: the condition of an `#if` or `#elseif`, read as a whole
+ *   (`isCompileEscape`).
  */
 interface PatternRow {
   kind: SwiftAuditKind;
@@ -71,7 +73,10 @@ interface PatternRow {
   patterns: readonly RegExp[];
 }
 
-type Row = PatternRow | { kind: 'force-unwrap'; class: 'token' };
+type Row =
+  | PatternRow
+  | { kind: 'force-unwrap'; class: 'token' }
+  | { kind: 'compile-escape'; class: 'condition' };
 
 /**
  * Which files a row is held against. Absent means every Swift file.
@@ -214,9 +219,9 @@ function allRows(): ScopedRow[] {
     ),
     within(
       'outside-debug-targets',
-      code('compile-escape', /#if\s+(?:!\s*)?DEBUG\b/),
+      code('compile-escape', /#(?:else)?if\b.*\bDEBUG\b/),
     ),
-    code('compile-escape', /#if\s+(?:false\b|(?:!\s*)?canImport\b|\w*TEST)/),
+    { kind: 'compile-escape', class: 'condition' },
     code('underscored-attribute', /@_\w/),
     code(
       'unsafe-cast',
@@ -310,6 +315,36 @@ function auditedCode(lexed: SwiftLineLex): string {
   return code;
 }
 
+/**
+What a condition is asked about the platform it is built for, with its
+argument: `os(iOS)`, `swift(>=6.0)`, `hasFeature(StrictConcurrency)`.
+*/
+const PLATFORM_CHECK =
+  /\b(?:os|arch|targetEnvironment|swift|compiler|hasFeature|hasAttribute)\s*\([^()]*\)/g;
+
+/**
+ * True when the line is an `#if` or `#elseif` whose condition is more than
+ * platform checks: it holds a literal (`false`, `!true`), a flag
+ * (`NEVER`, `TESTING`: one nobody sets compiles the block out as surely as
+ * `false`), or `canImport`. What is left of the condition once its
+ * platform checks and `DEBUG` are taken out says so: only operators and
+ * parentheses remain of one that is clean.
+ *
+ * `DEBUG` is left to its own row, which a debug target is exempt from. A
+ * platform check is taken at its word: `#if os(Windows)` in an iOS target
+ * is dead code too, and the auditor does not know which platforms a target
+ * is built for.
+ */
+function isCompileEscape(code: string): boolean {
+  const condition = /#(?:else)?if\b(.*)/.exec(code)?.[1];
+  return (
+    condition !== undefined &&
+    /\w/.test(
+      condition.replaceAll(PLATFORM_CHECK, '').replaceAll(/\bDEBUG\b/g, ''),
+    )
+  );
+}
+
 function isAny(patterns: readonly RegExp[], text: string): boolean {
   return patterns.some((pattern) => pattern.test(text));
 }
@@ -332,6 +367,9 @@ function isMatch(row: Row, lexed: SwiftLineLex): boolean {
     }
     case 'token': {
       return lexed.tokens.some((token) => isForceUnwrap(token));
+    }
+    case 'condition': {
+      return isCompileEscape(auditedCode(lexed));
     }
   }
 }

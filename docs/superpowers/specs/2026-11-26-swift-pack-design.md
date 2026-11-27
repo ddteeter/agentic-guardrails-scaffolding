@@ -1717,6 +1717,18 @@ unsafe ones.
   tools version's default. The auditor's manifest row flags an added
   `swiftLanguageModes:` or `swiftLanguageVersions:` line too, whatever it
   lists: one line may not hold the whole list.
+- **Conditional compilation, read by its whole condition.** The row
+  matched `false`, `canImport` and a `…TEST` flag directly after `#if`.
+  `#elseif false`, `#if !true`, `#if (false)` and a flag nobody sets
+  (`#if NEVER`) compile a block out as surely and passed. An `#if` or
+  `#elseif` is now a `compile-escape` when anything is left of its
+  condition once its platform checks (`os`, `arch`, `targetEnvironment`,
+  `swift`, `compiler`, `hasFeature`, `hasAttribute`) and `DEBUG` are
+  taken out: a literal, any flag, `canImport`. `DEBUG` keeps its own row,
+  now wherever it stands in the condition and in `#elseif`, with the
+  debug-target exemption. **Not closed, by choice:** a platform check is
+  taken at its word. `#if os(Windows)` in an iOS target is dead code too,
+  and the auditor does not know what platforms a target is built for.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
