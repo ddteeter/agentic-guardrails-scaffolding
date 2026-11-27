@@ -161,6 +161,39 @@ describe('planRun', () => {
       problem: 'cannot read pkgs/Core/Sources/Core/Gone.swift',
     });
   });
+
+  it('names every file whose brackets do not balance, and plans nothing', () => {
+    // No mutant can be placed in such a file, and a file with none read as
+    // a file with nothing to catch: it passed.
+    const request = {
+      ...REQUEST,
+      files: [
+        { path: 'Sources/Core/Tier.swift' },
+        { path: 'Sources/Core/Open.swift' },
+        { path: 'Sources/Core/Shut.swift' },
+      ],
+    };
+
+    const plan = planRun(
+      request,
+      reader({
+        'pkgs/Core/Sources/Core/Tier.swift': COMPARE,
+        'pkgs/Core/Sources/Core/Open.swift': `func f() {\n${COMPARE}`,
+        'pkgs/Core/Sources/Core/Shut.swift': `${COMPARE}}\n`,
+      }),
+    );
+
+    expect(plan).toStrictEqual({
+      problem:
+        'no mutant of pkgs/Core was tested: the brackets of ' +
+        'pkgs/Core/Sources/Core/Open.swift, ' +
+        'pkgs/Core/Sources/Core/Shut.swift do not balance as the runner ' +
+        'reads them, so a mutant could land anywhere. Either the code does ' +
+        'not compile, or it holds Swift the runner misreads (a regex ' +
+        'literal is the usual one). Rewrite that code, or have the owner ' +
+        'take the file out of the scope ("mutateExclude").',
+    });
+  });
 });
 
 function item(path: string, load: number) {

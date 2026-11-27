@@ -6,7 +6,7 @@
 
 import path from 'node:path';
 
-import { generateMutants } from './generate.js';
+import { canPlaceMutants, generateMutants } from './generate.js';
 import type { Outcome } from './report.js';
 import type { MutationRequest } from './request.js';
 import type { Mutant } from './types.js';
@@ -84,6 +84,26 @@ export function assignToWorkers<Item extends { path: string; load: number }>(
 }
 
 /**
+ * Why a run over files no mutant can be placed in stops. A file with no
+ * mutants is otherwise a file with nothing to catch, so one the generator
+ * could not read would pass untested; the run ends instead, and says how to
+ * get past it.
+ */
+function unbalancedProblem(
+  request: MutationRequest,
+  places: readonly string[],
+): string {
+  return (
+    `no mutant of ${request.packageRoot} was tested: the brackets of ` +
+    `${places.join(', ')} do not balance as the runner reads them, so a ` +
+    `mutant could land anywhere. Either the code does not compile, or it ` +
+    `holds Swift the runner misreads (a regex literal is the usual one). ` +
+    `Rewrite that code, or have the owner take the file out of the scope ` +
+    `("mutateExclude").`
+  );
+}
+
+/**
  * The plan of `request`, or the problem that stops it. `read` answers a
  * file's text by its path relative to the working directory: the mutants
  * are generated from the package itself, not from a sandbox.
@@ -93,11 +113,15 @@ export function planRun(
   read: (file: string) => string | undefined,
 ): RunPlan | { problem: string } {
   const files: GeneratedFile[] = [];
+  const unbalanced: string[] = [];
   for (const file of request.files) {
     const place = path.posix.join(request.packageRoot, file.path);
     const source = read(place);
     if (source === undefined) {
       return { problem: `cannot read ${place}` };
+    }
+    if (!canPlaceMutants(source)) {
+      unbalanced.push(place);
     }
     const mutants = generateMutants({
       source,
@@ -105,6 +129,9 @@ export function planRun(
       ranges: file.ranges,
     });
     files.push({ path: file.path, source, mutants });
+  }
+  if (unbalanced.length > 0) {
+    return { problem: unbalancedProblem(request, unbalanced) };
   }
   const toRun = files
     .map((file) => ({

@@ -663,6 +663,25 @@ describe('swiftMutate', () => {
     ]);
   });
 
+  it('exits 3, having built nothing, for a source file whose brackets do not balance', async () => {
+    const { seams, lines, calls } = harness(
+      withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: 'func f() {\n' }),
+    );
+
+    const code = await swiftMutate(ARGS, seams);
+
+    expect(code).toBe(3);
+    expect(calls).toStrictEqual([]);
+    expect(lines).toStrictEqual([
+      `swift-mutate: no mutant of pkgs/Core was tested: the brackets of ` +
+        `pkgs/Core/${TIER} do not balance as the runner reads them, so a ` +
+        `mutant could land anywhere. Either the code does not compile, or ` +
+        `it holds Swift the runner misreads (a regex literal is the usual ` +
+        `one). Rewrite that code, or have the owner take the file out of ` +
+        `the scope ("mutateExclude").`,
+    ]);
+  });
+
   it.each([[[]], [['request.json']]])(
     'exits 3 with the usage for %j',
     async (args) => {

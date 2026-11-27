@@ -200,7 +200,11 @@ version: unreleased
   and defers or times out on it in the same words. Runs cost seconds per
   mutant: turn it on with the stack's own timings in hand. A mutant whose
   tests time out is run once more, alone, before it counts as killed, as
-  the TypeScript gate does. The coverage floor is unchanged by it.
+  the TypeScript gate does. The coverage floor is unchanged by it. A file
+  whose brackets do not balance as the runner reads it (code that does not
+  compile, or Swift its lexer misreads) ends the package's run as a failed
+  gate, naming the file: no mutant can be placed in it, and that is not a
+  pass.
 - **`mutation` on a Swift stack** sets how that runs: `operators`
   (`"default"` or a list of operator names), `workers` (sandboxes at once,
   default 2), `timeoutFactor` and `timeoutMs` (a mutant's tests may take the

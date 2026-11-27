@@ -1572,6 +1572,16 @@ section says otherwise, this one is the later word.
   changed-file lists, in the auditor's `+++` headers and in the line-range
   diff. Shared code again: the same holds for a TypeScript file.
 
+- **A file the mutant generator cannot read.** A source whose brackets do
+  not balance gets no mutants, and a file with none was a file with nothing
+  to catch. The runner now ends before it builds anything (exit 3, which
+  the analyzer reports as `guardrails/analyzer-failed`), naming every such
+  file of the request and the two ways past: rewrite the code, or have the
+  owner take the file out of the scope. **Guess 40:** the whole package's
+  run ends, not that file's share of it; the report's schema has no place
+  for "this file was not mutated", and a second channel for one case is
+  not worth it.
+
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
 ### For the session that takes GR-10: read this first
