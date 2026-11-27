@@ -455,6 +455,18 @@ directories in one command. Unchanged, and still outside the matcher:
   and pointed at `guardrail-fixer`. No fixer can touch the index; the upgrade
   note already says so. The pointer for this rule should say "stage or stash,
   then commit as a separate command" and name no agent.
+- **A fresh install has no `node_modules/.bin/guardrails-core`
+  (2026-11-26, open; same lane).** The workspace's `bin` points at
+  `dist/cli.mjs`, and `dist/` is built by `prepare`, after npm has linked
+  bins; npm skips a bin whose target does not exist. So in a new worktree or
+  clone, `npx guardrails-core …` (the form the docs give for
+  `guardrails lock`) walks up to an ancestor checkout's build, and the CLI
+  refuses with "resolved from … which is outside". Reproduced twice (a
+  worktree, a `git clone` with `npm ci`). A second
+  `npm install --ignore-scripts` creates the link. The hooks are unaffected
+  (they import `guardrails-core/cli` through `node_modules/guardrails-core`).
+  Candidates: have `prepare` create the link after the build; or have the
+  refusal say "run npm install once more".
 - **Autofix traded one lint error for another (2026-11-26, open; same
   lane).** PostToolUse `eslint --fix` rewrote `readSource: () => undefined`
   to `readSource: () => {}` (`unicorn/no-useless-undefined` is fixable),

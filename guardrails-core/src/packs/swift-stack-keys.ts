@@ -72,7 +72,10 @@ function parseTools(
   return { value: pins, warnings };
 }
 
-function parsePackages(value: unknown): string[] | undefined {
+/**
+A list of names or globs: the strings of `value` that are not blank.
+*/
+function parseNames(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
   }
@@ -91,7 +94,9 @@ export function parseSwiftStackKeys(
 ): { keys: SwiftStackKeys; warnings: string[] } {
   const developerDirectory = parseDeveloperDirectory(entry.developerDir, label);
   const tools = parseTools(entry.tools, label);
-  const packages = parsePackages(entry.packages);
+  const packages = parseNames(entry.packages);
+  const mutate = parseNames(entry.mutate);
+  const mutateExclude = parseNames(entry.mutateExclude);
   return {
     keys: {
       ...(developerDirectory.value !== undefined && {
@@ -99,6 +104,8 @@ export function parseSwiftStackKeys(
       }),
       ...(tools.value !== undefined && { tools: tools.value }),
       ...(packages !== undefined && { packages }),
+      ...(mutate !== undefined && { mutate }),
+      ...(mutateExclude !== undefined && { mutateExclude }),
     },
     warnings: [...developerDirectory.warnings, ...tools.warnings],
   };

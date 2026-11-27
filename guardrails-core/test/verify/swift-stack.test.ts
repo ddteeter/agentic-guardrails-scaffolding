@@ -48,12 +48,18 @@ function ios(keys: Partial<StackConfig> = {}): StackConfig {
   };
 }
 
+function noFile(): undefined {
+  return;
+}
+
 const SEAMS: SwiftSeams = {
   env: () => ({}),
   exists: (file) =>
     [`${XCODE}/usr/bin/xcodebuild`, '/repo/ios/Package.swift'].includes(file),
   realpath: (directory) => directory,
   glob: () => [],
+  readFile: noFile,
+  removeFile: noFile,
 };
 
 const VERSIONS: Record<string, string> = {

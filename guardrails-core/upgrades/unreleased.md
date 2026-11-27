@@ -58,6 +58,20 @@ version: unreleased
   the stack root with the repository's own tool config. Rule ids are
   `swift-build/<group>`, `swiftlint/<rule>`, `swiftformat/<rule>` and
   `ast-grep/<rule>`. Install the tools with Homebrew; none is an npm package.
+- **`swift-test`, at the commit rung, with a coverage floor.** For each
+  package a changed file is in (every configured package at ci), it runs
+  `swift test --enable-code-coverage`. A failing test of either library
+  (XCTest, Swift Testing) is `swift-test/failed` at its file and line; tests
+  that do not build or crash are `guardrails/analyzer-failed`. When the tests
+  pass and the stack sets `mutate` (repo-relative globs, with
+  `mutateExclude` to take files back out), every Swift file in that scope is
+  held to 100% line and region coverage until the Swift mutation runner
+  gates the stack: `swift-test/uncovered-region` for each region no test
+  ran, and `swift-test/untested-target` for a target with files in scope
+  that no test target links. The floor is over the whole package, not the
+  diff, so it assumes a baseline at 100%. All `swift-test/` rules route to
+  the thorough fixer from the first attempt. A package's `.build/` gains and
+  loses a `guardrails-test-events.jsonl` during the run.
 - **Autofix covers Swift.** After an edit to a `.swift` file in a Swift
   stack, `guardrails autofix` runs `swiftformat` and then
   `swiftlint lint --fix` on it.

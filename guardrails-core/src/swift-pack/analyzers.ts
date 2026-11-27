@@ -1,6 +1,6 @@
 /**
- * The Swift pack's analyzers (GR-07): `swift-build`, `swiftlint`,
- * `swiftformat` and `ast-grep`.
+ * The Swift pack's analyzers: `swift-build`, `swiftlint`, `swiftformat` and
+ * `ast-grep` (GR-07), and `swift-test` with the coverage floor (GR-09).
  *
  * Every one runs from the stack root with no `--config`, so each tool finds
  * the consumer's own configuration the way it does on the command line, and
@@ -12,7 +12,13 @@
  * than importing its types: the orchestrator imports the packs.
  */
 
-import { existsSync, globSync, realpathSync } from 'node:fs';
+import {
+  existsSync,
+  globSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -24,9 +30,12 @@ import { withExitCodeCheck } from '../verify/analyzer-failure.js';
 import type { Rung } from '../verify/analyzer-policy.js';
 import type { Violation } from '../violation.js';
 import { parseAstGrepStream } from './ast-grep-adapter.js';
+import { coverageFloor, parseCoverageExport } from './coverage-floor.js';
 import { rootForms } from './diagnostic-paths.js';
+import { isInMutationScope } from './mutation-scope.js';
 import { touchedPackages } from './packages.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
+import { parseTestEvents, parseXctestFailures } from './swift-test-adapter.js';
 import { parseSwiftformatJson } from './swiftformat-adapter.js';
 import { parseSwiftlintJson } from './swiftlint-adapter.js';
 import {
@@ -50,6 +59,14 @@ export interface SwiftSeams {
   The paths under `cwd` that match any of `patterns`, relative to it.
   */
   glob: (patterns: readonly string[], cwd: string) => string[];
+  /**
+  The text of a file, or `undefined` when it cannot be read.
+  */
+  readFile: (file: string) => string | undefined;
+  /**
+  Remove a file, which may not be there.
+  */
+  removeFile: (file: string) => void;
 }
 
 export const nodeSwiftSeams: SwiftSeams = {
@@ -57,6 +74,11 @@ export const nodeSwiftSeams: SwiftSeams = {
   exists: existsSync,
   realpath: realpathSync,
   glob: (patterns, cwd) => globSync([...patterns], { cwd }),
+  readFile: (file) =>
+    existsSync(file) ? readFileSync(file, 'utf8') : undefined,
+  removeFile: (file) => {
+    rmSync(file, { force: true });
+  },
 };
 
 /**
@@ -133,6 +155,31 @@ function unpinnedViolation(tool: string, stack: StackConfig): Violation {
 }
 
 /**
+Where a package's Swift Testing event stream is written, under its `.build`.
+*/
+const EVENT_STREAM_FILE = 'guardrails-test-events.jsonl';
+
+/**
+ * A package whose tests passed and whose coverage could not be read. The
+ * floor was not applied, which must not read as the floor being met.
+ */
+function coverageUnread(directory: string, why: string): Violation {
+  return {
+    ruleId: 'guardrails/analyzer-failed',
+    file: path.posix.join(directory, 'Package.swift'),
+    message:
+      `the tests of ${directory} passed, but their coverage could not be ` +
+      `read (${why}), so the coverage floor was NOT checked. Run \`swift ` +
+      `test --enable-code-coverage\` in the package to see why none was ` +
+      `written. A floor that was not checked is a failed gate, not a clean ` +
+      `one.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
 The provider that is the toolchain itself, and so has no pin of its own.
 */
 const TOOLCHAIN = 'swift';
@@ -140,6 +187,7 @@ const TOOLCHAIN = 'swift';
 interface Spec {
   tool: string;
   provider: string;
+  minRung: Rung;
   /**
   Does it only read the changed Swift files? If so, none means no run.
   */
@@ -234,7 +282,7 @@ export function swiftAnalyzers(
     return {
       tool: spec.tool,
       provider: spec.provider,
-      minRung: 'stop',
+      minRung: spec.minRung,
       scope: 'changed-files',
       run: async (options, resolveBin, files, stack) => {
         const swiftFiles = files
@@ -329,16 +377,112 @@ export function swiftAnalyzers(
     return violations;
   }
 
+  /**
+   * The coverage floor over one package whose tests passed: what is short
+   * of it, or the one violation that says the coverage could not be read.
+   */
+  async function floorOf(
+    tool: ToolRun,
+    directory: string,
+  ): Promise<Violation[]> {
+    const shown = await tool.exec(
+      tool.bin,
+      [
+        'test',
+        '--show-codecov-path',
+        '--package-path',
+        path.join(tool.repoRoot, directory),
+      ],
+      { cwd: tool.cwd, env: tool.env },
+    );
+    const exportPath =
+      shown.signal === undefined && shown.code === 0
+        ? (shown.stdout.trim().split('\n').at(-1) ?? '')
+        : '';
+    if (exportPath === '') {
+      return [
+        coverageUnread(
+          directory,
+          '`swift test --show-codecov-path` did not name an export',
+        ),
+      ];
+    }
+    const report = parseCoverageExport(seams.readFile(exportPath) ?? '');
+    if (report === undefined) {
+      return [coverageUnread(directory, `no llvm-cov export at ${exportPath}`)];
+    }
+    return coverageFloor(report, {
+      roots: rootsOf(tool.repoRoot),
+      packageDirectory: directory,
+      isInScope: (file) => isInMutationScope(tool.stack, file),
+      sourceFiles: seams.glob(
+        [path.posix.join(directory, 'Sources', '**', '*.swift')],
+        tool.repoRoot,
+      ),
+    });
+  }
+
+  /**
+   * Test one package: its failures; or, when it passes and the stack has a
+   * mutation scope, what its coverage is short of.
+   */
+  async function testPackage(
+    tool: ToolRun,
+    directory: string,
+  ): Promise<Violation[]> {
+    const absolute = path.join(tool.repoRoot, directory);
+    const events = path.join(absolute, '.build', EVENT_STREAM_FILE);
+    // A stream left by an earlier run must not be read as this one's.
+    seams.removeFile(events);
+    const result = await tool.exec(
+      tool.bin,
+      [
+        'test',
+        '--enable-code-coverage',
+        '--package-path',
+        absolute,
+        '--event-stream-output-path',
+        events,
+      ],
+      { cwd: tool.cwd, env: tool.env },
+    );
+    const roots = rootsOf(tool.repoRoot);
+    const failures = [
+      ...parseXctestFailures(result.stdout, roots),
+      ...parseTestEvents(
+        seams.readFile(events) ?? '',
+        roots,
+        path.posix.join(directory, 'Package.swift'),
+      ),
+    ];
+    seams.removeFile(events);
+    const checked = withExitCodeCheck('swift-test', result, failures);
+    const hasScope = (tool.stack.mutate ?? []).length > 0;
+    return !hasScope || checked.length > 0 || result.code !== 0
+      ? checked
+      : floorOf(tool, directory);
+  }
+
+  async function runSwiftTest(tool: ToolRun): Promise<Violation[]> {
+    const violations: Violation[] = [];
+    for (const directory of packagesToBuild(tool)) {
+      violations.push(...(await testPackage(tool, directory)));
+    }
+    return violations;
+  }
+
   return [
     analyzer({
       tool: 'swift-build',
       provider: TOOLCHAIN,
+      minRung: 'stop',
       needsSwiftFiles: false,
       run: runSwiftBuild,
     }),
     analyzer({
       tool: 'swiftlint',
       provider: 'swiftlint',
+      minRung: 'stop',
       needsSwiftFiles: true,
       run: (tool) =>
         runOverFiles(
@@ -358,6 +502,7 @@ export function swiftAnalyzers(
     analyzer({
       tool: 'swiftformat',
       provider: 'swiftformat',
+      minRung: 'stop',
       needsSwiftFiles: true,
       // Paths first: SwiftFormat reads what follows `--quiet` as its value
       // in some versions (the plan's spike).
@@ -372,6 +517,7 @@ export function swiftAnalyzers(
     analyzer({
       tool: 'ast-grep',
       provider: 'ast-grep',
+      minRung: 'stop',
       needsSwiftFiles: true,
       run: (tool) =>
         runOverFiles(
@@ -380,6 +526,13 @@ export function swiftAnalyzers(
           ['scan', '--json=stream', ...tool.swiftFiles],
           (stdout) => parseAstGrepStream(stdout, tool.stack.root),
         ),
+    }),
+    analyzer({
+      tool: 'swift-test',
+      provider: TOOLCHAIN,
+      minRung: 'commit',
+      needsSwiftFiles: false,
+      run: runSwiftTest,
     }),
   ];
 }

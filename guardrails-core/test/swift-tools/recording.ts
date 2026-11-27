@@ -5,6 +5,7 @@
  */
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -55,6 +56,10 @@ export interface Recording {
   signal?: NodeJS.Signals;
   stdout: string;
   stderr: string;
+  /**
+  The files the scenario asked to keep, by path; one it did not write is absent.
+  */
+  files?: Record<string, string>;
 }
 
 interface LiveRun {
@@ -66,6 +71,10 @@ interface LiveRun {
   signal?: NodeJS.Signals;
   stdout: string;
   stderr: string;
+  /**
+  The scenario's `captures` that exist after the run, as written.
+  */
+  files: Record<string, string>;
 }
 
 /**
@@ -85,7 +94,11 @@ export function normaliseRecorded(text: string, root: string): string {
   ];
   let normalised = text;
   for (const [from, to] of pairs) {
-    normalised = normalised.replaceAll(from, () => to);
+    // Swift Testing's event stream is JSON with its slashes escaped
+    // (`\/private\/tmp`), so each path is looked for in that form too.
+    normalised = normalised
+      .replaceAll(from, () => to)
+      .replaceAll(from.replaceAll('/', String.raw`\/`), () => to);
   }
   // SwiftPM names a package by its directory, lowercased, when it reports a
   // broken manifest. The name is `guardrails-swift-` and word characters.
@@ -97,6 +110,13 @@ export function normaliseRecorded(text: string, root: string): string {
       .replaceAll(/^\[\d+\/\d+\] .*\n/gm, '')
       .replaceAll(/TemporaryDirectory\.\w+/g, 'TemporaryDirectory.<id>')
       .replaceAll(/\(\d+(?:\.\d+)?s\)/g, '(<seconds>)')
+      // What a test run says about when and how long: XCTest's timestamps,
+      // both libraries' durations, and the event stream's instants.
+      .replaceAll(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+/g, '<time>')
+      // Anchored on the left so a match cannot start inside a number.
+      .replaceAll(/(?<![\d.])[\d.]+(\)?) seconds/g, '<seconds>$1 seconds')
+      .replaceAll(/(?<![\d.])[\d.]+(?= \(<seconds>\) seconds)/g, '<seconds>')
+      .replaceAll(/"(absolute|since1970)":[\d.]+/g, '"$1":0')
   );
 }
 
@@ -128,8 +148,16 @@ export async function runScenario<Result>(
     if (result.spawnFailed === true) {
       throw new Error(`${scenario.tool} could not be started`);
     }
+    const files: Record<string, string> = {};
+    const captures = scenario.captures ?? [];
+    for (const file of captures) {
+      if (existsSync(path.join(root, file))) {
+        files[file] = readFileSync(path.join(root, file), 'utf8');
+      }
+    }
     return inspect({
       root,
+      files,
       exitCode: result.code,
       ...(result.signal !== undefined && { signal: result.signal }),
       stdout: result.stdout,

@@ -96,6 +96,10 @@ const LOOSE_PREFIXES = [
   // whether their behaviour must evolve together, which is judgment the fast
   // tier does not spend.
   'fallow/',
+  // Swift tests and the coverage floor (GR-09). The cheapest green fix of a
+  // failing test is to weaken it, and of an unrun region a test that runs
+  // the code and asserts nothing.
+  'swift-test/',
 ];
 
 /**

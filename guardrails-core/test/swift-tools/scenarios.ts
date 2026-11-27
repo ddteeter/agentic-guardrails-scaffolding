@@ -46,6 +46,10 @@ export interface Scenario {
    * run (ast-grep's `--json=stream`), so the recording holds them sorted.
    */
   hasUnorderedOutput?: true;
+  /**
+  Files the tool writes that the recording keeps, relative to the package.
+  */
+  captures?: readonly string[];
 }
 
 const MANIFEST = `// swift-tools-version: 6.2
@@ -171,6 +175,112 @@ const AST_GREP_PROJECT: Readonly<Record<string, string>> = {
   'rules/no-dump.yml': NO_DUMP_RULE,
 };
 
+const EVENTS = '.build/guardrails-test-events.jsonl';
+
+/**
+Where SwiftPM writes the coverage export of the package named `Demo`.
+*/
+const COVERAGE = '.build/arm64-apple-macosx/debug/codecov/Demo.json';
+
+const TEST_ARGS = [
+  'test',
+  '--enable-code-coverage',
+  '--event-stream-output-path',
+  EVENTS,
+] as const;
+
+/**
+ * One failure of each library, and a known issue, which is not a failure.
+ */
+export const FAILING_TESTS = `import Testing
+import XCTest
+@testable import Demo
+
+@Test func gold() {
+    #expect(tier(1000) == "gold")
+}
+
+@Suite struct Bronze {
+    @Test func bronze() {
+        #expect(tier(10) == "silver")
+    }
+
+    @Test func known() {
+        withKnownIssue {
+            #expect(tier(10) == "platinum")
+        }
+    }
+}
+
+final class LegacyTests: XCTestCase {
+    func testGold() {
+        XCTAssertEqual(tier(2000), "bronze")
+    }
+}
+`;
+
+/**
+ * Passing tests that leave code unrun: one arm of a ternary, a whole
+ * function, and a target (`Idle`) no test target links. `Clock.swift` has
+ * no executable code at all.
+ */
+export const PARTLY_COVERED: Readonly<Record<string, string>> = {
+  'Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Demo",
+    targets: [
+        .target(name: "Demo"),
+        .target(name: "Idle"),
+        .testTarget(name: "DemoTests", dependencies: ["Demo"]),
+    ]
+)
+`,
+  'Sources/Demo/Tier.swift': `public func tier(_ spend: Int) -> String {
+    if spend >= 1000 {
+        return "gold"
+    }
+    return spend > 0 && spend < 5 ? "tiny" : "bronze"
+}
+
+public func unused() -> Int {
+    return 7
+}
+`,
+  'Sources/Demo/Covered.swift': `public func double(_ value: Int) -> Int {
+    return value * 2
+}
+`,
+  'Sources/Demo/Clock.swift': `public protocol Clock {
+    func now() -> Int
+}
+
+public struct Tick {
+    public let at: Int
+}
+`,
+  'Sources/Idle/Idle.swift': `public func idle() -> Int {
+    return 0
+}
+`,
+  'Tests/DemoTests/TierTests.swift': `import Testing
+@testable import Demo
+
+@Test func gold() {
+    #expect(tier(1000) == "gold")
+}
+
+@Test func bronze() {
+    #expect(tier(10) == "bronze")
+}
+
+@Test func doubles() {
+    #expect(double(2) == 4)
+}
+`,
+};
+
 /**
  * One package with a known finding for each analyzer, for the live suite's
  * end-to-end run of the pack (`swift-live/pack.live.ts`).
@@ -263,6 +373,65 @@ export const SCENARIOS: readonly Scenario[] = [
     tool: 'swift',
     args: BUILD_ARGS,
     files: { ...PACKAGE, 'Package.swift': `${MANIFEST}let broken = \n` },
+  },
+  {
+    name: 'swift-test-failing',
+    tool: 'swift',
+    args: TEST_ARGS,
+    files: { ...PACKAGE, 'Tests/DemoTests/TierTests.swift': FAILING_TESTS },
+    hasUnorderedOutput: true,
+    captures: [EVENTS, COVERAGE],
+  },
+  {
+    name: 'swift-test-partly-covered',
+    tool: 'swift',
+    args: TEST_ARGS,
+    files: PARTLY_COVERED,
+    hasUnorderedOutput: true,
+    captures: [EVENTS, COVERAGE],
+  },
+  {
+    name: 'swift-test-xctest-only',
+    tool: 'swift',
+    args: TEST_ARGS,
+    files: {
+      ...PACKAGE,
+      'Tests/DemoTests/TierTests.swift': `import XCTest
+@testable import Demo
+
+final class TierTests: XCTestCase {
+    func testGold() {
+        XCTAssertEqual(tier(1000), "gold")
+        XCTAssertEqual(tier(1), "bronze")
+    }
+}
+`,
+    },
+    hasUnorderedOutput: true,
+    captures: [EVENTS, COVERAGE],
+  },
+  {
+    name: 'swift-test-build-error',
+    tool: 'swift',
+    args: TEST_ARGS,
+    files: {
+      ...PACKAGE,
+      'Tests/DemoTests/TierTests.swift': `import Testing
+@testable import Demo
+
+@Test func gold() {
+    #expect(tier("a lot") == "gold")
+}
+`,
+    },
+    hasUnorderedOutput: true,
+    captures: [EVENTS, COVERAGE],
+  },
+  {
+    name: 'swift-test-codecov-path',
+    tool: 'swift',
+    args: ['test', '--show-codecov-path'],
+    files: PACKAGE,
   },
   {
     name: 'swiftlint-version',

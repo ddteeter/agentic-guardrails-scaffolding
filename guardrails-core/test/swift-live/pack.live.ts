@@ -6,6 +6,7 @@
  */
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,7 +23,11 @@ import type { StackConfig } from '../../src/packs/pack.js';
 import { stackPacks } from '../../src/verify/index.js';
 import type { Violation } from '../../src/violation.js';
 import { TOOL_PINS, XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
-import { LIVE_PACKAGE } from '../swift-tools/scenarios.js';
+import {
+  FAILING_TESTS,
+  LIVE_PACKAGE,
+  PARTLY_COVERED,
+} from '../swift-tools/scenarios.js';
 
 const FILES = Object.keys(LIVE_PACKAGE);
 
@@ -43,9 +48,26 @@ const pack = stackPacks().find((candidate) => candidate.id === 'swift');
 
 let root = '';
 
-async function run(
+/**
+Write `files` to a new temporary directory, and say where.
+*/
+function materialise(files: Readonly<Record<string, string>>): string {
+  const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-swift-pack-'));
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+    writeFileSync(path.join(directory, file), content);
+  }
+  return directory;
+}
+
+/**
+One of the registered pack's analyzers, run over a package on disk.
+*/
+async function analyze(
   tool: string,
-  over: StackConfig = stack(),
+  repoRoot: string,
+  files: string[],
+  over: StackConfig,
 ): Promise<Violation[]> {
   const analyzer = pack?.analyzers.find((candidate) => candidate.tool === tool);
   if (analyzer === undefined) {
@@ -56,16 +78,20 @@ async function run(
   return analyzer.run(
     {
       exec: spawnExec,
-      repoRoot: root,
+      repoRoot,
       baseBranch: 'main',
       onMutationRun: () => {
         throw new Error('no Swift analyzer reports a mutation run');
       },
     },
     (name) => name,
-    FILES,
+    files,
     over,
   );
+}
+
+function run(tool: string, over: StackConfig = stack()): Promise<Violation[]> {
+  return analyze(tool, root, FILES, over);
 }
 
 function places(violations: readonly Violation[], inFile?: string): string[] {
@@ -79,11 +105,7 @@ function places(violations: readonly Violation[], inFile?: string): string[] {
 }
 
 beforeAll(() => {
-  root = mkdtempSync(path.join(tmpdir(), 'guardrails-swift-pack-'));
-  for (const [file, content] of Object.entries(LIVE_PACKAGE)) {
-    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    writeFileSync(path.join(root, file), content);
-  }
+  root = materialise(LIVE_PACKAGE);
 });
 
 afterAll(() => {
@@ -159,5 +181,52 @@ describe('the Swift pack against the real tools', () => {
     );
     const after = await run('swiftformat');
     expect(places(after, shout)).toStrictEqual([]);
+  });
+});
+
+describe('swift-test against the real toolchain', () => {
+  let packageRoot = '';
+
+  const scoped = stack({ mutate: ['Sources/**'] });
+
+  function test(): Promise<Violation[]> {
+    return analyze(
+      'swift-test',
+      packageRoot,
+      ['Sources/Demo/Tier.swift'],
+      scoped,
+    );
+  }
+
+  beforeAll(() => {
+    packageRoot = materialise(PARTLY_COVERED);
+  });
+
+  afterAll(() => {
+    rmSync(packageRoot, { recursive: true, force: true });
+  });
+
+  it('holds passing tests to the floor: the unrun regions, and the target nothing tests', async () => {
+    expect(places(await test())).toStrictEqual([
+      'swift-test/uncovered-region Sources/Demo/Tier.swift:5',
+      'swift-test/uncovered-region Sources/Demo/Tier.swift:8',
+      'swift-test/untested-target Package.swift:undefined',
+    ]);
+  });
+
+  it('reports a failure of each test library at its own line, and leaves no event stream behind', async () => {
+    writeFileSync(
+      path.join(packageRoot, 'Tests/DemoTests/TierTests.swift'),
+      FAILING_TESTS,
+    );
+    expect(places(await test())).toStrictEqual([
+      'swift-test/failed Tests/DemoTests/TierTests.swift:23',
+      'swift-test/failed Tests/DemoTests/TierTests.swift:11',
+    ]);
+    expect(
+      existsSync(
+        path.join(packageRoot, '.build', 'guardrails-test-events.jsonl'),
+      ),
+    ).toBe(false);
   });
 });

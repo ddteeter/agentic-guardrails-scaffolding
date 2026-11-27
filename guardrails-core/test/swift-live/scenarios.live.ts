@@ -75,15 +75,22 @@ describe('the toolchain is the pinned one', () => {
 
 describe.each(SCENARIOS)('$name', (scenario) => {
   it(isRecording ? 'is recorded' : 'exits as recorded', async () => {
-    const live = await runScenario(scenario, (run) => ({
-      exitCode: run.exitCode,
-      ...(run.signal !== undefined && { signal: run.signal }),
-      stdout:
+    const live = await runScenario(scenario, (run) => {
+      const tidy = (text: string): string =>
         scenario.hasUnorderedOutput === true
-          ? sortedLines(normaliseRecorded(run.stdout, run.root))
-          : normaliseRecorded(run.stdout, run.root),
-      stderr: normaliseRecorded(run.stderr, run.root),
-    }));
+          ? sortedLines(normaliseRecorded(text, run.root))
+          : normaliseRecorded(text, run.root);
+      const files = Object.fromEntries(
+        Object.entries(run.files).map(([file, text]) => [file, tidy(text)]),
+      );
+      return {
+        exitCode: run.exitCode,
+        ...(run.signal !== undefined && { signal: run.signal }),
+        stdout: tidy(run.stdout),
+        stderr: normaliseRecorded(run.stderr, run.root),
+        ...(Object.keys(files).length > 0 && { files }),
+      };
+    });
     if (isRecording) {
       const recording: Recording = {
         scenario: scenario.name,

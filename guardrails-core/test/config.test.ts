@@ -1395,6 +1395,33 @@ describe('stacks: the Swift keys (GR-07)', () => {
     ).toStrictEqual([{ ...ios, packages: ['ios/A'] }]);
   });
 
+  it('reads mutate and mutateExclude as lists of globs, and leaves each out when unset', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          mutate: [' ios/Packages/*/Sources/** ', 3, ''],
+          mutateExclude: ['ios/Packages/UI/**'],
+        },
+      ]).configured,
+    ).toStrictEqual([
+      {
+        ...ios,
+        mutate: ['ios/Packages/*/Sources/**'],
+        mutateExclude: ['ios/Packages/UI/**'],
+      },
+    ]);
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', mutate: 'ios/**', mutateExclude: 3 },
+      ]).configured,
+    ).toStrictEqual([ios]);
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', mutateExclude: [] }]).configured,
+    ).toStrictEqual([{ ...ios, mutateExclude: [] }]);
+  });
+
   it('names dropped entries first, then what was dropped inside kept ones', () => {
     expect(
       stacksOf([

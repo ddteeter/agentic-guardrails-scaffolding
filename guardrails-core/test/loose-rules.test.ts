@@ -68,6 +68,12 @@ describe('isBuiltinLoose', () => {
     },
   );
 
+  it('classifies a failing Swift test and the coverage floor as loose', () => {
+    expect(isBuiltinLoose('swift-test/failed')).toBe(true);
+    expect(isBuiltinLoose('swift-test/uncovered-region')).toBe(true);
+    expect(isBuiltinLoose('swift-test/untested-target')).toBe(true);
+  });
+
   it('leaves SwiftLint’s style rules and SwiftFormat to the fast tier', () => {
     expect(isBuiltinLoose('swiftlint/trailing_comma')).toBe(false);
     expect(isBuiltinLoose('swiftlint/line_length')).toBe(false);

@@ -201,7 +201,7 @@ describe('the pack registry', () => {
 
   it('holds the Swift pack, with its analyzer table', () => {
     expect(stackPacks()[1]?.analyzers.map((analyzer) => analyzer.tool)).toEqual(
-      ['swift-build', 'swiftlint', 'swiftformat', 'ast-grep'],
+      ['swift-build', 'swiftlint', 'swiftformat', 'ast-grep', 'swift-test'],
     );
   });
 

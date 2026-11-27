@@ -49,6 +49,16 @@ export interface SwiftStackKeys {
   Repo-relative globs of the directories that hold a `Package.swift`.
   */
   packages?: readonly string[];
+  /**
+   * Repo-relative globs of the Swift files held to the mutation bar, and
+   * until the mutation runner gates the stack, to the coverage floor.
+   * Absent means no file is.
+   */
+  mutate?: readonly string[];
+  /**
+  Repo-relative globs taken back out of `mutate`.
+  */
+  mutateExclude?: readonly string[];
 }
 
 /**

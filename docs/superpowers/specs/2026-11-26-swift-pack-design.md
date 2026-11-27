@@ -903,6 +903,33 @@ uncovers code in files the change did not touch. It assumes a baseline at
 is to weaken it, and of an uncovered region a test that runs the code and
 asserts nothing.
 
+### What changed while building GR-09
+
+- **The floor's scope is a predicate, and the package's own source list.**
+  `coverageFloor` is handed `isInScope` (the stack's `mutate` minus
+  `mutateExclude`) and the Swift files under the package's `Sources/`; an
+  untested target is counted from the second, filtered by the first.
+- **A region is unrun only if no instantiation ran it.** The export lists a
+  generic function once per instantiation; the counts of one region are
+  summed across them.
+- **A compiler diagnostic is not an XCTest failure.** Both are
+  `<path>:…: error: …`; XCTest's location has a line and no column, and a
+  location with a column is refused (it is `swift-build`'s to report).
+- **Tests that could not be started are left to the orchestrator**
+  (`guardrails/analyzer-missing` for the toolchain), like every other tool.
+- **Coverage that cannot be read fails the gate**: when the tests pass and
+  `--show-codecov-path` names nothing, or the file it names is not an
+  export, the package gets one `guardrails/analyzer-failed` saying the floor
+  was not checked.
+- **A stale event stream is removed before the run** as well as after it,
+  so a run that writes none cannot be read as an earlier run's failures.
+- **The recordings keep two files the tool writes** (the event stream and
+  the coverage export) beside stdout and stderr, and normalise the times in
+  them; a JSON-escaped path (`\/private\/tmp`) is normalised too.
+- **Live** (`pack.live.ts`): against the real toolchain the analyzer
+  reported the two unrun regions and the untested target of a passing
+  package, and one failure of each test library at its own line.
+
 ### GR-09 open questions
 
 - The floor cannot tell a file with no executable code from a file in a

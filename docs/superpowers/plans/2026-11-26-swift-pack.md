@@ -297,10 +297,11 @@ tool first.
 
 #### Live suite runs (`npm run test:swift-live`)
 
-| when (local)     | head      | versions                                                                                                                           | result                                                                                                             |
-| ---------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 2026-11-26 21:28 | `fa13278` | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay)                                                                         |
-| 2026-11-26 22:16 | `45a9127` | the same                                                                                                                           | 40 passed, three runs in a row (34 scenarios and pins, 6 end-to-end). One earlier run failed once: see GR-07 below |
+| when (local)     | head                          | versions                                                                                                                           | result                                                                                                             |
+| ---------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 2026-11-26 21:28 | `fa13278`                     | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay)                                                                         |
+| 2026-11-26 22:16 | `45a9127`                     | the same                                                                                                                           | 40 passed, three runs in a row (34 scenarios and pins, 6 end-to-end). One earlier run failed once: see GR-07 below |
+| 2026-11-26 22:47 | `cc0eb65` + GR-09 in the tree | the same                                                                                                                           | 47 passed, twice (39 scenarios and pins, 8 end-to-end, two of them `swift-test`); 84 s                             |
 
 #### GR-07
 
@@ -350,3 +351,43 @@ tool first.
   hardening"): the scope-lock and shared code, advisory deferrals counted as
   violations, `staged-differs` routed to a fixer, an autofix that converts
   one lint error into another.
+
+#### The whole suite, once, at `6b07950` (GR-07 complete)
+
+- `npx guardrails-core lock --timeout=14400 -- npm test`, from a clean clone
+  at `6b07950` (so that work in the tree could not race it): **137 files,
+  6,271 tests passed**, rc 0, 106 s. The lock queued it 390 s and it held
+  the lock 107 s.
+- Two earlier attempts ran nothing. The first resolved `npx guardrails-core`
+  to another checkout's build and was refused (a fresh `npm install` or
+  `npm ci` does not create `node_modules/.bin/guardrails-core`, because
+  `dist/` is built after the bin-link step; a second
+  `npm install --ignore-scripts` creates it). The second was stopped while
+  queued, at the coordinator's request, during an unrelated lock incident on
+  the machine. Recorded in `plan.md`.
+
+#### GR-09
+
+- Recorded first: five `swift test` scenarios (a failure of each library
+  with a known issue; passing with unrun code, a code-free file and a
+  target nothing tests; XCTest only; tests that do not build;
+  `--show-codecov-path`), each keeping the event stream and the coverage
+  export the tool wrote.
+- What the recordings showed: Swift Testing's stdout and xUnit output carry
+  no file path, and the event stream does; no coverage export is written
+  when a test fails; a file with no executable code is absent from the
+  export, as is a whole target no test links; an event stream is written
+  even with no Swift Testing test.
+- `swift-test-adapter.ts`, `coverage-floor.ts`, `mutation-scope.ts` and the
+  runner in `analyzers.ts`: 181 tests in `test/swift-pack`. Stryker over
+  `src/swift-pack/*.ts` and the Swift files of `src/packs/`: every mutant
+  killed (first run of the two new adapters 26 survivors, most of them
+  because a `describe` parsed a recording while the suite was being
+  collected; that call moved into the tests, redundant conditions were
+  removed and inputs added for the rest).
+- Targeted suites: `test/swift-pack`, `test/verify`, `test/packs`,
+  `loose-rules`, `config`: 1,609 tests green. The whole suite and the parity
+  goldens have not been re-run since `6b07950`; `verify/index.ts` is
+  unchanged since then.
+- One existing test changed: `test/verify/stacks.test.ts` lists the Swift
+  table's fifth analyzer.

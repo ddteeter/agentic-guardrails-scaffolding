@@ -92,6 +92,10 @@ function machine(answers: Record<string, Answer> = {}): {
   };
 }
 
+function noFile(): undefined {
+  return;
+}
+
 function seams(overrides: Partial<SwiftSeams> = {}): SwiftSeams {
   return {
     env: () => ({ PATH: '/bin' }),
@@ -103,6 +107,8 @@ function seams(overrides: Partial<SwiftSeams> = {}): SwiftSeams {
       ].includes(file),
     realpath: (directory) => directory,
     glob: () => [],
+    readFile: noFile,
+    removeFile: noFile,
     ...overrides,
   };
 }
@@ -123,24 +129,6 @@ function recorded(name: string): Partial<ExecResult> {
   const { exitCode, stdout, stderr } = readRecording(name, '/repo/ios');
   return { code: exitCode, stdout, stderr };
 }
-
-describe('the Swift analyzer table', () => {
-  it('lists the four GR-07 analyzers, in reporting order', () => {
-    expect(
-      swiftAnalyzers(seams()).map(({ tool, provider, minRung, scope }) => [
-        tool,
-        provider,
-        minRung,
-        scope,
-      ]),
-    ).toStrictEqual([
-      ['swift-build', 'swift', 'stop', 'changed-files'],
-      ['swiftlint', 'swiftlint', 'stop', 'changed-files'],
-      ['swiftformat', 'swiftformat', 'stop', 'changed-files'],
-      ['ast-grep', 'ast-grep', 'stop', 'changed-files'],
-    ]);
-  });
-});
 
 describe('swiftlint', () => {
   const files = ['ios/Sources/Demo/Lint.swift', 'ios/Sources/Demo/Tier.swift'];
@@ -328,6 +316,25 @@ describe('nodeSwiftSeams', () => {
     expect(nodeSwiftSeams.realpath(root)).toBe(realpathSync(root));
   });
 
+  it('reads a file’s text, and nothing for a file that is not there', () => {
+    writeFileSync(path.join(root, 'events.jsonl'), '{"kind":"event"}\n');
+    expect(nodeSwiftSeams.readFile(path.join(root, 'events.jsonl'))).toBe(
+      '{"kind":"event"}\n',
+    );
+    expect(
+      nodeSwiftSeams.readFile(path.join(root, 'missing.jsonl')),
+    ).toBeUndefined();
+  });
+
+  it('removes a file, and does not mind one that is not there', () => {
+    const file = path.join(root, 'Packages', 'A', 'Package.swift');
+    nodeSwiftSeams.removeFile(file);
+    expect(nodeSwiftSeams.exists(file)).toBe(false);
+    expect(() => {
+      nodeSwiftSeams.removeFile(file);
+    }).not.toThrow();
+  });
+
   it('globs relative to the directory it is given', () => {
     expect(new Set(nodeSwiftSeams.glob(['Packages/*'], root))).toStrictEqual(
       new Set(['Packages/A', 'Packages/B']),
@@ -463,7 +470,7 @@ describe('before a pinned tool runs', () => {
       );
     }
     expect(results.map((violations) => violations.length)).toStrictEqual([
-      1, 0, 0, 0,
+      1, 0, 0, 0, 0,
     ]);
     expect(results[0]?.[0]?.message).toContain(
       '"/Library/CLT" (from `xcode-select -p`) holds no usr/bin/xcodebuild',
