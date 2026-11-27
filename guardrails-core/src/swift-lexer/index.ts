@@ -20,7 +20,9 @@ one token, and a token never crosses a line break.
 - The parentheses of an interpolation are therefore ordinary `punctuation`
   tokens, and the code between them ordinary code tokens. All of them carry
   an `interpolationDepth` of 1 or more, as does a string nested in there.
-- A regex literal is one `regex` token.
+- A regex literal is one `regex` token per line it touches: a multi-line
+  extended one (`#/` at the end of a line, to the next `/#`) yields one for
+  each line of its body, the whole line.
 
 Whitespace between tokens is code; whitespace inside a comment, string or
 regex token is part of that token.
@@ -33,13 +35,14 @@ ACCEPTED LIMITS.
   over-match rather than a miss.
 - A single-line string never continues past its line, even when the line
   ends inside one of its interpolations: the next line starts in code.
-- An extended regex literal `#/.../#` is single-line. The multi-line form is
-  cut off at the end of its opening line, and its body is lexed as code.
-- A bare `/.../` starts where the JavaScript lexer's heuristic says it may:
-  at the start of the line, after `return`, or after an operator or opening
-  punctuator. So a regex after any other keyword is lexed as code, and
-  `x!/2/y`, a division after a postfix operator, as a regex. The same goes
-  for the path of a `#!` line at the top of a script.
+- A `/` starts a bare regex literal by Swift's own position test alone: it
+  is not bound on its left, it closes on its line, it does not end in a
+  space, and no `)` in it closes a parenthesis opened before it. So in code
+  that does not compile (`a /b/ c`) a regex is read where the author meant
+  two divisions, as Swift itself reads it. In a target built in the Swift 5
+  language mode, where a bare `/.../` is not a regex at all, the same is
+  read; a Swift stack requires mode 6. The path of a `#!` line at the top
+  of a script is read as one too.
 - An unspaced `a??b` is two postfix `?`, by the left-bound rule below, where
   Swift reads one `??`.
 - Operator characters outside ASCII are identifier characters here.

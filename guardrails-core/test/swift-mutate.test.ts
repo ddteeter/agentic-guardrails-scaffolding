@@ -157,6 +157,14 @@ describe('generateMutants: output', () => {
     expect(lines).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
+  it.each([
+    ['let open = #/', String.raw`  \(   # a literal parenthesis`, '/#'],
+    [String.raw`_ = try /\(/.firstMatch(in: s)`],
+  ])('reads the parenthesis in the regex of %j as no bracket', (...regex) => {
+    const source = [...regex, 'let big = a >= b'].join('\n');
+    expect(generateMutants({ source }).length).toBeGreaterThan(0);
+  });
+
   it.each(['f(a == b', 'a == b)', 'x = [a == b)}'])(
     'makes nothing of %j, whose brackets do not balance',
     (source) => {

@@ -1,4 +1,4 @@
-import { canRegexFollow, lexAtom, matchAt } from './atoms.js';
+import { lexAtom, matchAt } from './atoms.js';
 import { commentContent, scanBlockComment } from './comments.js';
 import {
   afterCodeToken,
@@ -58,6 +58,18 @@ interface Cursor {
 
 type CommentFrame = Extract<SwiftLexFrame, { kind: 'comment' }>;
 
+type RegexFrame = Extract<SwiftLexFrame, { kind: 'regex' }>;
+
+/**
+ * The opener of a multi-line extended regex literal: `#/`, with any number
+ * of hashes, and nothing but whitespace after it on its line. (Measured
+ * with Swift 6.3.3; with anything else after it the literal is single-line
+ * and ends with the line.)
+ */
+function multilineRegexOpenerPattern(): RegExp {
+  return /(#+)\/\s*$/y;
+}
+
 /**
 Emit the span from the cursor up to `end` as one token and move past it.
 */
@@ -93,6 +105,28 @@ function lexBlockComment(cursor: Cursor, frame: CommentFrame): void {
 }
 
 /**
+ * The cursor is in the body of a multi-line regex: everything up to and
+ * including its closing delimiter, or the rest of the line, is one regex
+ * token. Nothing in the body is code, a comment or a string, so a `"""` or a
+ * `(` there opens nothing.
+ *
+ * The body ends at the first `/` followed by the opener's hashes, wherever
+ * on a line that is. Swift requires the delimiter to start its line and
+ * reports any other as an error, but ends the literal there all the same
+ * (measured), so reading on from it hides nothing.
+ */
+function lexRegexBody(cursor: Cursor, frame: RegexFrame): void {
+  const closer = `/${'#'.repeat(frame.hashes)}`;
+  const at = cursor.text.indexOf(closer, cursor.index);
+  if (at === -1) {
+    emitTo(cursor, 'regex', cursor.text.length);
+    return;
+  }
+  emitTo(cursor, 'regex', at + closer.length);
+  cursor.frames = popFrame(cursor.frames);
+}
+
+/**
 The cursor is in the string `frame`, whose text is scanned from `from` (past
 the opening delimiter when the cursor is on one). The text up to whatever
 ends it is one string token, and that token takes the delimiters with it:
@@ -118,8 +152,8 @@ function lexString(cursor: Cursor, frame: StringFrame, from: number): void {
 }
 
 /**
-The cursor is in code: skip one whitespace character, enter a block comment
-or a string, or lex one atom.
+The cursor is in code: skip one whitespace character, enter a block comment,
+a string or a multi-line regex, or lex one atom.
 */
 function lexCode(cursor: Cursor): void {
   const { text, index } = cursor;
@@ -140,8 +174,17 @@ function lexCode(cursor: Cursor): void {
     lexString(cursor, frame, index + opener.length);
     return;
   }
-  const last = cursor.tokens.findLast((token) => isSignificant(token));
-  const atom = lexAtom(text, index, canRegexFollow(last?.text));
+  const regexOpener = matchAt(multilineRegexOpenerPattern(), text, index);
+  if (regexOpener !== undefined) {
+    // The token takes the whitespace that ends the line with it.
+    emitTo(cursor, 'regex', text.length);
+    cursor.frames = [
+      ...cursor.frames,
+      { kind: 'regex', hashes: regexOpener.indexOf('/') },
+    ];
+    return;
+  }
+  const atom = lexAtom(text, index);
   emitTo(cursor, atom.kind, index + atom.text.length);
   cursor.frames = afterCodeToken(cursor.frames, atom.text);
 }
@@ -154,6 +197,10 @@ function step(cursor: Cursor): void {
   }
   if (frame?.kind === 'string') {
     lexString(cursor, frame, cursor.index);
+    return;
+  }
+  if (frame?.kind === 'regex') {
+    lexRegexBody(cursor, frame);
     return;
   }
   lexCode(cursor);

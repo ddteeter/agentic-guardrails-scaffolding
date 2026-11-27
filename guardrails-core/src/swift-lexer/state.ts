@@ -6,9 +6,12 @@ One open construct the lexer is inside of.
   Only a `multiline` one survives the end of a line.
 - `interpolation`: the code of a `\(...)` in the string frame below it, with
   `parens` parentheses open, counting the interpolation's own.
+- `regex`: the body of a multi-line extended regex literal, opened by a
+  `#/` with `hashes` hashes at the end of its line.
 */
 export type SwiftLexFrame =
   | { readonly kind: 'comment'; readonly depth: number }
+  | { readonly kind: 'regex'; readonly hashes: number }
   | {
       readonly kind: 'string';
       readonly hashes: number;

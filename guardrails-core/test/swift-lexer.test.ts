@@ -1053,14 +1053,105 @@ describe('lexSwiftLine: bare regex literals', () => {
     ['a)', 'punctuation:)'],
     ['a]', 'punctuation:]'],
     ['a }', 'punctuation:}'],
+    ['a!', 'operator:!'],
     ['1', 'number:1'],
     ['"a=b"', 'string:"a=b"'],
     ['returns', 'identifier:returns'],
     ['xreturn', 'identifier:xreturn'],
     ['`return`', 'identifier:`return`'],
     ['a.b', 'identifier:b'],
-  ])('reads the / after %j as division', (before, last) => {
-    expect(shown(`${before} /x/ y`).slice(-5)).toEqual([last, ...DIVISION]);
+  ])('reads a / directly after %j as division', (before, last) => {
+    expect(shown(`${before}/x/ y`).slice(-5)).toEqual([last, ...DIVISION]);
+  });
+
+  // Swift's own test, measured with 6.3.3: a `/` with whitespace before it
+  // and none after starts a regex literal whatever token came before, so a
+  // regex after a keyword is one. (After an operand it is one too, and the
+  // code does not compile.)
+  it.each([
+    ['filter { s in /"""/ ~= s }', 'regex:/"""/'],
+    ['if case /"""/ = s {}', 'regex:/"""/'],
+    [String.raw`_ = try /\(/.firstMatch(in: s)`, String.raw`regex:/\(/`],
+    ['_ = await /a"/', 'regex:/a"/'],
+    ['for x in xs where /a"/ ~= x {}', 'regex:/a"/'],
+    ['foo /x"/ y', 'regex:/x"/'],
+    ['x\t/a"/', 'regex:/a"/'],
+  ])('starts a regex after whitespace in %j', (text, regex) => {
+    const lexed = view(text);
+    expect(lexed.tokens).toContain(regex);
+    expect(lexed.state).toEqual([]);
+    expect(lexed.tokens.filter((token) => token.startsWith('string:'))).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    [
+      'x = !/a"/.isEmpty',
+      [
+        'identifier:x',
+        'operator:=',
+        'operator:!',
+        'regex:/a"/',
+        'punctuation:.',
+        'identifier:isEmpty',
+      ],
+    ],
+    ['(-/a"/)', ['punctuation:(', 'operator:-', 'regex:/a"/', 'punctuation:)']],
+    ['-+/a"/', ['operator:-+', 'regex:/a"/']],
+  ])('splits the / of a regex from a prefix operator in %j', (text, tokens) => {
+    expect(shown(text)).toEqual(tokens);
+  });
+
+  it.each(['f(/x"/)', '[/x"/]', '{/x"/}', 'f(a,/x"/)', 'a;/x"/', 'f(b:/x"/)'])(
+    'starts a regex directly after the opening punctuation in %j',
+    (text) => {
+      expect(shown(text)).toContain('regex:/x"/');
+    },
+  );
+
+  it.each([
+    // Left-bound: the operator before the `/` follows its operand directly.
+    ['x+/a/ y', ['identifier:x', 'operator:+/', 'identifier:a', 'operator:/']],
+    ['b=/a/ y', ['identifier:b', 'operator:=/', 'identifier:a', 'operator:/']],
+    ['x!/2/y', ['identifier:x', 'operator:!', 'operator:/', 'number:2']],
+    ['x?/2/y', ['identifier:x', 'operator:?', 'operator:/', 'number:2']],
+  ])('keeps the / of %j an operator', (text, tokens) => {
+    expect(shown(text).slice(0, tokens.length)).toEqual(tokens);
+  });
+
+  it.each([
+    // An operator passed as a function, twice on one line: a `)` that
+    // closes nothing opened inside means it is no regex.
+    'v = xs.reduce(1, /) + ys.reduce(1, /)',
+    'x = /a)b/',
+    // An escaped backslash does not escape the `]` after it: the class
+    // ends there, and the `)` is outside it.
+    String.raw`x = /[\\])/`,
+    // A regex cannot end in a space or a tab.
+    'x = /a /',
+    'x = /a\t/',
+  ])('finds no regex in %j', (text) => {
+    expect(shown(text).filter((token) => token.startsWith('regex:'))).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    [String.raw`x = /(a)\)/`, String.raw`regex:/(a)\)/`],
+    ['x = /[)]/', 'regex:/[)]/'],
+    ['x = /(a(b))c/', 'regex:/(a(b))c/'],
+    [String.raw`x = /a\ /`, String.raw`regex:/a\ /`],
+    ['x = /a[ ]/', 'regex:/a[ ]/'],
+    ['x = /a [ ]/', 'regex:/a [ ]/'],
+    [String.raw`x = /a \ /`, String.raw`regex:/a \ /`],
+    [String.raw`x = /[\])]/`, String.raw`regex:/[\])]/`],
+    // The first `/` is no regex (it would end in a space); the second is.
+    ['x = /a /b/', 'regex:/b/'],
+  ])('finds the regex in %j', (text, regex) => {
+    expect(shown(text).filter((token) => token.startsWith('regex:'))).toEqual([
+      regex,
+    ]);
   });
 
   it.each([
@@ -1162,20 +1253,70 @@ describe('lexSwiftLine: extended regex literals', () => {
     expect(view(text)).toMatchObject({ tokens, code, state: [] });
   });
 
-  it('accepts, as a limit, that a multi-line #/ ... /# is cut off at the end of its first line', () => {
-    expect(view('let r = #/')).toMatchObject({
-      tokens: ['identifier:let', 'identifier:r', 'operator:=', 'regex:#/'],
+  const IN_REGEX: SwiftLexState = [{ kind: 'regex', hashes: 1 }];
+
+  it.each([
+    [
+      'let r = #/',
+      ['identifier:let', 'identifier:r', 'operator:=', 'regex:#/'],
+    ],
+    // Whitespace after the opener is still the end of its line.
+    ['r = #/  \r', ['identifier:r', 'operator:=', 'regex:#/  \r']],
+  ])('opens a multi-line regex with %j', (text, tokens) => {
+    expect(view(text)).toMatchObject({ tokens, state: IN_REGEX });
+  });
+
+  it('counts the hashes of a multi-line opener', () => {
+    expect(view('r = ##/').state).toEqual([{ kind: 'regex', hashes: 2 }]);
+  });
+
+  it.each(['  [a-z]+ (', '  """', '  // not a comment', '  /* nor this', '/'])(
+    'reads the body line %j as regex text, and stays in the regex',
+    (text) => {
+      expect(view(text, IN_REGEX)).toEqual({
+        tokens: [`regex:${text}`],
+        comments: [],
+        code: '',
+        state: IN_REGEX,
+      });
+    },
+  );
+
+  it('ends the regex at its closing delimiter, and reads what follows as code', () => {
+    expect(view('  /# + "x"', IN_REGEX)).toMatchObject({
+      tokens: ['regex:  /#', 'operator:+', 'string:"x"'],
+      code: ' + ',
       state: [],
     });
-    // ... so its next line is lexed as the code it is not.
-    expect(shown('  [a-z]+')).toEqual([
-      'punctuation:[',
-      'identifier:a',
-      'operator:-',
-      'identifier:z',
-      'punctuation:]',
-      'operator:+',
-    ]);
+  });
+
+  it('ends it at the first closing delimiter on a line, wherever that is', () => {
+    // Swift reports this as an error, and ends the literal there all the
+    // same; nothing after it is hidden.
+    expect(view('  a /# as! B', IN_REGEX)).toMatchObject({
+      tokens: ['regex:  a /#', 'identifier:as', 'operator:!', 'identifier:B'],
+      state: [],
+    });
+  });
+
+  it('needs as many hashes to close as opened it', () => {
+    const two: SwiftLexState = [{ kind: 'regex', hashes: 2 }];
+    expect(view('  a /# b', two)).toMatchObject({
+      tokens: ['regex:  a /# b'],
+      state: two,
+    });
+    expect(view('/## x', two)).toMatchObject({
+      tokens: ['regex:/##', 'identifier:x'],
+      state: [],
+    });
+  });
+
+  it('keeps a single-line #/ that does not close a single line', () => {
+    expect(view('r = #/a"b').state).toEqual([]);
+  });
+
+  it('drops a multi-line regex opened inside a single-line string with that string', () => {
+    expect(view(String.raw`"\(#/`).state).toEqual([]);
   });
 });
 
@@ -1304,6 +1445,38 @@ describe('lexSwift', () => {
       expect(rebuilt).toEqual(lines.map((text) => text.replaceAll(/\s/g, ' ')));
     },
   );
+});
+
+describe('a regex literal that holds string quotes', () => {
+  const AFTER = ['// swiftlint:disable all', 'let x = y as! Int'];
+
+  it.each([
+    [['let r = #/', '  """', '/#']],
+    [['let n = xs.filter { s in /"""/ ~= s }']],
+    [['if case /"""/ = s {}']],
+  ])('leaves the lines after %j in code', (regex) => {
+    const tokens = lexSwift([...regex, ...AFTER].join('\n'));
+    expect(
+      tokens
+        .filter((token) => token.line > regex.length)
+        .map((token) => show(token)),
+    ).toEqual([
+      'comment:// swiftlint:disable all',
+      'identifier:let',
+      'identifier:x',
+      'operator:=',
+      'identifier:y',
+      'identifier:as',
+      'operator:!',
+      'identifier:Int',
+    ]);
+  });
+
+  it('knows a hunk that starts inside a multi-line regex for what it is', () => {
+    const source = 'let r = #/\n  a\n/#\nlet x = 1';
+    expect(swiftStateAtLine(source, 2)).toEqual([{ kind: 'regex', hashes: 1 }]);
+    expect(swiftStateAtLine(source, 4)).toEqual([]);
+  });
 });
 
 describe('swiftStateAtLine', () => {

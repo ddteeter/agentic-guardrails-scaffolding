@@ -1582,6 +1582,37 @@ section says otherwise, this one is the later word.
   for "this file was not mutated", and a second channel for one case is
   not worth it.
 
+### The lexer's regex literals
+
+A regex literal the lexer read as code could open a string that was not
+there: three double quotes inside one swallowed every directive and escape
+below it in the file until the next three, and a `(` inside one unbalanced
+the file for the mutant generator. Two shapes were read as code: a bare
+`/…/` after any keyword but `return`, and the body of a multi-line
+`#/ … /#`. Both are now read as Swift 6.3.3 was measured to read them
+(`swiftc -frontend -dump-parse -swift-version 6` over one-line probes):
+
+- **Where a bare regex starts** is a matter of position alone. The `/` is
+  not bound on its left (whitespace, the start of the line or one of
+  `( [ { , ; :` is before it, or before the run of operator characters
+  that is: `!/x/` is a prefix operator and a regex), the literal closes on
+  its line, does not start or end in a space or tab, and no `)` in it
+  closes a parenthesis opened before it (escapes and `[…]` classes aside).
+  The token before it does not matter: after `in`, `case`, `try`, `await`
+  it is a regex, and after an operand and a space it is one too, in code
+  that then does not compile. A `/` directly after its operand
+  (`x!/2/y`, `a/b/c`) is an operator, which the old heuristic read as a
+  regex.
+- **A multi-line extended regex** opens with `#/` (any number of hashes)
+  and nothing but whitespace after it on the line. Every line of its body
+  is one `regex` token, to the first `/` followed by the same hashes.
+  Swift wants that delimiter at the start of a line and reports any other
+  as an error, but ends the literal there all the same, so the lexer does.
+
+**Guess 41:** a target built in the Swift 5 language mode, where a bare
+`/…/` is two operators, is read by the Swift 6 rule. A Swift stack
+requires mode 6 (`swift-settings`), so such a target is already a finding.
+
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
 ### For the session that takes GR-10: read this first

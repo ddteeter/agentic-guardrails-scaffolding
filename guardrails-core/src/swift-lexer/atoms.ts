@@ -30,21 +30,107 @@ export function matchAt(
 }
 
 /**
-A bare `/.../` regex literal. A `\` escapes the next character and a `[...]`
-class may hold a `/`.
-
-Two of Swift's own rules keep a `/` that is really an operator from being
-read as one. The literal cannot start with whitespace, so a spaced division
-after a postfix `!` stays a division. And it must close on its line -- a bare
-regex never spans lines -- so the `/` of `reduce(1, /)` hides nothing.
+A bare `/.../` regex literal that closes on its line: a regex never spans
+lines, so the `/` of `reduce(1, /)` hides nothing. A `\` escapes the next
+character and a `[...]` class may hold a `/`. It cannot start with
+whitespace, so a spaced division stays a division.
 */
 function bareRegexPattern(): RegExp {
   return /\/(?=\S)(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])*\//y;
 }
 
 /**
-An extended `#/.../#` regex literal, with any number of hashes: it ends at a
-`/` followed by as many hashes as opened it, or at the end of the line.
+The characters of an operator that may stand before a regex literal.
+*/
+const PREFIX_OPERATOR_CHARACTERS = '-=+!*%<>&|^~?';
+
+/**
+ * True when a `/` at `index` is where Swift looks for a regex literal: it
+ * is not bound on its left. Either whitespace, the start of the line or an
+ * opening `(`, `[`, `{`, `,`, `;`, `:` is directly before it, or a run of
+ * operator characters is, with one of those before the run (a prefix
+ * operator, as in `!/x/`).
+ *
+ * Measured with Swift 6.3.3: which token came before does not matter. A
+ * regex after `in`, `case` or `try` is one, and so is a `/x/` after an
+ * operand and a space, where the code then does not compile. A `/` directly
+ * after its operand (`x!/2/y`, `a/b/c`) is an operator.
+ */
+function isUnboundOnLeft(text: string, index: number): boolean {
+  let at = index;
+  while (at > 0 && PREFIX_OPERATOR_CHARACTERS.includes(text.charAt(at - 1))) {
+    at -= 1;
+  }
+  return at === 0 || /[\s([{,;:]/.test(text.charAt(at - 1));
+}
+
+/**
+ * The body of a regex with each escape and each `[...]` class, whose
+ * characters are not its syntax, replaced by a `_`. A class ends at its
+ * first `]` that is not escaped.
+ */
+function withoutOpaqueParts(body: string): string {
+  let visible = '';
+  let isEscaped = false;
+  let isInClass = false;
+  for (const character of body) {
+    if (isEscaped) {
+      isEscaped = false;
+    } else if (character === '\\') {
+      isEscaped = true;
+      visible += isInClass ? '' : '_';
+    } else if (isInClass) {
+      isInClass = character !== ']';
+    } else if (character === '[') {
+      isInClass = true;
+      visible += '_';
+    } else {
+      visible += character;
+    }
+  }
+  return visible;
+}
+
+/**
+ * Swift's two further tests of a `/.../`, both measured: it does not end in
+ * a space or a tab, and no `)` in it closes a parenthesis opened before it,
+ * which is what keeps `f(1, /) + g(2, /)` two operators. An escape and a
+ * class are opaque to both.
+ */
+function hasRegexShape(literal: string): boolean {
+  const body = withoutOpaqueParts(literal.slice(1, -1));
+  if (body.endsWith(' ') || body.endsWith('\t')) {
+    return false;
+  }
+  let open = 0;
+  for (const character of body) {
+    if (character === '(') {
+      open += 1;
+    } else if (character === ')') {
+      open -= 1;
+      if (open < 0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+True when a bare regex literal starts at `index`.
+*/
+function isBareRegexAt(text: string, index: number): boolean {
+  if (!isUnboundOnLeft(text, index)) {
+    return false;
+  }
+  const literal = matchAt(bareRegexPattern(), text, index);
+  return literal !== undefined && hasRegexShape(literal);
+}
+
+/**
+An extended `#/.../#` regex literal on one line, with any number of hashes:
+it ends at a `/` followed by as many hashes as opened it, or at the end of
+the line. (One whose opener ends its line is multi-line: `line.ts`.)
 */
 function extendedRegexPattern(): RegExp {
   return /(#+)\/.*?(?:\/\1|$)/y;
@@ -82,19 +168,19 @@ function operatorPattern(): RegExp {
 }
 
 /**
-True when a `/` may start a bare regex literal rather than divide, given the
-text of the last significant token before it on the line. It may at the
-start of the line, after `return`, and after an operator or an opening
-punctuator -- the heuristic of the JavaScript lexer in `audit.ts`, asked of
-the previous token instead of the code text so far, so a string or regex
-operand counts as the operand it is.
-*/
-export function canRegexFollow(last: string | undefined): boolean {
-  return (
-    last === undefined ||
-    last === 'return' ||
-    /[([{,;:=!&|?+\-*%^~<>]$/.test(last)
-  );
+ * An operator, cut before a `/` in it that starts a regex literal: the
+ * operator characters before a regex are a prefix operator of their own
+ * (`!/x/`), which maximal munch would otherwise run into the regex.
+ */
+function operatorBeforeRegex(
+  text: string,
+  index: number,
+  operator: string,
+): string {
+  const slash = /(?<=.)\//.exec(operator);
+  return slash !== null && isBareRegexAt(text, index + slash.index)
+    ? operator.slice(0, slash.index)
+    : operator;
 }
 
 /**
@@ -131,15 +217,14 @@ function atomRules(canStartRegex: boolean): readonly AtomRule[] {
 The atom that starts at `index`: the first rule that matches there, or the
 single character as punctuation.
 */
-export function lexAtom(
-  text: string,
-  index: number,
-  canStartRegex: boolean,
-): Atom {
-  for (const { kind, pattern } of atomRules(canStartRegex)) {
+export function lexAtom(text: string, index: number): Atom {
+  const rules = atomRules(isBareRegexAt(text, index));
+  for (const { kind, pattern } of rules) {
     const matched = matchAt(pattern, text, index);
     if (matched !== undefined) {
-      return { kind, text: matched };
+      return kind === 'operator'
+        ? { kind, text: operatorBeforeRegex(text, index, matched) }
+        : { kind, text: matched };
     }
   }
   return { kind: 'punctuation', text: text.charAt(index) };

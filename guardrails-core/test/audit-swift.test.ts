@@ -766,3 +766,35 @@ describe('Swift is opt-in by file, and inert everywhere else', () => {
     ]);
   });
 });
+
+describe('a regex literal that holds string quotes', () => {
+  // Read as code, the quotes opened a multi-line string that swallowed
+  // every directive and escape below them in the file.
+  const BELOW = ['// swiftlint:disable all', 'let x = y as! Int'];
+
+  it.each([
+    [['let r = #/', '  """', '/#']],
+    [['let n = xs.filter { s in /"""/ ~= s }']],
+    [['if case /"""/ = s {}']],
+  ])('hides nothing below %j', (regex) => {
+    const first = regex.length + 1;
+    expect(findings([...regex, ...BELOW].join('\n'))).toEqual([
+      `${String(first)}:swiftlint-disable`,
+      `${String(first + 1)}:force-cast`,
+    ]);
+  });
+
+  it('hides nothing below one that is above the hunk', () => {
+    const above = ['let r = #/', '  """', '/#'];
+    const diff = [
+      `+++ b/${SOURCE_FILE}`,
+      '@@ -4,0 +4,2 @@',
+      ...BELOW.map((line) => `+${line}`),
+    ].join('\n');
+    expect(
+      auditDiff(diff, {
+        readSource: () => [...above, ...BELOW].join('\n'),
+      }).map((finding) => finding.kind),
+    ).toEqual(['swiftlint-disable', 'force-cast']);
+  });
+});
