@@ -58,6 +58,22 @@ export interface RepoFacts {
    */
   readonly existingAnalyzers:
     Readonly<Record<string, AnalyzerMode>> | undefined;
+  /**
+  What the repository holds of Swift (GR-11).
+  */
+  readonly swift: SwiftFacts;
+}
+
+interface SwiftFacts {
+  /**
+   * The top-level directory of each tracked `Package.swift`, sorted; `.` for
+   * a manifest at the top of the repository. Empty when there is none.
+   */
+  readonly roots: readonly string[];
+  /**
+  Does `guardrails.config.json` already configure a `swift` stack?
+  */
+  readonly hasStack: boolean;
 }
 
 /**
@@ -114,6 +130,42 @@ function hasAny(
   );
 }
 
+/**
+ * The Swift roots of the repository: where its tracked package manifests
+ * are, by top-level directory. Asked of git, so an ignored `.build`
+ * checkout's manifests are not found. A git that cannot answer finds none.
+ */
+async function detectSwiftRoots(exec: Exec, cwd: string): Promise<string[]> {
+  const result = await exec(
+    'git',
+    ['ls-files', '--', 'Package.swift', '*/Package.swift'],
+    { cwd },
+  );
+  if (result.code !== 0) {
+    return [];
+  }
+  const roots = result.stdout
+    .split('\n')
+    .filter((file) => file !== '')
+    .map((file) =>
+      file.includes('/') ? file.slice(0, file.indexOf('/')) : '.',
+    );
+  return [...new Set(roots)].toSorted((left, right) =>
+    left.localeCompare(right),
+  );
+}
+
+/**
+Does the config's `stacks` hold an entry whose pack is `swift`?
+*/
+function hasSwiftStack(config: unknown): boolean {
+  const stacks: unknown = isRecord(config) ? config.stacks : undefined;
+  return (
+    Array.isArray(stacks) &&
+    stacks.some((stack) => isRecord(stack) && stack.pack === 'swift')
+  );
+}
+
 async function detectBaseBranch(exec: Exec, cwd: string): Promise<string> {
   const result = await exec(
     'git',
@@ -151,9 +203,10 @@ export async function detect(options: DetectOptions): Promise<RepoFacts> {
     options.readJson ?? ((filePath) => readJsonFile(filePath).parsed);
 
   const repoRoot = await resolveRepoRoot(exec, cwd);
-  const [baseBranch, hooksPath] = await Promise.all([
+  const [baseBranch, hooksPath, swiftRoots] = await Promise.all([
     detectBaseBranch(exec, repoRoot),
     detectHooksPath(exec, repoRoot),
+    detectSwiftRoots(exec, repoRoot),
   ]);
 
   const packageJson = readJson(path.join(repoRoot, 'package.json'));
@@ -210,5 +263,9 @@ export async function detect(options: DetectOptions): Promise<RepoFacts> {
       ? pickAnalyzers(analyzersField(readJson(configPath)))
       : undefined,
     manifest,
+    swift: {
+      roots: swiftRoots,
+      hasStack: hasSwiftStack(readJson(configPath)),
+    },
   };
 }

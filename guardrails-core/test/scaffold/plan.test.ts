@@ -47,6 +47,7 @@ function facts(manifest?: ScaffoldManifest): RepoFacts {
     manifest,
     hooksPath: undefined,
     existingAnalyzers: undefined,
+    swift: { roots: [], hasStack: false },
   };
 }
 

@@ -48,6 +48,7 @@ function facts(over: Partial<RepoFacts> = {}): RepoFacts {
     existingAnalyzers: undefined,
     manifest: undefined,
     hooksPath: undefined,
+    swift: { roots: [], hasStack: false },
     ...over,
   };
 }

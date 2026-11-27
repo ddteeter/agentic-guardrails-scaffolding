@@ -19,9 +19,56 @@ import type { ScaffoldDecisions } from './plan.js';
  * `sanctionedSuppressions` starts empty on purpose: every entry is a reviewed
  * grant, and seeding one would be granting an exemption nobody asked for.
  */
+/**
+The `root` that means the repository itself.
+*/
+const REPOSITORY = '.';
+
+/**
+ * The `stacks` block for a repository with Swift (GR-11): a `swift` stack
+ * per root, and before them a `typescript` stack at the top that leaves
+ * those roots alone, unless the top is itself a Swift root. No pins, no
+ * allowlist and no mutation scope: each is the adopter's decision, and the
+ * plan's note says what a Swift stack still needs.
+ */
+function stacksSeed(swiftRoots: readonly string[]): object[] {
+  const swift = swiftRoots.map((root) => ({ pack: 'swift', root }));
+  return swiftRoots.includes(REPOSITORY)
+    ? swift
+    : [
+        {
+          pack: 'typescript',
+          root: REPOSITORY,
+          exclude: swiftRoots.map((root) => `${root}/**`),
+        },
+        ...swift,
+      ];
+}
+
+/**
+ * A starter SwiftLint configuration for a Swift root (GR-11): `strict`, so
+ * every finding is an error and the gate can block on SwiftLint's exit, and
+ * the opt-in rules the stack's contract names that SwiftLint leaves off by
+ * default. Nothing that switches a check off: no `disabled_rules`, and no
+ * `excluded` (the analyzer hands SwiftLint the changed files, so a `.build`
+ * directory is never linted, and an added `excluded` line is itself a
+ * finding of the diff auditor).
+ */
+export const SWIFTLINT_SEED = `# Seeded once by \`guardrails init\`; yours to edit from here.
+# Every finding is an error: the gate blocks on SwiftLint’s exit.
+strict: true
+opt_in_rules:
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - fatal_error_message
+  - discouraged_optional_boolean
+  - unowned_variable_capture
+`;
+
 export function guardrailsConfigSeed(
   baseBranch: string,
   decisions: ScaffoldDecisions,
+  swiftRoots: readonly string[],
 ): string {
   return `${JSON.stringify(
     {
@@ -29,6 +76,7 @@ export function guardrailsConfigSeed(
       enforcement: decisions.enforcement,
       distribution: decisions.distribution,
       analyzers: decisions.analyzers,
+      ...(swiftRoots.length > 0 && { stacks: stacksSeed(swiftRoots) }),
       sanctionedSuppressions: [],
     },
     undefined,

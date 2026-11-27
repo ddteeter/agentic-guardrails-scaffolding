@@ -19,6 +19,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { spawnExec } from '../../src/exec.js';
+import { SWIFTLINT_SEED } from '../../src/scaffold/seeds.js';
 import type { StackConfig } from '../../src/packs/pack.js';
 import { stackPacks } from '../../src/verify/index.js';
 import type { Violation } from '../../src/violation.js';
@@ -28,6 +29,7 @@ import {
   DEAD_CODE,
   FAILING_TESTS,
   LAYERED_PACKAGE,
+  LINTED,
   LIVE_PACKAGE,
   PARTLY_COVERED,
   RICH_MANIFEST,
@@ -344,4 +346,26 @@ describe('the commit-rung package analyzers against the real tools', () => {
       expect(places(violations)).toStrictEqual(at);
     },
   );
+});
+
+describe('the SwiftLint config `guardrails init` seeds, under the real SwiftLint', () => {
+  const seeded = packageOnDisk({
+    '.swiftlint.yml': SWIFTLINT_SEED,
+    'Sources/Demo/Lint.swift': LINTED,
+  });
+
+  it('is accepted as written, and makes every finding an error', async () => {
+    const violations = await analyze(
+      'swiftlint',
+      seeded(),
+      ['Sources/Demo/Lint.swift'],
+      stack(),
+    );
+    expect(
+      violations.map(({ ruleId, line, severity }) => [ruleId, line, severity]),
+    ).toStrictEqual([
+      ['swiftlint/force_cast', 2, 'error'],
+      ['swiftlint/force_unwrapping', 3, 'error'],
+    ]);
+  });
 });

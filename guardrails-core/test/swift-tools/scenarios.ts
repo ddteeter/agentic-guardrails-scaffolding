@@ -110,7 +110,7 @@ const LINT_CONFIG = `opt_in_rules:
   - force_unwrapping
 `;
 
-const LINTED = `public func lint(_ value: Any, _ text: String?) -> Int {
+export const LINTED = `public func lint(_ value: Any, _ text: String?) -> Int {
     let number = value as! Int
     return number + text!.count
 }

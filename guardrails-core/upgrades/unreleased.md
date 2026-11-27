@@ -117,6 +117,14 @@ version: unreleased
   something Periphery reports. `periphery/` rules route to the thorough
   fixer: removing code that is reached in a way the index cannot see is
   green and wrong.
+- **`guardrails init` knows about Swift.** It finds the repository's Swift
+  roots (the top-level directory of each tracked `Package.swift`), seeds a
+  strict `.swiftlint.yml` under each root once (an existing one is never
+  touched), and gives a freshly seeded `guardrails.config.json` a `stacks`
+  block with a `swift` stack per root. An existing config is not edited:
+  when it has no `swift` stack, `init --plan` says what to add. The seeded
+  stack has no `tools` pins, so its lint, format and dead-code tools are off
+  until you pin them; `init` installs and pins nothing.
 - **Autofix covers Swift.** After an edit to a `.swift` file in a Swift
   stack, `guardrails autofix` runs `swiftformat` and then
   `swiftlint lint --fix` on it.

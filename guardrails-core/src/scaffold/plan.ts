@@ -15,6 +15,7 @@ import {
   silentlySkippedAnalyzers,
   silentSkipWarning,
 } from '../verify/index.js';
+import { CONFIG_FILE_NAME } from '../config.js';
 import { effectiveAnalyzers, type RepoFacts } from './detect.js';
 import { foreignHooksPath, foreignHooksPathWarning } from './hooks-path.js';
 import { isSharedPath } from './merge.js';
@@ -81,6 +82,14 @@ const SEED_ONCE_PATHS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Seeded once wherever it sits: a Swift root's SwiftLint config (GR-11),
+ * which lives under the root rather than at a path known in advance.
+ */
+function isSeedOnceByName(path: string): boolean {
+  return path.slice(path.lastIndexOf('/') + 1) === '.swiftlint.yml';
+}
+
+/**
  * Paths where init merges only its own entries, leaving the rest of the file
  * untouched -- spec §6.4 SHARED. The consumer is expected to own these files,
  * so they never produce `drift`. `isSharedPath` (from `merge.ts`) is the
@@ -90,7 +99,7 @@ const SEED_ONCE_PATHS: ReadonlySet<string> = new Set([
  * lists that could drift apart.
  */
 export function classifyFile(path: string): FileClass {
-  if (SEED_ONCE_PATHS.has(path)) {
+  if (SEED_ONCE_PATHS.has(path) || isSeedOnceByName(path)) {
     return 'seed-once';
   }
   if (isSharedPath(path)) {
@@ -244,6 +253,38 @@ function decideFile(
   );
 }
 
+const SWIFT_STACK_NEEDS =
+  'A Swift stack needs macOS with Xcode ("developerDir" on the stack when ' +
+  '`xcode-select -p` is the Command Line Tools). SwiftLint, SwiftFormat, ' +
+  'Periphery and ast-grep each run only once the stack’s "tools" pins its ' +
+  'exact version, so until then the stack builds and tests and lints ' +
+  'nothing. Set "mutate" to hold code to the coverage floor, and give a ' +
+  'Linux CI job `--stack=typescript`.';
+
+/**
+ * What a repository with Swift packages and no `swift` stack is told
+ * (GR-11): that the config init is about to seed has the stack, or, for a
+ * config that is already there and so never edited, what to add to it; and
+ * either way what a Swift stack needs that init can neither install nor
+ * decide.
+ */
+function swiftNote(
+  swift: RepoFacts['swift'],
+  isSeedingConfig: boolean,
+): string | undefined {
+  if (swift.roots.length === 0 || swift.hasStack) {
+    return undefined;
+  }
+  const found = `Swift packages were found under ${swift.roots.join(', ')}`;
+  return isSeedingConfig
+    ? `${found}, and the ${CONFIG_FILE_NAME} this seeds has a "swift" ` +
+        `stack for each. ${SWIFT_STACK_NEEDS}`
+    : `${found}, and ${CONFIG_FILE_NAME} has no "swift" stack, so nothing ` +
+        `gates them. init never edits an existing config: add a "stacks" ` +
+        `entry { "pack": "swift", "root": "<root>" } for each, and exclude ` +
+        `"<root>/**" from the typescript stack. ${SWIFT_STACK_NEEDS}`;
+}
+
 export function planScaffold(input: PlanInput): ScaffoldPlan {
   // `Object.entries` (rather than `Object.keys` + index access) keeps
   // `desiredContent` typed as `string`, not `string | undefined` -- with
@@ -289,6 +330,14 @@ export function planScaffold(input: PlanInput): ScaffoldPlan {
   const existingHooksPath = foreignHooksPath(input.facts.hooksPath);
   if (existingHooksPath !== undefined) {
     warnings.push(foreignHooksPathWarning(existingHooksPath));
+  }
+
+  const swift = swiftNote(
+    input.facts.swift,
+    input.current[CONFIG_FILE_NAME] === undefined,
+  );
+  if (swift !== undefined) {
+    warnings.push(swift);
   }
 
   const silent = silentlySkippedAnalyzers(

@@ -266,6 +266,11 @@ describe('detect', () => {
         args: ['config', '--get', 'core.hooksPath'],
         cwd: '/repo',
       },
+      {
+        command: 'git',
+        args: ['ls-files', '--', 'Package.swift', '*/Package.swift'],
+        cwd: '/repo',
+      },
     ]);
   });
 
@@ -350,5 +355,88 @@ describe('detect', () => {
     const result = await detect({ exec, cwd: repoRoot });
     expect(result.hasStrykerConfig).toBe(true);
     expect([...result.declaredProviders]).toEqual(['eslint']);
+  });
+});
+
+describe('Swift (GR-11)', () => {
+  const LIST = 'git ls-files -- Package.swift */Package.swift';
+
+  function listing(stdout: string): Exec {
+    return fakeExec({ [LIST]: ok(stdout) });
+  }
+
+  it('finds no Swift root in a repository with no package manifest', async () => {
+    const found = await facts({});
+    expect(found.swift).toStrictEqual({ roots: [], hasStack: false });
+  });
+
+  it('asks git for the tracked manifests, from the repository root', async () => {
+    const { exec, calls } = recordingFakeExec();
+    await facts({}, exec);
+    expect(calls.filter(({ args }) => args[0] === 'ls-files')).toStrictEqual([
+      {
+        command: 'git',
+        args: ['ls-files', '--', 'Package.swift', '*/Package.swift'],
+        cwd: '/repo',
+      },
+    ]);
+  });
+
+  it('reads the top-level directory of each manifest as a root, once, in order', async () => {
+    const found = await facts(
+      {},
+      listing(
+        [
+          'mac/Package.swift',
+          'ios/Packages/Core/Package.swift',
+          'ios/Packages/UI/Package.swift',
+          '',
+        ].join('\n'),
+      ),
+    );
+    expect(found.swift.roots).toStrictEqual(['ios', 'mac']);
+  });
+
+  it('reads a manifest at the top as the repository itself', async () => {
+    const found = await facts(
+      {},
+      listing('Package.swift\nTools/Lint/Package.swift\n'),
+    );
+    expect(found.swift.roots).toStrictEqual(['.', 'Tools']);
+  });
+
+  it('finds none when git cannot list the files', async () => {
+    const failed = await facts(
+      {},
+      fakeExec({
+        [LIST]: { stdout: 'ios/Package.swift\n', stderr: 'fatal', code: 128 },
+      }),
+    );
+    expect(failed.swift.roots).toStrictEqual([]);
+  });
+
+  it.each([
+    [
+      'a swift stack',
+      [
+        { pack: 'typescript', root: '.' },
+        { pack: 'swift', root: 'ios' },
+      ],
+      true,
+    ],
+    ['only a typescript stack', [{ pack: 'typescript', root: '.' }], false],
+    ['no stacks', undefined, false],
+    ['stacks that are not a list', { pack: 'swift' }, false],
+    ['a stack that is not an object', ['swift', 3], false],
+  ])('reads a config with %s', async (_label, stacks, hasStack) => {
+    const found = await facts({
+      '/repo/guardrails.config.json': { stacks },
+    });
+    expect(found.swift.hasStack).toBe(hasStack);
+  });
+
+  it('reads a config that is not an object as having no Swift stack', async () => {
+    const found = await facts({ '/repo/guardrails.config.json': 'nope' });
+    expect(found.swift.hasStack).toBe(false);
   });
 });
