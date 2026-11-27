@@ -19,6 +19,7 @@ import {
   defaultTrigger,
   isStackPackId,
 } from './packs/stacks.js';
+import { parseSwiftStackKeys } from './packs/swift-stack-keys.js';
 import {
   type AnalyzerMode,
   type Rung,
@@ -896,16 +897,25 @@ function pickStackRoot(value: unknown): string | undefined {
 }
 
 /**
+A usable `stacks` entry, and what was dropped from inside it.
+*/
+interface ParsedStack {
+  stack: StackConfig;
+  warnings: string[];
+}
+
+/**
  * One `stacks` entry. `pack` and `root` decide whether the entry can be
  * used at all; every other key keeps its default unless it is the right
- * type. Keys a later pack will read (`tools`, `mutate`, …) are accepted and
- * ignored here: each is parsed where its analyzer arrives, beside the code
- * that gives it meaning.
+ * type. A Swift stack's own keys are read by `parseSwiftStackKeys`, which
+ * names what it drops. Keys a later package will read (`mutate`,
+ * `allowlist`, …) are accepted and ignored here: each is parsed where its
+ * analyzer arrives, beside the code that gives it meaning.
  */
 function parseStackEntry(
   entry: unknown,
   position: number,
-): ParsedEntry<StackConfig> {
+): ParsedEntry<ParsedStack> {
   const label = `stacks entry ${String(position)}`;
   if (!isRecord(entry)) {
     return { malformed: `${label} is not an object; ignored` };
@@ -924,17 +934,25 @@ function parseStackEntry(
       malformed: `${label} has no root inside the repository; ignored`,
     };
   }
+  const swift =
+    pack === 'swift'
+      ? parseSwiftStackKeys(entry, label)
+      : { keys: {}, warnings: [] };
   return {
     value: {
-      pack,
-      root,
-      exclude: pickNames(entry.exclude),
-      wholeProjectTrigger: pickString(
-        entry.wholeProjectTrigger,
-        defaultTrigger(pack),
-        WHOLE_PROJECT_TRIGGERS,
-      ),
-      debugTargets: pickNames(entry.debugTargets),
+      stack: {
+        pack,
+        root,
+        exclude: pickNames(entry.exclude),
+        wholeProjectTrigger: pickString(
+          entry.wholeProjectTrigger,
+          defaultTrigger(pack),
+          WHOLE_PROJECT_TRIGGERS,
+        ),
+        debugTargets: pickNames(entry.debugTargets),
+        ...swift.keys,
+      },
+      warnings: swift.warnings,
     },
   };
 }
@@ -966,7 +984,11 @@ function pickStacks(value: unknown): StacksConfig {
       ],
     };
   }
-  return { configured: values, warnings: malformed };
+  return {
+    configured: values.map(({ stack }) => stack),
+    // Dropped entries first, then what was dropped from inside a kept one.
+    warnings: [...malformed, ...values.flatMap(({ warnings }) => warnings)],
+  };
 }
 
 /**

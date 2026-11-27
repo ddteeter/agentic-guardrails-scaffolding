@@ -30,9 +30,32 @@ export type StackPackId = 'typescript' | 'swift';
 export type WholeProjectTrigger = 'always' | 'stack-changes';
 
 /**
-One entry of `stacks`, after parsing: every key present, defaults applied.
-*/
-export interface StackConfig {
+ * The keys only a Swift stack has. Each is absent when the entry does not
+ * set it (and always absent for another pack), so its reader supplies the
+ * default.
+ */
+export interface SwiftStackKeys {
+  /**
+   * The Xcode developer directory every Swift tool runs with, as
+   * `DEVELOPER_DIR`. Absent means the environment's own.
+   */
+  developerDir?: string;
+  /**
+   * The exact version of each tool the stack is gated with. A tool pinned
+   * here is one the repository asked for.
+   */
+  tools?: Readonly<Record<string, string>>;
+  /**
+  Repo-relative globs of the directories that hold a `Package.swift`.
+  */
+  packages?: readonly string[];
+}
+
+/**
+ * One entry of `stacks`, after parsing: every common key present with its
+ * default applied, and the Swift keys the entry set.
+ */
+export interface StackConfig extends SwiftStackKeys {
   pack: StackPackId;
   /**
   Repo-relative POSIX directory with no trailing slash; `.` is the root.

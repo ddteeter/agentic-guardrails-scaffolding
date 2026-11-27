@@ -1237,3 +1237,175 @@ describe('stacks (GR-02)', () => {
     });
   });
 });
+
+describe('stacks: the Swift keys (GR-07)', () => {
+  const ios = {
+    pack: 'swift',
+    root: 'ios',
+    exclude: [],
+    wholeProjectTrigger: 'stack-changes',
+    debugTargets: [],
+  };
+
+  it('reads developerDir, tools and packages of a Swift stack', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          developerDir: ' /Applications/Xcode.app/Contents/Developer ',
+          tools: { swiftlint: '0.65.1', ' ast-grep ': ' 0.51.3 ' },
+          packages: ['ios/Packages/*', ' ios/Tools/Lint '],
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          ...ios,
+          developerDir: '/Applications/Xcode.app/Contents/Developer',
+          tools: { swiftlint: '0.65.1', 'ast-grep': '0.51.3' },
+          packages: ['ios/Packages/*', 'ios/Tools/Lint'],
+        },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('leaves each key out of a Swift stack that does not set it', () => {
+    expect(stacksOf([{ pack: 'swift', root: 'ios' }])).toStrictEqual({
+      configured: [ios],
+      warnings: [],
+    });
+  });
+
+  it('reads none of them for a TypeScript stack', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'typescript',
+          root: '.',
+          developerDir: '/Applications/Xcode.app/Contents/Developer',
+          tools: { swiftlint: '0.65.1' },
+          packages: ['ios/Packages/*'],
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          pack: 'typescript',
+          root: '.',
+          exclude: [],
+          wholeProjectTrigger: 'always',
+          debugTargets: [],
+        },
+      ],
+      warnings: [],
+    });
+  });
+
+  it.each([
+    ['a relative path', 'Xcode.app/Contents/Developer'],
+    ['a blank string', ' '],
+    ['a number', 3],
+  ])('drops a developerDir that is %s, and says so', (_label, written) => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', developerDir: written }]),
+    ).toStrictEqual({
+      configured: [ios],
+      warnings: [
+        'stacks entry 1: developerDir is not an absolute path; ignored',
+      ],
+    });
+  });
+
+  it.each([
+    ['a list', ['swiftlint']],
+    ['a string', 'swiftlint@0.65.1'],
+  ])('drops a tools block that is %s, and says so', (_label, tools) => {
+    expect(stacksOf([{ pack: 'swift', root: 'ios', tools }])).toStrictEqual({
+      configured: [ios],
+      warnings: [
+        'stacks entry 1: tools is not an object of tool to version; ignored',
+      ],
+    });
+  });
+
+  it('drops a pin that is not exactly x.y.z, naming the tool and the entry', () => {
+    expect(
+      stacksOf([
+        { pack: 'typescript', root: '.' },
+        {
+          pack: 'swift',
+          root: 'ios',
+          tools: {
+            swiftlint: '0.65',
+            swiftformat: '^0.64.7',
+            periphery: 3,
+            xcodegen: '2.46.0-beta',
+            xcbeautify: 'v3.2.1',
+            'ast-grep': '0.51.3',
+            '  ': '1.2.3',
+          },
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          pack: 'typescript',
+          root: '.',
+          exclude: [],
+          wholeProjectTrigger: 'always',
+          debugTargets: [],
+        },
+        { ...ios, tools: { 'ast-grep': '0.51.3' } },
+      ],
+      warnings: [
+        'stacks entry 2: tools.swiftlint is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools.swiftformat is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools.periphery is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools.xcodegen is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools.xcbeautify is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools has a pin with no tool name; ignored',
+      ],
+    });
+  });
+
+  it('reads a pin whose parts have several digits', () => {
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', tools: { a: '10.2.3', b: '1.2.30' } },
+      ]).configured?.[0]?.tools,
+    ).toStrictEqual({ a: '10.2.3', b: '1.2.30' });
+  });
+
+  it('keeps an empty tools block as one that pins nothing', () => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', tools: {} }]).configured,
+    ).toStrictEqual([{ ...ios, tools: {} }]);
+  });
+
+  it('reads packages that is not a list as none, and keeps only names', () => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', packages: 'ios/Packages/*' }])
+        .configured,
+    ).toStrictEqual([ios]);
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', packages: [3, ' ', 'ios/A'] }])
+        .configured,
+    ).toStrictEqual([{ ...ios, packages: ['ios/A'] }]);
+  });
+
+  it('names dropped entries first, then what was dropped inside kept ones', () => {
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', developerDir: 'relative' },
+        'nonsense',
+        { pack: 'swift', root: 'mac', tools: 3 },
+      ]).warnings,
+    ).toStrictEqual([
+      'stacks entry 2 is not an object; ignored',
+      'stacks entry 1: developerDir is not an absolute path; ignored',
+      'stacks entry 3: tools is not an object of tool to version; ignored',
+    ]);
+  });
+});
