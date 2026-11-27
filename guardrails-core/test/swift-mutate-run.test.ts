@@ -49,6 +49,7 @@ interface Step {
   code?: number;
   signal?: string;
   timedOut?: true;
+  spawnFailed?: true;
   stdout?: string;
   stderr?: string;
 }
@@ -116,6 +117,9 @@ function harness(
         code: step.code ?? 0,
         ...(step.signal !== undefined && { signal: step.signal }),
         ...(step.timedOut !== undefined && { timedOut: step.timedOut }),
+        ...(step.spawnFailed !== undefined && {
+          spawnFailed: step.spawnFailed,
+        }),
         stdout: step.stdout ?? '',
         stderr: step.stderr ?? '',
       });
@@ -650,6 +654,35 @@ describe('swiftMutate', () => {
       'swift-mutate: could not mirror pkgs/Core into the sandbox: denied',
     ]);
   });
+
+  it.each([
+    ['test', 'swift test --skip-build'],
+    ['build', 'swift build --build-tests'],
+  ])(
+    'exits 3, with no report, when a mutant’s swift %s could not be started',
+    async (step, command) => {
+      // A command that never ran exits "1" like a failed test run, and a
+      // failed test run is a kill: the mutant would count as caught by
+      // tests that were never started.
+      const { seams, lines, read } = harness(
+        withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
+        (call, onDisk) =>
+          call.args[0] === step && onDisk(TIER) !== COMPARE
+            ? { code: 1, spawnFailed: true, stderr: 'spawn swift EAGAIN' }
+            : {},
+      );
+
+      const code = await swiftMutate(ARGS, seams);
+
+      expect(code).toBe(3);
+      expect(read(REQUEST.reportPath)).toBeUndefined();
+      expect(lines).toStrictEqual([
+        `swift-mutate: Error: could not start ${command}: spawn swift ` +
+          `EAGAIN. No verdict can be trusted from a run whose commands do ` +
+          `not start.`,
+      ]);
+    },
+  );
 
   it('exits 3 naming a source file it cannot read', async () => {
     const { seams, lines, calls } = harness(withRequest(REQUEST, {}));

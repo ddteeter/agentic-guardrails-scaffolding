@@ -122,8 +122,13 @@ interface Ran {
 }
 
 /**
-`swift` with `args` in the sandbox's package, stopped at `limitMs`, timed.
-*/
+ * `swift` with `args` in the sandbox's package, stopped at `limitMs`, timed.
+ *
+ * Throws when the command could not be started. Such a result reads as an
+ * exit of 1, and a test run that exits 1 is a kill and a build that does a
+ * compile error: under pressure for processes, mutants no test ever saw
+ * would be counted caught, or dropped. The run ends instead.
+ */
 async function swift(
   seams: WorkerSeams,
   sandbox: Sandbox,
@@ -136,6 +141,12 @@ async function swift(
     env: seams.env,
     timeoutMs: limitMs,
   });
+  if (result.spawnFailed === true) {
+    throw new Error(
+      `could not start swift ${args.join(' ')}: ${result.stderr.trim()}. ` +
+        `No verdict can be trusted from a run whose commands do not start.`,
+    );
+  }
   return { args, limitMs, result, ms: seams.now() - started };
 }
 

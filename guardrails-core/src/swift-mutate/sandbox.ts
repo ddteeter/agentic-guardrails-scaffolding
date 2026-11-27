@@ -31,6 +31,11 @@ export interface SpawnResult {
   It was stopped for running longer than its `timeoutMs`.
   */
   readonly timedOut?: true;
+  /**
+   * It could not be started at all (no process, no file descriptor). Its
+   * `code` then reads 1, like a command that ran and failed.
+   */
+  readonly spawnFailed?: true;
   readonly stdout: string;
   readonly stderr: string;
 }

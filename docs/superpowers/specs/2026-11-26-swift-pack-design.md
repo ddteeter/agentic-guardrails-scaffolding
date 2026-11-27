@@ -1729,6 +1729,12 @@ unsafe ones.
   debug-target exemption. **Not closed, by choice:** a platform check is
   taken at its word. `#if os(Windows)` in an iOS target is dead code too,
   and the auditor does not know what platforms a target is built for.
+- **A runner command that could not be started.** A `swift test` that
+  never started (no process to be had) came back as an exit of 1, which
+  is what a test run that caught the mutant looks like: `Killed`. A build
+  that never started was `CompileError`. The runner's spawn result now
+  carries `spawnFailed`, and the one function every `swift` command goes
+  through throws on it, so the run ends with exit 3 and no report.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
