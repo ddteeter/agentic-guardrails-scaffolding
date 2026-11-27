@@ -257,6 +257,34 @@ version: unreleased
   line where the gate would pass it. `.jscpd.json` and `jscpd.json` join
   the fixer's denylist.
 
+- **`swift-app-build`, at the push rung: the app target is built.** A
+  Swift stack names its app with `"app": { "xcodegen": "ios/project.yml",
+"scheme": "DemoApp" }` (the XcodeGen spec, repo-relative, and the scheme
+  to build), and pins `xcodegen` in `tools`. At push, when a file of the
+  stack changed, and always at ci, the gate runs `xcodegen generate` and
+  then `xcodebuild build` of that scheme for a generic iOS device, with
+  no simulator and `CODE_SIGNING_ALLOWED=NO`. An `app` whose stack does
+  not pin `xcodegen` is `guardrails/analyzer-failed`, not a skipped build.
+- **The project is generated on every run, in place**, beside the spec,
+  over whatever project is there. A generated project lists files, so a
+  stale one builds clean without a file added since. Keep the generated
+  `.xcodeproj` out of git; a repository that commits it will see it
+  rewritten.
+- **What it reports.** An error is `swift-app-build/<issue type>` at its
+  file and line (`swift-app-build/swift-compiler-error`), or at the spec
+  when it is in no file (a link failure is `swift-app-build/error`). A
+  warning in a file of the repository blocks like an error; the warnings
+  a build raises that are in no file are not reported. A spec XcodeGen
+  refuses is `swift-app-build/project-spec`, with what XcodeGen said. A
+  scheme the project does not have, a killed build and an unreadable
+  result are `guardrails/analyzer-failed`.
+- **What it leaves on disk:** the derived data, under `<stack
+root>/.build/guardrails-app-build/`, with a `.gitignore` of its own, so
+  the next build is incremental. It is the size of a build and is never
+  deleted by the gate. Xcode also writes `.swiftpm/xcode/` inside each
+  local package the app depends on; ignore `.swiftpm/`.
+- xcbeautify is not used by any analyzer, and a stack need not pin it.
+
 ## Instructions this supersedes
 
 - **Any instruction to commit part of a file** (`git add -p`, "stage only

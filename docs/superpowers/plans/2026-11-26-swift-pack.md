@@ -622,3 +622,40 @@ true`) with nothing left running out of the sandboxes afterwards, one
   and were re-tested alone; all seven were re-scored.
 - Every other push-rung analyzer was clean. `test:coverage` and
   `check:graph`, the rest of the pre-push hook, were not part of this run.
+
+## GR-10 (a sixth session on `sprint/swift-pack-2`)
+
+Design: "GR-10 — `swift-app-build`, the app-target build" in the design
+doc. Built in three commits after it: the `app` key, the analyzer, the
+documents.
+
+### Verification log, GR-10
+
+#### Measured by hand, before the design (Xcode 26.6, XcodeGen 2.49.0, xcbeautify 3.2.1)
+
+- A one-file SwiftUI app, generated and built for `generic/platform=iOS`
+  with `CODE_SIGNING_ALLOWED=NO`: 5.8 s cold, 74 MB of derived data.
+- A project generated before a file was added built clean, exit 0, with a
+  type error in that file. Generated again, the same build failed, exit 65.
+- `--project <dir>` generation left a local package's `relativePath`
+  wrong for the new place.
+- The result bundle, through `xcresulttool get build-results`: a compiler
+  error, a warning under warnings-as-errors, a plain warning, an error in
+  a local package, a link failure and a missing scheme, each read. Lines
+  count from zero.
+- xcbeautify over the failed build's log: exit 0.
+
+#### The analyzer (`6f96b0e`)
+
+- Ten scenarios recorded through the real tools; a second recording of
+  each left every file as it was.
+- The adapter and the analyzer against the recordings, with the pack,
+  policy and stack-table suites: 62 files, 1,931 tests passed.
+- The parity goldens with the upgrade-notes, gate, auditor and scaffold
+  suites: 19 files, 1,452 tests passed; no golden changed.
+- The commit gate ran mutation testing over the commit: three survivors
+  (a scratch directory already removed, the analyzer run with no changed
+  Swift file, an empty `catch`) and one function over the complexity
+  limit; all fixed, and the gate then passed.
+- The live suite, whole: 84 passed, 154 s.
+- Not run: the whole suite, the push rung, `check:graph`.

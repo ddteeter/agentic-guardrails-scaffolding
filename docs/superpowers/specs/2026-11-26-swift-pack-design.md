@@ -2157,12 +2157,16 @@ holding `*` is written beside it, as the mutation runner writes its own.
 
 ### Reading the verdict
 
-`parseBuildResults(json, roots, spec, project)` answers whether the text
-was a report, its `status`, and the violations:
+`parseBuildResults(json, roots, spec)` answers the violations of a report,
+or nothing when the text is not the report of a build that ran to a
+verdict (not JSON, a list that is not issues, a `status` that is neither
+`succeeded` nor `failed`):
 
 - An issue is **located** when its `sourceURL` is a `file:` URL inside
-  the repository, not under `.build`, and not inside the generated
-  project. Its line is `StartingLineNumber` plus one, when there is one.
+  the repository, not under `.build`, and not at or inside a `.xcodeproj`
+  or `.xcworkspace` (a link failure is reported against the generated
+  project). Its line is `StartingLineNumber` plus one, when that is a
+  whole number.
 - Every entry of `errors` is a violation: at its file when located, at the
   spec otherwise (the link failure, a duplicate output, anything Xcode
   reports against the project).
@@ -2172,21 +2176,42 @@ was a report, its `status`, and the violations:
 - The rule id is `swift-app-build/` and the issue type in lower case with
   each run of other characters a hyphen: `swift-app-build/swift-compiler-error`,
   `swift-app-build/no-usage`, `swift-app-build/error`.
+- An issue the build raises twice (the same place and message) is
+  reported once.
 
 What a run comes to:
 
-| what happened                                               | reported                                                            |
-| ----------------------------------------------------------- | ------------------------------------------------------------------- |
-| XcodeGen exits non-zero                                     | `swift-app-build/project-spec` at the spec, with what XcodeGen said |
-| XcodeGen exits 0 and names no project                       | `guardrails/analyzer-failed`                                        |
-| `xcodebuild` or `xcresulttool` is killed                    | `guardrails/analyzer-failed` (killed)                               |
-| the bundle cannot be read, whatever `xcodebuild` exited     | `guardrails/analyzer-failed`, with `xcodebuild`'s own output        |
-| status `succeeded` or `failed`                              | the violations above                                                |
-| `xcodebuild` non-zero and no violation (the missing scheme) | `guardrails/analyzer-failed`, with `xcodebuild`'s own output        |
+| what happened                                               | reported                                                                         |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| a tool cannot be started                                    | nothing here: the orchestrator reports it missing                                |
+| XcodeGen exits non-zero                                     | `swift-app-build/project-spec` at the spec, with what XcodeGen said              |
+| XcodeGen exits 0 and names no project                       | `guardrails/analyzer-failed` at the spec                                         |
+| XcodeGen or `xcodebuild` is killed                          | `guardrails/analyzer-failed` (killed); nothing after it is run                   |
+| the report gives no verdict, after a build that exited 0    | `guardrails/analyzer-failed`, with what `xcresulttool` said or how it was killed |
+| the report gives no verdict, after a build that exited else | `guardrails/analyzer-failed`, with what `xcodebuild` said (the missing scheme)   |
+| the report gives a verdict                                  | its violations                                                                   |
+| `xcodebuild` non-zero and a verdict with no violation       | `guardrails/analyzer-failed`, with what `xcodebuild` said                        |
 
-The last row is the general rule here (a non-zero exit with nothing
-parsed), and it is why a `notRequested` report's own error is not taken:
-stderr names the scheme, the report does not.
+A `notRequested` report's own error is not taken: stderr names the scheme,
+the report does not.
+
+### As built
+
+- `swift-pack/app-build-adapter.ts` reads XcodeGen's line and the report;
+  `swift-pack/swift-app-build-analyzer.ts` is the three spawns;
+  `runAppBuild` in `analyzers.ts` is the table's entry, placed before
+  `swift-mutate` so the build is not behind the machine's lock.
+- The `.gitignore` is written through the seam the mutation analyzer
+  writes its request through (`MutationSeams.writeFile`), which is now
+  what any analyzer that writes into the repository uses.
+- The recording harness runs a scenario's `setup` commands before the one
+  it records and keeps how each exited (`setupExitCodes`, one string): an
+  `app-build-*` scenario generates and builds, and records what
+  `xcresulttool` printed. A build log is not recorded; nothing reads one.
+- Ten recordings: `xcodegen-generate`, `xcodegen-unknown-target-type`,
+  `xcodegen-missing-sources`, `xcodebuild-no-scheme`, and `app-build-`
+  `clean`, `type-error`, `warning`, `package-error`, `link-error` and
+  `no-scheme`.
 
 ### Not covered
 
@@ -2207,6 +2232,28 @@ stderr names the scheme, the report does not.
   fails with Xcode's own message. Not measured.
 - The Release configuration, archives, and anything about the built
   bundle (GR-20).
+
+### What was run, and what was not
+
+- **Run:** every suite a commit touched. The parity goldens with the
+  upgrade-notes, gate, auditor and scaffold suites (19 files, 1,452
+  tests): no golden changed. The live suite, whole, against Xcode 26.6
+  and the pinned tools at `6f96b0e`: **84 passed, 154 s** (71 before, ten
+  new scenarios, three cases of the analyzer through the registered
+  pack). Lint, typecheck, format, knip, dependency-cruiser and the
+  duplication scan over the whole repository.
+- **Mutation testing:** the commit gate of the analyzer's commit
+  (`6f96b0e`) ran it over that commit's lines, found three survivors and
+  one over-complex function, and passed once they were fixed (two
+  timed-out mutants re-tested alone, both re-scored). The gate of the
+  `app` key's commit (`1edaa04`) deferred it: the lock was busy.
+- **Not run:** the whole suite, and the push rung over these commits.
+  The Linux half of CI has not seen the new recordings; they are read
+  with no toolchain, like the others. `check:graph` has not run.
+- **Never run over a real app.** The fixture is one SwiftUI file, alone
+  and with a one-file local package. No timing from a real app exists, no
+  remote package has been resolved through it, and no macro or plugin has
+  met it.
 
 ### GR-10 open questions
 
@@ -2236,7 +2283,62 @@ Guesses, numbered on from the handoff's list:
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
-### For the session that takes GR-10: read this first
+### After GR-10: read this first
+
+Written by the sixth session on the branch, which built GR-10 ("GR-10 —
+`swift-app-build`, the app-target build", above) and stopped there.
+**Every package the lane was given is built.** Nothing is pushed.
+
+**Where it stands.** Four commits after `7700ef8`: the design
+(`6efb398`), the `app` stack key (`1edaa04`), the analyzer with its
+adapter, recordings and live cases (`6f96b0e`), and this handoff. What was
+and was not run is in the GR-10 section; in short, the live suite is
+green at 84, no parity golden changed, and neither the whole suite nor
+the push rung has run over these four.
+
+**What is left, none of it this lane's to start:**
+
+- The push rung and the whole suite over steps 1 to 4, from a clean
+  clone, which the coordinator runs.
+- The owner's release-call items: `QUESTIONS.md` entries 23 and 24, and
+  the numbered guesses (39 to 61).
+- The app's settings held to `requiredSettings`, and a spec that
+  `include`s another: "Not covered" in the GR-10 section, with what a
+  design would need.
+- A `--stack=swift` gate job in CI, and the first run of `swift-live` on
+  a real runner. The CI installer (`scripts/ci-swift-tools.sh`) already
+  installs XcodeGen at its pin. **The live suite now needs an iOS SDK on
+  the runner** (the app scenarios build for a generic iOS device), and
+  whether the hosted `macos-26` image's Xcode has one was not checked.
+
+**What the next change will meet:**
+
+- A recorded scenario may have `setup` commands. A scenario that needs a
+  project generated or built first uses them, and records the command
+  whose output an adapter reads.
+- `MutationSeams.writeFile` is what any analyzer writes into the
+  repository through; the app build writes its `.gitignore` with it.
+- An analyzer that is whole-project and not at the commit rung is in the
+  list of `test/swift-pack/manifest-analyzers.test.ts`.
+- A stack declares `xcodegen` by naming an `app` (`packs/swift.ts`).
+
+**Traps met here:**
+
+- **Prettier re-wraps a recording's JSON list**, and a re-recording then
+  differs for no reason. Keep a recorded list as one string
+  (`setupExitCodes`, as `command` already was).
+- **The same seven-line opening in two functions is a duplication
+  finding** once what precedes it also matches. The fix that held was a
+  helper that takes the rest of the function (`fromObject` in
+  `swift-stack-keys.ts`).
+- **A `catch` that returns what the code after it would return anyway is
+  an equivalent mutant.** Use `parseJsonText`, whose own tests kill it.
+- **XcodeGen prints a path without `/private`** whatever form it was
+  given, as SwiftLint does; `rootForms` already covers it.
+- The live suite's last `mutate` case starts the built CLI: `npm run
+build` before it, as before.
+
+### For the session that takes GR-10: the handoff before it
 
 Written by the fifth session on the branch, which built `swift-dupes`
 ("`swift-dupes` — the Swift duplication analyzer", above) and stopped
@@ -2410,15 +2512,15 @@ GR-10 itself: "Where GR-15 stands, and where GR-10 starts", below.
 
 ### What this lane built
 
-| package | what                                                                                         | state       |
-| ------- | -------------------------------------------------------------------------------------------- | ----------- |
-| GR-07   | `swift-build`, `swiftlint`, `swiftformat`, `ast-grep`; autofix; `tools` pins; `developerDir` | done        |
-| GR-09   | `swift-test` and the interim coverage floor                                                  | done        |
-| GR-08   | `swift-settings`, `spm-lock`, `swift-imports`, `periphery`                                   | done        |
-| GR-11   | `init` detection, the SwiftLint seed, the seeded `stacks` block                              | done        |
-| GR-15   | the mutation runner, its report, lock, ledger and analyzer                                   | done        |
-| -       | the import counts and the `sanctions-check` report (`QUESTIONS.md` entries 10 and 21)        | done        |
-| GR-10   | the app-target build adapter                                                                 | not started |
+| package | what                                                                                         | state |
+| ------- | -------------------------------------------------------------------------------------------- | ----- |
+| GR-07   | `swift-build`, `swiftlint`, `swiftformat`, `ast-grep`; autofix; `tools` pins; `developerDir` | done  |
+| GR-09   | `swift-test` and the interim coverage floor                                                  | done  |
+| GR-08   | `swift-settings`, `spm-lock`, `swift-imports`, `periphery`                                   | done  |
+| GR-11   | `init` detection, the SwiftLint seed, the seeded `stacks` block                              | done  |
+| GR-15   | the mutation runner, its report, lock, ledger and analyzer                                   | done  |
+| -       | the import counts and the `sanctions-check` report (`QUESTIONS.md` entries 10 and 21)        | done  |
+| GR-10   | `swift-app-build`, the app-target build (a sixth session)                                    | done  |
 
 GR-15 and the two owner decisions were built by a second session on the
 same branch (commits `2d9d7a9` to the head), after the first had finished.
@@ -2551,8 +2653,9 @@ machine to them:
   re-record.
 - **Every run of a Swift stack**, in a consumer: the stack's `tools` block is
   the consumer's own copy of the pins, and a tool whose installed version
-  differs does not run and reports `guardrails/analyzer-failed`. XcodeGen and
-  xcbeautify are pinned for GR-10 and have no analyzer yet.
+  differs does not run and reports `guardrails/analyzer-failed`. XcodeGen is
+  `swift-app-build`'s provider (GR-10). xcbeautify is pinned and no
+  analyzer runs it: it exits 0 whatever `xcodebuild` did.
 
 Moving a pin: change `pins.ts` (and the same pin, with its archive's
 checksum, in `scripts/ci-swift-tools.sh`, which installs the tools on the
@@ -2704,6 +2807,14 @@ allowlist (42); every line of an ast-grep rule file (43); every line
 inside `stacks` (44); the lowercase rule for an attribute's arguments (45);
 build inputs by extension (46).
 
+51 to 61. GR-10's, under "GR-10 open questions": the verdict is read
+from the result bundle (51); xcbeautify is on nobody's path (52); the
+project is generated in place on every run (53); where the derived data
+is kept (54); the one build setting passed (55); which warnings block
+(56); an error in no file goes to the spec (57); the rule ids (58); an
+`app` declares the analyzer (59); one app per stack (60); no lock and no
+time limit (61).
+
 ### Dogfooding findings (in `plan.md`, "Roadmap: fixer-loop hardening")
 
 1. The fixer's scope-lock refused a new file, so a duplication fix put the
@@ -2723,6 +2834,12 @@ build inputs by extension (46).
    the counts; and the duplication check again paired two unrelated
    interfaces.
 8. Committing a module before its caller is blocked for unused exports.
+9. A fixer read a current duplication finding as stale and edited
+   nothing: fallow's clone starts mid-function, and a fixer has no shell
+   to re-run the scan (GR-10).
+10. With the lock free, one commit gate's fixer run killed two survivors,
+    removed an equivalent mutant and split a function, all correctly
+    (GR-10).
 
 ### What was and was not re-run at the end
 
@@ -2777,16 +2894,10 @@ for the owner or a later package:
 - **It has never run over a real package**, only the fixture. The first
   run over one needs the machine's lock and the coordinator's go.
 
-GR-10 (the app-target build adapter, `swift-app-build`, at push and ci,
-against a fixture XcodeGen project) is not started. XcodeGen 2.49.0 and
-xcbeautify 3.2.1 are pinned and version-checked by the live suite and have
-no analyzer yet. **No project has been generated with XcodeGen 2.49.0
-yet**: the plan's spikes measured 2.46.0, the owner moved the pin on
-2026-11-27, and only `xcodegen --version` has run at the new one. GR-10's
-first recording is the first real use. Start as every adapter here did: record `xcodegen
-generate` and `xcodebuild build` (generic iOS destination, no simulator)
-over a tiny fixture project, held as strings, then write the parser
-against the recordings.
+GR-10 is built: "GR-10 — `swift-app-build`, the app-target build", above,
+and the handoff's first subsection. XcodeGen 2.49.0 has now generated
+projects here (the fixture app, alone and with a local package), and what
+it was measured to do is in that section.
 
 ### Open questions for the owner
 

@@ -427,6 +427,24 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **A fixer read a current manifest as stale, and did nothing
+  (2026-11-27, open; the Swift-pack lane, GR-10).** A
+  `fallow/code-duplication` finding named two lines of one file. fallow
+  starts a clone wherever its tokens start, here in the closing lines of
+  the function before each copy, so the two lines looked unrelated to
+  anything duplicated. With no shell to re-run the scan, the fixer
+  concluded the line numbers predated the file, edited nothing, and asked
+  for a fresh manifest; the main agent ran the scan and fixed it. The
+  same block counted three advisory `mutation-deferred` warnings in its
+  "5 violation(s)". Candidate: put fallow's `fragment` (or its first
+  distinctive line) in the violation's message, so a reader without a
+  shell can see what is duplicated.
+- **The loop did what it is for (2026-11-27; the same lane).** With the
+  lock free, one commit gate ran mutation testing and handed the thorough
+  fixer three survivors and a complexity finding; it killed two with
+  tests, removed an equivalent mutant by using `parseJsonText` instead of
+  a local `catch`, and split the function. All four held when compiled
+  and tested by the main agent, and the gate passed on the next commit.
 - **Every commit waited a minute for a lock it could not get (2026-11-27,
   open; found on the Swift-pack lane, closing the review's silent passes).**
   Twenty-three commits in one session each waited the commit rung's full

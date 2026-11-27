@@ -316,6 +316,12 @@ Nothing but `xcodegen --version` has run at it: the plan's spikes measured
 2.46.0, and no project has been generated with 2.49.0 yet. GR-10's first
 recording will be its first real use.
 
+**Since (GR-10):** 2.49.0 has generated the fixture app's project, alone
+and with a local package, and `swift-app-build` is recorded against it.
+What it was measured to do is in the design, "GR-10 — `swift-app-build`".
+A YAML `false` for a build setting is written `NO`, as the auditor's rule
+for `project.yml` assumed.
+
 The original entry follows.
 
 XcodeGen 2.49.0 was released on 2026-11-25. The plan's spikes measured
