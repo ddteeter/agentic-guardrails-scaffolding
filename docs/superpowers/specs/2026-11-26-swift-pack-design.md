@@ -1894,8 +1894,10 @@ jscpd --no-tips --format swift --mode weak --min-tokens 70 --min-lines 5
 ```
 
 - **The files are named one by one**: what `git ls-files --cached --others
---exclude-standard` lists under the stack root that ends in `.swift`,
-  is still on disk (a deleted file is listed until its deletion is staged,
+--exclude-standard -- <stack root>/*.swift` lists (asked from the
+  repository root, as every git command here is: inside a hook git is told
+  where its directory is and takes the working directory for the top of
+  the work tree), is still on disk (a deleted file is listed until its deletion is staged,
   and one missing path costs the whole report), is the stack's own (not
   under its `exclude`), is not a package manifest (`Package.swift`, or a
   version-specific `Package@swift-6.0.swift`: two manifests are near
@@ -1907,8 +1909,14 @@ jscpd --no-tips --format swift --mode weak --min-tokens 70 --min-lines 5
   every member is a violation that names the others, as `fallow-adapter`
   does and for its reasons. jscpd's own `--changed` reads git itself and
   writes a baseline into the repository.
-- **A run that exits non-zero, is killed, or leaves no report that
-  parses is `guardrails/analyzer-failed`.** Exit 0 means "read the report".
+- **The report is the verdict, whatever the exit code.** A scan that was
+  killed, or left no report that reads as one, is
+  `guardrails/analyzer-failed`, at exit 0 too. A scan that exits non-zero
+  and leaves a report is judged by the report: a `threshold` or `exitCode`
+  in the repository's own jscpd config does that, and the report is as
+  complete as any other. The report is written to a temporary directory
+  made for the run and removed after it, so one from an earlier run is
+  never read.
 - The rule id is `jscpd/code-duplication`, never fixable, and loose (the
   `jscpd/` family in `loose-rules.ts`): the cheapest green edit to a clone
   is rarely the right one.
@@ -1960,12 +1968,22 @@ more thing to audit.
   `jscpd:ignore-start` and `jscpd:ignore-end` are findings (the second
   hides its own line).
 - **`tool-config-escape`** for the four config locations, every added
-  line: `.jscpd.json` in any directory, `jscpd.json` in a `.config`
-  directory, and in any `package.json` the lines of its `jscpd` value
-  (found the way the `stacks` block of `guardrails.config.json` is).
-  `"jscpd": "5.4.3"` under `devDependencies` is a version, not a config,
-  and is not flagged: a string cannot be a config. Nothing in a jscpd
-  config can make the gate's run stricter, since the flags it passes win.
+  line: `.jscpd.json`, `.config/jscpd.json`, `.config/.jscpd.json`, and
+  in `package.json` the lines of its top-level `jscpd` value (followed
+  bracket by bracket from the top of the file, so a key of that name
+  deeper in it is another thing). `"jscpd": "5.4.3"` under
+  `devDependencies` is a version, not a config, and is not flagged.
+  Nothing in a jscpd config can make the gate's run stricter, since the
+  flags it passes win.
+- **The gate holds those four only under a Swift stack's root**, which is
+  where the scan is run and so the only place jscpd reads them from: the
+  gate tells the auditor the stacks (`jscpdConfigFilesOf`). A repository
+  with no Swift stack has none, so a TypeScript repository that uses jscpd
+  for itself sees no change. **Guess 50:** a caller that does not know the
+  stacks (`guardrails audit`, `guardrails sanction`, and the re-derived
+  count of a sanction) goes by name instead and over-matches: `audit` can
+  print a line of a jscpd config the gate would pass. Those callers do not
+  know a stack's `debugTargets` or `importRules` either.
 - The two file names are on the fixer denylist; `package.json` already is.
 - `dupesExclude` is inside `stacks`, where every added line is already a
   finding, and `sanctions-check` prints a change to it.
@@ -1982,9 +2000,77 @@ more thing to audit.
 - A config in the user's home directory, and the global git excludes
   file, were not tried.
 
+### What was run, and what was not
+
+- Each commit's own suites, lint, typecheck, format, knip and
+  dependency-cruiser. The live guard: 35 cases against the real jscpd
+  5.4.3 on macOS, 5 seconds.
+- By hand, through the built CLI in a scratch repository: `verify` with
+  no jscpd installed (`guardrails/analyzer-missing`, with the npm
+  command), with it (both sides of a copy), and the commit gate over a
+  staged marker and a staged `jscpd` value in `package.json` (both
+  flagged).
+- **Not run:** the whole suite, the parity goldens, and mutation testing
+  over any of these commits (every commit gate deferred it). The Linux
+  binary of jscpd has not run: the live guard is in the default suite, so
+  CI's first run of it is that. `check:graph` has not run; `fallow
+dead-code` by hand reports one finding that is not this work's, the
+  export name `RETESTED_REASON` in two files.
+
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
-### For the session that takes `swift-dupes` and GR-10: read this first
+### For the session that takes GR-10: read this first
+
+Written by the fifth session on the branch, which built `swift-dupes`
+("`swift-dupes` — the Swift duplication analyzer", above) and stopped
+there. **GR-10 is not started.** Its starting point is unchanged: "Where
+GR-15 stands, and where GR-10 starts", below, and the earlier handoffs
+that follow this one.
+
+**Where it stands.** Eight commits after `8593af7`: the design, the
+adapter, the auditor's `dupes-ignore` row, the config rule, the
+`dupesExclude` key, the analyzer with its pin and live guard, the config
+rule scoped to Swift stack roots, and this handoff. Nothing is pushed.
+
+**Not proven:** see "What was run, and what was not", above. The push
+rung over these commits has not run, and neither has the whole suite.
+The previous session's rung (`--base=97b424a`) is the coordinator's to
+run; these commits sit on top of it and can be one more rung
+(`--base=8593af7`) or part of the same one.
+
+**What the next package will meet:**
+
+- `swiftAnalyzers(seams, mutation, scratch)` takes a third argument: where
+  an analyzer that writes its report to a file is lent a directory.
+  GR-10's build log or result bundle can use it.
+- An analyzer that needs no Xcode is built outside `analyzer(…)`
+  (`dupesAnalyzer`). GR-10's is a toolchain tool and belongs inside it.
+- `toolConfigAuditor(file, above, source, known)` takes a fourth
+  argument, what the caller knows of the stacks; a rule that should hold
+  only under a Swift stack's root is told through it, as jscpd's is.
+- A test that runs every analyzer of the table for a stack with no Xcode
+  leaves `swift-dupes` out, by name.
+- jscpd is a root `devDependency` at the exact pin, an optional peer of
+  `guardrails-core` at the same version, and `JSCPD_VERSION` in
+  `swift-pack/tool-versions.ts`: three places, held together by
+  `test/peer-dependencies.test.ts`. A bump re-runs the live guard, which
+  is the point of it.
+
+**Traps met here:**
+
+- **A scratch repository's git commands need a literal path**: the
+  commit hook refuses a `cd "$VAR" && git …` it cannot place.
+- **A fallback to an empty list fed to a loop is an equivalent mutant**
+  (`for (… of before ?? [])`): guard the loop instead.
+- **A rule that goes by file name reaches every repository.** Ask whether
+  a TypeScript consumer has a file of that name before writing one; the
+  first version of the jscpd config rule flagged a TypeScript repository's
+  own jscpd config.
+- The built CLI refuses to run from outside the repository it gates: copy
+  `dist` and `package.json` into the scratch repository's
+  `node_modules/guardrails-core`.
+
+### The handoff after the silent passes (the fourth session)
 
 Written by the fourth session on the branch, which closed the silent passes
 a read-only review found ("Closing silent passes", above) and stopped

@@ -99,9 +99,14 @@ known finding, suppressed, run through the real binary (the live-guard shape
   `package.json`). All four are **watched by the diff auditor**, and the
   gate does **not** pass `--config`.
 
-The `dupes-ignore` row for Swift is built with the analyzer. The design is
-"`swift-dupes`" in
-`docs/superpowers/specs/2026-11-26-swift-pack-design.md`.
+**Built.** The analyzer, the `dupes-ignore` row and the config rule are on
+the branch; the design is "`swift-dupes`" in
+`docs/superpowers/specs/2026-11-26-swift-pack-design.md`. It made four
+guesses, each the owner's to keep or change (47 to 50 there): the analyzer
+is off until a repository turns it on; a new stack key, `dupesExclude`,
+names generated Swift the scan leaves out; the thresholds are fixed; and
+the gate holds jscpd's config only under a Swift stack's root, so a
+TypeScript repository's own jscpd config is left alone.
 
 **Still the owner's, untouched here:**
 

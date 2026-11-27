@@ -230,6 +230,33 @@ version: unreleased
   report was written, 2 that the package's baseline failed, 3 anything
   else. The analyzer is what normally calls it.
 
+- **`swift-dupes`, at the commit rung: the Swift duplication check, off
+  until you turn it on.** It runs [jscpd](https://jscpd.dev), which is an
+  npm package and needs no Xcode. To turn it on: `npm install --save-dev
+--save-exact jscpd@5.4.3`, and `"analyzers": { "swift-dupes": "required" }`.
+  **5.4.3 is the only version it runs with**; any other is
+  `guardrails/analyzer-failed`, because the auditor's rules below were
+  measured against that one. It scans every Swift file of the stack that
+  git knows (not package manifests, not `.build`) and reports each clone
+  group the change touches as `jscpd/code-duplication`, at every member,
+  each naming the others, a renamed or reordered copy included.
+  `jscpd/` rules route to the thorough fixer. The thresholds are fixed (70
+  tokens, 5 lines, similarity 0.85).
+- **`dupesExclude`** on a Swift stack is a list of repo-relative globs
+  the scan leaves out, for generated Swift that is checked in.
+- **The diff auditor holds jscpd's escapes.** A new finding kind,
+  `dupes-ignore`: `jscpd:ignore-start` or `jscpd:ignore-end` anywhere on
+  an added line of a Swift file, in a comment, a string or code, since
+  jscpd honours it in all three. And `tool-config-escape` for every added
+  line of jscpd's own config where a Swift stack's scan reads it: under
+  the stack's root, `.jscpd.json`, `.config/jscpd.json`,
+  `.config/.jscpd.json` and the top-level `jscpd` value of `package.json`.
+  **A repository with no Swift stack sees no change at the gate**; its own
+  jscpd config is not held. `guardrails audit` and `guardrails sanction`
+  do not know the stacks and go by file name, so they can print such a
+  line where the gate would pass it. `.jscpd.json` and `jscpd.json` join
+  the fixer's denylist.
+
 ## Instructions this supersedes
 
 - **Any instruction to commit part of a file** (`git add -p`, "stage only
