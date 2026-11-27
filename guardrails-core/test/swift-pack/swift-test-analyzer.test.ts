@@ -33,7 +33,7 @@ function stack(keys: Partial<StackConfig> = {}): StackConfig {
     wholeProjectTrigger: 'stack-changes',
     debugTargets: [],
     developerDir: XCODE,
-    mutate: ['ios/Sources/**'],
+    mutate: ['ios/Sources/**', 'ios/Lib/**'],
     ...keys,
   };
 }
@@ -54,7 +54,26 @@ interface World {
   */
   disk?: Record<string, string>;
   globbed?: string[];
+  /**
+  What `swift package dump-package` answers, when not the two targets below.
+  */
+  dump?: Partial<ExecResult>;
 }
+
+/**
+The package's manifest: two targets and their tests, one target with a
+directory of its own.
+*/
+const DUMP = JSON.stringify({
+  name: 'Demo',
+  dependencies: [],
+  targets: [
+    { name: 'Demo', type: 'regular' },
+    { name: 'Idle', type: 'regular', path: 'Lib/Idle' },
+    { name: 'DemoTests', type: 'test' },
+    { name: 'Gen', type: 'plugin' },
+  ],
+});
 
 function world(given: World) {
   const recording =
@@ -88,6 +107,9 @@ function world(given: World) {
         ...given.show,
       });
     }
+    if (args.includes('dump-package')) {
+      return Promise.resolve({ ...base, stdout: DUMP, ...given.dump });
+    }
     // The real run writes its files as it goes.
     for (const [file, text] of Object.entries(written)) {
       disk.set(file, text);
@@ -119,7 +141,7 @@ function world(given: World) {
           'ios/Sources/Demo/Clock.swift',
           'ios/Sources/Demo/Covered.swift',
           'ios/Sources/Demo/Tier.swift',
-          'ios/Sources/Idle/Idle.swift',
+          'ios/Lib/Idle/Idle.swift',
         ]
       );
     },
@@ -237,12 +259,27 @@ describe('the swift-test analyzer', () => {
       `remove ${EVENTS}`,
       SHOW,
       `read ${EXPORT}`,
+      'swift package dump-package --package-path /repo/ios',
     ]);
     expect(made.options[1]).toStrictEqual({
       cwd: '/repo/ios',
       developerDir: XCODE,
     });
-    expect(made.globs).toStrictEqual([[['ios/Sources/**/*.swift'], '/repo']]);
+    // Each target's files are looked for where the manifest puts the
+    // target; a test target and a plugin are not held to the floor.
+    expect(made.globs).toStrictEqual([
+      [['ios/Sources/Demo/**/*.swift', 'ios/Lib/Idle/**/*.swift'], '/repo'],
+    ]);
+  });
+
+  it('fails when the manifest that says where the targets are cannot be read', async () => {
+    const { violations } = await run({
+      test: 'swift-test-partly-covered',
+      dump: { stdout: 'not a manifest' },
+    });
+    expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
+      'guardrails/analyzer-failed',
+    ]);
   });
 
   it('holds only the files the stack’s mutate scope names', async () => {

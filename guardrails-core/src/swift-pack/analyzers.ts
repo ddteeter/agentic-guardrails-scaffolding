@@ -47,7 +47,7 @@ import {
   swiftImportsOver,
   swiftSettingsOver,
 } from './manifest-analyzers.js';
-import { parseDumpPackage } from './manifest.js';
+import { parseDumpPackage, sourcesOf } from './manifest.js';
 import { parsePeripheryJson } from './periphery-adapter.js';
 import { packageCheckFailed } from './package-failure.js';
 import { isInMutationScope } from './mutation-scope.js';
@@ -225,6 +225,15 @@ function unpinnedViolation(tool: string, stack: StackConfig): Violation {
 Where a package's Swift Testing event stream is written, under its `.build`.
 */
 const EVENT_STREAM_FILE = 'guardrails-test-events.jsonl';
+
+/**
+The target types whose Swift source the coverage floor expects tests to run.
+*/
+const FLOOR_TARGET_TYPES: ReadonlySet<string> = new Set([
+  'regular',
+  'executable',
+  'macro',
+]);
 
 /**
  * A package whose tests passed and whose coverage could not be read. The
@@ -599,12 +608,24 @@ export function swiftAnalyzers(
     if (report === undefined) {
       return [coverageUnread(directory, `no llvm-cov export at ${exportPath}`)];
     }
+    const manifest = await manifestOf(tool, 'swift-test', directory);
+    if (Array.isArray(manifest)) {
+      return manifest;
+    }
+    // Where each target's sources are is the manifest's to say: a target
+    // with a `path:` of its own is not under `Sources/`.
+    const targets = manifest.targets
+      .filter((target) => FLOOR_TARGET_TYPES.has(target.type))
+      .map((target) => ({ name: target.name, directory: sourcesOf(target) }));
     return coverageFloor(report, {
       roots: rootsOf(tool.repoRoot),
       packageDirectory: directory,
       isInScope: (file) => isInMutationScope(tool.stack, file),
+      targets,
       sourceFiles: seams.glob(
-        [path.posix.join(directory, 'Sources', '**', '*.swift')],
+        targets.map((target) =>
+          path.posix.join(directory, target.directory, '**', '*.swift'),
+        ),
         tool.repoRoot,
       ),
     });

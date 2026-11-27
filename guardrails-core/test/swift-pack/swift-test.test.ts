@@ -76,6 +76,14 @@ function short(lines: [number, number], regions: [number, number]) {
 }
 
 /**
+The targets of the packages these tests are over, each where SwiftPM puts it.
+*/
+const TARGETS = ['Demo', 'Idle', 'Other', 'Zed', 'Alpha'].map((name) => ({
+  name,
+  directory: `Sources/${name}`,
+}));
+
+/**
 A floor scope whose mutation scope is exactly `files`, all of them on disk.
 */
 function scopeOf(
@@ -86,6 +94,7 @@ function scopeOf(
     roots: ROOTS,
     packageDirectory,
     isInScope: (file) => files.includes(file),
+    targets: TARGETS,
     sourceFiles: files,
   };
 }
@@ -557,6 +566,45 @@ describe('coverageFloor', () => {
     ]);
   });
 
+  it('knows a target by the directory its manifest gives it, wherever that is', () => {
+    // `.target(name: "Core", path: "Lib/Core")`: read off the path, such a
+    // target had no files, and was never missed from a report.
+    const scope: FloorScope = {
+      roots: ROOTS,
+      packageDirectory: 'ios',
+      isInScope: () => true,
+      targets: [
+        { name: 'Core', directory: 'Lib/Core' },
+        { name: 'Shell', directory: 'Lib/CoreShell' },
+      ],
+      sourceFiles: ['ios/Lib/Core/A.swift', 'ios/Lib/CoreShell/B.swift'],
+    };
+    expect(
+      coverageFloor({ files: [], unrun: [] }, scope).map(({ message }) =>
+        message.slice(0, 26),
+      ),
+    ).toStrictEqual([
+      'target Core has 1 file in ',
+      'target Shell has 1 file in',
+    ]);
+    // A file of the target in the report makes the target a tested one.
+    expect(
+      coverageFloor(
+        {
+          files: [
+            {
+              file: '/repo/ios/Lib/Core/Other.swift',
+              lines: { count: 1, covered: 1 },
+              regions: { count: 1, covered: 1 },
+            },
+          ],
+          unrun: [],
+        },
+        scope,
+      ).map(({ message }) => message.slice(0, 26)),
+    ).toStrictEqual(['target Shell has 1 file in']);
+  });
+
   it('counts only the files in scope toward an untested target', () => {
     expect(
       coverageFloor(
@@ -565,6 +613,7 @@ describe('coverageFloor', () => {
           roots: ROOTS,
           packageDirectory: 'ios',
           isInScope: (file) => file.endsWith('In.swift'),
+          targets: TARGETS,
           sourceFiles: [
             'ios/Sources/Idle/In.swift',
             'ios/Sources/Idle/Out.swift',

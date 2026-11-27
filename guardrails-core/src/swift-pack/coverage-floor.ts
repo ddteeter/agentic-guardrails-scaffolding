@@ -195,10 +195,22 @@ export interface FloorScope {
   */
   isInScope: (file: string) => boolean;
   /**
-   * The package's Swift files on disk, repo-relative: what a target that
-   * is missing from the export is counted from.
+   * The package's targets that hold Swift source to be tested, each with
+   * the directory its manifest gives it, relative to the package
+   * (`Sources/Core`, or wherever `path:` says).
+   */
+  targets: readonly FloorTarget[];
+  /**
+   * The Swift files on disk under those targets' directories,
+   * repo-relative: what a target that is missing from the export is
+   * counted from.
    */
   sourceFiles: readonly string[];
+}
+
+interface FloorTarget {
+  name: string;
+  directory: string;
 }
 
 const THE_FLOOR =
@@ -227,26 +239,27 @@ function isShort(ratio: Ratio): boolean {
 }
 
 /**
-The target a package file is in: the directory under `Sources/`.
-*/
-function targetOf(file: string, packageDirectory: string): string | undefined {
-  const [parent, target, ...rest] = path.posix
-    .relative(packageDirectory, file)
-    .split('/');
-  return parent === 'Sources' && rest.length > 0 ? target : undefined;
+ * The target a package file is in: the one whose directory holds it. The
+ * directory is the manifest's, so a target kept outside `Sources/`
+ * (`path: "Lib/Core"`) is a target like any other; read off the path
+ * alone, such a target had no files and was never missed from a report.
+ */
+function targetOf(file: string, scope: FloorScope): string | undefined {
+  const relative = path.posix.relative(scope.packageDirectory, file);
+  return scope.targets.find((target) =>
+    relative.startsWith(`${target.directory}/`),
+  )?.name;
 }
 
 function untestedTargets(
   reported: readonly string[],
   scope: FloorScope,
 ): Violation[] {
-  const tested = new Set(
-    reported.map((file) => targetOf(file, scope.packageDirectory)),
-  );
+  const tested = new Set(reported.map((file) => targetOf(file, scope)));
   const counts = new Map<string, number>();
   const scoped = scope.sourceFiles.filter((file) => scope.isInScope(file));
   for (const file of scoped) {
-    const target = targetOf(file, scope.packageDirectory);
+    const target = targetOf(file, scope);
     if (target !== undefined && !tested.has(target)) {
       counts.set(target, (counts.get(target) ?? 0) + 1);
     }

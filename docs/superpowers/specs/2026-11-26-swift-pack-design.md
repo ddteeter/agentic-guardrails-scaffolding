@@ -1735,6 +1735,16 @@ unsafe ones.
   that never started was `CompileError`. The runner's spawn result now
   carries `spawnFailed`, and the one function every `swift` command goes
   through throws on it, so the run ends with exit 3 and no report.
+- **The coverage floor, for a target outside `Sources/`.** The floor
+  looked for a package's files under `Sources/` and named a file's target
+  by its directory there, so `.target(name: "Core", path: "Lib/Core")`
+  had no files and was never missed from a coverage report: a whole
+  target in the mutation scope with no tests passed. The floor now takes
+  each target's directory from the manifest (`sourcesOf`: its `path`, else
+  SwiftPM's default), looks for files there, and names a file's target by
+  the directory that holds it. Held to it: `regular`, `executable` and
+  `macro` targets. It costs the `swift-test` analyzer one `dump-package`
+  per package, shared with the other analyzers of the run.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
