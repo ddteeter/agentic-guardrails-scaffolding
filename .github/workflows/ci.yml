@@ -103,3 +103,50 @@ jobs:
       # resolution are all bypassed here and only here.
       - name: Tarball smoke test
         run: npm run smoke:tarball
+
+  # The live Swift guard (QUESTIONS.md entries 14 and 18): every Swift
+  # analyzer and the mutation runner against the real toolchain, on every
+  # pull request. Its own job because the suite needs macOS and Xcode.
+  #
+  # A STANDARD hosted runner only, never a larger one: standard runners are
+  # free for a public repository. `macos-26` is named, not `macos-latest`,
+  # because the suite is pinned to one Xcode and the image has to carry it.
+  swift-live:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      # The Xcode the suite's recordings were made with (26.6, Swift 6.3.3),
+      # by its own versioned path: the image's default Xcode moves, and a
+      # moved default must fail the pin check below, not slide past it.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      SWIFT_LIVE_DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Checkout
+        # actions/checkout@v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        # actions/setup-node@v6.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The mutation runner's last live case starts the built CLI.
+      - name: Build
+        run: npm run build
+
+      # Each tool at its exact pin: left alone where the image already has
+      # it at the pin, otherwise downloaded from its own release and checked
+      # against a recorded checksum. The suite's first cases then hold the
+      # machine to the pins and FAIL on any mismatch; they never skip.
+      - name: Swift tools at their pins
+        run: scripts/ci-swift-tools.sh "$RUNNER_TEMP/swift-tools"
+
+      - name: Live Swift suite
+        run: npm run test:swift-live

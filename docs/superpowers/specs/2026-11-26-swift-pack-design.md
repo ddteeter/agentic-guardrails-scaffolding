@@ -1684,7 +1684,9 @@ machine to them:
   differs does not run and reports `guardrails/analyzer-failed`. XcodeGen and
   xcbeautify are pinned for GR-10 and have no analyzer yet.
 
-Moving a pin: change `pins.ts`, `SWIFT_RECORD=1 npm run test:swift-live`,
+Moving a pin: change `pins.ts` (and the same pin, with its archive's
+checksum, in `scripts/ci-swift-tools.sh`, which installs the tools on the
+CI runner), `SWIFT_RECORD=1 npm run test:swift-live`,
 read the diff of `test/fixtures/swift-tools/`, and do the upgrade review
 `CLAUDE.md` asks for (the loose SwiftLint rules are held by the
 `swiftlint-rule-*` scenarios; the auditor's suppression rows by
@@ -1911,7 +1913,19 @@ Each is in `QUESTIONS.md`:
   2026-11-27). It is re-tested alone before it counts as killed.
 - **When `swift-mutate` gates a stack, and the coverage floor comes off**:
   with real timings, at the runner's release.
-- **14 and 18, the macOS CI job** that would run the live suite and
-  `--stack=swift`.
+- **14 and 18, the macOS CI job: decided and written, unproven** (the
+  owner, 2026-11-27). `swift-live` in `.github/workflows/ci.yml` runs
+  `npm run test:swift-live` on every pull request, on the standard hosted
+  `macos-26` runner (free for a public repository; never a larger one),
+  with Xcode 26.6 chosen by its versioned path. **It has never run on a
+  real runner**: nothing is pushed. What was checked instead: the
+  runner-images README for `macos-26` (image 20261117) lists Xcode 26.6,
+  build 17F113, the build recorded here, as its default, with SwiftFormat
+  0.64.7 and xcbeautify 3.2.1; it lists no SwiftLint, XcodeGen, Periphery
+  or ast-grep and gives no Swift version. `scripts/ci-swift-tools.sh`
+  installs each tool the image lacks, at its pin, from its own release
+  against a recorded checksum; run on this machine it left all six alone,
+  and forced, it installed all six and each reported its pin. A
+  `--stack=swift` gate job in CI is still not written.
 - **19, XcodeGen: decided** (the owner, 2026-11-27). The pin is 2.49.0.
 - **6, a Swift duplication gate.**

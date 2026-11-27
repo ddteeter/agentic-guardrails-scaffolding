@@ -6,7 +6,7 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes) and 18's CI half. Entry 5 is verified (GR-07);
+the later lanes). Entry 5 is verified (GR-07);
 entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built with
 GR-15.
 
@@ -276,9 +276,15 @@ gates. Conditions:
 3. Each run's output (versions, pass) is recorded in the plan's verification
    log.
 
-**Still open.** The macOS CI job that would run it on every pull request is
-the owner's runner decision (entry 14). Until then it runs only when someone
-invokes it.
+**The CI half, decided (Owner, 2026-11-27): add the job.** `swift-live` in
+`.github/workflows/ci.yml` runs the suite on every pull request, on the
+standard hosted `macos-26` runner (free for a public repository, never a
+larger runner; at most five macOS jobs run at once on the plan). Xcode 26.6
+is chosen by its versioned path, and `scripts/ci-swift-tools.sh` puts each
+pinned tool the image lacks on PATH from its own release, checked against a
+recorded checksum. **Unproven on a real runner**: the branch is not pushed.
+The image's README lists Xcode 26.6 (build 17F113, the one recorded here)
+but no Swift version; the suite's own pin check is what will say.
 
 ## 19. XcodeGen 2.49.0 exists — DECIDED: the pin moves to 2.49.0
 

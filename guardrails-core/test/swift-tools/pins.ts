@@ -7,7 +7,19 @@
  * (`SWIFT_RECORD=1 npm run test:swift-live`) and read the fixture diff.
  */
 
-export const XCODE_DEVELOPER_DIR = '/Applications/Xcode.app/Contents/Developer';
+import process from 'node:process';
+
+/**
+ * The Xcode the suite runs every tool with. `SWIFT_LIVE_DEVELOPER_DIR` names
+ * another place for the same Xcode: a hosted CI image keeps each version at
+ * a path of its own (`/Applications/Xcode_26.6.app`), and its
+ * `/Applications/Xcode.app` moves when the image's default does. Whatever
+ * it names is still held to `SWIFT_VERSION` below. Recordings are made
+ * without it.
+ */
+export const XCODE_DEVELOPER_DIR =
+  process.env.SWIFT_LIVE_DEVELOPER_DIR ??
+  '/Applications/Xcode.app/Contents/Developer';
 
 /**
 `swift --version`'s compiler version.
