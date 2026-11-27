@@ -1826,9 +1826,83 @@ unsafe ones.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
-### For the session that takes GR-10: read this first
+### For the session that takes `swift-dupes` and GR-10: read this first
 
-The branch is green at `fcbee4d` (code) and nothing on it is pushed. GR-10
+Written by the fourth session on the branch, which closed the silent passes
+a read-only review found ("Closing silent passes", above) and stopped
+there. The Swift duplication analyzer and GR-10 are not started.
+
+**Where it stands.** The last code is `34e1390`: 24 commits after
+`97b424a`, one per thing now caught, each with its test, and one for the
+live suite's fixture. Lint, typecheck,
+format, dependency-cruiser and knip are clean over the whole repository at
+that commit, and every suite a commit touched passed when it was made.
+The live suite passes against Xcode 26.6 and the pinned tools at that
+commit: 71 passed, 144 s. Its first run failed two cases, truthfully:
+`swift-settings` and `spm-lock` now follow a local dependency, and the
+live fixture had none on disk to read.
+
+**Not proven, and the first thing to do:**
+
+1. **None of the 24 commits has met mutation testing.** Every commit gate
+   deferred it (the machine's lock was busy all session). The push rung
+   over them (`gate --mode=push --base=97b424a`) has not run. Expect
+   survivors: the lexer's regex rules, the config auditor's `stacks`
+   tracker and the generator's attribute rule were written with their
+   mutants in mind, and nothing has checked.
+2. **The whole suite has not run since `97b424a`**, so neither have the
+   parity goldens. Three changes are in shared code and change what a
+   TypeScript consumer's gate sees, each a file it skipped before: a
+   renamed-and-edited file, a file whose name git quotes, and added lines
+   inside `stacks`. No golden is expected to change; none has been
+   checked.
+3. Both runs are one lock command from a clean clone, as before
+   (`npm test`, then the push rung). **Ask the coordinator for a slot
+   before queueing it**: the lock's queue is handed out in order now, and
+   a run queued without one was asked to stop.
+
+**What changed that the next packages will meet:**
+
+- `toolConfigAuditor(file, above, source)` takes a third argument, the
+  whole post-change file, and `everyLineAuditor` is the rule for a config
+  in which no line tightens. A new tool's config (jscpd's) is one more
+  name there, and one more name on the fixer denylist in `scope.ts`.
+- An added line anywhere inside `stacks` is a finding. A new stack key
+  needs no auditor rule of its own; it does need a line in
+  `stack-changes.ts`'s `SETTINGS` to be printed by `sanctions-check`.
+- A pack may name build inputs (`isBuildInput`): the Swift pack hands its
+  analyzers every changed file of the stack but documentation. A new
+  analyzer that takes `tool.files` sees non-Swift files; `tool.swiftFiles`
+  is the Swift ones.
+- `spm-lock` and `swift-settings` follow local dependencies, so a test
+  that replays the recorded rich manifest must answer the dump of its
+  local dependency (`/repo/ios/Core`) too.
+- The auditor reads `project.yml` and any `.xcconfig` for build settings
+  in every spelling. That XcodeGen writes a YAML `false` as `NO` is from
+  its documentation; GR-10's first recording can confirm it. The semantic
+  half (what the generated project's settings come to) and a spec that
+  `include`s another are GR-10's.
+
+**Traps met here:**
+
+- The fixer cannot run anything. Compile and test what it hands back, and
+  stage its edit yourself, before committing again.
+- A table of near-identical rows is a duplication finding (write it as
+  data that is mapped), and a type exported for one file is a knip
+  finding.
+- ESLint rules that cost a round each: a helper declared inside a test
+  that captures nothing (`consistent-function-scoping`), a spread of an
+  iterator (`prefer-iterator-to-array`), an unanchored `x+$` or a `.*`
+  before an alternation in a regex (`sonarjs/super-linear-regex`), and a
+  default parameter of `() => undefined`.
+- Measure before writing a rule: every rule here that names a tool's
+  behaviour was run against the pinned tool first (`swiftc -frontend
+-dump-parse` for the lexer, `swift package dump-package` for the
+  manifest, `swiftformat --lint` over a one-line file for its options).
+
+### For the session that takes GR-10: the earlier handoff
+
+The branch was green at `fcbee4d` (code) and nothing on it is pushed. GR-10
 is not started; it was held back for a fresh session.
 
 **Proven:**
@@ -2161,6 +2235,14 @@ programme's paragraph (the package at its repo-relative path inside the
 sandbox with its local dependencies beside it; `localDependencies` and
 `testFilter` as request fields; no `child_process` inside the boundary).
 
+39 to 46. The fourth session's, each beside the fix it belongs to in
+"Closing silent passes": every dropped `stacks` line is an error (39); an
+unbalanced file ends the whole package's mutation run (40); a Swift 5
+target is lexed by the Swift 6 regex rule (41); the `.swiftlint.yml`
+allowlist (42); every line of an ast-grep rule file (43); every line
+inside `stacks` (44); the lowercase rule for an attribute's arguments (45);
+build inputs by extension (46).
+
 ### Dogfooding findings (in `plan.md`, "Roadmap: fixer-loop hardening")
 
 1. The fixer's scope-lock refused a new file, so a duplication fix put the
@@ -2279,3 +2361,8 @@ Each is in `QUESTIONS.md`:
   `--stack=swift` gate job in CI is still not written.
 - **19, XcodeGen: decided** (the owner, 2026-11-27). The pin is 2.49.0.
 - **6, a Swift duplication gate.**
+- **23, a mutant whose build runs out of time: open.** It is dropped from
+  the verdict like one that does not compile; recommended, a second build
+  alone and then a failed gate.
+- **24, the config rules that flag a tightening line like a loosening one:
+  open, for the release call.** Guesses 42 to 44.

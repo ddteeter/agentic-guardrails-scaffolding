@@ -6,7 +6,7 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes). Entry 5 is verified (GR-07);
+the later lanes), and 23 and 24 (from closing the review's silent passes). Entry 5 is verified (GR-07);
 entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built with
 GR-15.
 
@@ -427,3 +427,64 @@ and test per timed-out mutant, up to the limit each (6.5 s on the fixture).
 **Meanwhile.** A timed-out mutant counts as killed, and `swift-mutate` is
 off unless a repository turns it on. **This is the first thing for the
 owner to rule on before the runner gates a stack.**
+
+## 23. A mutant whose build runs out of time is dropped, not failed — OPEN
+
+**What.** The Swift mutation runner gives a mutant whose build does not
+finish in `mutation.buildTimeoutMs` (default 120 s) the status
+`CompileError`, the status of a mutant that does not compile, and such a
+mutant is no part of the verdict. A build that is slow because the machine
+is busy, or because the mutant is in a file everything imports, is dropped
+the same way: never tested, never reported. A timed-out test run is run
+again alone before it counts (entry 22); a timed-out build is not.
+
+**Why it is this way.** GR-15's design chose it: a compiler that hangs has
+shown nothing about the tests, so it must not count as a kill.
+
+**Cost of leaving it.** A green gate over mutants nobody ran. How often
+depends on load and on the package; the only runs so far are a nine-mutant
+fixture. The other way in is closed: a lowered `buildTimeoutMs` is now a
+`tool-config-escape`, and `sanctions-check` prints the change.
+
+**Recommendation.** Build such a mutant once more, alone, after the
+workers finish, as a timed-out test run is. If it runs out of time again,
+fail the gate on it (a finding at the mutant's line that names the limit)
+rather than drop it; a mutant that sends the type checker into the weeds is
+then answered with a disable directive, which the owner approves. About
+half a day; it changes the report's counts, the ledger's and the summary
+line.
+
+**Meanwhile.** Unchanged: `CompileError`, with the reason saying the build
+did not finish.
+
+## 24. The config rules now flag more than loosenings — OPEN, for the release call
+
+**What.** Closing the review's gaps, four `tool-config-escape` rules were
+turned round: instead of a list of keys that loosen, every added line is a
+finding unless it is one that can only tighten. A line that tightens is
+then flagged like one that loosens, the cost accepted for the import rules
+file in entry 10, now paid in more places:
+
+- `.swiftlint.yml`: every added line but a rule name under `opt_in_rules`
+  or `analyzer_rules`, and `strict: true`. A lower `line_length` or a new
+  `custom_rules` entry needs approval.
+- `.periphery.yml`, `sgconfig.yml` and every ast-grep rule file: every
+  added line. A new ast-grep rule is approved line by line.
+- `guardrails.config.json`: every added line inside `stacks`, a TypeScript
+  stack's entry included. Moving a tool pin to a new version needs
+  approval.
+
+**Why.** Each list was short of what its tool reads (`strict: false`,
+`only_rules`, `report_exclude`, a rule's `severity`, `requiredSettings: []`,
+a time limit no mutant's build can meet), and a rule's own settings are
+keyed by any rule's name, so the loosening keys cannot be listed.
+
+**Cost.** More sanctions to ask for, each a config line the owner reads
+once. `init`'s seed passes unflagged.
+
+**Recommendation.** Keep them. If the pin bump proves too noisy, exempt a
+line under `tools` whose value is an exact version: it is the one case
+where the line alone says what it does.
+
+**Meanwhile.** Built as described; the design doc's "Closing silent
+passes" has each rule and its guess (39 to 46).

@@ -427,6 +427,23 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **Every commit waited a minute for a lock it could not get (2026-11-27,
+  open; found on the Swift-pack lane, closing the review's silent passes).**
+  Twenty-three commits in one session each waited the commit rung's full
+  60 s for the mutation lock and then deferred, while the lock's holder
+  was a push gate that itself reported twenty minutes or more left, with
+  up to nine others waiting. That is about twenty-three minutes of waiting
+  for nothing, and none of the twenty-three met mutation before the push
+  rung. Candidate: skip the wait when the holder's own estimate (already
+  printed in the wait line) is longer than the wait, or when others are
+  already queued, and defer at once.
+- **The same two findings again, on the same lane (2026-11-27, open).**
+  The fixer has no shell, so both of its fixes this session (a duplicated
+  table of rows, an exported type nothing imports) came back unchecked and
+  had to be compiled and tested by the main agent; and both blocked
+  commits counted advisory `mutation-deferred` warnings in their
+  "N violation(s)" (three and four, for one real finding each).
+
 - **An autofix turned working code into a type error (2026-11-27, open;
   found on the Swift-pack lane, GR-15).** PostToolUse `eslint --fix`
   rewrote `OPERATOR_NAMES.some((name) => name === value)` to
