@@ -297,9 +297,10 @@ tool first.
 
 #### Live suite runs (`npm run test:swift-live`)
 
-| when (local)     | head      | versions                                                                                                                           | result                                     |
-| ---------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| 2026-11-26 21:28 | `fa13278` | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay) |
+| when (local)     | head      | versions                                                                                                                           | result                                                                                                             |
+| ---------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 2026-11-26 21:28 | `fa13278` | Xcode 26.6, Swift 6.3.3, SwiftLint 0.65.1, SwiftFormat 0.64.7, ast-grep 0.51.3, Periphery 3.8.0, XcodeGen 2.46.0, xcbeautify 3.2.1 | 29 passed (first recording, then a replay)                                                                         |
+| 2026-11-26 22:16 | `45a9127` | the same                                                                                                                           | 40 passed, three runs in a row (34 scenarios and pins, 6 end-to-end). One earlier run failed once: see GR-07 below |
 
 #### GR-07
 
@@ -315,3 +316,37 @@ tool first.
 - The four parsers and the version reader (`src/swift-pack/`): 57 tests,
   Stryker over `src/swift-pack/**` 255 killed, 0 survived, 0 without
   coverage (`StringLiteral` excluded, as everywhere).
+- The runners, the toolchain check, the pin check and the pack
+  (`analyzers.ts`, `toolchain.ts`, `packs/swift.ts`, `packs/swift-files.ts`,
+  `packs/swift-stack-keys.ts`): Stryker over `src/swift-pack/*.ts` and the
+  two pack files, 507 killed, 3 timeouts, 0 survived, 0 without coverage.
+  First run 13 survivors and 2 without coverage: four redundant conditions
+  removed (a `slice`, a `spawnFailed` check the exit code already covers, an
+  empty-patterns shortcut, an optional field that a union replaced), a stub
+  `coveringTests` replaced by a real one, and tests added for the rest.
+- The commit gate's own Stryker run on `45a9127` passed (the lock was free
+  for that commit; on the two before it the lock was busy and mutation was
+  deferred to the push rung).
+- Parity: `test/parity.test.ts`, 43 passed, no golden changed, after the
+  failure helpers moved to `verify/analyzer-failure.ts` and the Swift pack
+  joined the registry (76 s on this machine).
+- Targeted suites after registration: `test/verify`, `test/packs`,
+  `test/swift-pack`, `cli-stacks`, `commit-gate`, `gate`, `autofix`,
+  `config`, `cli-core`, `peer-dependencies`, `scaffold`: 58 files, 2,456
+  tests, 2 failing as expected (the two existing tests named in the design),
+  then green. The whole suite has not been run on this machine in this lane
+  (it is queued behind the machine's push gates, by the coordinator's rule).
+- Live, end to end (`pack.live.ts`): the registered pack found the type
+  error (`swift-build/error` at `Broken.swift:2`), the force cast and force
+  unwrap, the six ast-grep findings with every suppression form honoured,
+  refused SwiftLint at a wrong pin and a Command Line Tools developer
+  directory, and autofix reformatted the unformatted file so the next
+  `swiftformat --lint` was clean for it.
+- One live run failed once and did not reproduce: `swiftformat --lint` over
+  the package's seven Swift files returned no finding for `Shout.swift`.
+  Alone and in three further full runs it returned the `indent` finding.
+  Listed under GR-07's open questions.
+- Dogfooding findings from this half are in `plan.md` ("Roadmap: fixer-loop
+  hardening"): the scope-lock and shared code, advisory deferrals counted as
+  violations, `staged-differs` routed to a fixer, an autofix that converts
+  one lint error into another.

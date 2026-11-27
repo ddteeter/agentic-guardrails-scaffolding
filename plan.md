@@ -427,6 +427,41 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **The scope-lock kept a fixer from putting shared code where it belonged
+  (2026-11-26, open; found on the Swift-pack lane, second half).** Four
+  `fallow/code-duplication` findings between two new adapters
+  (`swiftlint-adapter.ts`, `swiftformat-adapter.ts`). The right fix is a
+  third file both import. The thorough fixer saw that, was refused the new
+  file (only files the manifest names are editable), and put the shared
+  helper inside one adapter for the other to import: green, and a dependency
+  pointing the wrong way. It said so in its report, and the main agent moved
+  the helper. The fixer also has no shell, so it could not check that its
+  rewrite type-checked or kept the mutants killed; its second pass left a
+  redundant guard half (`'severity' in value && typeof value.severity …`)
+  that only the next gate run found. Candidates: let a duplication fix
+  create one new file beside the files it names; or have the pointer for a
+  duplication finding say that extraction into a new module is the main
+  agent's to do.
+- **A blocked commit counted advisory deferrals as violations
+  (2026-11-26, open; same lane).** With the mutation lock busy, the commit
+  rung reported two duplication errors and seven `guardrails/mutation-deferred`
+  warnings whose own text is "Nothing to do", and the pointer read
+  "9 violation(s) … spawn the fixer". The fixer correctly left seven of nine
+  alone. The count should be of what blocks.
+- **`guardrails/staged-differs` is handed to a fixer that cannot fix it
+  (2026-11-26, open; same lane).** `npm run build; git add …; git commit …`
+  as one command: the PreToolUse gate judged the index before `git add` ran
+  (the #151 finding below), found three staged files that differed on disk,
+  and pointed at `guardrail-fixer`. No fixer can touch the index; the upgrade
+  note already says so. The pointer for this rule should say "stage or stash,
+  then commit as a separate command" and name no agent.
+- **Autofix traded one lint error for another (2026-11-26, open; same
+  lane).** PostToolUse `eslint --fix` rewrote `readSource: () => undefined`
+  to `readSource: () => {}` (`unicorn/no-useless-undefined` is fixable),
+  which is a `@typescript-eslint/no-empty-function` error with no autofix.
+  The silent class is meant to remove findings, not convert them. Candidate:
+  note the pair in the house ESLint config, or drop the fixable rule's fix.
+
 - **The PreToolUse commit gate ran on a `ps | grep` whose pattern named a
   git write (2026-11-27, open; found on the Swift-pack lane).** The command
   was a process listing piped into `grep -E "eslint|tsc|…|git commit"`: the

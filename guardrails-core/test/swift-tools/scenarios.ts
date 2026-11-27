@@ -172,6 +172,23 @@ const AST_GREP_PROJECT: Readonly<Record<string, string>> = {
 };
 
 /**
+ * One package with a known finding for each analyzer, for the live suite's
+ * end-to-end run of the pack (`swift-live/pack.live.ts`).
+ */
+export const LIVE_PACKAGE: Readonly<Record<string, string>> = {
+  ...PACKAGE,
+  ...AST_GREP_PROJECT,
+  '.swiftlint.yml': LINT_CONFIG,
+  'Sources/Demo/Broken.swift': `public func broken() -> Int {
+    return "x"
+}
+`,
+  'Sources/Demo/Lint.swift': LINTED,
+  'Sources/Demo/Shout.swift': UNFORMATTED,
+  'Sources/Demo/Printing.swift': PRINTING,
+};
+
+/**
  * The SwiftLint rules `loose-rules.ts` names (the behaviour-changing-fix
  * class). `swiftlint rules <id>` exits 0 for a rule that exists and 1 for
  * one that does not, so each of these recordings is the id-existence drift

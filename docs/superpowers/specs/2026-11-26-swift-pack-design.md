@@ -753,6 +753,44 @@ the use) changes what the code does with the value it could not get.
 `ast-grep/` rules are the consumer's own bans; a consumer that wants them
 loose lists them in `looseRules`.
 
+### What changed while building GR-07
+
+- **An unpinned tool does not run.** `swiftlint`, `swiftformat` and
+  `ast-grep` default to `auto-if-declared` (the mode `complexity` already
+  has): pinned in `tools`, the tool runs and its absence is an error;
+  unpinned, it is off, and does not appear in the silent-skip warning.
+  `"required"` with no pin is `guardrails/analyzer-failed` naming the pin to
+  add. So the only way a Swift tool runs is at a version the stack agreed to
+  (S-24). `swift-build` has no pin of its own: its tool is the toolchain,
+  which every Swift stack declares.
+- **The three file-scoped tools are diff-scoped at every rung**, ci included,
+  as ESLint is. `swift-build` is the one that widens at ci (every package the
+  `packages` globs name). A whole-stack lint at ci is an open question
+  below.
+- **A missing Xcode is reported once per stack per run**, by the first Swift
+  analyzer that runs; the rest of that stack's analyzers return nothing and
+  spawn nothing.
+- **A tool that cannot be started is not also a pin mismatch**: the version
+  probe sees the failed spawn, the runner returns nothing, and the
+  orchestrator's own `guardrails/analyzer-missing` names the install command.
+- **`coveringTests` answers by SwiftPM's convention** instead of waiting for
+  GR-09: for a file under `Sources/<Target>/`, the Swift files under
+  `Tests/<Target>Tests/`. A member that always answered "not worked out"
+  could not be tested (every mutant of it is equivalent).
+- **ast-grep's findings are sorted** by file, line and rule: its stream
+  order differs between runs (recorded).
+- **The recordings are normalised a little more than paths**: SwiftPM's
+  `[n/m]` progress lines are dropped (their order and counts vary run to
+  run, and no adapter reads them) and ast-grep's stream lines are stored
+  sorted, so that a re-recording with nothing changed has an empty diff.
+- **Existing tests changed, two, both because the pack now exists**:
+  `test/verify/stacks.test.ts` (the registry holds two packs) and
+  `test/commit-gate.test.ts` (a file owned by a Swift stack is now answered
+  for by the Swift pack rather than reported as `stack-unsupported`).
+- **A live end-to-end test** (`test/swift-live/pack.live.ts`) runs the
+  registered pack's own runners and autofix over one package with the real
+  tools.
+
 ### GR-07 open questions
 
 - Dependents through local `.package(path:)` edges are **not** built at Stop
@@ -764,3 +802,18 @@ loose lists them in `looseRules`.
   `package:target`.
 - `isConfigFile` cannot name ast-grep rule files without reading
   `sgconfig.yml`'s `ruleDirs`; only `sgconfig.yml` itself is listed.
+- A change to a tool's own config (`.swiftlint.yml`, `.swiftformat`,
+  `sgconfig.yml`, a rule file) re-checks no Swift file: the three tools are
+  handed the changed `.swift` files and nothing else. ESLint behaves the same
+  way for `eslint.config.*`. Whether such a change (or the ci rung) should
+  lint the whole stack is open; a whole-stack run needs the consumer's config
+  to exclude `.build/`, or a finding there fails the run with nothing parsed.
+- `coveringTests` by convention misses a test target named anything but
+  `<Target>Tests`.
+- One live run of `swiftformat --lint` over seven files reported nothing for
+  a file it reports on every other run (seen once, 2026-11-26, not
+  reproduced in four later runs, nor by a same-length edit made to defeat
+  its cache). If it recurs, `--cache ignore` is the first thing to try.
+- SwiftLint's exit code is 2 only when an error-severity finding exists; a
+  consumer whose `.swiftlint.yml` lacks `strict: true` gets warnings that
+  advise and do not block. The seed config (GR-11) sets it.

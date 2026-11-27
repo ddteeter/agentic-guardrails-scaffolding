@@ -1,0 +1,163 @@
+/**
+ * The Swift pack, end to end, against the real tools (`npm run
+ * test:swift-live`): the registered pack's own runners and autofix, the
+ * real file system and environment, one small package on disk. What the
+ * unit tests assert from recordings, this asserts from the binaries.
+ */
+
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { spawnExec } from '../../src/exec.js';
+import type { StackConfig } from '../../src/packs/pack.js';
+import { stackPacks } from '../../src/verify/index.js';
+import type { Violation } from '../../src/violation.js';
+import { TOOL_PINS, XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
+import { LIVE_PACKAGE } from '../swift-tools/scenarios.js';
+
+const FILES = Object.keys(LIVE_PACKAGE);
+
+function stack(keys: Partial<StackConfig> = {}): StackConfig {
+  return {
+    pack: 'swift',
+    root: '.',
+    exclude: [],
+    wholeProjectTrigger: 'stack-changes',
+    debugTargets: [],
+    developerDir: XCODE_DEVELOPER_DIR,
+    tools: TOOL_PINS,
+    ...keys,
+  };
+}
+
+const pack = stackPacks().find((candidate) => candidate.id === 'swift');
+
+let root = '';
+
+async function run(
+  tool: string,
+  over: StackConfig = stack(),
+): Promise<Violation[]> {
+  const analyzer = pack?.analyzers.find((candidate) => candidate.tool === tool);
+  if (analyzer === undefined) {
+    throw new Error(`the Swift pack has no ${tool} analyzer`);
+  }
+  // The runners read only `exec`, `repoRoot` and `profile` of these options;
+  // `onMutationRun` is Stryker's and is never called here.
+  return analyzer.run(
+    {
+      exec: spawnExec,
+      repoRoot: root,
+      baseBranch: 'main',
+      onMutationRun: () => {
+        throw new Error('no Swift analyzer reports a mutation run');
+      },
+    },
+    (name) => name,
+    FILES,
+    over,
+  );
+}
+
+function places(violations: readonly Violation[], inFile?: string): string[] {
+  const kept =
+    inFile === undefined
+      ? violations
+      : violations.filter(({ file }) => file === inFile);
+  return kept.map(
+    ({ ruleId, file, line }) => `${ruleId} ${file}:${String(line)}`,
+  );
+}
+
+beforeAll(() => {
+  root = mkdtempSync(path.join(tmpdir(), 'guardrails-swift-pack-'));
+  for (const [file, content] of Object.entries(LIVE_PACKAGE)) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), content);
+  }
+});
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('the Swift pack against the real tools', () => {
+  it('swift-build reports the type error, in the repository’s own path', async () => {
+    expect(places(await run('swift-build'))).toStrictEqual([
+      'swift-build/error Sources/Demo/Broken.swift:2',
+    ]);
+  });
+
+  it('swiftlint reports the force cast and the force unwrap', async () => {
+    expect(
+      places(await run('swiftlint'), 'Sources/Demo/Lint.swift'),
+    ).toStrictEqual([
+      'swiftlint/force_cast Sources/Demo/Lint.swift:2',
+      'swiftlint/force_unwrapping Sources/Demo/Lint.swift:3',
+    ]);
+  });
+
+  it('ast-grep reports the findings left standing, and honours each suppression', async () => {
+    expect(places(await run('ast-grep'))).toStrictEqual([
+      'ast-grep/no-print Sources/Demo/Printing.swift:2',
+      'ast-grep/no-dump Sources/Demo/Printing.swift:3',
+      'ast-grep/unused-suppression Sources/Demo/Printing.swift:11',
+      'ast-grep/no-print Sources/Demo/Printing.swift:12',
+      'ast-grep/no-print Sources/Demo/Printing.swift:14',
+      'ast-grep/no-print Sources/Demo/Printing.swift:16',
+    ]);
+  });
+
+  it('refuses a tool at another version than its pin', async () => {
+    const violations = await run(
+      'swiftlint',
+      stack({ tools: { ...TOOL_PINS, swiftlint: '0.0.1' } }),
+    );
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.message).toContain(
+      `swiftlint ${TOOL_PINS.swiftlint} is installed, but guardrails.config.json pins 0.0.1`,
+    );
+  });
+
+  it('refuses a developer directory that is not an Xcode', async () => {
+    const violations = await run(
+      'swiftlint',
+      stack({ developerDir: '/Library/Developer/CommandLineTools' }),
+    );
+    expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
+      'guardrails/analyzer-failed',
+    ]);
+    expect(violations[0]?.message).toContain('holds no usr/bin/xcodebuild');
+  });
+
+  it('swiftformat reports the unformatted file, and autofix leaves it clean', async () => {
+    const shout = 'Sources/Demo/Shout.swift';
+    const before = await run('swiftformat');
+    expect(places(before, shout)).toStrictEqual([
+      `swiftformat/indent ${shout}:2`,
+    ]);
+    await pack?.autofix(
+      {
+        repoRoot: root,
+        stack: stack(),
+        exec: spawnExec,
+        resolveBin: (name) => name,
+      },
+      [shout],
+    );
+    expect(readFileSync(path.join(root, shout), 'utf8')).toContain(
+      '\n    return text.uppercased()\n',
+    );
+    const after = await run('swiftformat');
+    expect(places(after, shout)).toStrictEqual([]);
+  });
+});
