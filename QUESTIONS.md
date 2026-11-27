@@ -6,7 +6,7 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 18's CI half, and 19. Entry 5 is verified (GR-07);
+the later lanes), 18's CI half, 19, and 21. Entry 5 is verified (GR-07);
 entries 10 and 20 are decided (10's rule count is still to build, at GR-15).
 
 ## 1. Release numbering for the pack — DECIDED
@@ -317,3 +317,34 @@ package (GR-13), recording the exact version that lane resolved and the
 owner approved, rather than in advance.
 
 **Meanwhile.** Nothing is seeded, in the code or in `init`'s seeds.
+
+## 21. What the rule count does not see, and the runner's config has the same gap
+
+**What.** Entry 10's decision is a count of the rules in
+`guardrails-imports.json`, built at GR-15 as `importRuleCount` on the
+stack: the length of the file's `forbidden` list. Two loosenings still add
+no line and change no count:
+
+- **Inside the import rules file:** a target taken out of a layer, or a
+  module taken out of a rule's `modules`, when the list is written one name
+  per line. (Written on one line, the edit is an added line and is
+  flagged.)
+- **In the runner's config:** a glob deleted from `mutate`, or an operator
+  name deleted from a `mutation.operators` list, narrows what is mutated.
+  The `tool-config-escape` rule for those keys reads added lines, as every
+  such rule does.
+
+**Cost.** Either is an edit only the main agent can make (both files are on
+the fixer denylist), and a pull request shows it. Nothing at a local rung
+or in CI names it.
+
+**Recommendation.** Count names as well as rules: a second number on the
+stack (`importNameCount`: every layer member and every rule's modules,
+added up) closes the first, by the same mechanism and with no structural
+diff. For the second, have `sanctions-check` print a stack whose `mutate`,
+`mutateExclude` or `operators` differ from the merge base's, under its own
+heading, as it prints a new grant: both versions of the config are already
+parsed there.
+
+**Meanwhile.** The branch counts `forbidden` only, as decided, and flags
+added lines under the three runner keys.
