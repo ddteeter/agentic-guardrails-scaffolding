@@ -1,0 +1,13 @@
+{
+  "scenario": "app-build-package-error",
+  "recordedWith": {
+    "tool": "Xcode 26.6",
+    "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+    "developerDir": "/Applications/Xcode.app/Contents/Developer"
+  },
+  "command": "xcrun xcresulttool get build-results --path build.xcresult --compact",
+  "setupExitCodes": "0 65",
+  "exitCode": 0,
+  "stdout": "{\n  \"actionTitle\": \"Build \\\"DemoApp\\\"\",\n  \"analyzerWarningCount\": 0,\n  \"analyzerWarnings\": [],\n  \"destination\": {\n    \"architecture\": \"undefined_arch\",\n    \"deviceId\": \"dvtdevice-DVTiPhonePlaceholder-iphoneos:placeholder\",\n    \"deviceName\": \"Any iOS Device\",\n    \"modelName\": \"GenericiOS\",\n    \"osVersion\": \"\",\n    \"platform\": \"iOS\"\n  },\n  \"endTime\": 0,\n  \"errorCount\": 1,\n  \"errors\": [\n    {\n      \"className\": \"DVTTextDocumentLocation\",\n      \"issueType\": \"Swift Compiler Error\",\n      \"message\": \"Cannot convert return expression of type 'Int' to return type 'String'\",\n      \"sourceURL\": \"file://<root>/Packages/Core/Sources/Core/Tier.swift#EndingColumnNumber=11&EndingLineNumber=1&StartingColumnNumber=11&StartingLineNumber=1&Timestamp=0\"\n    }\n  ],\n  \"startTime\": 0,\n  \"status\": \"failed\",\n  \"warningCount\": 0,\n  \"warnings\": []\n}\n",
+  "stderr": ""
+}

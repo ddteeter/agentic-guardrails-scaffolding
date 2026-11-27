@@ -25,6 +25,8 @@ import type { Violation } from '../../src/violation.js';
 import { TOOL_PINS, XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
 import { writeFiles } from '../swift-tools/recording.js';
 import {
+  APP,
+  APP_TYPE_ERROR,
   CORE_MANIFEST,
   DEAD_CODE,
   FAILING_TESTS,
@@ -348,6 +350,57 @@ describe('the commit-rung package analyzers against the real tools', () => {
       expect(places(violations)).toStrictEqual(at);
     },
   );
+});
+
+describe('swift-app-build against the real XcodeGen and xcodebuild', () => {
+  const app = packageOnDisk(APP);
+  const build = (): Promise<Violation[]> =>
+    analyze(
+      'swift-app-build',
+      app(),
+      ['App/DemoApp.swift'],
+      stack({ app: { xcodegen: 'project.yml', scheme: 'DemoApp' } }),
+    );
+
+  it('generates and builds the app clean, and keeps what the build leaves out of git', async () => {
+    await expect(build()).resolves.toStrictEqual([]);
+    expect(existsSync(path.join(app(), 'Demo.xcodeproj'))).toBe(true);
+    expect(
+      readFileSync(
+        path.join(app(), '.build', 'guardrails-app-build', '.gitignore'),
+        'utf8',
+      ),
+    ).toBe('*\n');
+    expect(
+      existsSync(
+        path.join(app(), '.build', 'guardrails-app-build', 'DerivedData'),
+      ),
+    ).toBe(true);
+  });
+
+  // The project the test above generated is still on disk, and does not
+  // list this file: built as it stands, it is clean.
+  it('reports an error in a file added since the project was last generated', async () => {
+    writeFileSync(path.join(app(), 'App', 'Broken.swift'), APP_TYPE_ERROR);
+    expect(places(await build())).toStrictEqual([
+      'swift-app-build/swift-compiler-error App/Broken.swift:3',
+    ]);
+  });
+
+  it('says what xcodebuild said of a scheme the project does not have', async () => {
+    const violations = await analyze(
+      'swift-app-build',
+      app(),
+      ['App/DemoApp.swift'],
+      stack({ app: { xcodegen: 'project.yml', scheme: 'Nope' } }),
+    );
+    expect(places(violations)).toStrictEqual([
+      'guardrails/analyzer-failed package.json:undefined',
+    ]);
+    expect(violations[0]?.message).toContain(
+      'does not contain a scheme named "Nope"',
+    );
+  });
 });
 
 describe('the SwiftLint config `guardrails init` seeds, under the real SwiftLint', () => {

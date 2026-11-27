@@ -22,7 +22,17 @@ export type ScenarioTool =
   | 'ast-grep'
   | 'periphery'
   | 'xcodegen'
-  | 'xcbeautify';
+  | 'xcbeautify'
+  | 'xcodebuild'
+  | 'xcrun';
+
+/**
+A command run in a scenario's directory.
+*/
+export interface Step {
+  tool: ScenarioTool;
+  args: readonly string[];
+}
 
 export interface Scenario {
   name: string;
@@ -56,6 +66,12 @@ export interface Scenario {
   Files the tool writes that the recording keeps, relative to the package.
   */
   captures?: readonly string[];
+  /**
+   * Commands run first, in the same directory and in this order. What they
+   * print is not kept (a build log is hundreds of lines no adapter reads);
+   * how each exited is.
+   */
+  setup?: readonly Step[];
 }
 
 const MANIFEST = `// swift-tools-version: 6.2
@@ -514,6 +530,155 @@ export const LOOSE_SWIFTLINT_RULES = [
   'discouraged_optional_boolean',
 ] as const;
 
+/**
+ * An app target (GR-10): an XcodeGen spec and one SwiftUI file. It builds
+ * for a generic iOS device with no signing.
+ */
+const APP_SPEC = `name: Demo
+options:
+  bundleIdPrefix: run.example
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  DemoApp:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: run.example.demo
+`;
+
+const APP_MAIN = `import SwiftUI
+
+@main
+struct DemoApp: App {
+    var body: some Scene {
+        WindowGroup {
+            Text("demo")
+        }
+    }
+}
+`;
+
+export const APP: Readonly<Record<string, string>> = {
+  'project.yml': APP_SPEC,
+  'App/DemoApp.swift': APP_MAIN,
+};
+
+/**
+A type error on line 3.
+*/
+export const APP_TYPE_ERROR = `func broken() -> Int {
+    let text = "text"
+    return text
+}
+`;
+
+/**
+A value that is never read, on line 2: a warning, and the build succeeds.
+*/
+const APP_WARNING = `func unused() -> Int {
+    let spare = 3
+    return 4
+}
+`;
+
+/**
+A call to a symbol nothing defines: it compiles, and the link fails.
+*/
+const APP_LINK_ERROR = `@_silgen_name("guardrails_missing_symbol") func missing() -> Int
+
+func linked() -> Int { missing() }
+`;
+
+/**
+The app with a local package whose one file has a type error on line 2.
+*/
+const APP_WITH_BROKEN_PACKAGE: Readonly<Record<string, string>> = {
+  'project.yml': APP_SPEC.replace(
+    'targets:\n',
+    'packages:\n  Core:\n    path: Packages/Core\ntargets:\n',
+  ).replace(
+    'sources: [App]\n',
+    'sources: [App]\n    dependencies:\n      - package: Core\n',
+  ),
+  'App/DemoApp.swift': APP_MAIN.replace(
+    'import SwiftUI',
+    'import Core\nimport SwiftUI',
+  ),
+  'Packages/Core/Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+  name: "Core",
+  platforms: [.iOS(.v26)],
+  products: [.library(name: "Core", targets: ["Core"])],
+  targets: [.target(name: "Core")]
+)
+`,
+  'Packages/Core/Sources/Core/Tier.swift': `public func tier(_ spend: Int) -> String {
+    return spend
+}
+`,
+};
+
+const GENERATE: Step = {
+  tool: 'xcodegen',
+  args: ['generate', '--spec', 'project.yml'],
+};
+
+/**
+The gate's own build of `scheme`, with everything it writes kept in the
+scenario's directory.
+*/
+function appBuild(scheme: string): Step {
+  return {
+    tool: 'xcodebuild',
+    args: [
+      'build',
+      '-project',
+      'Demo.xcodeproj',
+      '-scheme',
+      scheme,
+      '-destination',
+      'generic/platform=iOS',
+      '-derivedDataPath',
+      '.build/DerivedData',
+      '-resultBundlePath',
+      'build.xcresult',
+      'CODE_SIGNING_ALLOWED=NO',
+    ],
+  };
+}
+
+/**
+What the result bundle says of a build of `files`, generated first.
+*/
+function appResults(
+  name: string,
+  files: Readonly<Record<string, string>>,
+  scheme = 'DemoApp',
+): Scenario {
+  return {
+    name,
+    tool: 'xcrun',
+    args: [
+      'xcresulttool',
+      'get',
+      'build-results',
+      '--path',
+      'build.xcresult',
+      '--compact',
+    ],
+    files,
+    setup: [GENERATE, appBuild(scheme)],
+    hasUnorderedJson: true,
+  };
+}
+
 export const SCENARIOS: readonly Scenario[] = [
   ...LOOSE_SWIFTLINT_RULES.map((rule): Scenario => ({
     name: `swiftlint-rule-${rule}`,
@@ -837,4 +1002,44 @@ final class TierTests: XCTestCase {
     args: ['--version'],
     files: {},
   },
+  {
+    name: 'xcodegen-generate',
+    tool: 'xcodegen',
+    args: GENERATE.args,
+    files: APP,
+  },
+  {
+    name: 'xcodegen-unknown-target-type',
+    tool: 'xcodegen',
+    args: GENERATE.args,
+    files: {
+      ...APP,
+      'project.yml': APP_SPEC.replace('application', 'nonsense'),
+    },
+  },
+  {
+    name: 'xcodegen-missing-sources',
+    tool: 'xcodegen',
+    args: GENERATE.args,
+    files: { 'project.yml': APP_SPEC },
+  },
+  {
+    name: 'xcodebuild-no-scheme',
+    tool: 'xcodebuild',
+    args: appBuild('Nope').args,
+    files: APP,
+    setup: [GENERATE],
+  },
+  appResults('app-build-clean', APP),
+  appResults('app-build-type-error', {
+    ...APP,
+    'App/Broken.swift': APP_TYPE_ERROR,
+  }),
+  appResults('app-build-warning', { ...APP, 'App/Unused.swift': APP_WARNING }),
+  appResults('app-build-package-error', APP_WITH_BROKEN_PACKAGE),
+  appResults('app-build-link-error', {
+    ...APP,
+    'App/Missing.swift': APP_LINK_ERROR,
+  }),
+  appResults('app-build-no-scheme', APP, 'Nope'),
 ];

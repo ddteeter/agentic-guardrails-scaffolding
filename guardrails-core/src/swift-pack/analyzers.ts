@@ -1,8 +1,8 @@
 /**
  * The Swift pack's analyzers: `swift-build`, `swiftlint`, `swiftformat` and
  * `ast-grep` (GR-07), `swift-test` with the coverage floor (GR-09), the
- * manifest analyzers and Periphery (GR-08), `swift-dupes` and
- * `swift-mutate` (GR-15).
+ * manifest analyzers and Periphery (GR-08), `swift-dupes`,
+ * `swift-app-build` (GR-10) and `swift-mutate` (GR-15).
  *
  * Every one runs from the stack root with no `--config`, so each tool finds
  * the consumer's own configuration the way it does on the command line, and
@@ -57,6 +57,7 @@ import { parsePeripheryJson } from './periphery-adapter.js';
 import { packageCheckFailed } from './package-failure.js';
 import { isInMutationScope } from './mutation-scope.js';
 import { packageOf, touchedPackages } from './packages.js';
+import { appBuildOver } from './swift-app-build-analyzer.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
 import { jscpdPinMismatch, swiftDupesOver } from './swift-dupes-analyzer.js';
 import {
@@ -111,7 +112,7 @@ export const nodeSwiftSeams: SwiftSeams = {
 };
 
 /**
-What only the mutation analyzer reaches the machine through.
+What the analyzers that write into the repository reach the machine through.
 */
 export interface MutationSeams {
   /**
@@ -812,6 +813,30 @@ export function swiftAnalyzers(
     });
   }
 
+  /**
+   * The stack's app, when it names one: generated, built, and the bundle
+   * the build writes kept in a directory that is gone afterwards.
+   */
+  function runAppBuild(tool: ToolRun): Promise<Violation[]> {
+    const { app } = tool.stack;
+    if (app === undefined) {
+      return Promise.resolve([]);
+    }
+    return scratch.withScratch((directory) =>
+      appBuildOver({
+        exec: tool.exec,
+        env: tool.env,
+        bin: tool.bin,
+        repoRoot: tool.repoRoot,
+        cwd: tool.cwd,
+        app,
+        roots: rootsOf(tool.repoRoot),
+        scratch: directory,
+        writeFile: mutation.writeFile,
+      }),
+    );
+  }
+
   return [
     analyzer({
       tool: 'swift-build',
@@ -913,6 +938,15 @@ export function swiftAnalyzers(
       run: runPeriphery,
     }),
     dupesAnalyzer(),
+    // Before the mutation run, which waits for the machine's lock.
+    analyzer({
+      tool: 'swift-app-build',
+      provider: 'xcodegen',
+      minRung: 'push',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: runAppBuild,
+    }),
     analyzer({
       tool: 'swift-mutate',
       provider: TOOLCHAIN,

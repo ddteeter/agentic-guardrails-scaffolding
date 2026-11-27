@@ -54,6 +54,10 @@ beforeAll(async () => {
   for (const tool of Object.keys(TOOL_PINS) as PinnedTool[]) {
     versionLines.set(tool, await firstLine(tool, VERSION_ARGS[tool] ?? []));
   }
+  // The two that come with Xcode are at Xcode's version.
+  const xcode = await firstLine('xcodebuild', ['-version']);
+  versionLines.set('xcodebuild', xcode);
+  versionLines.set('xcrun', xcode);
 });
 
 describe('the toolchain is the pinned one', () => {
@@ -90,6 +94,9 @@ describe.each(SCENARIOS)('$name', (scenario) => {
         Object.entries(run.files).map(([file, text]) => [file, tidy(text)]),
       );
       return {
+        ...(run.setupExitCodes.length > 0 && {
+          setupExitCodes: run.setupExitCodes.join(' '),
+        }),
         exitCode: run.exitCode,
         ...(run.signal !== undefined && { signal: run.signal }),
         stdout: tidy(run.stdout),
@@ -111,7 +118,8 @@ describe.each(SCENARIOS)('$name', (scenario) => {
       writeRecording(recording);
     }
     const recorded = readRecording(scenario.name);
-    expect([live.exitCode, live.signal]).toStrictEqual([
+    expect([live.setupExitCodes, live.exitCode, live.signal]).toStrictEqual([
+      recorded.setupExitCodes,
       recorded.exitCode,
       recorded.signal,
     ]);

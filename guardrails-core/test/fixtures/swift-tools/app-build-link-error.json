@@ -1,0 +1,13 @@
+{
+  "scenario": "app-build-link-error",
+  "recordedWith": {
+    "tool": "Xcode 26.6",
+    "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+    "developerDir": "/Applications/Xcode.app/Contents/Developer"
+  },
+  "command": "xcrun xcresulttool get build-results --path build.xcresult --compact",
+  "setupExitCodes": "0 65",
+  "exitCode": 0,
+  "stdout": "{\n  \"actionTitle\": \"Build \\\"DemoApp\\\"\",\n  \"analyzerWarningCount\": 0,\n  \"analyzerWarnings\": [],\n  \"destination\": {\n    \"architecture\": \"undefined_arch\",\n    \"deviceId\": \"dvtdevice-DVTiPhonePlaceholder-iphoneos:placeholder\",\n    \"deviceName\": \"Any iOS Device\",\n    \"modelName\": \"GenericiOS\",\n    \"osVersion\": \"\",\n    \"platform\": \"iOS\"\n  },\n  \"endTime\": 0,\n  \"errorCount\": 2,\n  \"errors\": [\n    {\n      \"className\": \"Xcode3ProjectDocumentLocation\",\n      \"issueType\": \"Error\",\n      \"message\": \"Undefined symbol: _guardrails_missing_symbol\",\n      \"sourceURL\": \"file://<root>/Demo.xcodeproj#Timestamp=0&XcodeLocation=%7B%22Selection%22:%7B%22Targets%22:%5B%22DemoApp%22%5D%7D%7D\"\n    },\n    {\n      \"className\": \"Xcode3ProjectDocumentLocation\",\n      \"issueType\": \"Error\",\n      \"message\": \"Linker command failed with exit code 1 (use -v to see invocation)\",\n      \"sourceURL\": \"file://<root>/Demo.xcodeproj#Timestamp=0&XcodeLocation=%7B%22Selection%22:%7B%22Targets%22:%5B%22DemoApp%22%5D%7D%7D\"\n    }\n  ],\n  \"startTime\": 0,\n  \"status\": \"failed\",\n  \"warningCount\": 2,\n  \"warnings\": [\n    {\n      \"className\": \"Xcode3ProjectDocumentLocation\",\n      \"issueType\": \"Warning\",\n      \"message\": \"Could not find or use auto-linked framework 'UIUtilities': framework 'UIUtilities' not found\",\n      \"sourceURL\": \"file://<root>/Demo.xcodeproj#Timestamp=0&XcodeLocation=%7B%22Selection%22:%7B%22Targets%22:%5B%22DemoApp%22%5D%7D%7D\"\n    },\n    {\n      \"className\": \"Xcode3ProjectDocumentLocation\",\n      \"issueType\": \"Warning\",\n      \"message\": \"Could not parse or use implicit file '/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/SwiftUICore.framework/SwiftUICore.tbd': cannot link directly with 'SwiftUICore' because product being built is not an allowed client of it\",\n      \"sourceURL\": \"file://<root>/Demo.xcodeproj#Timestamp=0&XcodeLocation=%7B%22Selection%22:%7B%22Targets%22:%5B%22DemoApp%22%5D%7D%7D\"\n    }\n  ]\n}\n",
+  "stderr": ""
+}

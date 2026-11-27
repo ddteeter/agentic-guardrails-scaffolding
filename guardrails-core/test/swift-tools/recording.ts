@@ -18,9 +18,9 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { spawnExec } from '../../src/exec.js';
+import { type ExecResult, spawnExec } from '../../src/exec.js';
 import { XCODE_DEVELOPER_DIR } from './pins.js';
-import type { Scenario } from './scenarios.js';
+import type { Scenario, Step } from './scenarios.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -60,6 +60,11 @@ export interface Recording {
   The files the scenario asked to keep, by path; one it did not write is absent.
   */
   files?: Record<string, string>;
+  /**
+  How each of the scenario's `setup` commands exited, in order, as one
+  string (`0 65`), for the reason `command` is one.
+  */
+  setupExitCodes?: string;
 }
 
 interface LiveRun {
@@ -75,6 +80,10 @@ interface LiveRun {
   The scenario's `captures` that exist after the run, as written.
   */
   files: Record<string, string>;
+  /**
+  How each `setup` command exited; empty for a scenario with none.
+  */
+  setupExitCodes: number[];
 }
 
 /**
@@ -117,6 +126,11 @@ export function normaliseRecorded(text: string, root: string): string {
       .replaceAll(/(?<![\d.])[\d.]+(\)?) seconds/g, '<seconds>$1 seconds')
       .replaceAll(/(?<![\d.])[\d.]+(?= \(<seconds>\) seconds)/g, '<seconds>')
       .replaceAll(/"(absolute|since1970)":[\d.]+/g, '"$1":0')
+      // A result bundle's own instants, and the one in each issue's URL.
+      .replaceAll(/"(startTime|endTime)"\s*:\s*[\d.]+/g, '"$1":0')
+      .replaceAll(/Timestamp=[\d.]+/g, 'Timestamp=0')
+      // `xcodebuild[<pid>:<thread>]`, before a line it logs on stderr.
+      .replaceAll(/xcodebuild\[\d+:\d+\]/g, 'xcodebuild[<pid>]')
   );
 }
 
@@ -152,13 +166,23 @@ export async function runScenario<Result>(
       scenario.developerDir === 'no-xcode'
         ? emptyDeveloperDirectory
         : XCODE_DEVELOPER_DIR;
-    const result = await spawnExec(scenario.tool, [...scenario.args], {
-      cwd: root,
-      env: { ...process.env, DEVELOPER_DIR: developerDirectory },
-    });
-    if (result.spawnFailed === true) {
-      throw new Error(`${scenario.tool} could not be started`);
+    const run = async (step: Step): Promise<ExecResult> => {
+      const stepped = await spawnExec(step.tool, [...step.args], {
+        cwd: root,
+        env: { ...process.env, DEVELOPER_DIR: developerDirectory },
+      });
+      if (stepped.spawnFailed === true) {
+        throw new Error(`${step.tool} could not be started`);
+      }
+      return stepped;
+    };
+    const setupExitCodes: number[] = [];
+    const setup = scenario.setup ?? [];
+    for (const step of setup) {
+      const stepped = await run(step);
+      setupExitCodes.push(stepped.code);
     }
+    const result = await run(scenario);
     const files: Record<string, string> = {};
     const captures = scenario.captures ?? [];
     for (const file of captures) {
@@ -169,6 +193,7 @@ export async function runScenario<Result>(
     return inspect({
       root,
       files,
+      setupExitCodes,
       exitCode: result.code,
       ...(result.signal !== undefined && { signal: result.signal }),
       stdout: result.stdout,

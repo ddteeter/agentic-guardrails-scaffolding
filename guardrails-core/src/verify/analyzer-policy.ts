@@ -150,6 +150,9 @@ const DEFAULT_MODES: Readonly<Record<string, DefaultMode>> = {
   swiftformat: 'auto-if-declared',
   'ast-grep': 'auto-if-declared',
   periphery: 'auto-if-declared',
+  // The app-target build (GR-10), on XcodeGen: declared by a stack that
+  // names an `app`, or pins the tool.
+  'swift-app-build': 'auto-if-declared',
   // The Swift mutation runner (GR-15). Off until a repository turns it on:
   // when it gates a stack, and whether the coverage floor then comes off,
   // is decided with that stack's own timings.

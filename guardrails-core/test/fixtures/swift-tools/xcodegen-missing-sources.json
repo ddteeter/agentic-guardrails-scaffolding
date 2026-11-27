@@ -1,0 +1,12 @@
+{
+  "scenario": "xcodegen-missing-sources",
+  "recordedWith": {
+    "tool": "Version: 2.49.0",
+    "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+    "developerDir": "/Applications/Xcode.app/Contents/Developer"
+  },
+  "command": "xcodegen generate --spec project.yml",
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "Spec validation error: Target \"DemoApp\" has a missing source directory \"<root>/App\"\n"
+}

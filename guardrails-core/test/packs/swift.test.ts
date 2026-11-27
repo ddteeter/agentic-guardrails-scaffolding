@@ -78,6 +78,24 @@ describe('the Swift pack', () => {
     ).toBe(false);
   });
 
+  it('calls xcodegen declared by a stack that names an app, pin or no pin', () => {
+    const app = { xcodegen: 'ios/project.yml', scheme: 'DemoApp' };
+    expect(pack.isProviderDeclared(stack({ app }), 'xcodegen', new Set())).toBe(
+      true,
+    );
+    expect(
+      pack.isProviderDeclared(stack({ app }), 'swiftlint', new Set()),
+    ).toBe(false);
+    expect(pack.isProviderDeclared(stack(), 'xcodegen', new Set())).toBe(false);
+    expect(
+      pack.isProviderDeclared(
+        stack({ tools: { xcodegen: '2.49.0' } }),
+        'xcodegen',
+        new Set(),
+      ),
+    ).toBe(true);
+  });
+
   it('calls jscpd declared when package.json names it, whatever the stack pins', () => {
     expect(pack.isProviderDeclared(stack(), 'jscpd', new Set(['jscpd']))).toBe(
       true,

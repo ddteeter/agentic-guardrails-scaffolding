@@ -391,6 +391,15 @@ describe('nodeScratchSeams', () => {
     expect(lent).not.toBe('');
     expect(existsSync(lent)).toBe(false);
   });
+
+  it('is not undone by what it was lent to having removed the directory already', async () => {
+    const answer = await nodeScratchSeams.withScratch((directory) => {
+      rmSync(directory, { recursive: true });
+      return Promise.resolve('read');
+    });
+
+    expect(answer).toBe('read');
+  });
 });
 
 describe('before a pinned tool runs', () => {

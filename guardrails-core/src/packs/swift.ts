@@ -37,6 +37,11 @@ The provider that is an npm package.
 */
 const JSCPD = 'jscpd';
 
+/**
+The provider of the app build, which a stack asks for by naming an app.
+*/
+const XCODEGEN = 'xcodegen';
+
 function installHint(provider: string): string {
   if (provider === TOOLCHAIN) {
     return (
@@ -71,11 +76,16 @@ export function swiftPack<Analyzer extends PackAnalyzer>(
     analyzers,
     // What a Swift stack asked for is what it pinned, and every Swift
     // stack asks for the toolchain. The manifest is consulted for jscpd
-    // alone, which is an npm package and has no pin of the stack's.
+    // alone, which is an npm package and has no pin of the stack's. A
+    // stack that names an app has asked for XcodeGen whether or not it
+    // pinned it: the app build then says the pin is missing, where an
+    // undeclared tool would build nothing and say nothing.
     isProviderDeclared: (stack, provider, manifest) =>
       provider === JSCPD
         ? manifest.has(JSCPD)
-        : provider === TOOLCHAIN || stack.tools?.[provider] !== undefined,
+        : provider === TOOLCHAIN ||
+          stack.tools?.[provider] !== undefined ||
+          (provider === XCODEGEN && stack.app !== undefined),
     installHint,
     // The format first, so the lint corrections are made to formatted code.
     // Neither is pin-checked or held to an Xcode here: autofix is silent and
