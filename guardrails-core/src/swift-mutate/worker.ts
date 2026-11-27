@@ -36,21 +36,54 @@ export interface PlannedFile {
   readonly mutants: readonly Mutant[];
 }
 
+/**
+What a mutant that was built and tested came to, and how long that took.
+*/
+interface Verdict extends Outcome {
+  readonly duration: number;
+}
+
+/**
+One file a worker ran: each of its mutants with its verdict, in order.
+*/
+interface RanFile {
+  /**
+  Relative to the package.
+  */
+  readonly path: string;
+  readonly source: string;
+  readonly ran: readonly {
+    readonly mutant: Mutant;
+    readonly outcome: Verdict;
+  }[];
+}
+
 export type WorkerResult =
   | {
       readonly kind: 'done';
       readonly baselineBuildMs: number;
       readonly baselineTestMs: number;
       /**
-      Each file's outcomes, by its path, in the order of its mutants.
+      What a mutant's tests were given, in milliseconds.
       */
-      readonly outcomes: ReadonlyMap<string, readonly Outcome[]>;
+      readonly testLimitMs: number;
+      readonly files: readonly RanFile[];
     }
   /**
   The package does not build, or its tests do not pass, with no mutant in it.
   */
   | { readonly kind: 'baseline-failed'; readonly detail: string }
   | { readonly kind: 'error'; readonly detail: string };
+
+/**
+ * Why a mutant that timed out, and did not when it was run again alone,
+ * has the verdict it has. The same words the TypeScript gate writes for
+ * its own re-test (`verify/timeout-retest.ts`), so the report's reader
+ * says the same thing of both; a test holds the two together.
+ */
+export const RETESTED_REASON =
+  'it timed out in the full run but not when re-tested alone, so that ' +
+  'timeout was the machine’s load, not this mutant';
 
 export interface WorkerSeams extends SpawnContext {
   readonly files: Files;
@@ -160,7 +193,7 @@ async function verdictOf(
   request: MutationRequest,
   sandbox: Sandbox,
   testLimitMs: number,
-): Promise<Outcome> {
+): Promise<Verdict> {
   const build = await swift(seams, sandbox, BUILD, request.buildTimeoutMs);
   if (didNotPass(build)) {
     return {
@@ -222,6 +255,43 @@ function stuckMutant(sandbox: Sandbox, file: string): WorkerResult {
 }
 
 /**
+What a worker runs a mutant in.
+*/
+interface Bench {
+  readonly seams: WorkerSeams;
+  readonly request: MutationRequest;
+  readonly sandbox: Sandbox;
+  readonly testLimitMs: number;
+}
+
+/**
+ * Write `mutant` into the sandbox, build and test it, and take it back
+ * out. `undefined` when it could not be taken back out.
+ */
+async function runMutant(
+  bench: Bench,
+  file: Pick<PlannedFile, 'path' | 'source'>,
+  mutant: Mutant,
+): Promise<Verdict | undefined> {
+  const { seams, sandbox } = bench;
+  writeSource(
+    seams.files,
+    sandbox,
+    file.path,
+    applyMutant(file.source, mutant),
+  );
+  const verdict = await verdictOf(
+    seams,
+    bench.request,
+    sandbox,
+    bench.testLimitMs,
+  );
+  return didRestoreSource(seams.files, sandbox, file.path, file.source)
+    ? verdict
+    : undefined;
+}
+
+/**
  * Run `planned` in worker `worker`'s sandbox. A mutant's tests may take the
  * baseline's time, times the request's factor, plus its allowance.
  */
@@ -247,27 +317,101 @@ export async function runWorker(
   const testLimitMs = Math.ceil(
     baseline.testMs * request.timeoutFactor + request.timeoutMs,
   );
-  const outcomes = new Map<string, Outcome[]>();
+  const bench = { seams, request, sandbox, testLimitMs };
+  const files: RanFile[] = [];
   for (const file of planned) {
-    const ofFile: Outcome[] = [];
-    outcomes.set(file.path, ofFile);
+    const ran: RanFile['ran'][number][] = [];
+    files.push({ path: file.path, source: file.source, ran });
     for (const mutant of file.mutants) {
-      writeSource(
-        seams.files,
-        sandbox,
-        file.path,
-        applyMutant(file.source, mutant),
-      );
-      ofFile.push(await verdictOf(seams, request, sandbox, testLimitMs));
-      if (!didRestoreSource(seams.files, sandbox, file.path, file.source)) {
+      const outcome = await runMutant(bench, file, mutant);
+      if (outcome === undefined) {
         return stuckMutant(sandbox, file.path);
       }
+      ran.push({ mutant, outcome });
     }
   }
   return {
     kind: 'done',
     baselineBuildMs: baseline.buildMs,
     baselineTestMs: baseline.testMs,
-    outcomes,
+    testLimitMs,
+    files,
   };
+}
+
+type Done = Extract<WorkerResult, { kind: 'done' }>;
+
+/**
+ * What a mutant that timed out, and was run again alone, comes to: still a
+ * timeout if it timed out again, and otherwise whatever the second run
+ * found, which is the one made without the first run's load.
+ */
+function retested(first: Verdict, second: Verdict): Verdict {
+  const duration = first.duration + second.duration;
+  return second.status === 'Timeout'
+    ? {
+        status: 'Timeout',
+        statusReason: `${String(first.statusReason)}, and again when re-tested alone`,
+        duration,
+      }
+    : {
+        status: second.status,
+        statusReason: second.statusReason ?? RETESTED_REASON,
+        duration,
+      };
+}
+
+/**
+ * `file` with each of its timed-out mutants run once more; `undefined` when
+ * one could not be taken back out of the sandbox.
+ */
+async function retestFile(
+  bench: Bench,
+  file: RanFile,
+): Promise<RanFile | undefined> {
+  const ran: RanFile['ran'][number][] = [];
+  for (const each of file.ran) {
+    const second =
+      each.outcome.status === 'Timeout'
+        ? await runMutant(bench, file, each.mutant)
+        : each.outcome;
+    if (second === undefined) {
+      return undefined;
+    }
+    ran.push(
+      second === each.outcome
+        ? each
+        : { mutant: each.mutant, outcome: retested(each.outcome, second) },
+    );
+  }
+  return { ...file, ran };
+}
+
+/**
+ * Run each of a finished worker's timed-out mutants once more, in its own
+ * sandbox, and answer the worker's result with their verdicts replaced.
+ *
+ * A timeout counts as a kill, and a run slowed by the machine's load can
+ * time out on a mutant the tests do not catch. So a timeout is believed
+ * only when it happens twice, the second time with nothing else running:
+ * the caller runs this after every worker has finished, one worker at a
+ * time. The limit is the one the worker's own baseline set.
+ */
+export async function retestTimeouts(
+  seams: WorkerSeams,
+  request: MutationRequest,
+  worker: number,
+  done: Done,
+): Promise<WorkerResult> {
+  const sandbox = sandboxFor(request, seams.cwd, worker);
+  const bench = { seams, request, sandbox, testLimitMs: done.testLimitMs };
+  const files: RanFile[] = [];
+  for (const file of done.files) {
+    const again = await retestFile(bench, file);
+    if (again === undefined) {
+      return stuckMutant(sandbox, file.path);
+    }
+    files.push(again);
+  }
+  return { ...done, files };
 }

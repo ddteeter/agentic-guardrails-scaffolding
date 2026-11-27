@@ -217,6 +217,8 @@ describe('swiftMutate', () => {
         workers: 1,
         baselineBuildMs: 1000,
         baselineTestMs: 1000,
+        retested: 0,
+        rescored: 0,
         totalMs: 7000,
         files: 1,
         mutants: 2,
@@ -242,6 +244,117 @@ describe('swiftMutate', () => {
       ['swift', 'build', '/repo/box/Core/0/pkgs/Core'],
       ['swift', 'test', '/repo/box/Core/0/pkgs/Core'],
     ]);
+  });
+
+  it('runs a timed-out mutant once more after the workers finish, and scores it by that run', async () => {
+    let timeouts = 0;
+    const { seams, calls, lines, read } = harness(
+      withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
+      // The boundary mutant times out the first time it is tested, and
+      // passes the second: the load's timeout, not the mutant's.
+      (call, onDisk) => {
+        if (call.args[0] !== 'test' || !onDisk(TIER).includes('a > b')) {
+          return {};
+        }
+        timeouts += 1;
+        return timeouts === 1 ? { timedOut: true } : {};
+      },
+    );
+
+    const code = await swiftMutate(ARGS, seams);
+
+    expect(code).toBe(0);
+    const report = JSON.parse(read('out/report.json') ?? '{}') as {
+      files: Record<string, { mutants: Record<string, unknown>[] }>;
+    };
+    expect(report.files[`pkgs/Core/${TIER}`]?.mutants[0]).toMatchObject({
+      status: 'Survived',
+      statusReason:
+        'it timed out in the full run but not when re-tested alone, so ' +
+        'that timeout was the machine’s load, not this mutant',
+      duration: 4000,
+    });
+    expect(JSON.parse(read('out/ledger.jsonl') ?? '{}')).toMatchObject({
+      retested: 1,
+      rescored: 1,
+      survived: 2,
+      timeout: 0,
+    });
+    // The re-test comes last, after the second mutant's build and test and
+    // the kill of what the timeout may have left.
+    expect(calls.map((call) => call.args[0])).toStrictEqual([
+      '-a',
+      'build',
+      'test',
+      'build',
+      'test',
+      '-KILL',
+      'build',
+      'test',
+      'build',
+      'test',
+    ]);
+    expect(lines).toStrictEqual([
+      'swift-mutate: re-tested 1 timed-out mutant(s) alone: 0 timed out ' +
+        'again (killed), 1 re-scored.',
+      'swift-mutate: pkgs/Core: 2 mutant(s): 0 killed, 2 survived, 0 timed ' +
+        'out, 0 did not compile, 0 ignored (10.0 s)',
+    ]);
+  });
+
+  it('counts a mutant that times out both times as timed out, and says so', async () => {
+    const { seams, lines, read } = harness(
+      withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
+      (call, onDisk) =>
+        call.args[0] === 'test' && onDisk(TIER).includes('a > b')
+          ? { timedOut: true }
+          : {},
+    );
+
+    const code = await swiftMutate(ARGS, seams);
+
+    expect(code).toBe(0);
+    expect(JSON.parse(read('out/ledger.jsonl') ?? '{}')).toMatchObject({
+      retested: 1,
+      rescored: 0,
+      timeout: 1,
+      survived: 1,
+    });
+    expect(lines[0]).toBe(
+      'swift-mutate: re-tested 1 timed-out mutant(s) alone: 1 timed out ' +
+        'again (killed), 0 re-scored.',
+    );
+  });
+
+  it('exits 3 when a re-tested mutant cannot be taken back out of its sandbox', async () => {
+    const { seams, lines, read, held } = harness(
+      withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
+      (call, onDisk) =>
+        call.args[0] === 'test' && onDisk(TIER).includes('a > b')
+          ? { timedOut: true }
+          : {},
+    );
+    // The sandbox stops taking writes once the workers are done: the fifth
+    // write is the re-test's own mutant, the sixth its restore.
+    let writes = 0;
+    const jamming = {
+      ...seams,
+      files: {
+        ...seams.files,
+        write: (file: string, text: string) => {
+          writes += 1;
+          if (writes < 6) {
+            held.set(file, text);
+          }
+        },
+      },
+    };
+
+    const code = await swiftMutate(ARGS, jamming);
+
+    expect(code).toBe(3);
+    expect(read('out/report.json')).toBeUndefined();
+    expect(lines[0]).toContain(`could not put ${TIER} back in the sandbox`);
   });
 
   it('adds a row to a ledger that already has some', async () => {

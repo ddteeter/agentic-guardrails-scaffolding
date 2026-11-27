@@ -6,9 +6,10 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 6 and 14 (owner-only items for
-the later lanes), 18's CI half, 19, 21's one residual gap, and 22. Entry 5 is verified (GR-07);
-entries 10, 20 and 21 are decided (10's rule count and 21's two checks are
-built with GR-15).
+the later lanes), 18's CI half, 19, and 21's one
+residual gap. Entry 5 is verified (GR-07);
+entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built with
+GR-15.
 
 ## 1. Release numbering for the pack — DECIDED
 
@@ -372,7 +373,22 @@ parsed there.
 **Meanwhile.** The branch counts `forbidden` only, as decided, and flags
 added lines under the three runner keys.
 
-## 22. A timed-out Swift mutant counts as killed, with no re-test
+## 22. A timed-out Swift mutant counts as killed, with no re-test — DECIDED, and built
+
+**Decision (Owner, 2026-11-27): build the re-test now.** Each timed-out
+Swift mutant is built and tested once more, alone, after the workers
+finish. It is killed only if it times out again; otherwise its second
+verdict stands, as the TypeScript gate has done since 0.18.
+
+**Built.** After every worker has finished, the runner goes through them
+one at a time and runs each timed-out mutant again in its own sandbox,
+under the limit its baseline set. A second timeout stays `Timeout`; any
+other second verdict replaces the first, with the reason the TypeScript
+gate gives for its own re-test, so the report's reader says the same words
+of both. The ledger row counts `retested` and `rescored`. Live: the
+fixture's loop that never ends times out twice and stays killed.
+
+The original entry follows.
 
 **What.** The mutation runner (GR-15) gives a mutant whose tests run past
 their limit the status `Timeout`, and the report's reader counts `Timeout`

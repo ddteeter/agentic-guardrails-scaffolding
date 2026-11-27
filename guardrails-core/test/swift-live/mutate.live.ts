@@ -145,7 +145,11 @@ describe('swift-mutate over a package with a local dependency', () => {
   });
 
   it('writes a report and exits 0', () => {
-    expect(first.said).toMatch(/^swift-mutate: Packages\/Core: 9 mutant\(s\)/);
+    expect(first.said).toContain(
+      'swift-mutate: re-tested 1 timed-out mutant(s) alone: 1 timed out ' +
+        'again (killed), 0 re-scored.\n',
+    );
+    expect(first.said).toContain('swift-mutate: Packages/Core: 9 mutant(s)');
     expect(first.code).toBe(0);
   });
 
@@ -226,6 +230,10 @@ describe('swift-mutate over a package with a local dependency', () => {
       timeout: 1,
       compileError: 1,
       ignored: 0,
+      // The loop that never ends timed out, was run again alone, and timed
+      // out again.
+      retested: 1,
+      rescored: 0,
     });
   });
 

@@ -207,6 +207,8 @@ describe('ledgerRow', () => {
       workers: 2,
       baselineBuildMs: 6600,
       baselineTestMs: 1700,
+      retested: 2,
+      rescored: 1,
       totalMs: 20_000,
     };
 
@@ -216,6 +218,8 @@ describe('ledgerRow', () => {
       workers: 2,
       baselineBuildMs: 6600,
       baselineTestMs: 1700,
+      retested: 2,
+      rescored: 1,
       totalMs: 20_000,
       files: 2,
       mutants: 6,
@@ -234,6 +238,8 @@ describe('ledgerRow', () => {
       workers: 1,
       baselineBuildMs: 0,
       baselineTestMs: 0,
+      retested: 0,
+      rescored: 0,
       totalMs: 1,
     };
 

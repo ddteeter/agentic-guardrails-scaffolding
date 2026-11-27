@@ -9,7 +9,14 @@ import { describe, expect, it } from 'vitest';
 import type { MutationRequest } from '../src/swift-mutate/request.js';
 import type { SpawnResult } from '../src/swift-mutate/sandbox.js';
 import type { Mutant } from '../src/swift-mutate/types.js';
-import { type PlannedFile, runWorker } from '../src/swift-mutate/worker.js';
+import {
+  type PlannedFile,
+  type WorkerResult,
+  RETESTED_REASON,
+  retestTimeouts,
+  runWorker,
+} from '../src/swift-mutate/worker.js';
+import { RETESTED_REASON as TYPESCRIPT_RETESTED_REASON } from '../src/verify/timeout-retest.js';
 
 const REQUEST: MutationRequest = {
   packageRoot: 'pkgs/Core',
@@ -147,15 +154,23 @@ describe('runWorker', () => {
       kind: 'done',
       baselineBuildMs: 6000,
       baselineTestMs: 2000,
-      outcomes: new Map([
-        [
-          TIER,
-          [
-            { status: 'Survived', duration: 2000 },
-            { status: 'Killed', duration: 2000 },
+      testLimitMs: 8000,
+      files: [
+        {
+          path: TIER,
+          source: SOURCE,
+          ran: [
+            {
+              mutant: mutant(1, '> '),
+              outcome: { status: 'Survived', duration: 2000 },
+            },
+            {
+              mutant: mutant(2, '||'),
+              outcome: { status: 'Killed', duration: 2000 },
+            },
           ],
-        ],
-      ]),
+        },
+      ],
     });
     expect(calls.slice(1)).toStrictEqual([
       {
@@ -258,10 +273,16 @@ describe('runWorker', () => {
     const result = await runWorker(seams, REQUEST, 1, planned);
 
     expect(result).toMatchObject({
-      outcomes: new Map([
-        ['Sources/Core/B.swift', [{ status: 'Killed', duration: 11 }]],
-        [TIER, [{ status: 'Survived', duration: 20 }]],
-      ]),
+      files: [
+        {
+          path: 'Sources/Core/B.swift',
+          ran: [{ outcome: { status: 'Killed', duration: 11 } }],
+        },
+        {
+          path: TIER,
+          ran: [{ outcome: { status: 'Survived', duration: 20 } }],
+        },
+      ],
     });
   });
 
@@ -366,8 +387,8 @@ describe('runWorker', () => {
     async function outcomeOf(build: Step, test: Step = OK) {
       const run = harness([OK, OK, { ms: 100 }, build, test]);
       const result = await runWorker(run.seams, REQUEST, 1, ONE);
-      const outcomes = result.kind === 'done' ? result.outcomes.get(TIER) : [];
-      return { ...run, outcome: outcomes?.[0] };
+      const [file] = result.kind === 'done' ? result.files : [];
+      return { ...run, outcome: file?.ran[0]?.outcome };
     }
 
     it('is a compile error, with the compiler’s first error, when its build fails', async () => {
@@ -511,5 +532,203 @@ describe('runWorker', () => {
     });
     // Sync, the baseline's two, and the first mutant's two: not the second's.
     expect(calls).toHaveLength(5);
+  });
+});
+
+describe('retestTimeouts', () => {
+  type Done = Extract<WorkerResult, { kind: 'done' }>;
+
+  const TIMED_OUT = {
+    status: 'Timeout' as const,
+    statusReason: 'the tests did not finish in 8000 ms',
+    duration: 9000,
+  };
+
+  function done(
+    outcomes: Done['files'][number]['ran'][number]['outcome'][],
+  ): Done {
+    return {
+      kind: 'done',
+      baselineBuildMs: 6000,
+      baselineTestMs: 2000,
+      testLimitMs: 8000,
+      files: [
+        {
+          path: TIER,
+          source: SOURCE,
+          ran: outcomes.map((outcome, index) => ({
+            mutant: mutant(index + 1, index === 0 ? '> ' : '||'),
+            outcome,
+          })),
+        },
+      ],
+    };
+  }
+
+  it('runs nothing, and answers the same verdicts, when no mutant timed out', async () => {
+    const { calls, seams } = harness([]);
+    const first = done([
+      { status: 'Killed', duration: 5 },
+      { status: 'Survived', duration: 6 },
+    ]);
+
+    expect(await retestTimeouts(seams, REQUEST, 1, first)).toStrictEqual(first);
+    expect(calls).toStrictEqual([]);
+  });
+
+  it('builds and tests a timed-out mutant once more in the worker’s sandbox, under the same limit, and takes it back out', async () => {
+    const { calls, held, seams } = harness([{ ms: 1200 }, { ms: 800 }]);
+
+    await retestTimeouts(
+      seams,
+      REQUEST,
+      1,
+      done([{ status: 'Killed', duration: 5 }, TIMED_OUT]),
+    );
+
+    expect(calls).toStrictEqual([
+      {
+        command: 'swift',
+        args: BUILD,
+        cwd: PACKAGE,
+        timeoutMs: 120_000,
+        onDisk: 'a >= b\nc || d\n',
+      },
+      {
+        command: 'swift',
+        args: TEST,
+        cwd: PACKAGE,
+        timeoutMs: 8000,
+        onDisk: 'a >= b\nc || d\n',
+      },
+    ]);
+    expect(held.get(`${PACKAGE}/${TIER}`)).toBe(SOURCE);
+  });
+
+  it.each([
+    ['survived', { ms: 800 }, 'Survived' as const],
+    ['was killed', { ms: 800, code: 1 }, 'Killed' as const],
+  ])(
+    'scores a mutant that %s the second time by that run, and says why',
+    async (_name, test, status) => {
+      const { seams } = harness([{ ms: 1200 }, test]);
+
+      const result = await retestTimeouts(
+        seams,
+        REQUEST,
+        1,
+        done([{ status: 'Killed', duration: 5 }, TIMED_OUT]),
+      );
+
+      expect(result).toStrictEqual(
+        done([
+          { status: 'Killed', duration: 5 },
+          {
+            status,
+            statusReason:
+              'it timed out in the full run but not when re-tested alone, ' +
+              'so that timeout was the machine’s load, not this mutant',
+            duration: 11_000,
+          },
+        ]),
+      );
+    },
+  );
+
+  it('keeps a mutant that times out again a timeout, and says it did so twice', async () => {
+    const { calls, seams } = harness([
+      { ms: 1000 },
+      { ms: 8000, timedOut: true },
+    ]);
+
+    const result = await retestTimeouts(seams, REQUEST, 1, done([TIMED_OUT]));
+
+    expect(result).toStrictEqual(
+      done([
+        {
+          status: 'Timeout',
+          statusReason:
+            'the tests did not finish in 8000 ms, and again when ' +
+            're-tested alone',
+          duration: 18_000,
+        },
+      ]),
+    );
+    // What the second timeout left running is killed too.
+    expect(calls.at(-1)?.command).toBe('pkill');
+  });
+
+  it('keeps the compiler’s words when the second build fails', async () => {
+    const { seams } = harness([
+      { ms: 300, code: 1, stdout: 'x.swift:1:1: error: flaky\n' },
+    ]);
+
+    const result = await retestTimeouts(seams, REQUEST, 1, done([TIMED_OUT]));
+
+    expect(result).toStrictEqual(
+      done([
+        {
+          status: 'CompileError',
+          statusReason: 'error: flaky',
+          duration: 9300,
+        },
+      ]),
+    );
+  });
+
+  it('re-tests every timed-out mutant of every file, one after another', async () => {
+    const { calls, seams } = harness([]);
+    const first: Done = {
+      ...done([TIMED_OUT]),
+      files: [
+        ...done([TIMED_OUT]).files,
+        {
+          path: 'Sources/Core/B.swift',
+          source: SOURCE,
+          ran: [
+            {
+              mutant: mutant(1, '< '),
+              outcome: { status: 'Killed', duration: 1 },
+            },
+            { mutant: mutant(2, '||'), outcome: TIMED_OUT },
+          ],
+        },
+      ],
+    };
+
+    const result = await retestTimeouts(seams, REQUEST, 1, first);
+
+    expect(calls.map((call) => call.args[0])).toStrictEqual([
+      'build',
+      'test',
+      'build',
+      'test',
+    ]);
+    expect(
+      result.kind === 'done' &&
+        result.files.map((file) => file.ran.map((each) => each.outcome.status)),
+    ).toStrictEqual([['Survived'], ['Killed', 'Survived']]);
+  });
+
+  it('stops with an error when the mutant cannot be taken back out', async () => {
+    const { seams } = harness([]);
+    const stuck = {
+      ...seams,
+      files: { ...seams.files, read: () => 'still mutated' },
+    };
+
+    expect(
+      await retestTimeouts(stuck, REQUEST, 1, done([TIMED_OUT])),
+    ).toMatchObject({
+      kind: 'error',
+      detail: expect.stringContaining(
+        `could not put ${TIER} back in the sandbox`,
+      ) as string,
+    });
+  });
+
+  it('gives the reason the TypeScript gate gives for its own re-test', () => {
+    // The report's reader looks for these exact words (`stryker-adapter.ts`).
+    expect(RETESTED_REASON).toBe(TYPESCRIPT_RETESTED_REASON);
   });
 });

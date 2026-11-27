@@ -24,12 +24,18 @@ import { planRun, resultsOf } from './plan.js';
 import {
   type LedgerRow,
   type MutationReport,
+  type Outcome,
   buildReport,
   ledgerRow,
 } from './report.js';
 import { type MutationRequest, parseRequest } from './request.js';
 import type { Files, Spawn } from './sandbox.js';
-import { type WorkerResult, type WorkerSeams, runWorker } from './worker.js';
+import {
+  type WorkerResult,
+  type WorkerSeams,
+  retestTimeouts,
+  runWorker,
+} from './worker.js';
 
 /**
 What the runner reaches the machine through.
@@ -84,6 +90,16 @@ function settle(results: readonly WorkerResult[]): Done[] | Failure {
   );
 }
 
+/**
+How many mutants of the finished workers timed out.
+*/
+function timeoutsIn(done: readonly Done[]): number {
+  return done
+    .flatMap((result) => result.files)
+    .flatMap((file) => file.ran)
+    .filter((each) => each.outcome.status === 'Timeout').length;
+}
+
 async function runRequest(
   request: MutationRequest,
   seams: WorkerSeams,
@@ -100,11 +116,28 @@ async function runRequest(
       runWorker(seams, request, worker, planned),
     ),
   );
-  const done = settle(results);
-  if (!Array.isArray(done)) {
-    return done;
+  const first = settle(results);
+  if (!Array.isArray(first)) {
+    return first;
   }
-  const ran = new Map(done.flatMap((result) => [...result.outcomes]));
+  // Every worker has finished: a mutant that timed out is now run again
+  // with nothing else of this run beside it, a worker at a time.
+  const done: Done[] = [];
+  for (const [worker, result] of first.entries()) {
+    const again = await retestTimeouts(seams, request, worker, result);
+    if (again.kind !== 'done') {
+      return again;
+    }
+    done.push(again);
+  }
+  const ran = new Map(
+    done.flatMap((result) =>
+      result.files.map((file): [string, Outcome[]] => [
+        file.path,
+        file.ran.map((each) => each.outcome),
+      ]),
+    ),
+  );
   const report = buildReport(
     plan.files.map((file) => ({
       path: path.posix.join(request.packageRoot, file.path),
@@ -112,12 +145,15 @@ async function runRequest(
       results: resultsOf(file, ran.get(file.path)),
     })),
   );
+  const retested = timeoutsIn(first);
   const row = ledgerRow(report, {
     at: new Date(started).toISOString(),
     packageRoot: request.packageRoot,
     workers: done.length,
     baselineBuildMs: Math.max(0, ...done.map((each) => each.baselineBuildMs)),
     baselineTestMs: Math.max(0, ...done.map((each) => each.baselineTestMs)),
+    retested,
+    rescored: retested - timeoutsIn(done),
     totalMs: seams.now() - started,
   });
   return { kind: 'report', report, row };
@@ -199,6 +235,14 @@ async function run(
     `${JSON.stringify(outcome.report, undefined, 2)}\n`,
   );
   appendRow(request, seams, outcome.row);
+  const { retested, rescored } = outcome.row;
+  if (retested > 0) {
+    seams.log(
+      `swift-mutate: re-tested ${String(retested)} timed-out mutant(s) ` +
+        `alone: ${String(retested - rescored)} timed out again (killed), ` +
+        `${String(rescored)} re-scored.`,
+    );
+  }
   seams.log(summaryOf(outcome.row));
   return EXIT_REPORTED;
 }

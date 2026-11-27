@@ -1363,6 +1363,13 @@ timeoutMs`; restore the original text and check the file's SHA-256
    killed (`pkill -KILL -f` on the worker's sandbox path), in case the
    SIGINT was not enough. Measured: it is enough on 6.3.3.
 6. **Workers run at once**; a worker's mutants one after another.
+7. **Each timed-out mutant is run once more, alone** (the owner's decision,
+   `QUESTIONS.md` entry 22): after every worker has finished, a worker at a
+   time, in the sandbox it ran in and under the same limit. It stays
+   `Timeout` only if it times out again; otherwise its second verdict
+   stands, with the reason the TypeScript gate gives for its own re-test
+   (#202). A timeout counts as a kill, and one caused by the machine's load
+   would be a mutant the tests miss passing the gate.
 
 ### Contract out
 
@@ -1523,9 +1530,9 @@ Guesses, each for the owner or the next lane to confirm or change:
     (`*`), written by the analyzer, rather than by a new line in the
     seeded `.gitignore` block.
 16. A changed file in the mutation scope but in no package is an error.
-17. A timed-out mutant counts as killed and is not re-tested alone (the
-    Stryker analyzer re-tests its timeouts, #202); on a loaded machine a
-    slow run could read as a kill. `QUESTIONS.md` entry 22.
+17. (Decided, entry 22: a timed-out mutant is re-tested alone.) The re-test
+    uses the limit the first baseline set and runs once; a mutant that
+    times out twice is killed without a third look.
 
 ## Handoff from the macOS lane (branch `sprint/swift-pack-2`)
 
@@ -1622,13 +1629,12 @@ no suppression of any kind. No parity golden changed.
   `processGroup` and `timeoutMs` sends SIGINT first, which is why the
   runner's every command goes through it that way; anything that starts
   `swift test` with a time limit must do the same.
-- **A timed-out Swift mutant counts as killed, with no re-test alone.**
-  The TypeScript gate re-tests a timeout once before counting it (#202);
-  the Swift runner does not, because the programme's paragraph named no
-  re-test and it was built to that, not because Swift differs. On a loaded
-  machine a slow run could read as a kill. It is the first thing for the
-  owner to rule on before the runner gates a stack (`QUESTIONS.md` entry
-  22).
+- **A timed-out Swift mutant is believed only the second time.** It is run
+  again alone after the workers finish (`QUESTIONS.md` entry 22, the
+  owner's decision), as the TypeScript gate re-tests its own. The reason
+  written for a re-scored mutant must stay word for word the TypeScript
+  gate's (`RETESTED_REASON`): the report's reader matches on it, and a test
+  holds the two together.
 - **The runner may not import `node:child_process`** (`exec-seam`), nor
   anything outside its boundary. It declares the spawn it needs and
   `cli-core.ts` supplies it. Do not loosen either rule to save a seam.
@@ -1869,8 +1875,7 @@ for the owner or a later package:
   (`.guardrails/mutation/ledger.jsonl`), nothing reads it.
 - **Whole-scope runs at ci (GR-19):** at ci the analyzer mutates the
   branch's changed lines, as at push.
-- **No re-test of a timed-out mutant**, no incremental cache, no entry in
-  the machine-wide run log, and no holder file while it holds the lock (a
+- **No incremental cache**, no entry in the machine-wide run log, and no holder file while it holds the lock (a
   waiting run sees "another checkout holds it", not a progress line).
 - **It has never run over a real package**, only the fixture. The first
   run over one needs the machine's lock and the coordinator's go.
@@ -1898,8 +1903,8 @@ Each is in `QUESTIONS.md`:
   change to what mutation testing covers. One gap is left for the release
   call: a rule's `from`, `to` or `rule` deleted as a line of its own
   changes neither count.
-- **22, a timed-out Swift mutant counts as killed with no re-test: open,
-  and the first to rule on** before the runner gates a stack.
+- **22, a timed-out Swift mutant: decided and built** (the owner,
+  2026-11-27). It is re-tested alone before it counts as killed.
 - **When `swift-mutate` gates a stack, and the coverage floor comes off**:
   with real timings, at the runner's release.
 - **14 and 18, the macOS CI job** that would run the live suite and

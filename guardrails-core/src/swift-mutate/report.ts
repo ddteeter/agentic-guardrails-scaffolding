@@ -110,6 +110,11 @@ export interface RunMeasure {
   */
   readonly baselineBuildMs: number;
   readonly baselineTestMs: number;
+  /**
+  Timed-out mutants run again alone, and how many of them did not time out again.
+  */
+  readonly retested: number;
+  readonly rescored: number;
   readonly totalMs: number;
 }
 
