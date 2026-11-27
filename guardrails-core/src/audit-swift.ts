@@ -34,6 +34,7 @@ export type SwiftAuditKind =
   | 'periphery-ignore' // // periphery:ignore[:all|:parameters]
   | 'mutation-suppress' // // guardrails-mutate:disable… | muter:disable
   | 'ast-grep-ignore' // // ast-grep-ignore
+  | 'dupes-ignore' // jscpd:ignore-start | jscpd:ignore-end, anywhere
   | 'unchecked-sendable' // @unchecked Sendable
   | 'unsafe-isolation' // nonisolated(unsafe)
   | 'preconcurrency' // @preconcurrency
@@ -55,6 +56,9 @@ export type SwiftAuditKind =
 /**
  * How a row is matched.
  *
+ * - `raw`: against the whole line as it was written, for a marker its tool
+ *   looks for as a substring of the line and so honours in a string, in a
+ *   name and as code too.
  * - `directive`: against the content of each comment on the line.
  * - `code`: against the line's code.
  * - `setting`: against the code AND the text of each string literal, because
@@ -66,7 +70,7 @@ export type SwiftAuditKind =
  */
 interface PatternRow {
   kind: SwiftAuditKind;
-  class: 'directive' | 'code' | 'setting';
+  class: 'raw' | 'directive' | 'code' | 'setting';
   /**
   Any one of these matching is the escape.
   */
@@ -155,6 +159,15 @@ function buildSettingPatterns(): RegExp[] {
  * that matches names the line. A row is one kind and every pattern that
  * means it.
  *
+ * THE DUPLICATION MARKER comes first, so a line that holds it is named for
+ * it whatever else the line holds: it hides a region, to the end of the
+ * file when nothing closes it. jscpd 5.4.3 honours `jscpd:ignore-start`
+ * wherever the line contains it: in a comment after other words, in a
+ * string literal or the body of a multi-line one, and as the labelled
+ * argument `mark(jscpd:ignore-start)`, which compiles. `jscpd:ignore-end`
+ * is an escape as well: its own line is dropped from the scan. Another
+ * case, a space after the colon, or `jscpd:ignore` alone, does nothing.
+ *
  * COMMENT DIRECTIVES. SwiftLint and SwiftFormat each search a comment for
  * their marker and read the command from there (their own sources:
  * `comment.range(of: "swiftlint:")`, `comment.range(of: "swiftformat:")`), so
@@ -184,6 +197,11 @@ function buildSettingPatterns(): RegExp[] {
  */
 function allRows(): ScopedRow[] {
   return [
+    {
+      kind: 'dupes-ignore',
+      class: 'raw',
+      patterns: [/jscpd:ignore-(?:start|end)/],
+    },
     directive('swiftlint-disable', /swiftlint:disable\b/),
     directive('swiftformat-disable', /swiftformat:(?:disable|options)\b/),
     directive('swift-format-ignore', /^swift-format-ignore\b/),
@@ -366,8 +384,11 @@ function isAny(patterns: readonly RegExp[], text: string): boolean {
   return patterns.some((pattern) => pattern.test(text));
 }
 
-function isMatch(row: Row, lexed: SwiftLineLex): boolean {
+function isMatch(row: Row, lexed: SwiftLineLex, text: string): boolean {
   switch (row.class) {
+    case 'raw': {
+      return isAny(row.patterns, text);
+    }
     case 'directive': {
       return lexed.comments.some((comment) => isAny(row.patterns, comment));
     }
@@ -456,7 +477,7 @@ export function swiftAuditor(file: string, hunk: SwiftHunk): SwiftLineAuditor {
     line: (text) => {
       const lexed = lexSwiftLine(text, state);
       state = lexed.state;
-      return rows.find((row) => isMatch(row, lexed))?.kind;
+      return rows.find((row) => isMatch(row, lexed, text))?.kind;
     },
   };
 }

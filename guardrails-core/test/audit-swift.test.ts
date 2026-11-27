@@ -490,6 +490,71 @@ describe('directive rows: where the directive has to sit', () => {
   });
 });
 
+describe('dupes-ignore: the marker wherever jscpd honours it', () => {
+  // jscpd 5.4.3 looks for the marker as a substring of the line, so each of
+  // these suppressed a clone (`test/drift/swift-dupes-runner.test.ts` runs
+  // them through the real tool).
+  it.each([
+    '// jscpd:ignore-start',
+    '//jscpd:ignore-end',
+    '/// jscpd:ignore-start',
+    '/* jscpd:ignore-start */',
+    '// TODO later jscpd:ignore-start please',
+    '// xjscpd:ignore-startx',
+    'let a = "jscpd:ignore-start"',
+    'let raw = #"jscpd:ignore-end"#',
+    'let m: Void = mark(jscpd:ignore-start)',
+    'let n: Void = mark(jscpd:ignore-end)',
+    'func `jscpd:ignore-start`() {}',
+  ])('`%s` is a finding', (line) => {
+    expect(findings(line)).toEqual(['1:dupes-ignore']);
+  });
+
+  it('is a finding in the body of a multi-line string and of a block comment', () => {
+    expect(
+      findings(
+        [
+          'let text = """',
+          'jscpd:ignore-start',
+          '"""',
+          '/*',
+          ' jscpd:ignore-end',
+          ' */',
+        ].join('\n'),
+      ),
+    ).toEqual(['2:dupes-ignore', '5:dupes-ignore']);
+  });
+
+  it.each([
+    '// JSCPD:IGNORE-START',
+    '// jscpd: ignore-start',
+    '// jscpd:ignore',
+    '// jscpd:ignore-next',
+    '// jscpd:ignore-file',
+    '// cpd-disable',
+    '// CPD-OFF',
+    'let m: Void = mark(jscpd: ignore-start)',
+  ])('`%s` suppresses nothing and is clean', (line) => {
+    expect(findings(line)).toEqual([]);
+  });
+
+  it('names the line, whatever else the line holds', () => {
+    // The marker hides a region; the other escape hides a line.
+    expect(
+      findings(
+        [
+          'let data = try! load() // jscpd:ignore-start',
+          '// swiftlint:disable:next force_cast jscpd:ignore-end',
+        ].join('\n'),
+      ),
+    ).toEqual(['1:dupes-ignore', '2:dupes-ignore']);
+  });
+
+  it('is a Swift row: the marker in a TypeScript file is not this finding', () => {
+    expect(findings('// jscpd:ignore-start', 'src/a.ts')).toEqual([]);
+  });
+});
+
 describe('build-setting-escape: Package.swift and project.yml only', () => {
   it.each([
     'swiftSettings: [.unsafeFlags(["-Onone"])],',
@@ -835,6 +900,7 @@ describe('Swift is opt-in by file, and inert everywhere else', () => {
       'cast-any',
       'compile-escape',
       'disabled-test',
+      'dupes-ignore',
       'eslint-disable',
       'fatal-stub',
       'force-cast',

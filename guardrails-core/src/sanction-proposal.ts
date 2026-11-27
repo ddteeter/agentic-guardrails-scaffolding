@@ -146,6 +146,8 @@ const COST: Readonly<Record<AuditKind, string>> = {
     'Periphery stops reporting this declaration as unused, so it can become dead code without anyone being told',
   'ast-grep-ignore':
     'the structural rule(s) this comment names stop being reported for the next line',
+  'dupes-ignore':
+    'no copy is reported inside the region this marker opens or closes, which runs to the end of the file when nothing closes it, so code copied there later is not reported either',
   'unchecked-sendable':
     'the compiler stops checking that this type is safe to share across concurrency domains; a data race in it is no longer a build error',
   'unsafe-isolation':
