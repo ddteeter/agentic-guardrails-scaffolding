@@ -1422,6 +1422,22 @@ describe('stacks: the Swift keys (GR-07)', () => {
     ).toStrictEqual([{ ...ios, mutateExclude: [] }]);
   });
 
+  it('reads dupesExclude as a list of globs, and leaves it out when unset or no list', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          dupesExclude: [' ios/**/Generated/** ', 3, ''],
+        },
+      ]).configured,
+    ).toStrictEqual([{ ...ios, dupesExclude: ['ios/**/Generated/**'] }]);
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', dupesExclude: 'ios/**' }])
+        .configured,
+    ).toStrictEqual([ios]);
+  });
+
   it('reads the import counts, each a whole number that is not negative', () => {
     expect(
       stacksOf([

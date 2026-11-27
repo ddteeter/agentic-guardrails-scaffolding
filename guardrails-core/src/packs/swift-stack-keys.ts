@@ -219,18 +219,21 @@ function parseNameLists(
   | 'packages'
   | 'mutate'
   | 'mutateExclude'
+  | 'dupesExclude'
   | 'allowPluginsIn'
   | 'requiredSettings'
 > {
   const packages = parseNames(entry.packages);
   const mutate = parseNames(entry.mutate);
   const mutateExclude = parseNames(entry.mutateExclude);
+  const dupesExclude = parseNames(entry.dupesExclude);
   const allowPluginsIn = parseNames(entry.allowPluginsIn);
   const requiredSettings = parseNames(entry.requiredSettings);
   return {
     ...(packages !== undefined && { packages }),
     ...(mutate !== undefined && { mutate }),
     ...(mutateExclude !== undefined && { mutateExclude }),
+    ...(dupesExclude !== undefined && { dupesExclude }),
     ...(allowPluginsIn !== undefined && { allowPluginsIn }),
     ...(requiredSettings !== undefined && { requiredSettings }),
   };

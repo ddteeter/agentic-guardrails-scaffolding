@@ -93,8 +93,8 @@ function changesIn(keys: typeof SCOPE, pair: Pair): string[] {
 /**
  * Every other setting of a stack, and how it is read. Each can loosen a
  * check (`exclude`, `debugTargets`, an emptied `requiredSettings`, an
- * approval in `allowlist` or `allowPluginsIn`, a time limit no mutant's
- * build can meet), and a deleted one adds no line for the diff auditor to
+ * approval in `allowlist` or `allowPluginsIn`, a glob in `dupesExclude`,
+ * a time limit no mutant's build can meet), and a deleted one adds no line for the diff auditor to
  * see: a `tools` pin taken out turns its tool off, a glob taken out of
  * `packages` narrows what ci covers.
  */
@@ -111,6 +111,7 @@ const SETTINGS: typeof SCOPE = [
       'allowPluginsIn',
       'requiredSettings',
       'importRules',
+      'dupesExclude',
     ] as const
   ).map((key): SettingReader => [key, (stack) => stack?.[key]]),
   ...(['workers', 'timeoutFactor', 'timeoutMs', 'buildTimeoutMs'] as const).map(

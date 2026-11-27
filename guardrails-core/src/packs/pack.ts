@@ -91,6 +91,11 @@ export interface SwiftStackKeys {
   */
   mutateExclude?: readonly string[];
   /**
+   * Repo-relative globs of the Swift files the duplication scan
+   * (`swift-dupes`) leaves out: generated code that is checked in.
+   */
+  dupesExclude?: readonly string[];
+  /**
    * How the mutation runner is run for the stack (`swift-mutate`): its
    * operators, workers and time limits. Each key left out is the runner's
    * own default.
