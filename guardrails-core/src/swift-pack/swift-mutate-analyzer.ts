@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import type { ExecResult } from '../exec.js';
 import type { LockedRun } from '../mutation-lock.js';
 import type { StackConfig } from '../packs/pack.js';
-import { EXIT_BASELINE_FAILED } from '../swift-mutate/run.js';
+import { EXIT_BASELINE_FAILED, isUnbuilt } from '../swift-mutate/run.js';
 import { analyzerFailedViolation } from '../verify/analyzer-failure.js';
 import type { Rung } from '../verify/analyzer-policy.js';
 import type { LineRange } from '../verify/line-range.js';
@@ -29,8 +29,11 @@ import {
   mutationLockTimeoutViolation,
 } from '../verify/lock-violations.js';
 import {
+  type StrykerMutant,
   isStrykerReportJson,
+  mutationDetail,
   parseStrykerJson,
+  reportedMutants,
 } from '../verify/stryker-adapter.js';
 import type { Violation } from '../violation.js';
 import type { PackageManifest } from './manifest.js';
@@ -153,6 +156,52 @@ function relabelled(violation: Violation): Violation {
   };
 }
 
+/**
+ * A mutant whose build ran out of time even when built alone. Dropped, it
+ * would be a green gate over a mutant nobody tested (`QUESTIONS.md` entry
+ * 23); counted killed, a kill nothing made. The owner's ruling is that it
+ * fails the gate, and that the one way past is a disable directive, which
+ * the diff auditor reports as a `mutation-suppress` for the owner to
+ * approve: with it on the line above, the generator marks the mutant
+ * `Ignored` and it is never built.
+ */
+function unbuilt(file: string, mutant: StrykerMutant): Violation {
+  const name = mutant.mutatorName;
+  const { line } = mutant.location.start;
+  const detail = mutationDetail(mutant.replacement);
+  return {
+    ruleId: 'swift-mutate/build-timeout',
+    file,
+    line,
+    message:
+      `${name} mutant was never tested: ${String(mutant.statusReason)} ` +
+      `(the stack’s \`mutation.buildTimeoutMs\`), so no test ran against ` +
+      `it${detail === '' ? '.' : detail} A mutant nobody tested is a ` +
+      `failed gate, not a clean one. If the machine was busy, run the gate ` +
+      `again. If the compiler cannot build this mutant in time, the way ` +
+      `past is \`// guardrails-mutate:disable-next-line ${name} -- <why>\` ` +
+      `on the line above line ${String(line)} (or ${name} added to the one ` +
+      `there), which is a suppression for the owner to approve.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'swift-mutate',
+  };
+}
+
+/**
+What a report the runner wrote finds: the survivors, then the unbuilt.
+*/
+function findingsIn(report: string, files: readonly string[]): Violation[] {
+  return [
+    ...parseStrykerJson(report, files).map((violation) =>
+      relabelled(violation),
+    ),
+    ...reportedMutants(report, files)
+      .filter(({ mutant }) => isUnbuilt(mutant))
+      .map(({ file, mutant }) => unbuilt(file, mutant)),
+  ];
+}
+
 interface PackageRun {
   directory: string;
   /**
@@ -179,9 +228,7 @@ function verdictOf(
   const hasExited = result.signal === undefined;
   const report = run.readFile(packageRun.reportFile) ?? '';
   if (hasExited && result.code === 0 && isStrykerReportJson(report)) {
-    return parseStrykerJson(report, packageRun.files).map((violation) =>
-      relabelled(violation),
-    );
+    return findingsIn(report, packageRun.files);
   }
   return hasExited && result.code === EXIT_BASELINE_FAILED
     ? [baselineFailed(packageRun.directory, result.stderr)]

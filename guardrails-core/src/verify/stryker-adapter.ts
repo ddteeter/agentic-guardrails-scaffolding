@@ -26,7 +26,7 @@ import type { Violation } from '../violation.js';
 import { type LineRange, isLocationInRanges } from './mutate-ranges.js';
 import { RETESTED_REASON } from './timeout-retest.js';
 
-interface StrykerMutant {
+export interface StrykerMutant {
   status: string;
   mutatorName: string;
   /** `end` is read only by the line-range filter, and is unvalidated: a
@@ -72,7 +72,7 @@ const REPLACEMENT_CHARS = 80;
  * other field here. Newlines are collapsed because violations render one per
  * line in both the manifest and the gate's dump.
  */
-function mutationDetail(replacement: unknown): string {
+export function mutationDetail(replacement: unknown): string {
   if (typeof replacement !== 'string' || replacement.trim() === '') {
     return '';
   }
@@ -277,6 +277,24 @@ export function parseStrykerJson(
     }
   }
   return violations;
+}
+
+/**
+ * Every mutant the report holds for `changedFiles`, with its file, in the
+ * report's order; `[]` for a payload that is not a report. For a reader with
+ * a failing status of its own: the Swift runner's mutant whose build ran out
+ * of time even alone is a `CompileError` by status, which is no failure here.
+ */
+export function reportedMutants(
+  reportJson: string,
+  changedFiles: readonly string[],
+): { file: string; mutant: StrykerMutant }[] {
+  const changed = new Set(changedFiles);
+  return Object.entries(parseReport(reportJson)?.files ?? {})
+    .filter(([file]) => changed.has(file))
+    .flatMap(([file, fileResult]) =>
+      fileResult.mutants.map((mutant) => ({ file, mutant })),
+    );
 }
 
 /**

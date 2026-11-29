@@ -78,6 +78,8 @@ describe('isBuiltinLoose', () => {
   it('classifies a surviving Swift mutant as loose, as a Stryker one is', () => {
     expect(isBuiltinLoose('swift-mutate/survived')).toBe(true);
     expect(isBuiltinLoose('swift-mutate/baseline-failed')).toBe(true);
+    // Its obvious green fix is a disable directive, which is the owner's.
+    expect(isBuiltinLoose('swift-mutate/build-timeout')).toBe(true);
   });
 
   it('classifies the Swift supply-chain gate as loose, and the settings gate not', () => {

@@ -318,3 +318,4 @@ export async function swiftMutate(
 }
 
 export { EXIT_BASELINE_FAILED } from './cli.js';
+export { isUnbuilt } from './report.js';

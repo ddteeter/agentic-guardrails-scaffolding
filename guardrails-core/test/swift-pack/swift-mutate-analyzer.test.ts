@@ -12,6 +12,12 @@ import { describe, expect, it } from 'vitest';
 import type { ExecResult } from '../../src/exec.js';
 import type { LockedRun } from '../../src/mutation-lock.js';
 import type { StackConfig } from '../../src/packs/pack.js';
+import { generateMutants } from '../../src/swift-mutate/index.js';
+import {
+  type MutatedFile,
+  buildReport,
+  unbuiltReason,
+} from '../../src/swift-mutate/report.js';
 import type { PackageManifest } from '../../src/swift-pack/manifest.js';
 import {
   type MutateRun,
@@ -90,6 +96,35 @@ function report(statuses: Record<string, string[]>): string {
       ]),
     ),
   });
+}
+
+/**
+A report as the runner writes it.
+*/
+function runnerReport(files: MutatedFile[]): string {
+  return JSON.stringify(buildReport(files));
+}
+
+/**
+A `RelationalBoundary` mutant on `line` that did not build, and why.
+*/
+function compileError(
+  line: number,
+  statusReason: string,
+  replacement = '>',
+): MutatedFile['results'][number] {
+  return {
+    mutant: {
+      id: String(line),
+      mutatorName: 'RelationalBoundary',
+      replacement,
+      location: {
+        start: { line, column: 13 },
+        end: { line, column: 15 },
+      },
+    },
+    outcome: { status: 'CompileError', statusReason, duration: 240_000 },
+  };
 }
 
 const RAN: ExecResult = { code: 0, stdout: '', stderr: '' };
@@ -303,6 +338,143 @@ describe('swiftMutateOver', () => {
     });
 
     expect(await swiftMutateOver(made.run)).toStrictEqual([]);
+  });
+
+  describe('a mutant whose build ran out of time even when built alone', () => {
+    const MESSAGE =
+      'RelationalBoundary mutant was never tested: swift build ' +
+      '--build-tests did not finish in 120000 ms, even when built alone ' +
+      '(the stack’s `mutation.buildTimeoutMs`), so no test ran against it. ' +
+      'It replaced the code with `>`. A mutant nobody tested is a failed ' +
+      'gate, not a clean one. If the machine was busy, run the gate again. ' +
+      'If the compiler cannot build this mutant in time, the way past is ' +
+      '`// guardrails-mutate:disable-next-line RelationalBoundary -- <why>` ' +
+      'on the line above line 7 (or RelationalBoundary added to the one ' +
+      'there), which is a suppression for the owner to approve.';
+
+    it('fails the gate on it, at its line, naming the limit and the directive that answers it', async () => {
+      const made = world({
+        files: [TIER, VERDICT],
+        reports: {
+          [CORE_REPORT]: runnerReport([
+            {
+              path: TIER,
+              source: '',
+              results: [
+                compileError(7, unbuiltReason(120_000)),
+                compileError(8, 'error: cannot convert X to Y'),
+                compileError(
+                  9,
+                  'swift build --build-tests did not finish in 120000 ms',
+                ),
+              ],
+            },
+          ]),
+        },
+      });
+
+      expect(await swiftMutateOver(made.run)).toStrictEqual([
+        {
+          ruleId: 'swift-mutate/build-timeout',
+          file: TIER,
+          line: 7,
+          message: MESSAGE,
+          severity: 'error',
+          fixable: false,
+          tool: 'swift-mutate',
+        },
+      ]);
+    });
+
+    it('reports it after the survivors, and only in the files it asked about', async () => {
+      const made = world({
+        reports: {
+          [CORE_REPORT]: runnerReport([
+            {
+              path: TIER,
+              source: '',
+              results: [
+                compileError(7, unbuiltReason(9000)),
+                {
+                  ...compileError(4, ''),
+                  outcome: { status: 'Survived', duration: 1 },
+                },
+              ],
+            },
+            {
+              path: BASE,
+              source: '',
+              results: [compileError(2, unbuiltReason(9000))],
+            },
+          ]),
+        },
+      });
+
+      const violations = await swiftMutateOver(made.run);
+
+      expect(
+        violations.map(({ ruleId, file, line }) => [ruleId, file, line]),
+      ).toStrictEqual([
+        ['swift-mutate/survived', TIER, 4],
+        ['swift-mutate/build-timeout', TIER, 7],
+      ]);
+      expect(violations[1]?.message).toContain(
+        'did not finish in 9000 ms, even when built alone',
+      );
+    });
+
+    it('says what the mutant replaced only when the report says', async () => {
+      const made = world({
+        reports: {
+          [CORE_REPORT]: runnerReport([
+            {
+              path: TIER,
+              source: '',
+              results: [compileError(7, unbuiltReason(120_000), '')],
+            },
+          ]),
+        },
+      });
+
+      const [violation] = await swiftMutateOver(made.run);
+
+      expect(violation?.message).toBe(
+        MESSAGE.replace(' It replaced the code with `>`.', ''),
+      );
+    });
+
+    it('names a directive that, on the line above, keeps the generator from making that mutant', async () => {
+      const made = world({
+        reports: {
+          [CORE_REPORT]: runnerReport([
+            {
+              path: TIER,
+              source: '',
+              results: [compileError(2, unbuiltReason(120_000))],
+            },
+          ]),
+        },
+      });
+      const [violation] = await swiftMutateOver(made.run);
+      const directive = /`(\/\/ guardrails-mutate:[^`]+)`/u.exec(
+        violation?.message ?? '',
+      )?.[1];
+      const source = ['let small = 1', directive, 'let big = a >= b', ''];
+
+      const mutants = generateMutants({ source: source.join('\n') });
+
+      expect(directive).toBe(
+        '// guardrails-mutate:disable-next-line RelationalBoundary -- <why>',
+      );
+      expect(
+        mutants
+          .filter((mutant) => mutant.location.start.line === 3)
+          .map((mutant) => [mutant.mutatorName, mutant.status]),
+      ).toStrictEqual([
+        ['RelationalBoundary', 'Ignored'],
+        ['RelationalNegation', undefined],
+      ]);
+    });
   });
 
   it('says so, as an error, when a file in scope is in no package', async () => {

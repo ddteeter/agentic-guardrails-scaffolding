@@ -7,6 +7,7 @@ import {
   isStrykerReportJson,
   parseStrykerJson,
   reportedFiles,
+  reportedMutants,
   unrunSurvivedMutants,
 } from '../../src/verify/stryker-adapter.js';
 import { RETESTED_REASON } from '../../src/verify/timeout-retest.js';
@@ -330,6 +331,30 @@ describe('reportedFiles', () => {
     // an empty list rather than a throw.
     expect(reportedFiles('not json')).toEqual([]);
     expect(reportedFiles('{"files":"nope"}')).toEqual([]);
+  });
+});
+
+describe('reportedMutants', () => {
+  it('gives every mutant of the changed files, whatever its status, with its file', () => {
+    expect(
+      reportedMutants(report, ['src/changed.ts']).map(({ file, mutant }) => [
+        file,
+        mutant.mutatorName,
+        mutant.status,
+      ]),
+    ).toStrictEqual([
+      ['src/changed.ts', 'ConditionalExpression', 'Survived'],
+      ['src/changed.ts', 'BlockStatement', 'Killed'],
+      ['src/changed.ts', 'ArithmeticOperator', 'NoCoverage'],
+    ]);
+  });
+
+  it('gives none of a file that did not change', () => {
+    expect(reportedMutants(report, ['src/other.ts'])).toStrictEqual([]);
+  });
+
+  it('gives none for a report it cannot read', () => {
+    expect(reportedMutants('not json', ['src/changed.ts'])).toStrictEqual([]);
   });
 });
 
