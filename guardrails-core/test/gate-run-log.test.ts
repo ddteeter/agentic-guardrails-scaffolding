@@ -504,6 +504,19 @@ describe('readRunLogFrom', () => {
     readRunLogFrom(file(), 0);
     expect(readdirSync('/dev/fd')).toHaveLength(before);
   });
+
+  it('is undefined, not a throw, when the log opens but cannot be read', () => {
+    // A directory opens for reading and fails on the read itself (EISDIR).
+    mkdirSync(file());
+    expect(readRunLogFrom(file(), 0)).toBeUndefined();
+  });
+
+  it('closes what it opened when the read fails', () => {
+    mkdirSync(file());
+    const before = readdirSync('/dev/fd').length;
+    readRunLogFrom(file(), 0);
+    expect(readdirSync('/dev/fd')).toHaveLength(before);
+  });
 });
 
 function logged(): unknown[] {
