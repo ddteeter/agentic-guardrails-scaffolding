@@ -51,7 +51,11 @@ version: unreleased
     with. **A tool runs only if it is pinned here**, and only at that
     version: any other installed version is `guardrails/analyzer-failed`
     naming both. An unpinned tool defaults to off; `"required"` with no pin
-    is an error. Move a pin in a change of its own.
+    is an error. Move a pin in a change of its own. A key that is not one
+    of the tools a Swift stack pins (`ast-grep`, `periphery`,
+    `swiftformat`, `swiftlint`, `xcbeautify`, `xcodegen`) is refused, and
+    every rung fails on it as `guardrails/stack-malformed`: a renamed or
+    misspelled pin (`swiftLint`) would otherwise leave its tool unpinned.
   - `packages`: repo-relative globs of the directories that hold a
     `Package.swift`; the ci rung builds all of them.
 - **Swift analyzers, all at the Stop rung, on the stack's changed files:**

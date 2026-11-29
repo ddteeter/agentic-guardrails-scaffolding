@@ -21,6 +21,25 @@ import type {
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 
+/**
+ * Every tool a Swift stack pins in `tools`. The toolchain comes with Xcode
+ * and jscpd with guardrails-core's own pin, so neither is a stack's to pin.
+ * `swift-pack/tool-versions.ts` says how to ask each for its version, and
+ * the compiler holds the two lists to the same names.
+ */
+const PINNED_TOOLS = [
+  'ast-grep',
+  'periphery',
+  'swiftformat',
+  'swiftlint',
+  'xcbeautify',
+  'xcodegen',
+] as const;
+
+export type PinnedTool = (typeof PINNED_TOOLS)[number];
+
+const PINNED: ReadonlySet<string> = new Set(PINNED_TOOLS);
+
 interface Parsed<Value> {
   value: Value | undefined;
   warnings: string[];
@@ -76,15 +95,23 @@ function parseTools(
       const warnings: string[] = [];
       for (const [name, version] of Object.entries(record)) {
         const tool = name.trim();
-        if (
+        if (tool === '') {
+          warnings.push(`${label}: tools has a pin with no tool name; ignored`);
+        } else if (!PINNED.has(tool)) {
+          // A renamed or misspelled pin is no pin at all: the tool it was
+          // meant for runs unpinned, so the stack is refused, not read.
+          warnings.push(
+            `${label}: tools.${tool} is not a tool a Swift stack pins ` +
+              `(${PINNED_TOOLS.join(', ')}), so the tool it was meant for ` +
+              `runs unpinned; ignored`,
+          );
+        } else if (
           typeof version !== 'string' ||
           !EXACT_VERSION.test(version.trim())
         ) {
           warnings.push(
             `${label}: tools.${tool} is not an exact x.y.z version; ignored`,
           );
-        } else if (tool === '') {
-          warnings.push(`${label}: tools has a pin with no tool name; ignored`);
         } else {
           pins[tool] = version.trim();
         }

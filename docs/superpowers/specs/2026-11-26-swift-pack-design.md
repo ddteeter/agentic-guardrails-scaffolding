@@ -2470,7 +2470,11 @@ live fixture had none on disk to read.
   in which no line tightens. A new tool's config (jscpd's) is one more
   name there, and one more name on the fixer denylist in `scope.ts`.
 - An added line anywhere inside `stacks` is a finding, except a Swift
-  stack's tool pin moved to an exact version (entry 24). A new stack key
+  stack's tool pin moved to an exact version (entry 24). The pin's name is
+  held by the parse instead: a key under `tools` outside `PINNED_TOOLS`
+  (`packs/swift-stack-keys.ts`) is a `stacks` warning, so every rung fails
+  on it. A new pinned tool is one more name there, and the compiler then
+  asks for its `VERSION_ARGS` entry. A new stack key
   needs no auditor rule of its own; it does need a line in
   `stack-changes.ts`'s `SETTINGS` to be printed by `sanctions-check`.
 - A pack may name build inputs (`isBuildInput`): the Swift pack hands its

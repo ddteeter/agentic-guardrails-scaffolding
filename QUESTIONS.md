@@ -472,7 +472,10 @@ by its tests, with the re-test's reason; one that runs out of time again is
 left `CompileError` by status (the nearest the schema has) with the reason
 `swift build --build-tests did not finish in <limit> ms, even when built
 alone`. A timed-out mutant whose build runs out of time when re-tested alone
-gets the same. The analyzer knows that reason and reports
+gets the same: the ruling named only a build that timed out in the full run,
+and this case was added on the lane rather than dropped silently, which is
+the gap the entry closes. **Confirmed (owner, 2026-11-29, relayed by the
+sprint coordinator):** it fails too. The analyzer knows that reason and reports
 `swift-mutate/build-timeout`, an error at the mutant's line, quoting it,
 naming `mutation.buildTimeoutMs`, and naming the directive
 (`// guardrails-mutate:disable-next-line <operator> -- <why>` on the line
@@ -534,11 +537,19 @@ adds no line: `sanctions-check` prints it as before. A pin moved to a
 version that is not installed is not a loosening, since the run then
 fails on the pin.
 
-**What the line alone cannot show.** The tool's name is not checked
-against the tools a stack runs. A pin renamed in one change (`swiftlint`
-deleted, `swiftLint` added) turns SwiftLint off, and its added line
-passes. The deletion is the loosening, and `sanctions-check` prints it
-under the stack's `tools` change, as for any pin taken out.
+**What the line alone cannot show, and the ruling on it.** The auditor does
+not check the tool's name: a pin renamed in one change (`swiftlint` deleted,
+`swiftLint` added) would turn SwiftLint off with its added line passing.
+**Decided (owner, 2026-11-29, relayed by the sprint coordinator): an
+unknown tool key fails.** Built: the config parse refuses a key under a
+Swift stack's `tools` that is not a tool a Swift stack pins (`PINNED_TOOLS`
+in `packs/swift-stack-keys.ts`: ast-grep, periphery, swiftformat,
+swiftlint, xcbeautify, xcodegen; the compiler holds `VERSION_ARGS` to the
+same names). The refusal is a `stacks` warning, which every rung reports as
+a `guardrails/stack-malformed` error, so a renamed or misspelled pin fails
+loudly before any analyzer runs. Tested: a misspelling, `swiftLint`, a tool
+the pack does not run, `jscpd` and `swift` (neither is a stack's pin), and
+every known name still passing.
 
 The original entry follows.
 

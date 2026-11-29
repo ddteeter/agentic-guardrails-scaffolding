@@ -7,6 +7,7 @@
 
 import { CONFIG_FILE_NAME } from '../config.js';
 import type { Exec } from '../exec.js';
+import type { PinnedTool } from '../packs/swift-stack-keys.js';
 import type { Violation } from '../violation.js';
 
 /**
@@ -21,7 +22,7 @@ export const VERSION_ARGS: Readonly<Record<string, readonly string[]>> = {
   periphery: ['version'],
   xcodegen: ['--version'],
   xcbeautify: ['--version'],
-};
+} satisfies Record<PinnedTool, readonly string[]>;
 
 /**
  * The one jscpd version `swift-dupes` runs with. It is guardrails-core's

@@ -1373,9 +1373,61 @@ describe('stacks: the Swift keys (GR-07)', () => {
   it('reads a pin whose parts have several digits', () => {
     expect(
       stacksOf([
-        { pack: 'swift', root: 'ios', tools: { a: '10.2.3', b: '1.2.30' } },
+        {
+          pack: 'swift',
+          root: 'ios',
+          tools: { swiftlint: '10.2.3', periphery: '1.2.30' },
+        },
       ]).configured?.[0]?.tools,
-    ).toStrictEqual({ a: '10.2.3', b: '1.2.30' });
+    ).toStrictEqual({ swiftlint: '10.2.3', periphery: '1.2.30' });
+  });
+
+  const UNKNOWN_TOOL =
+    'is not a tool a Swift stack pins (ast-grep, periphery, swiftformat, ' +
+    'swiftlint, xcbeautify, xcodegen), so the tool it was meant for runs ' +
+    'unpinned; ignored';
+
+  it.each([
+    ['a misspelling', 'swiftlnit'],
+    ['another case (swiftlint renamed swiftLint)', 'swiftLint'],
+    ['a tool the pack does not run', 'swiftgen'],
+    ['a tool that is not pinned by the stack (jscpd)', 'jscpd'],
+    ['the toolchain', 'swift'],
+  ])('refuses a pin under a name that is %s', (_label, name) => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          tools: { [name]: '0.66.0', periphery: '3.8.0' },
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [{ ...ios, tools: { periphery: '3.8.0' } }],
+      warnings: [`stacks entry 1: tools.${name} ${UNKNOWN_TOOL}`],
+    });
+  });
+
+  it('keeps a pin for every tool a Swift stack pins, and says nothing', () => {
+    const tools = {
+      'ast-grep': '0.51.3',
+      periphery: '3.8.0',
+      swiftformat: '0.58.7',
+      swiftlint: '0.66.0',
+      xcbeautify: '3.1.4',
+      xcodegen: '2.49.0',
+    };
+    expect(stacksOf([{ pack: 'swift', root: 'ios', tools }])).toStrictEqual({
+      configured: [{ ...ios, tools }],
+      warnings: [],
+    });
+  });
+
+  it('names an unknown tool once, whatever its version', () => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', tools: { swiftLint: '0.66' } }])
+        .warnings,
+    ).toStrictEqual([`stacks entry 1: tools.swiftLint ${UNKNOWN_TOOL}`]);
   });
 
   it('keeps an empty tools block as one that pins nothing', () => {
