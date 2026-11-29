@@ -1752,6 +1752,22 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
       each time; the timing test written to pin "linear" failed on the
       first honest input, at 1.9s for 360KB. It reads the command instead
       and takes 12ms.
+- **Open (2026-11-29, found on the Swift pack's push rung): #254, a timeout
+  past `retestLimit` is a kill nobody checked.** The rung at `5b999c0` had 46
+  in-scope timeouts and re-tested 10 alone, and 4 of those 10 survived. The
+  other 36 were scored killed unexamined, and the only sign of it is one
+  line, `36 stay counted as killed`. A green rung over many timeouts is
+  partial. `retestLimit` is config-only, so a release run cannot ask for a
+  full re-test without editing the config. This branch re-tests
+  them by hand on its re-run. It is the TypeScript side of the Swift pack's QUESTIONS
+  entry 23.
+- **Open (2026-11-29, same lane): fixers in parallel, one equivalence each
+  time.** Three thorough fixers took the 49 survivors in disjoint file groups,
+  and the scope-lock stood aside because no `.pre-fix.json` marker was open.
+  They killed 41. Each of the other 8 came back as an equivalence argument
+  with a restructure the fixer may not make, and all 8 held up and were
+  restructured by the main agent. Every report also named a restructure that
+  was smaller than writing a test would have been.
 
 ## Roadmap: analyzer opt-in (pack composition, not all-or-nothing) — shipped
 
