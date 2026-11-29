@@ -1140,6 +1140,9 @@ describe('lexSwiftLine: bare regex literals', () => {
   it.each([
     [String.raw`x = /(a)\)/`, String.raw`regex:/(a)\)/`],
     ['x = /[)]/', 'regex:/[)]/'],
+    // The class holds more than its first character: the `)` after `a` is
+    // still inside it.
+    ['x = /[a)]/', 'regex:/[a)]/'],
     ['x = /(a(b))c/', 'regex:/(a(b))c/'],
     [String.raw`x = /a\ /`, String.raw`regex:/a\ /`],
     ['x = /a[ ]/', 'regex:/a[ ]/'],

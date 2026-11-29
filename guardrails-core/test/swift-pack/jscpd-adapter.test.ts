@@ -154,6 +154,20 @@ describe('parseJscpdReport', () => {
     ]);
   });
 
+  it('reads fragments that share one line as overlapping', () => {
+    // A.swift 5-10 ends on the line that A.swift 10-20 starts on.
+    const text = report(
+      pair(['A.swift', 10, 20], ['B.swift', 1, 11]),
+      pair(['A.swift', 5, 10], ['C.swift', 1, 6]),
+    );
+
+    expect(places(text, 'C.swift')).toStrictEqual([
+      'A.swift:5 16 -> B.swift:1, C.swift:1',
+      'B.swift:1 11 -> A.swift:5, C.swift:1',
+      'C.swift:1 6 -> A.swift:5, B.swift:1',
+    ]);
+  });
+
   it('keeps fragments apart that only sit next to each other', () => {
     const text = report(
       pair(['A.swift', 1, 10], ['B.swift', 1, 10]),
@@ -276,6 +290,20 @@ describe('parseJscpdReport', () => {
     ['an object with no duplicates', '{"statistics":{}}'],
     ['duplicates that are not a list', '{"duplicates":{}}'],
     ['a pair that is not an object', '{"duplicates":[3]}'],
+    ['a pair that is null', '{"duplicates":[null]}'],
+    [
+      'a pair with only a second side',
+      JSON.stringify({
+        duplicates: [{ secondFile: side(['A.swift', 1, 9]) }],
+      }),
+    ],
+    [
+      'a first side with no name',
+      report({
+        firstFile: { start: 1, end: 9 },
+        secondFile: side(['A.swift', 1, 9]),
+      }),
+    ],
     [
       'a pair with one side',
       JSON.stringify({

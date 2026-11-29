@@ -308,7 +308,8 @@ describe('swift-dupes', () => {
       await run(box, CHANGED, {
         stack: stack({
           exclude: ['ios/Vendor/**'],
-          dupesExclude: ['ios/**/Generated/**'],
+          // A file is left out by any one of them, not only by all.
+          dupesExclude: ['ios/**/Generated/**', 'ios/**/Fixtures/**'],
         }),
         seams: seams(PAIR, ['/repo/ios/Sources/Gone.swift']),
       });

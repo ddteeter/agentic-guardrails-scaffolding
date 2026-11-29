@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isSwiftBuildInput,
   isSwiftConfigFile,
   isSwiftFile,
   isSwiftTestFile,
@@ -36,6 +37,35 @@ describe('isSwiftTestFile', () => {
   it('is not a file of another language under a test directory', () => {
     expect(isSwiftTestFile('ios/Tests/DemoTests/fixture.json')).toBe(false);
   });
+});
+
+describe('isSwiftBuildInput', () => {
+  it.each([
+    'ios/Sources/CShim/shim.c',
+    'ios/Sources/CShim/include/shim.h',
+    'ios/Tests/Fixtures/data.json',
+    'ios/Sources/Demo/A.swift',
+  ])('is %s', (file) => {
+    expect(isSwiftBuildInput(file)).toBe(true);
+  });
+
+  it.each(['README.md', 'ios/docs/GUIDE.MARKDOWN', 'ios/NOTES.txt'])(
+    'is not plain documentation: %s',
+    (file) => {
+      expect(isSwiftBuildInput(file)).toBe(false);
+    },
+  );
+
+  it.each([
+    'ios/Resources/guide.mdx',
+    'ios/Resources/notes.txt.in',
+    'ios/Resources/page.md.tmpl',
+  ])(
+    'is a file that only starts with a documentation extension: %s',
+    (file) => {
+      expect(isSwiftBuildInput(file)).toBe(true);
+    },
+  );
 });
 
 describe('isSwiftConfigFile', () => {

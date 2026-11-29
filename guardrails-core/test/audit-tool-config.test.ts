@@ -311,6 +311,18 @@ describe('.swiftlint.yml', () => {
     ).toEqual([]);
   });
 
+  it('takes a key only from the start of a line: a `name:` inside an item is no key', () => {
+    // The item holds a colon, so it is flagged itself; what matters is that
+    // it does not move the key, so the next item is still under opt_in_rules.
+    expect(
+      flagged(file, [' opt_in_rules:', '   - x: y', '+  - force_try']),
+    ).toEqual([]);
+    // Positive control: a real key line does move the key.
+    expect(
+      flagged(file, [' opt_in_rules:', ' x: y', '+  - force_try']),
+    ).toEqual(['+  - force_try']);
+  });
+
   it('flags a list item at the top of a file, where it is under no key', () => {
     expect(flagged(file, ['+  - todo'], [])).toEqual(['+  - todo']);
   });
@@ -465,6 +477,13 @@ describe('an ast-grep rule file', () => {
     expect(
       flaggedIn('rules/a.yml', [...RULE, '---', ...RULE], ['+severity: off']),
     ).toEqual(['+severity: off']);
+  });
+
+  it('is known with space between a key and its colon', () => {
+    const spaced = ['id : a', 'language : swift', 'rule :', '  kind: x'];
+    expect(flaggedIn('rules/a.yml', spaced, ['+severity: off'])).toEqual([
+      '+severity: off',
+    ]);
   });
 
   it.each([
@@ -766,6 +785,24 @@ describe('guardrails.config.json: everything inside stacks', () => {
     );
   });
 
+  it('follows a value that starts after a line of only spaces', () => {
+    expect(
+      flagged(file, [
+        '+  "stacks":',
+        '+   ',
+        '+  [',
+        '+    { "root": "ios" }',
+        '+  ],',
+        '+  "baseBranch": "main"',
+      ]),
+    ).toStrictEqual([
+      '+  "stacks":',
+      '+  [',
+      '+    { "root": "ios" }',
+      '+  ],',
+    ]);
+  });
+
   it('ignores a blank line inside stacks', () => {
     expect(flagged(file, ['   "stacks": [', '+', '+   '])).toStrictEqual([]);
   });
@@ -864,6 +901,19 @@ describe('package.json: the lines of its top-level jscpd value', () => {
       '+    "maxLines": 10',
       '+  },',
     ]);
+  });
+
+  it('leaves alone a line of only spaces inside the value', () => {
+    expect(
+      flagged(file, [
+        '+{',
+        '+  "jscpd": {',
+        '+   ',
+        '+    "maxLines": 10',
+        '+  }',
+        '+}',
+      ]),
+    ).toStrictEqual(['+  "jscpd": {', '+    "maxLines": 10', '+  }']);
   });
 
   it('reads a value written on one line, wherever the key stands, and nothing after it', () => {

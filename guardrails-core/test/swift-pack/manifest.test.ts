@@ -424,7 +424,12 @@ describe('parseDumpPackage', () => {
                 { tool: 'swift', kind: {} },
                 { tool: 'swift', kind: 3 },
                 { tool: 'swift' },
+                // Another tool's setting with no kind to read: nothing to
+                // keep, and nothing to read the name of.
+                { tool: 'c', kind: {} },
+                { tool: 'linker', kind: 3 },
                 3,
+                null,
               ],
               path: 3,
             },

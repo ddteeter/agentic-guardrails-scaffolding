@@ -1042,9 +1042,67 @@ describe('tests switched off in other ways', () => {
     'override func invokeTest() {}',
     'override class var defaultTestSuite: XCTestSuite { XCTestSuite(name: "x") }',
     'override class var testInvocations: [NSInvocation] { [] }',
+    // Runs of spaces, and each optional spelling of the prefix.
+    'func  xtestLogin() {}',
+    'func __testLogin() {}',
+    'func disabledTestLogin() {}',
+    'func ignoreTestLogin() {}',
+    'func xtestLogin () {}',
+    'override  func invokeTest() {}',
+    'override func  invokeTest() {}',
+    'override  class var testInvocations: [NSInvocation] { [] }',
+    'override class  var testInvocations: [NSInvocation] { [] }',
+    'override class var  testInvocations: [NSInvocation] { [] }',
+    // The traits as a bare line, not on their attribute's line.
+    '  .disabled ("flaky"),',
+    '  .enabled(if: isFast),',
+    '  .enabled (if: isFast),',
+    '  .enabled( if: isFast),',
   ])('flags `%s` in a file of tests', (line) => {
     expect(findings(line, TEST_FILE)).toEqual(['1:skipped-test']);
     expect(findings(line)).toEqual([]);
+  });
+
+  it.each([
+    '@Test(.disabled ("flaky")) func login() {}',
+    '@Test(.enabled(if: false)) func login() {}',
+    '@Test(.enabled (if: false)) func login() {}',
+    '@Test(.enabled( if: false)) func login() {}',
+  ])('flags the spacing of a trait on its attribute: %s', (line) => {
+    expect(findings(line, 'ios/App/Features/Login.swift')).toEqual([
+      '1:skipped-test',
+    ]);
+  });
+
+  it.each([
+    'ios/App/FooSpec/a.swift',
+    'ios/App/test/a.swift',
+    'ios/App/spec/a.swift',
+  ])('reads %s as a file of tests, by its own segment', (file) => {
+    expect(findings('  .disabled("flaky"),', file)).toEqual(['1:skipped-test']);
+  });
+
+  it.each([
+    'ios/App/testing/a.swift',
+    'ios/App/specimen/a.swift',
+    'ios/App/tests_helpers/a.swift',
+  ])(
+    'does not read %s as one: a lowercase name is the whole segment',
+    (file) => {
+      expect(findings('  .disabled(isLocked)', file)).toEqual([]);
+    },
+  );
+
+  it.each([
+    '@available (*, deprecated)',
+    '@available(*, deprecated)',
+    '@available(*,deprecated)',
+    '@available( *, deprecated)',
+    '@available(* , deprecated)',
+    '@available(*, deprecated, message: "old")',
+    '@available (macOS, unavailable)',
+  ])('flags `%s`, whichever way it is spaced', (line) => {
+    expect(findings(line)).toEqual(['1:availability-hide']);
   });
 
   it.each([
