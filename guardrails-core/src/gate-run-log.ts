@@ -282,10 +282,13 @@ export function readRunLogFrom(
     readSync(descriptor, buffer, 0, buffer.length, start);
     return buffer.toString('utf8');
   } catch {
-    return undefined;
+    // A read that fails degrades as a failed open does, below. The catch
+    // holds no statement so that it is not a mutant no test can kill: an
+    // emptied `return undefined` here returns undefined all the same.
   } finally {
     closeSync(descriptor);
   }
+  return undefined;
 }
 
 /**
