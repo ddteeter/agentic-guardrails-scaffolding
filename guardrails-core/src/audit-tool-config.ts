@@ -161,6 +161,65 @@ function stacksTracker(): (text: string) => boolean {
 }
 
 /**
+ * Where a line of `guardrails.config.json` stands, as `toolPinTracker`
+ * writes it: the key each open bracket was opened under, outermost first,
+ * joined by `/`, with nothing for the file's own bracket or a list's item.
+ * A key is written in its quotes, so no two places read alike.
+ */
+const STACK_PLACE = '/"stacks"/';
+const PIN_PLACE = '/"stacks"//"tools"';
+
+/**
+ * A tool pin, alone on its line: a name, and a version that is exactly
+ * `major.minor.patch` in ASCII digits, with at most the comma after it.
+ * That is the one shape `parseTools` keeps as a pin and a tool prints its
+ * version in, written with nothing for the parser to trim or unescape.
+ */
+const PIN_LINE = /^"[\w-]+"\s*:\s*"\d+\.\d+\.\d+",?$/;
+
+/**
+ * Follows `guardrails.config.json` a token at a time and answers, for each
+ * line, whether it is a tool pin directly inside the `tools` of a stack of
+ * the top-level `stacks` whose `pack`, above it in the same stack, is
+ * `"swift"`. Only a Swift stack reads its `tools`, and a pack named below
+ * them is not known yet: the pin is flagged, the over-match.
+ */
+function toolPinTracker(): (text: string) => boolean {
+  const keys: (string | undefined)[] = [];
+  let previous: string | undefined;
+  let beforePrevious: string | undefined;
+  let pack: string | undefined;
+  const place = (): string => keys.join('/');
+  const read = (token: string): void => {
+    if (JSON_OPENERS.has(token)) {
+      keys.push(previous === ':' ? beforePrevious : undefined);
+      if (place() === STACK_PLACE) {
+        // A new stack has no pack until its own `pack` key names one.
+        pack = undefined;
+      }
+    } else if (JSON_CLOSERS.has(token)) {
+      keys.pop();
+    } else if (
+      previous === ':' &&
+      beforePrevious === '"pack"' &&
+      place() === STACK_PLACE
+    ) {
+      pack = token;
+    }
+    beforePrevious = previous;
+    previous = token;
+  };
+  return (text) => {
+    for (const [token] of text.matchAll(JSON_TOKENS)) {
+      read(token);
+    }
+    return (
+      pack === '"swift"' && place() === PIN_PLACE && PIN_LINE.test(text.trim())
+    );
+  };
+}
+
+/**
  * `guardrails.config.json`, for everything inside `stacks` and, wherever
  * they stand, the three keys that say what Swift mutation
  * testing covers: a stack's `mutate` and `mutateExclude`, and the runner's
@@ -177,9 +236,17 @@ function stacksTracker(): (text: string) => boolean {
  * `allowPluginsIn` and `allowlist` approve what `spm-lock` would refuse,
  * `importRules` points the import rules at another file, the runner's
  * time limits turn every mutant into one that did not build, a `tools`
- * pin that does not match turns its tool off, and a misspelt `pack` drops
- * the stack. Listing the keys would miss the next one, so the block is
- * read as a whole.
+ * pin that is not a version turns its tool off, and a misspelt `pack`
+ * drops the stack. Listing the keys would miss the next one, so the block
+ * is read as a whole.
+ *
+ * One line inside it is not a finding, by the owner's decision
+ * (`QUESTIONS.md` entry 24): a pin moved to an exact version under a Swift
+ * stack's `tools` (`toolPinTracker`). It is the one line that says all it
+ * does: the tool runs at that version or the run fails, and a version that
+ * is not installed fails it. The lines that open or close `tools`, a value
+ * of any other shape, and a pin taken out (which adds no line, and which
+ * `sanctions-check` prints) are as before.
  *
  * This is every repository's config, and most have no Swift stack: when
  * the lines above a hunk cannot be read, the hunk begins under no key and
@@ -190,15 +257,20 @@ function guardrailsConfigAuditor(
 ): ToolConfigAuditor {
   let isUnderScope = false;
   const isInStacks = stacksTracker();
+  const isToolPin = toolPinTracker();
   const isEscape = (text: string): boolean => {
     const keys = Array.from(text.matchAll(JSON_KEYS), (match) => match[1]);
     const hasScopeKey = keys.some((key) => MUTATION_SCOPE_KEYS.has(key));
     if (keys.length > 0) {
       isUnderScope = MUTATION_SCOPE_KEYS.has(keys.at(-1));
     }
-    // Asked of every line, blank ones included: it is what follows the file.
+    // Both asked of every line, blank ones included: they follow the file.
     const isStackLine = isInStacks(text);
-    return text.trim() !== '' && (hasScopeKey || isUnderScope || isStackLine);
+    const isPin = isToolPin(text);
+    return (
+      text.trim() !== '' &&
+      (hasScopeKey || isUnderScope || (isStackLine && !isPin))
+    );
   };
   if (before !== undefined) {
     for (const line of before) {

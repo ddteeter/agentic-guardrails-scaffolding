@@ -820,6 +820,187 @@ describe('guardrails.config.json: everything inside stacks', () => {
   });
 });
 
+/**
+The lines above a Swift stack's `tools`, from the top of the file.
+*/
+const ABOVE_SWIFT_TOOLS = [
+  '{',
+  '  "baseBranch": "main",',
+  '  "stacks": [',
+  '    {',
+  '      "pack": "swift",',
+  '      "root": "ios",',
+  '      "packages": ["ios/Packages/*"],',
+  '      "tools": {',
+];
+
+/**
+ * The added lines of a hunk inside the `tools` that `above` opens, closed
+ * by a context line, that the auditor flags.
+ */
+function flaggedPins(
+  added: readonly string[],
+  above: readonly string[] = ABOVE_SWIFT_TOOLS,
+): string[] {
+  return flagged(
+    'guardrails.config.json',
+    [...added.map((line) => `+        ${line}`), '       },'],
+    above,
+  );
+}
+
+describe('guardrails.config.json: a tool pin moved under a Swift stack’s tools', () => {
+  it.each([
+    '"swiftlint": "0.66.0",',
+    '"periphery": "3.8.0"',
+    '"ast-grep": "0.51.3",',
+    '"xcodegen":"2.49.0"',
+    '"swiftformat" : "10.11.12",',
+    '"swiftlint": "0.66.0",  ',
+  ])(
+    'leaves alone %j: an exact version is a pin, and a pin that is not installed fails the run',
+    (line) => {
+      expect(flaggedPins([line])).toStrictEqual([]);
+    },
+  );
+
+  it.each([
+    '"swiftlint": "0.66",',
+    '"swiftlint": "0.66.0.1",',
+    '"swiftlint": "v0.66.0",',
+    '"swiftlint": "0.66.0-beta.1",',
+    '"swiftlint": "0.66.0+1",',
+    '"swiftlint": "^0.66.0",',
+    '"swiftlint": "~0.66.0",',
+    '"swiftlint": ">=0.66.0",',
+    '"swiftlint": "0.66.x",',
+    '"swiftlint": "0.66.*",',
+    '"swiftlint": "0-66-0",',
+    '"swiftlint": "latest",',
+    '"swiftlint": "",',
+    '"swiftlint": " 0.66.0",',
+    '"swiftlint": "0.66.0 ",',
+    String.raw`"swiftlint": "0.66\u002e0",`,
+    '"swiftlint": 0.66,',
+    '"swiftlint": null,',
+    '"swiftlint": false,',
+    '"swiftlint": "off",',
+    '"swiftlint": ["0.66.0"],',
+    '"swiftlint": { "version": "0.66.0" },',
+  ])(
+    'flags %j: a value that is not an exact version is no pin, and may turn the tool off',
+    (line) => {
+      expect(flaggedPins([line])).toStrictEqual([`+        ${line}`]);
+    },
+  );
+
+  it.each([
+    '"": "0.66.0",',
+    '" swiftlint": "0.66.0",',
+    '"swift lint": "0.66.0",',
+    String.raw`"swift\u006cint": "0.66.0",`,
+    '"swiftlint": "0.66.0", "periphery": "off",',
+    ', "swiftlint": "0.66.0"',
+    '"swiftlint": "0.66.0" },',
+    '"swiftlint": "0.66.0"}',
+    '"mutate": "1.2.3",',
+  ])(
+    'flags %j: the line says more than one pin, or names its tool in a way the line alone does not settle',
+    (line) => {
+      expect(flaggedPins([line])).toStrictEqual([`+        ${line}`]);
+    },
+  );
+
+  it('flags the lines that open and close tools: only a pin is exempt', () => {
+    expect(
+      flagged(
+        'guardrails.config.json',
+        [
+          '+      "tools": {',
+          '+        "swiftlint": "0.66.0"',
+          '+      },',
+          '       "root": "ios"',
+        ],
+        ABOVE_SWIFT_TOOLS.slice(0, -1),
+      ),
+    ).toStrictEqual(['+      "tools": {', '+      },']);
+  });
+
+  it('flags a pin under a stack that is not Swift: the exemption is the Swift stack’s', () => {
+    const typescript = ABOVE_SWIFT_TOOLS.with(4, '      "pack": "typescript",');
+
+    expect(flaggedPins(['"swiftlint": "0.66.0"'], typescript)).toStrictEqual([
+      '+        "swiftlint": "0.66.0"',
+    ]);
+  });
+
+  it('flags a pin whose stack names its pack below tools: it is not yet known to be Swift', () => {
+    const packBelow = [
+      '{',
+      '  "stacks": [',
+      '    { "pack": "swift", "root": "ios" },',
+      '    {',
+      '      "root": "mac",',
+      '      "tools": {',
+    ];
+
+    expect(flaggedPins(['"swiftlint": "0.66.0"'], packBelow)).toStrictEqual([
+      '+        "swiftlint": "0.66.0"',
+    ]);
+  });
+
+  it('knows a Swift stack after a stack of another pack, and a pack on the line that opens the stack', () => {
+    const second = [
+      '{',
+      '  "stacks": [',
+      '    {',
+      '      "pack": "typescript",',
+      '      "tools": { "swiftlint": "0.65.1" },',
+      '      "root": "web"',
+      '    },',
+      '    { "pack": "swift", "root": "ios",',
+      '      "tools": {',
+    ];
+
+    expect(flaggedPins(['"swiftlint": "0.66.0"'], second)).toStrictEqual([]);
+  });
+
+  it('reads pack only as the stack’s own key: not a value that says pack, nor a key inside another value', () => {
+    const rootedAtPack = ABOVE_SWIFT_TOOLS.with(5, '      "root": "pack",');
+    const nested = ABOVE_SWIFT_TOOLS.with(
+      4,
+      '      "pack": "typescript", "mutation": { "pack": "swift" },',
+    );
+
+    expect(flaggedPins(['"swiftlint": "0.66.0"'], rootedAtPack)).toStrictEqual(
+      [],
+    );
+    expect(flaggedPins(['"swiftlint": "0.66.0"'], nested)).toStrictEqual([
+      '+        "swiftlint": "0.66.0"',
+    ]);
+  });
+
+  it('flags a version anywhere but directly under the stack’s tools', () => {
+    const inStack = ABOVE_SWIFT_TOOLS.slice(0, -1);
+    const inMutation = [...inStack, '      "mutation": {'];
+    const underATool = [...ABOVE_SWIFT_TOOLS, '        "swiftlint": {'];
+    const notTopLevel = [
+      '{',
+      '  "config": {',
+      '    "stacks": [',
+      '      {',
+      '        "pack": "swift",',
+      '        "tools": {',
+    ];
+
+    for (const above of [inStack, inMutation, underATool, notTopLevel]) {
+      expect(flaggedPins(['"swiftlint": "0.66.0"'], above)).toStrictEqual([
+        '+        "swiftlint": "0.66.0"',
+      ]);
+    }
+  });
+});
+
 describe('which files are jscpd’s config, for a caller that knows the Swift stacks', () => {
   const known = { jscpdConfigs: ['ios/.jscpd.json', 'ios/package.json'] };
 
