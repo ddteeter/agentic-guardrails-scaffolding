@@ -1349,7 +1349,7 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
     run, the deny and the hook output now say so in a sentence an agent acts
     on: run `guardrails gate --mode=push` in the background before reporting
     done (#229). The Stop rung had the same shape and got the same filter
-    the same day, by the owner's ruling on QUESTIONS.md entry 5: its pointer,
+    the same day, by the owner's ruling on the lane's question: its pointer,
     its manifest, its lease, its fixer tier and its recurrence tallies now
     read only what blocks. The tallies are the part worth knowing about: a
     warning present on three blocked turns used to be reported as a rule
@@ -1387,7 +1387,7 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
     stripper of its own (`withoutQuotedText`), wrong in the opposite direction
     on purpose: it may only miss a denial, so it drops what follows an
     unterminated quote. The two stay separate for that reason. The same day,
-    by the owner's ruling on QUESTIONS.md entry 6, the bypass check learned
+    by the owner's ruling on the lane's question, the bypass check learned
     `git commit -n`, the short form of `--no-verify`, alone or in a cluster
     (`-nm`, `-an`), and only on a commit: `git push -n` is a dry run and
     `git commit -mn` is a message. Checked against git itself, which also
@@ -1490,7 +1490,7 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
     control that reproduces the trade. `main` has no SEEDED ESLint config to
     fix this in (`init` never writes one), so consumers still meet it in a
     config they wrote; the general cure is #215's, a fix that leaves a new
-    error is reverted. See QUESTIONS.md. Filed by the owner the same day as
+    error is reverted. Filed by the owner the same day as
     #253, to schedule after the release.
   - **A session that started before the first build could not spawn the
     fixer the gate named (partly fixed 2026-11-27).** `.claude/agents/` is
@@ -1505,7 +1505,7 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
     What that leaves, and why it is "partly": before the first build there is
     no CLI for the SessionStart hook to run, and once the session has built,
     the files exist, so the gate cannot tell that this session never loaded
-    them. See QUESTIONS.md. The owner's ruling on entry 4, the same day, was
+    them. The owner's ruling on it, the same day, was
     message only: the "not installed in this checkout … run `npm ci`"
     refusal, which is shown to exactly the session that predates its
     install, now adds "afterwards, start a new session" where that install
@@ -1576,8 +1576,9 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
       from the printed lines. Item 5 covers a checkout that has not built
       its agents, not a host that never loads them.
     - **The suite assumes it is not root and that `NODE_PATH` is unset.**
-      Eleven tests fail on untouched `main` in a container that is both
-      (QUESTIONS.md, entry 1).
+      Eleven tests fail on untouched `main` in a container that is both:
+      the fix is to run as a non-root user with Node 24 and `NODE_PATH`
+      unset, or for those tests to skip when `process.getuid() === 0`.
     - **A cost test found a real quadratic.** Item 3's scanner sliced the
       string it was still building, which costs that string's whole length
       each time; the timing test written to pin "linear" failed on the
