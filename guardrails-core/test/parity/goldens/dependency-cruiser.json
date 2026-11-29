@@ -4,7 +4,7 @@
     "stdout": [],
     "stderr": [
       "src/domain/rule.ts:? [dependency-cruiser/domain-not-to-infra] domain-not-to-infra: src/domain/rule.ts → src/infra/store.ts (dependency-cruiser)",
-      "guardrails: the above is also written to .guardrails/state/nosession-commit.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
+      "guardrails: the blocking findings above are also written to .guardrails/state/nosession-commit.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
       "nosession-commit.last.json": [
@@ -24,7 +24,7 @@
     "stdout": [],
     "stderr": [
       "src/domain/rule.ts:? [dependency-cruiser/domain-not-to-infra] domain-not-to-infra: src/domain/rule.ts → src/infra/store.ts (dependency-cruiser)",
-      "guardrails: the above is also written to .guardrails/state/nosession-push.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
+      "guardrails: the blocking findings above are also written to .guardrails/state/nosession-push.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
       "nosession-push.last.json": [
@@ -44,7 +44,7 @@
     "stdout": [],
     "stderr": [
       "src/domain/rule.ts:? [dependency-cruiser/domain-not-to-infra] domain-not-to-infra: src/domain/rule.ts → src/infra/store.ts (dependency-cruiser)",
-      "guardrails: the above is also written to .guardrails/state/nosession-ci.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
+      "guardrails: the blocking findings above are also written to .guardrails/state/nosession-ci.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
       "nosession-ci.last.json": [

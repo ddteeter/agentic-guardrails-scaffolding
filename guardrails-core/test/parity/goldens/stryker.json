@@ -4,7 +4,7 @@
     "stdout": [],
     "stderr": [
       "src/grade.ts:6 [stryker/survived] EqualityOperator mutant survived — a test executes this line but does not assert its behavior. It replaced the code with `score > 90`. (stryker)",
-      "guardrails: the above is also written to .guardrails/state/nosession-commit.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
+      "guardrails: the blocking findings above are also written to .guardrails/state/nosession-commit.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
       "nosession-commit.last.json": [
@@ -27,7 +27,7 @@
     "stdout": [],
     "stderr": [
       "src/grade.ts:6 [stryker/survived] EqualityOperator mutant survived — a test executes this line but does not assert its behavior. It replaced the code with `score > 90`. (stryker)",
-      "guardrails: the above is also written to .guardrails/state/nosession-push.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
+      "guardrails: the blocking findings above are also written to .guardrails/state/nosession-push.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
       "nosession-push.last.json": [
@@ -50,7 +50,7 @@
     "stdout": [],
     "stderr": [
       "src/grade.ts:6 [stryker/survived] EqualityOperator mutant survived — a test executes this line but does not assert its behavior. It replaced the code with `score > 90`. (stryker)",
-      "guardrails: the above is also written to .guardrails/state/nosession-ci.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
+      "guardrails: the blocking findings above are also written to .guardrails/state/nosession-ci.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
       "nosession-ci.last.json": [
