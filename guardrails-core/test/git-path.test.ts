@@ -46,4 +46,8 @@ describe('unquoteGitPath', () => {
     expect(unquoteGitPath('half"')).toBe('half"');
     expect(unquoteGitPath('"')).toBe('"');
   });
+
+  it('reads two quotes with nothing between them as an empty name', () => {
+    expect(unquoteGitPath('""')).toBe('');
+  });
 });

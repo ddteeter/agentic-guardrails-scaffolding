@@ -216,6 +216,7 @@ describe('code rows: what is not an escape', () => {
     'let known = withKnownIssueCount',
     '@Test(.tags(.fast))',
     '#if os(iOS)',
+    '#if os (iOS)',
     '#if swift(>=6.0)',
     '#if targetEnvironment(simulator)',
     '#if os(iOS) && !targetEnvironment(simulator)',

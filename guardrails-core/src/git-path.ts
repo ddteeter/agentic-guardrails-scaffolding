@@ -30,9 +30,11 @@ const NAMED_BYTES: Readonly<Record<string, number>> = {
 
 /**
 One piece of a quoted name: a byte in octal, an escaped character, or a
-run written plainly.
+character written plainly. One code point at a time (`u`), not a run: the
+bytes come out the same either way, and a run's `+` would be a mutant no
+input can tell apart.
 */
-const PIECE = /\\([0-7]{3})|\\(.)|([^\\]+)/gu;
+const PIECE = /\\([0-7]{3})|\\(.)|([^\\])/gu;
 
 function escapedBytes(character: string): Buffer {
   const named = NAMED_BYTES[character];
@@ -45,7 +47,7 @@ function pieceBytes(piece: RegExpMatchArray): Buffer {
   if (octal !== undefined) {
     return Buffer.from([Number.parseInt(octal, 8)]);
   }
-  // Neither group matched: the piece is a run written plainly.
+  // Neither group matched: the piece is a character written plainly.
   return escaped === undefined ? Buffer.from(whole) : escapedBytes(escaped);
 }
 

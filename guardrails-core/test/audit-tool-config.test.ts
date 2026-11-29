@@ -506,6 +506,18 @@ describe('an ast-grep rule file', () => {
     expect(flaggedIn('rules/yml', RULE, ['+severity: off'])).toBeUndefined();
   });
 
+  it('is never a file whose name only begins like a YAML one', () => {
+    expect(
+      flaggedIn('rules/a.yml.bak', RULE, ['+severity: off']),
+    ).toBeUndefined();
+    expect(
+      flaggedIn('rules/a.yaml.orig', RULE, ['+severity: off']),
+    ).toBeUndefined();
+    expect(flaggedIn('rules/a.yml', RULE, ['+severity: off'])).toEqual([
+      '+severity: off',
+    ]);
+  });
+
   it('is not asked for its text when its name already settles the rule', () => {
     let asked = 0;
     const source = (): string => {
@@ -761,6 +773,17 @@ describe('guardrails.config.json: everything inside stacks', () => {
       '+    { "root": "ios" }',
       '+  ],',
     ]);
+  });
+
+  it('reads a stacks key with space between it and its colon', () => {
+    expect(
+      flagged(file, [
+        '+  "stacks" : [',
+        '+    { "root": "ios" }',
+        '+  ],',
+        '+  "baseBranch": "main"',
+      ]),
+    ).toStrictEqual(['+  "stacks" : [', '+    { "root": "ios" }', '+  ],']);
   });
 
   it('leaves alone what follows a stacks key whose value is no list', () => {

@@ -324,6 +324,27 @@ describe('swift-dupes', () => {
       ]);
     });
 
+    it('names a file that only begins like a manifest', async () => {
+      const box = machine({
+        git: listed(
+          'ios/Sources/Package.swift',
+          'ios/Sources/Package.swiftlint.swift',
+          'ios/Sources/A.swift',
+          'ios/Sources/B.swift',
+        ),
+      });
+
+      await run(box);
+
+      expect(
+        box.calls.at(-1)?.args.slice(SCAN.split(' ').length - 1),
+      ).toStrictEqual([
+        'Sources/Package.swiftlint.swift',
+        'Sources/A.swift',
+        'Sources/B.swift',
+      ]);
+    });
+
     it('names them from the repository root for a stack that is the repository', async () => {
       const box = machine({
         git: listed('Sources/A.swift', 'Sources/B.swift', 'Gen/C.swift'),
