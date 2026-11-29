@@ -222,7 +222,23 @@ version: unreleased
   and defers or times out on it in the same words. Runs cost seconds per
   mutant: turn it on with the stack's own timings in hand. A mutant whose
   tests time out is run once more, alone, before it counts as killed, as
-  the TypeScript gate does. The coverage floor is unchanged by it. A file
+  the TypeScript gate does. **A mutant whose build does not finish in
+  `buildTimeoutMs` is built once more, alone, too, and if it runs out of
+  time again the gate fails on it**: `swift-mutate/build-timeout`, an
+  error at the mutant's line that names the limit. No test ran against
+  such a mutant, so it is neither a kill nor a compile error, and it is no
+  longer dropped from the verdict. If the machine was busy, run the gate
+  again. If the compiler cannot build that mutant in time, the one way
+  past is `// guardrails-mutate:disable-next-line <operator> -- <why>` on
+  the line above it, which the diff auditor reports as a
+  `mutation-suppress` for the owner to sanction; the mutant is then
+  `Ignored` and never built. The runner's counts show it: in the report
+  the mutant is a `CompileError` whose reason ends
+  `even when built alone`; the ledger row adds `rebuilt`, `rebuiltAgain`
+  and `buildTimeout` (such a mutant is no longer counted in
+  `compileError`); the summary
+  line adds `N did not build in time`, and a line before it says what
+  building again came to. The coverage floor is unchanged by it. A file
   whose brackets do not balance as the runner reads it (code that does not
   compile, or Swift its lexer misreads) ends the package's run as a failed
   gate, naming the file: no mutant can be placed in it, and that is not a

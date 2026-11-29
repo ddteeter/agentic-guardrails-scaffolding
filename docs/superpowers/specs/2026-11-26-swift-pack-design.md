@@ -1345,20 +1345,22 @@ package and each local dependency, before every run.
 timeoutMs`; restore the original text and check the file's SHA-256
    against the original's.
 
-   | what happened                          | status         |
-   | -------------------------------------- | -------------- |
-   | the build exits non-zero               | `CompileError` |
-   | the build hits `buildTimeoutMs`        | `CompileError` |
-   | the test exits 0                       | `Survived`     |
-   | the test exits non-zero, or by signal  | `Killed`       |
-   | the test hits its limit                | `Timeout`      |
-   | a disable directive names the operator | `Ignored`      |
+   | what happened                          | status          |
+   | -------------------------------------- | --------------- |
+   | the build exits non-zero               | `CompileError`  |
+   | the build hits `buildTimeoutMs`        | built again (8) |
+   | the test exits 0                       | `Survived`      |
+   | the test exits non-zero, or by signal  | `Killed`        |
+   | the test hits its limit                | `Timeout`       |
+   | a disable directive names the operator | `Ignored`       |
 
    A build that hits its limit is `CompileError` with a `statusReason`
    saying so, not `Timeout`: `Timeout` counts as killed, and a compiler
-   that hangs has shown nothing about the tests. A restore whose hash does
-   not match is exit 3: every later verdict from that sandbox would be
-   about some other source.
+   that hangs has shown nothing about the tests. Nor is it left a compile
+   error: it is built again alone (step 8), and fails the gate if that
+   build runs out of time too. A restore whose hash does not match is
+   exit 3: every later verdict from that sandbox would be about some
+   other source.
 
 5. **After a `Timeout`**, anything still running from that sandbox is
    killed (`pkill -KILL -f` on the worker's sandbox path), in case the
@@ -1371,6 +1373,18 @@ timeoutMs`; restore the original text and check the file's SHA-256
    stands, with the reason the TypeScript gate gives for its own re-test
    (#202). A timeout counts as a kill, and one caused by the machine's load
    would be a mutant the tests miss passing the gate.
+8. **Each mutant whose build ran out of time is built once more, alone**
+   (the owner's decision, `QUESTIONS.md` entry 23), in the same pass as
+   step 7 and under the same limits. A build that finishes is tested, and
+   that verdict stands, with the same reason as in step 7. A build that
+   runs out of time again leaves the mutant **unbuilt**: `CompileError` by
+   status, the nearest the schema has, with the reason
+   `swift build --build-tests did not finish in <limit> ms, even when built alone`
+   (`unbuiltReason`; `isUnbuilt` knows it). A mutant of step 7 whose build
+   runs out of time when re-tested alone gets the same. An unbuilt mutant
+   is neither a kill nor a compile error: no test ran against it, and
+   dropped from the verdict it would be a green gate over a mutant nobody
+   tested. The analyzer fails the gate on it.
 
 ### Contract out
 
@@ -1385,9 +1399,14 @@ timeoutMs`; restore the original text and check the file's SHA-256
   mutant on a line no test runs is `Survived`.
 - **The ledger row**, one JSON line appended to `metricsPath`: when, the
   package, files, mutants by status, workers, baseline build and test
-  times, total time. It is what GR-16's tripwires will read (push time;
-  compile-error share). A row that cannot be written is said on stderr and
-  fails nothing.
+  times, total time; the timed-out mutants re-tested (`retested`,
+  `rescored`) and those whose build ran out of time built again
+  (`rebuilt`, and `rebuiltAgain`, those that ran out of time again). An
+  unbuilt mutant is counted as `buildTimeout`, not in `compileError`: the
+  compile-error share measures the operators, and it says nothing of
+  them. It is what GR-16's tripwires will read (push time; compile-error
+  share). A row that cannot be written is said on stderr and fails
+  nothing.
 - **Exit codes:** 0 a report was written (whatever is in it); 2 a baseline
   failed; 3 anything else (a request that does not parse, a file that
   cannot be read, a sync that failed, a restore that did not verify).
@@ -1424,8 +1443,16 @@ mutation scope:
    it, re-labelled `swift-mutate/survived`, tool `swift-mutate`. No ranges
    are handed to `parseStrykerJson`: its filter is containment (Stryker's
    rule), the generator's is intersection, and this report has no cached
-   verdicts to filter out. Exit 2: `swift-mutate/baseline-failed`, with
-   what the runner said. Anything else: `guardrails/analyzer-failed`.
+   verdicts to filter out. Each unbuilt mutant of the report (step 8 of the
+   loop) is `swift-mutate/build-timeout`, an error at its line, after the
+   survivors (decided, `QUESTIONS.md` entry 23): the message quotes the
+   runner's reason, names `mutation.buildTimeoutMs`, and names the one way
+   past, `// guardrails-mutate:disable-next-line <operator> -- <why>` on
+   the line above the mutant, which the diff auditor reports as a
+   `mutation-suppress` for the owner to sanction. With it the generator
+   marks the mutant `Ignored`, and it is never built. Exit 2:
+   `swift-mutate/baseline-failed`, with what the runner said. Anything
+   else: `guardrails/analyzer-failed`.
 
 `swift-mutate/` joins the loose prefixes (a surviving mutant is the case
 `loose-rules.ts` names first).
@@ -1504,14 +1531,17 @@ Guesses, each for the owner or the next lane to confirm or change:
 2. `localDependencies` and `testFilter` are request fields the caller
    fills.
 3. The baseline test's limit is `buildTimeoutMs`.
-4. A build that hits its limit is `CompileError`.
+4. (Decided, entry 23: a build that hits its limit is built again alone,
+   and a mutant whose build hits it twice fails the gate.) A build that
+   hits its limit is `CompileError` until it has been built again.
 5. Two packages with the same directory name in one repository would share
    a sandbox; nothing prevents it.
 6. The test targets of a file are those whose manifest dependencies name
    its target; none means every test.
 7. Runner settings live in the stack's `mutation` key, not on the
    `analyzers` entry.
-8. Rule ids `swift-mutate/survived` and `swift-mutate/baseline-failed`; the
+8. Rule ids `swift-mutate/survived` and `swift-mutate/baseline-failed`
+   (and, since entry 23, `swift-mutate/build-timeout`); the
    surviving-mutant message is Stryker's ("a test executes this line"),
    which is true while the coverage floor holds and may not be after.
 9. `swift-mutate` is off by default, and the coverage floor stays on
@@ -1818,17 +1848,15 @@ unsafe ones.
 
 ### Left open, and why
 
-- **A mutant whose build runs out of time is `CompileError`, with no
-  second look.** Under load, a slow build of a mutant in a widely
-  imported file is dropped from the verdict the way a mutant that does
-  not compile is. The config half is closed (a lowered `buildTimeoutMs`
-  is now a finding and is printed by `sanctions-check`). The rest needs a
-  decision this session did not take: what a mutant that cannot be built
-  in time, alone, should count as. Recommended: build it again alone, as
-  a timed-out test run is run again, and fail the gate on a second
-  timeout rather than drop it; it changes the report's counts, the
-  ledger's and the runner's summary wording, so it is the owner's call
-  with the runner's release.
+- **A mutant whose build runs out of time was `CompileError`, with no
+  second look: since closed** (`QUESTIONS.md` entry 23, the owner,
+  2026-11-29). Under load, a slow build of a mutant in a widely imported
+  file was dropped from the verdict the way a mutant that does not compile
+  is. The config half was closed first (a lowered `buildTimeoutMs` is a
+  finding and is printed by `sanctions-check`). The rest is now built: the
+  mutant is built again alone, and a second timeout is
+  `swift-mutate/build-timeout`, a failed gate, rather than dropped (the
+  loop's step 8).
 - **`#if os(Windows)` and `@available(macOS 99, *)`**: named above, each
   under its own entry. Both need what the auditor does not have, a
   target's platforms and deployment versions.
@@ -2621,6 +2649,11 @@ no suppression of any kind. No parity golden changed.
   written for a re-scored mutant must stay word for word the TypeScript
   gate's (`RETESTED_REASON`): the report's reader matches on it, and a test
   holds the two together.
+- **A mutant whose build runs out of time twice is known by its reason.**
+  It is `CompileError` by status, and the analyzer tells it from a real
+  compile error only by `unbuiltReason`'s words, through `isUnbuilt`; the
+  report is all that crosses from the runner's process. Change the words
+  in `report.ts` alone, where the two are written side by side.
 - **The runner may not import `node:child_process`** (`exec-seam`), nor
   anything outside its boundary. It declares the spawn it needs and
   `cli-core.ts` supplies it. Do not loosen either rule to save a seam.
@@ -2927,6 +2960,10 @@ Each is in `QUESTIONS.md`:
   module of a rule, so a key deleted on its own is seen too.
 - **22, a timed-out Swift mutant: decided and built** (the owner,
   2026-11-27). It is re-tested alone before it counts as killed.
+- **23, a mutant whose build runs out of time: decided and built** (the
+  owner, 2026-11-29). It is built again alone; a second timeout fails the
+  gate (`swift-mutate/build-timeout`), and the one way past is a disable
+  directive the owner approves.
 - **When `swift-mutate` gates a stack, and the coverage floor comes off**:
   with real timings, at the runner's release.
 - **14 and 18, the macOS CI job: decided and written, unproven** (the

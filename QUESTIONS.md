@@ -4,11 +4,12 @@ Branch `sprint/swift-pack`. Each entry: what was asked, what it costs, a
 recommendation, and what the branch does. The design is
 `docs/superpowers/specs/2026-11-26-swift-pack-design.md`.
 
-Entries marked DECIDED were answered by the owner on 2026-11-27 and the
-branch reflects the answer. **Still open:** 14 and the rest of 6 (owner-only items for the later lanes),
-and 23 (from closing the review's silent passes). Entry 5 is verified
-(GR-07); entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built
-with GR-15. Entry 24 was decided on 2026-11-29 and is built. Entry 6's duplication gate is decided (jscpd) and is built as
+Entries marked DECIDED were answered by the owner on 2026-11-27 (23 and 24
+on 2026-11-29) and the branch reflects the answer. **Still open:** 14 and the
+rest of 6 (owner-only items for the later lanes). Entry 5 is verified
+(GR-07); entries 10, 20, 21, 22, 23 and 24 are decided, and 10, 21, 22 and 23
+are built with GR-15, and 24 with the pin-bump exemption. Entry 6's
+duplication gate is decided (jscpd) and is built as
 `swift-dupes`.
 
 ## 1. Release numbering for the pack — DECIDED
@@ -456,7 +457,32 @@ and test per timed-out mutant, up to the limit each (6.5 s on the fixture).
 off unless a repository turns it on. **This is the first thing for the
 owner to rule on before the runner gates a stack.**
 
-## 23. A mutant whose build runs out of time is dropped, not failed — OPEN
+## 23. A mutant whose build runs out of time is dropped, not failed — DECIDED, and built
+
+**Decided (owner, 2026-11-29, relayed by the sprint coordinator): build it.**
+A mutant whose build times out is built once more, alone, after the
+workers finish, as a timed-out test run already is. If it times out again,
+the gate fails on it, with a finding at the mutant's line that names the
+limit. The only way past is a disable directive the owner approves.
+
+**Built.** The runner's re-test pass (entry 22) now takes a mutant whose
+build did not finish in `buildTimeoutMs` too, and builds and tests it again
+in its own sandbox under the same limits. A build that finishes is scored
+by its tests, with the re-test's reason; one that runs out of time again is
+left `CompileError` by status (the nearest the schema has) with the reason
+`swift build --build-tests did not finish in <limit> ms, even when built
+alone`. A timed-out mutant whose build runs out of time when re-tested alone
+gets the same. The analyzer knows that reason and reports
+`swift-mutate/build-timeout`, an error at the mutant's line, quoting it,
+naming `mutation.buildTimeoutMs`, and naming the directive
+(`// guardrails-mutate:disable-next-line <operator> -- <why>` on the line
+above), which the diff auditor reports as a `mutation-suppress` for the
+owner to sanction; with it, the generator marks the mutant `Ignored` and it
+is never built. The ledger row counts `rebuilt`, `rebuiltAgain` and
+`buildTimeout` (no longer inside `compileError`); the summary line adds
+"did not build in time", and a line says what building again came to.
+
+The original entry follows.
 
 **What.** The Swift mutation runner gives a mutant whose build does not
 finish in `mutation.buildTimeoutMs` (default 120 s) the status
@@ -482,8 +508,8 @@ then answered with a disable directive, which the owner approves. About
 half a day; it changes the report's counts, the ledger's and the summary
 line.
 
-**Meanwhile.** Unchanged: `CompileError`, with the reason saying the build
-did not finish.
+**Meanwhile (until the ruling).** Unchanged: `CompileError`, with the
+reason saying the build did not finish.
 
 ## 24. The config rules now flag more than loosenings — DECIDED, and built
 
