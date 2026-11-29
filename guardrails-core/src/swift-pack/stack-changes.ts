@@ -1,6 +1,6 @@
 /**
  * What a branch did to a Swift stack's config that a reviewer should see
- * (`QUESTIONS.md` entries 10 and 21), for `sanctions-check` to print the
+ * (the Swift pack design, Owner decisions 10 and 21), for `sanctions-check` to print the
  * way it prints a new grant: an import count that went down (a rule or a
  * name was removed from the import rules), any change to what mutation
  * testing covers (`mutate`, `mutateExclude`, the runner's `operators`),

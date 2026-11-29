@@ -158,8 +158,8 @@ function relabelled(violation: Violation): Violation {
 
 /**
  * A mutant whose build ran out of time even when built alone. Dropped, it
- * would be a green gate over a mutant nobody tested (`QUESTIONS.md` entry
- * 23); counted killed, a kill nothing made. The owner's ruling is that it
+ * would be a green gate over a mutant nobody tested (the Swift pack design,
+ * Owner decisions 23); counted killed, a kill nothing made. The owner's ruling is that it
  * fails the gate, and that the one way past is a disable directive, which
  * the diff auditor reports as a `mutation-suppress` for the owner to
  * approve: with it on the line above, the generator marks the mutant

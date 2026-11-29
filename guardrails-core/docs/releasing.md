@@ -99,5 +99,5 @@ Run it:
 - **before a release that changes anything under
   `guardrails-core/src/swift-pack/`**;
 - **in the macOS CI job**, once there is one (the runner decision is the
-  owner's; `QUESTIONS.md` entry 18). Until then nothing runs it
+  owner's: the Swift pack design, Owner decisions 18). Until then nothing runs it
   automatically.

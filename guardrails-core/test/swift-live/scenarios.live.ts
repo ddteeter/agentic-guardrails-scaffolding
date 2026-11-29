@@ -1,5 +1,6 @@
 /**
- * The live Swift guard (`npm run test:swift-live`; QUESTIONS.md entry 18).
+ * The live Swift guard (`npm run test:swift-live`; the Swift pack design,
+ * Owner decisions 18).
  *
  * Runs every scenario in `swift-tools/scenarios.ts` through the REAL tool
  * and holds what it did to the committed recording. With `SWIFT_RECORD=1` it

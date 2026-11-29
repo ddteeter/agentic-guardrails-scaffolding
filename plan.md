@@ -1759,7 +1759,7 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
   line, `36 stay counted as killed`. A green rung over many timeouts is
   partial. `retestLimit` is config-only, so a release run cannot ask for a
   full re-test without editing the config. It is the TypeScript side of the
-  Swift pack's QUESTIONS entry 23.
+  Swift pack's entry 23 (its design doc, Owner decisions 23).
   - **The hand re-test, at the green head `8d72068`.** The rung had 62
     timeouts and re-tested 10, all killed, so 52 were counted killed
     unexamined. Every in-scope mutant still `Timeout` in the gate's report

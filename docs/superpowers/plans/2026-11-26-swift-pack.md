@@ -1,7 +1,7 @@
 # Plan — the Swift pack, first half (GR-01, GR-02, GR-03, GR-04, GR-14)
 
-Design: `docs/superpowers/specs/2026-11-26-swift-pack-design.md`. Open
-questions: `QUESTIONS.md`. Branch: `sprint/swift-pack`, from `53b24da`
+Design: `docs/superpowers/specs/2026-11-26-swift-pack-design.md`. The
+owner's questions and rulings: that design's "Owner decisions". Branch: `sprint/swift-pack`, from `53b24da`
 (guardrails-core 0.19.0).
 
 Every step is test-first and green on its own. After a change under
@@ -15,13 +15,14 @@ suppression, no sanction, no golden edit after step 1.
   permission tests could not fail closed (`chmod` is ignored), and a global
   `NODE_PATH` that provides `typescript` broke four "no typescript installed"
   tests. Fixed on this branch on the owner's decision (see the verification
-  log and `QUESTIONS.md` entry 7); the suite now passes in both environments.
+  log and the design's Owner decisions, 7); the suite now passes in both environments.
 
 ## 0. Documents
 
 - [x] The design and this plan, committed first.
-- [ ] `QUESTIONS.md` at the repository root, started with the brief's six
-      questions, appended to as the work raises more.
+- [x] A questions file at the repository root, started with the brief's six
+      questions, appended to as the work raised more. Retired at the end:
+      its entries and rulings are the design's "Owner decisions".
 
 ## 1. GR-01 — parity goldens
 
@@ -121,7 +122,7 @@ changed no existing one: `test/config.test.ts` (`stacks` parsing),
 GR-05 to GR-13 and GR-15 to GR-20: the releases, the consumer's bumps, the
 Swift tool adapters, the runner's sandbox loop, the app build, `init`
 detection for Swift, the tripwires. What they need from the owner is listed
-in `QUESTIONS.md`.
+in the design's "Owner decisions" (14, and the rest of 6).
 
 ## Verification log
 
@@ -130,7 +131,7 @@ in `QUESTIONS.md`.
 - Environment check on a clean `main` (`53b24da`), Node 24: `npm ci`,
   `npm run build`, `npm run typecheck`, `npm run lint` exit 0; `npm test`
   115 files, 4,264 tests passed (with the two environment conditions in
-  `QUESTIONS.md` entry 7 removed).
+  the design's Owner decisions, 7, removed).
 - Goldens recorded at `53b24da` with no change under `src/`: 20 fixtures,
   four commands each. Replayed twice with identical results.
 - Cost: the parity suite takes about 23 s of wall-clock time on the cloud
@@ -256,7 +257,7 @@ b` over two string variables still becomes `a - b`, and `.first` on a
   `timeoutMS`. With five parity fixtures running real tools at once on a
   four-core machine, one did. It passes alone and in a quiet full run. The
   parity suite now runs two fixtures at a time (`FIXTURES_AT_ONCE`).
-- Parity suite cost after that change: recorded in `QUESTIONS.md` entry 4.
+- Parity suite cost after that change: recorded in the design's Owner decisions, 4.
 
 ### Decisions taken with the owner after the first hand-off (2026-11-27)
 
@@ -276,13 +277,13 @@ b` over two string variables still becomes `a - b`, and `.first` on a
 - `'java'` is not reserved as a pack id; the un-anchored SwiftLint and
   SwiftFormat rows, the split of the Swift rows into their own file, and the
   deferral of the import-rules and runner-config escape rules all stand.
-- `guardrails/staged-differs` (`QUESTIONS.md` entry 16): the commit rung
+- `guardrails/staged-differs` (the design's Owner decisions, 16): the commit rung
   refuses a staged file that differs on disk. Reproduced first with the
   `dupes` fixture (staged clone pair blocks; with one working copy edited,
   the gate exited 0), then built test-first:
   `test/verify/staged-differs.test.ts` and a real-git case in
   `test/parity.test.ts`. The diff of `test/parity/goldens/` is empty.
-- Baseline (`QUESTIONS.md` entry 3): the 0.14.2 CLI, built from tag
+- Baseline (the design's Owner decisions, 3): the 0.14.2 CLI, built from tag
   `v0.14.2` in a scratch directory, was run over all 20 fixtures and four
   commands. 80 of 80 results are identical to the 0.19.0 goldens.
 
@@ -466,7 +467,7 @@ Design: the same document, "GR-15 — the mutation runner". Order: measure by
 hand, design, then the report (against the reader that consumes it), the
 request, the sandbox, the worker loop, the plan, the entry point, the CLI
 command, the live case; then the analyzer; then the owner's two decisions
-(`QUESTIONS.md` entries 10 and 21).
+(the design's Owner decisions, 10 and 21).
 
 ### Verification log, GR-15
 

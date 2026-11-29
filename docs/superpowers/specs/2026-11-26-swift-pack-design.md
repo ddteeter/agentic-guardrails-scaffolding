@@ -31,9 +31,9 @@ Out of scope: a release, a version bump, a tag; any edit to this repository's
 own sanctions; the consumer parity run (it needs the consumer's repository);
 anything that needs macOS; a Java pack; and any change to a web verdict.
 
-Open questions for the owner are in `QUESTIONS.md` at the repository root.
-Where this document says "the owner decides", the branch does the stated
-default meanwhile.
+Questions for the owner, and the owner's rulings, are in "Owner decisions"
+at the end of this document. Where this document says "the owner decides",
+the branch does the stated default meanwhile.
 
 ## What changed since the plan was written
 
@@ -445,7 +445,7 @@ Adaptations:
   path segment ending in `Tests`). The plan's row is unscoped, and
   `.disabled(` is also SwiftUI's view modifier, on nearly every form: unscoped,
   it would block ordinary view code with no way past but a sanction per call.
-  See `QUESTIONS.md`.
+  Kept by the owner: Owner decisions, 12.
 - **`force-unwrap` also takes `>` as the previous token**, so `Set<Int>!` (an
   implicitly unwrapped generic type) is caught; the lexer ends an operator at
   a `>` that `!` follows for this purpose.
@@ -472,8 +472,8 @@ Adaptations:
   kinds. The lexer strips doc-comment markers from comment content, so
   `/// periphery:ignore` matches.
 - **`ast-grep-ignore` ships as the plan wrote it, unverified**: its
-  documentation host is not reachable from the build environment. See
-  `QUESTIONS.md`.
+  documentation host is not reachable from the build environment. Since
+  verified at GR-07: Owner decisions, 5.
 - **`tool-config-escape` covers three files in this branch**: an added line
   under `disabled_rules` or `excluded` in `.swiftlint.yml`, an added
   `--disable` or `--exclude` in `.swiftformat`, and an added `retain_*` key in
@@ -574,7 +574,7 @@ with the instruction it supersedes.
 Branch `sprint/swift-pack-2`, from the first half's head (`73f56f7`). This
 half needs macOS and Xcode. Every adapter is written against tool output
 recorded on this machine first, and each guess is listed under its package's
-open questions (and in `QUESTIONS.md`).
+open questions (and in "Owner decisions", at the end).
 
 ## The toolchain this half was recorded with
 
@@ -608,7 +608,7 @@ files; nothing in the default suite needs a toolchain.
 
 Re-recording is how a tool upgrade is checked: run the recorder, and the
 `git diff` of `test/fixtures/swift-tools/` is the drift. The live guards
-(`npm run test:swift-live`, a separate suite, see QUESTIONS.md entry 18) run the
+(`npm run test:swift-live`, a separate suite, see Owner decisions, 18) run the
 real binaries over the same scenarios and assert the adapter's findings, which
 is the drift guard shape `CLAUDE.md` asks for. The suite **fails**, never skips,
 without an Xcode developer directory or when a tool's version differs from
@@ -644,7 +644,7 @@ job must run it (`guardrails-core/docs/releasing.md`).
   needs an `sgconfig.yml` in the working directory or above. An
   `ast-grep-ignore` that suppresses nothing is reported as `unused-suppression`
   at severity `hint`.
-- **ast-grep's suppression syntax (QUESTIONS.md entry 5, now verified):** a
+- **ast-grep's suppression syntax (Owner decisions, 5, now verified):** a
   comment that **starts** with `ast-grep-ignore`, optionally followed by
   `: <rule-id>, <rule-id>`, on the line above the finding or at the end of its
   line, in any comment form (`//`, `///`, `/* */`, `/** */`, with or without a
@@ -1070,7 +1070,7 @@ Each violation is `swift-imports/<rule name>` at the import's file and line.
 A rules file that cannot be read or has an entry the analyzer does not
 understand is `guardrails/analyzer-failed`: a rule that was skipped is not a
 rule that passed. The plan's deferred `tool-config-escape` rule for this
-file (QUESTIONS.md entry 10) is built here: an added line in
+file (Owner decisions, 10) is built here: an added line in
 `guardrails-imports.json` is a finding, since the file only holds bans.
 
 ### `periphery`
@@ -1129,7 +1129,7 @@ and wrong.
 
 ### GR-08 open questions
 
-- **The allowlist's real contents are the owner's** (QUESTIONS.md entry 20):
+- **The allowlist's real contents are the owner's** (Owner decisions, 20):
   which packages, at which exact versions, with which `via` parents. Nothing
   is seeded.
 - `requiredSettings` as a stack key, and its canonical `name(value)` form,
@@ -1152,7 +1152,7 @@ and wrong.
   as a loosened one. Whether a tightening line should pass without the
   owner, and how a deletion should be caught (a count of rules held in the
   config, as sanctions are counted, is one way), is the owner's
-  (QUESTIONS.md entry 10, re-opened by this).
+  (Owner decisions, 10, re-opened by this).
 - The rule applies to a file named `guardrails-imports.json`; a stack that
   names its rules file otherwise (`importRules`) gets no auditor rule.
 - `swift-imports` reads every Swift file of every target of each covered
@@ -1366,15 +1366,15 @@ timeoutMs`; restore the original text and check the file's SHA-256
    killed (`pkill -KILL -f` on the worker's sandbox path), in case the
    SIGINT was not enough. Measured: it is enough on 6.3.3.
 6. **Workers run at once**; a worker's mutants one after another.
-7. **Each timed-out mutant is run once more, alone** (the owner's decision,
-   `QUESTIONS.md` entry 22): after every worker has finished, a worker at a
+7. **Each timed-out mutant is run once more, alone** (the owner's decision:
+   Owner decisions, 22): after every worker has finished, a worker at a
    time, in the sandbox it ran in and under the same limit. It stays
    `Timeout` only if it times out again; otherwise its second verdict
    stands, with the reason the TypeScript gate gives for its own re-test
    (#202). A timeout counts as a kill, and one caused by the machine's load
    would be a mutant the tests miss passing the gate.
 8. **Each mutant whose build ran out of time is built once more, alone**
-   (the owner's decision, `QUESTIONS.md` entry 23), in the same pass as
+   (the owner's decision: Owner decisions, 23), in the same pass as
    step 7 and under the same limits. A build that finishes is tested, and
    that verdict stands, with the same reason as in step 7. A build that
    runs out of time again leaves the mutant **unbuilt**: `CompileError` by
@@ -1445,7 +1445,7 @@ mutation scope:
    rule), the generator's is intersection, and this report has no cached
    verdicts to filter out. Each unbuilt mutant of the report (step 8 of the
    loop) is `swift-mutate/build-timeout`, an error at its line, after the
-   survivors (decided, `QUESTIONS.md` entry 23): the message quotes the
+   survivors (decided, Owner decisions, 23): the message quotes the
    runner's reason, names `mutation.buildTimeoutMs`, and names the one way
    past, `// guardrails-mutate:disable-next-line <operator> -- <why>` on
    the line above the mutant, which the diff auditor reports as a
@@ -1473,7 +1473,7 @@ Swift setting is on the stack, and two Swift stacks may want different
 values. `operators` is `"default"` or a list of operator names; a name
 that is not an operator is dropped with a warning.
 
-### `tool-config-escape` for the runner's config (`QUESTIONS.md` entry 10)
+### `tool-config-escape` for the runner's config (Owner decisions, 10)
 
 In `guardrails.config.json`, an added line under a `mutate`,
 `mutateExclude` or `operators` key is a `tool-config-escape`, read the way
@@ -1481,7 +1481,7 @@ the YAML configs are (the last key seen owns the lines after it). Like the
 import rules, one line does not say which way it moves the scope, so each
 is the owner's to pass. The file was already on the fixer denylist.
 
-### The import counts (`QUESTIONS.md` entries 10 and 21, the owner's decisions)
+### The import counts (Owner decisions, 10 and 21)
 
 A Swift stack declares what its import rules file holds:
 
@@ -1664,7 +1664,7 @@ unsafe ones.
   than a rule's name. **Guess 42:** a tightening line outside those two
   lists (a lower `line_length`, a new `custom_rules` entry) is flagged
   like a loosening one and needs the owner's approval, the cost the owner
-  accepted for the import rules file (`QUESTIONS.md` entry 10); the seed
+  accepted for the import rules file (Owner decisions, 10); the seed
   `init` writes holds only lines that pass.
 - **`.periphery.yml`: every added line.** Its keys retain declarations,
   exclude files and targets from the index or the report, name the targets
@@ -1704,7 +1704,7 @@ unsafe ones.
   does not name `stacks` flags nothing, as before. **Guess 44:** this
   holds a TypeScript stack's entry too (its `exclude` takes files out of
   every TypeScript check). **One exemption, by the owner's decision
-  (`QUESTIONS.md` entry 24, 2026-11-29):** a tool pin moved to an exact
+  (Owner decisions, 24, 2026-11-29):** a tool pin moved to an exact
   version under a Swift stack's `tools` is not a finding. The line must be
   that one pin and nothing else, `"<tool>": "<major>.<minor>.<patch>"`
   (ASCII digits, no space or escape inside the quotes) with at most a
@@ -1849,7 +1849,7 @@ unsafe ones.
 ### Left open, and why
 
 - **A mutant whose build runs out of time was `CompileError`, with no
-  second look: since closed** (`QUESTIONS.md` entry 23, the owner,
+  second look: since closed** (Owner decisions, 23, the owner,
   2026-11-29). Under load, a slow build of a mutant in a widely imported
   file was dropped from the verdict the way a mutant that does not compile
   is. The config half was closed first (a lowered `buildTimeoutMs` is a
@@ -1866,7 +1866,7 @@ unsafe ones.
 
 ## `swift-dupes` — the Swift duplication analyzer
 
-`QUESTIONS.md` entry 6, decided by the owner on 2026-11-27: the tool is
+Owner decisions, 6, decided by the owner on 2026-11-27: the tool is
 jscpd; it is an exact-pinned npm peer that runs outside the
 developer-directory check; its four config locations are watched by the
 diff auditor and the gate passes no `--config`.
@@ -2339,7 +2339,7 @@ the push rung has run over these four.
 
 - The push rung and the whole suite over steps 1 to 4, from a clean
   clone, which the coordinator runs.
-- The owner's release-call items: `QUESTIONS.md` entries 23 and 24, and
+- The owner's release-call items: Owner decisions, 23 and 24, and
   the numbered guesses (39 to 61).
 - The app's settings held to `requiredSettings`, and a spec that
   `include`s another: "Not covered" in the GR-10 section, with what a
@@ -2563,7 +2563,7 @@ GR-10 itself: "Where GR-15 stands, and where GR-10 starts", below.
 | GR-08   | `swift-settings`, `spm-lock`, `swift-imports`, `periphery`                                   | done  |
 | GR-11   | `init` detection, the SwiftLint seed, the seeded `stacks` block                              | done  |
 | GR-15   | the mutation runner, its report, lock, ledger and analyzer                                   | done  |
-| -       | the import counts and the `sanctions-check` report (`QUESTIONS.md` entries 10 and 21)        | done  |
+| -       | the import counts and the `sanctions-check` report (Owner decisions, 10 and 21)              | done  |
 | GR-10   | `swift-app-build`, the app-target build (a sixth session)                                    | done  |
 
 GR-15 and the two owner decisions were built by a second session on the
@@ -2648,7 +2648,7 @@ no suppression of any kind. No parity golden changed.
   runner's every command goes through it that way; anything that starts
   `swift test` with a time limit must do the same.
 - **A timed-out Swift mutant is believed only the second time.** It is run
-  again alone after the workers finish (`QUESTIONS.md` entry 22, the
+  again alone after the workers finish (Owner decisions, 22, the
   owner's decision), as the TypeScript gate re-tests its own. The reason
   written for a re-scored mutant must stay word for word the TypeScript
   gate's (`RETESTED_REASON`): the report's reader matches on it, and a test
@@ -2686,7 +2686,7 @@ no suppression of any kind. No parity golden changed.
 | SwiftFormat | 0.64.7                                                              |
 | ast-grep    | 0.51.3                                                              |
 | Periphery   | 3.8.0                                                               |
-| XcodeGen    | 2.49.0 (moved from 2.46.0 by the owner; `QUESTIONS.md` entry 19)    |
+| XcodeGen    | 2.49.0 (moved from 2.46.0 by the owner; Owner decisions, 19)        |
 | xcbeautify  | 3.2.1                                                               |
 
 They are written once, in `guardrails-core/test/swift-tools/pins.ts`
@@ -2950,44 +2950,234 @@ it was measured to do is in that section.
 
 ### Open questions for the owner
 
-Each is in `QUESTIONS.md`:
+Every question this branch put to the owner, and the ruling on each, is in
+"Owner decisions", next. Two are still open: 14 (what the later lanes need
+from the owner) and the rest of 6 (the owner-only items from the plan).
+The CI half of 18 is decided and written but has never run on a real
+runner. Also still to be settled at the runner's release, with real
+timings: when `swift-mutate` gates a stack, and when the coverage floor
+comes off.
 
-- **20, the allowlist's contents: decided** (the owner, 2026-11-27). Each
-  entry is settled with the consumer's lane that first adds the package, at
-  GR-13; nothing is seeded meanwhile.
-- **10, edits to the import rules file: decided and built** (the owner,
-  2026-11-27). Count the rules, where sanctions are counted, so a deletion
-  fails a check; a tightening line flagged like a loosening one is accepted.
-- **21, what the rule count does not see: decided and built** (the owner,
-  2026-11-27). A second count, of names; and `sanctions-check` prints a
-  change to what mutation testing covers. `names` counts every key and
-  module of a rule, so a key deleted on its own is seen too.
-- **22, a timed-out Swift mutant: decided and built** (the owner,
-  2026-11-27). It is re-tested alone before it counts as killed.
-- **23, a mutant whose build runs out of time: decided and built** (the
-  owner, 2026-11-29). It is built again alone; a second timeout fails the
-  gate (`swift-mutate/build-timeout`), and the one way past is a disable
-  directive the owner approves.
-- **When `swift-mutate` gates a stack, and the coverage floor comes off**:
-  with real timings, at the runner's release.
-- **14 and 18, the macOS CI job: decided and written, unproven** (the
-  owner, 2026-11-27). `swift-live` in `.github/workflows/ci.yml` runs
-  `npm run test:swift-live` on every pull request, on the standard hosted
-  `macos-26` runner (free for a public repository; never a larger one),
-  with Xcode 26.6 chosen by its versioned path. **It has never run on a
-  real runner**: nothing is pushed. What was checked instead: the
-  runner-images README for `macos-26` (image 20261117) lists Xcode 26.6,
-  build 17F113, the build recorded here, as its default, with SwiftFormat
-  0.64.7 and xcbeautify 3.2.1; it lists no SwiftLint, XcodeGen, Periphery
-  or ast-grep and gives no Swift version. `scripts/ci-swift-tools.sh`
-  installs each tool the image lacks, at its pin, from its own release
-  against a recorded checksum; run on this machine it left all six alone,
-  and forced, it installed all six and each reported its pin. A
-  `--stack=swift` gate job in CI is still not written.
-- **19, XcodeGen: decided** (the owner, 2026-11-27). The pin is 2.49.0.
-- **6, a Swift duplication gate.**
-- **23, a mutant whose build runs out of time: open.** It is dropped from
-  the verdict like one that does not compile; recommended, a second build
-  alone and then a failed gate.
-- **24, the config rules that flag a tightening line like a loosening one:
-  open, for the release call.** Guesses 42 to 44.
+# Owner decisions
+
+Each question this branch put to the owner, numbered as it was asked, with
+the ruling and what was built. Rulings are the owner's, from 2026-11-27
+unless dated otherwise; those dated 2026-11-29 were relayed by the sprint
+coordinator. Where this document says "the owner decides", the branch does
+the stated default until a ruling is recorded here.
+
+## 1. Release numbering for the pack: decided
+
+Names only for now. The plan's 0.15.0 to 0.19.0 are taken, so the documents
+name releases by content (the seam release, the Swift lexer release, the
+adapters release, the runner release) and the owner assigns numbers when
+cutting each, which also settles whether the branch ships as one release or
+several. No version is bumped and no tag is cut on the branch.
+
+## 2. Whether `StackPackId` reserves `'java'`: decided
+
+No. The id stays `'typescript' | 'swift'`: a member is a one-line change
+later, and a reserved id would parse and then block every rung as an
+unsupported stack. Java rows in the auditor apply as before.
+
+## 3. GR-01's baseline version: decided, and compared with 0.14.2
+
+The 0.19.0 goldens stand, and 0.14.2 was compared once, as information. The
+0.14.2 tree (tag `v0.14.2`, `65a4570`), built from its tag with today's build
+tools and run with today's analyzer versions, gave results identical to the
+goldens on all 80 (20 fixtures, four commands, each compared on exit code,
+stdout, stderr and manifest). The comparison was a one-off script, not part
+of the suite.
+
+## 4. A real Stryker run in the goldens: decided
+
+The parity suite stays in `npm test`. Measured on a four-core cloud machine:
+the parity file takes about 67 s on its own (two passes over the 20
+fixtures, four commands each, Stryker included), and the full suite went
+from about 80 s to about 130 s.
+
+## 5. ast-grep's Swift support and suppression syntax: verified (GR-07)
+
+Against the real ast-grep 0.51.3: Swift is supported, and a suppression is
+a comment that **starts** with `ast-grep-ignore`, optionally
+`: <rule-id>, …`, on the line above a finding or at the end of its line, in
+every comment form. A directive on line 1 followed by a blank line covers
+the file. A directive after other words, or inside a string, suppresses
+nothing. The auditor's anchored row matches exactly these forms, and the
+live suite runs the real binary over a suppressed finding.
+
+## 6. Owner-only items from the plan: the duplication gate decided, the rest open
+
+**Decided:** the Swift duplication gate is jscpd, as the analyzer
+`swift-dupes`, an exact-pinned npm peer (as fallow is) that runs outside the
+developer-directory check, since it needs no Xcode. That is a stated
+exception to keeping Swift tools behind the toolchain check. All four of
+jscpd's config locations are watched by the diff auditor, and the gate
+passes no `--config`. **Built** as "`swift-dupes`" above, with four guesses
+(47 to 50) for the owner to keep or change.
+
+**Open, untouched here:** swift-openapi-generator's supporting packages on
+the allowlist; the exact pins of the approved third-party packages; macOS
+runner usage in CI; the tripwire ceilings, shown again with real timings
+before the runner's release.
+
+## 7. The suite assumed a non-root user and no global `NODE_PATH`: decided, and fixed
+
+Fix the tests on the branch. Seven tests that relied on `chmod` refusing a
+write now set up a failure that holds for root too (a directory where the
+run log should be; a self-referential symlink and a path through a file).
+Four that expected no resolvable `typescript` now take `NODE_PATH` out of
+module resolution for their file (`test/without-global-modules.ts`). No test
+was removed or skipped. Not covered: the production loader still resolves a
+`typescript` reachable only through `NODE_PATH`.
+
+## 8. Goldens contain tool output: decided
+
+A narrow exception: a golden may change in a commit that changes
+`package-lock.json` and nothing under `guardrails-core/src/` (a tool upgrade
+rewording an analyzer's message). Any other golden change needs its own
+owner-approved pull request naming the behaviour change.
+`guardrails-core/docs/releasing.md` states the rule.
+
+## 9. A configured stack whose pack is not implemented: decided
+
+Error. Until the adapters release, `"pack": "swift"` was one error-severity
+`guardrails/stack-unsupported` that blocked every rung (first shipped as a
+warning). The branch now has the pack, so a Swift stack runs instead.
+
+## 10. `tool-config-escape` for the import rules file and the runner's config: decided, and built
+
+At GR-08, an added line in `guardrails-imports.json` became a
+`tool-config-escape` finding. For what that cannot see, count the rules: a
+count of the rules in the file is held where sanctions are counted, so a
+deleted rule fails a check and needs approval like any other loosening. A
+tightening line flagged like a loosening one is accepted (there is no
+structural diff). Built with GR-15, with the runner-config half (`mutate`,
+`mutateExclude`, `operators`); see 21.
+
+## 11. `swiftlint:disable` and `swiftformat:disable` anywhere in a comment: decided
+
+Keep the un-anchored match: both tools search the whole comment for their
+marker, so a directive after other words is a live suppression and is
+flagged. `periphery:ignore` stays anchored, as its parser is.
+
+## 12. `.disabled(…)` and `.enabled(if:)` audited under test targets only: decided
+
+Keep the scope: the two trait rows apply only to a file with a path segment
+ending in `Tests`, so SwiftUI's `.disabled(…)` in app code is never
+flagged. Replace the path rule with real test targets once
+`swift package dump-package` is read for it.
+
+## 13. Where the Swift rows live: decided
+
+Keep the split: the Swift rows stay in `audit-swift.ts` with their own
+reader, and `audit.ts` picks a reader per file. Accepted costs: two places
+to read what the auditor flags, and two matchers a later fix must reach.
+
+## 14. What the later lanes need from the owner: open
+
+- A macOS machine with Xcode for GR-07 onward (since provided: the second
+  half was recorded on one).
+- The tool pins (since set: "The pins, and how they are checked").
+- A macOS CI runner decision (usage and cost): the job is decided and
+  written, unproven (18).
+- The consumer's Swift package layout, to replace the auditor's two path
+  rules (test targets, debug targets) with `dump-package` facts.
+- The parity run on the consumer before the seam release is tagged
+  (`guardrails-core/docs/releasing.md`).
+
+## 15. A rule table reads as duplicated code: decided, no ignore needed
+
+An ignore was offered for the mutant generator's tables. Written as data
+(17), one small function per table in `src/swift-mutate/swap-tables.ts`,
+they report no clone, so `.fallowrc.jsonc` is unchanged. The auditor's
+Swift rows are one row per kind for the same reason; a later run of
+same-shaped rows that brings a finding back is the owner's choice again.
+
+## 16. The commit rung passed what the PreToolUse rung refused: decided, and fixed
+
+Cause: the commit rung takes its files from the index and every analyzer
+reads the disk, and the staged file had been edited while the gate ran.
+Ruling: block when they differ. A staged file whose working copy differs
+from the index is an error-severity `guardrails/staged-differs` at the
+commit rung, checked before the analyzers and again after. The one verdict
+change on the branch for a TypeScript consumer; in the upgrade notes.
+
+## 17. The generator's operator tables were strings: decided, and changed
+
+Write them as data. The six infix swap tables are lists of `[from, to]`
+directions in `src/swift-mutate/swap-tables.ts`, each its own array
+literal, so Stryker empties them one at a time (29 array and 6 block
+mutants in that file, all killed).
+
+## 18. Where the live Swift guards run: decided, the CI job unproven
+
+A separate suite: `npm run test:swift-live` runs
+`guardrails-core/test/swift-live/` with its own vitest config, outside
+`npm test`, with no suppression or sanction and no Swift builds inside the
+push gates. It **fails**, never skips, without an Xcode developer directory
+or with a tool off its pin; a tool bump and the macOS CI job must run it;
+each run's output is recorded in the plan's verification log.
+
+The CI half: add the job. `swift-live` in `.github/workflows/ci.yml` runs the
+suite on every pull request on the standard hosted `macos-26` runner (never
+a larger one), with Xcode 26.6 chosen by its versioned path;
+`scripts/ci-swift-tools.sh` installs each pinned tool the image lacks
+against a recorded checksum. It has not run on a real runner.
+
+## 19. XcodeGen 2.49.0: decided
+
+The pin moves to 2.49.0. Since GR-10 it has generated the fixture app's
+project, alone and with a local package.
+
+## 20. The Swift dependency allowlist's contents: decided
+
+At GR-13: each entry is decided with the consumer's lane that first adds the
+package, which records the version it resolved for the owner to approve.
+Nothing is seeded, here or in the consumer. guardrails-core ships no default
+allowlist, so a Swift stack with none allows no remote package.
+
+## 21. What the rule count does not see, and the runner's config gap: decided, and built
+
+Both checks, built with GR-15. (a) A second held number, a count of the
+names in the import rules file, checked like the rule count: `names` counts
+the layer members and every name of a rule (each of its `name`, `rule`,
+`from`, `to` keys and each module), so a key deleted on its own changes it.
+(b) `sanctions-check` prints any stack whose `mutate`, `mutateExclude` or
+`operators` differ from the merge base's, under its own heading, as it
+prints a new grant. Built as `importCounts: { rules, names }` on the stack
+and the `sanctions-check` report.
+
+## 22. A timed-out Swift mutant counted as killed with no re-test: decided, and built
+
+Re-test it. After the workers finish, each timed-out mutant is run once
+more, alone, in its own sandbox under the limit its baseline set. It stays
+`Timeout` (killed) only if it times out again; any other second verdict
+replaces the first, with the reason the TypeScript gate gives for its own
+re-test (#202). The ledger row counts `retested` and `rescored`.
+
+## 23. A mutant whose build runs out of time was dropped: decided (2026-11-29), and built
+
+Build it once more, alone, after the workers finish, in the same pass as
+22; if it runs out of time again, the gate fails on it. A mutant timed out
+in its tests whose re-test build runs out of time gets the same (confirmed
+the same day). The runner leaves it `CompileError` by status with the reason
+`swift build --build-tests did not finish in <limit> ms, even when built
+alone`, and the analyzer reports it as `swift-mutate/build-timeout`, an
+error at the mutant's line naming `mutation.buildTimeoutMs` and the one way
+past: `// guardrails-mutate:disable-next-line <operator> -- <why>`, which
+the auditor reports as a `mutation-suppress` for the owner to sanction. The
+ledger counts `rebuilt`, `rebuiltAgain` and `buildTimeout`.
+
+## 24. The config rules flag more than loosenings: decided (2026-11-29), and built
+
+Keep the strict rules, with one exemption: in `guardrails.config.json`, an
+added line under a Swift stack's `tools` that is one exact-version pin and
+nothing else (`"<tool>": "<major>.<minor>.<patch>"`, at most a trailing
+comma) passes unflagged. Everything else stays a finding (a range, prefix,
+tag or pre-release, another value type, a padded or escaped key, a second
+key on the line, a pin in another pack's stack). And an unknown tool key
+fails: the config parse refuses a key under a Swift stack's `tools` that is
+not one of `PINNED_TOOLS` (`packs/swift-stack-keys.ts`), and every rung
+reports it as `guardrails/stack-malformed`, so a renamed or misspelled pin
+(`swiftLint`) cannot turn its tool off.

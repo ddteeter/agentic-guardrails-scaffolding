@@ -1,5 +1,6 @@
 /**
- * The import-count check on every rung (`QUESTIONS.md` entries 10 and 21):
+ * The import-count check on every rung (the Swift pack design, Owner
+ * decisions 10 and 21):
  * like the sanction counts it is file reads, so `runVerify` carries it
  * whatever changed, and a rule deleted from a Swift stack's import rules
  * blocks where it was deleted instead of in review.

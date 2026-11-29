@@ -241,7 +241,7 @@ function toolPinTracker(): (text: string) => boolean {
  * is read as a whole.
  *
  * One line inside it is not a finding, by the owner's decision
- * (`QUESTIONS.md` entry 24): a pin moved to an exact version under a Swift
+ * (the Swift pack design, Owner decisions 24): a pin moved to an exact version under a Swift
  * stack's `tools` (`toolPinTracker`). It is the one line that says all it
  * does: the tool runs at that version or the run fails, and a version that
  * is not installed fails it. The lines that open or close `tools`, a value

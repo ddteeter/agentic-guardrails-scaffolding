@@ -455,7 +455,7 @@ async function retestFile(
  *
  * A build out of time is run again for the same reason the other way
  * round: dropped as a compile error, a mutant the load kept from building
- * is a mutant nobody tested (`QUESTIONS.md` entry 23).
+ * is a mutant nobody tested (the Swift pack design, Owner decisions 23).
  */
 export async function retestTimeouts(
   seams: WorkerSeams,

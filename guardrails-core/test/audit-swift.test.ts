@@ -379,7 +379,7 @@ const DIRECTIVE_ROWS: readonly DirectiveRow[] = [
   ['mutation-suppress', 'muter:disable'],
   ['mutation-suppress', 'muter:enable'],
   // Verified against ast-grep 0.51.3 (the `ast-grep-findings` recording, and
-  // QUESTIONS.md entry 5): a comment that starts with the directive
+  // the Swift pack design, Owner decisions 5): a comment that starts with the directive
   // suppresses, with or without a rule list.
   ['ast-grep-ignore', 'ast-grep-ignore'],
   ['ast-grep-ignore', 'ast-grep-ignore: no-force-unwrap'],
@@ -429,7 +429,8 @@ describe.each(DIRECTIVE_ROWS)('%s: `%s`', (kind, directive) => {
 describe('directive rows: where the directive has to sit', () => {
   it('ast-grep-ignore is a finding in every form the real tool honours', () => {
     // Each of these suppressed a finding in ast-grep 0.51.3 (GR-07, the
-    // `ast-grep-findings` recording and QUESTIONS.md entry 5).
+    // `ast-grep-findings` recording and the Swift pack design, Owner
+    // decisions 5).
     expect(
       findings(
         [

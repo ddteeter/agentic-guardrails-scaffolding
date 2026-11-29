@@ -104,9 +104,10 @@ jobs:
       - name: Tarball smoke test
         run: npm run smoke:tarball
 
-  # The live Swift guard (QUESTIONS.md entries 14 and 18): every Swift
-  # analyzer and the mutation runner against the real toolchain, on every
-  # pull request. Its own job because the suite needs macOS and Xcode.
+  # The live Swift guard (the Swift pack design, Owner decisions 14 and 18):
+  # every Swift analyzer and the mutation runner against the real toolchain,
+  # on every pull request. Its own job because the suite needs macOS and
+  # Xcode.
   #
   # A STANDARD hosted runner only, never a larger one: standard runners are
   # free for a public repository. `macos-26` is named, not `macos-latest`,

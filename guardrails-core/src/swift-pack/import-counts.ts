@@ -1,6 +1,6 @@
 /**
- * The held counts of a Swift stack's import rules (`QUESTIONS.md` entries
- * 10 and 21). The diff auditor flags every added line of the rules file,
+ * The held counts of a Swift stack's import rules (the Swift pack design,
+ * Owner decisions 10 and 21). The diff auditor flags every added line of the rules file,
  * but a deleted rule, layer member or module adds none. So the stack
  * declares how many rules and how many names the file holds, in
  * `guardrails.config.json`, and a file that no longer matches fails every

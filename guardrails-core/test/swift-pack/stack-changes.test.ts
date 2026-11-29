@@ -1,6 +1,6 @@
 /**
  * What `sanctions-check` says about a Swift stack's loosenings since the
- * merge base (`QUESTIONS.md` entries 10 and 21): an import count that went
+ * merge base (the Swift pack design, Owner decisions 10 and 21): an import count that went
  * down, and any change to what mutation testing covers. Printed for the
  * reviewer, as a new grant is; never a failure.
  */
