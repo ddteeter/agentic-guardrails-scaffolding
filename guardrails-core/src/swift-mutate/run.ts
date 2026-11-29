@@ -26,6 +26,7 @@ import {
   type MutationReport,
   type Outcome,
   buildReport,
+  isUnbuilt,
   ledgerRow,
 } from './report.js';
 import { type MutationRequest, parseRequest } from './request.js';
@@ -33,6 +34,7 @@ import type { Files, Spawn } from './sandbox.js';
 import {
   type WorkerResult,
   type WorkerSeams,
+  didBuildRunOutOfTime,
   retestTimeouts,
   runWorker,
 } from './worker.js';
@@ -90,14 +92,42 @@ function settle(results: readonly WorkerResult[]): Done[] | Failure {
   );
 }
 
+type Ran = Done['files'][number]['ran'][number];
+
 /**
-How many mutants of the finished workers timed out.
+Every mutant the finished workers ran, with its verdict.
 */
-function timeoutsIn(done: readonly Done[]): number {
-  return done
-    .flatMap((result) => result.files)
-    .flatMap((file) => file.ran)
-    .filter((each) => each.outcome.status === 'Timeout').length;
+function ranIn(done: readonly Done[]): Ran[] {
+  return done.flatMap((result) => result.files).flatMap((file) => file.ran);
+}
+
+function timeoutsIn(ran: readonly Ran[]): number {
+  return ran.filter((each) => each.outcome.status === 'Timeout').length;
+}
+
+/**
+ * What running again did, beside what the first run found. Running again
+ * replaces a mutant's verdict and keeps the mutant, so a mutant of `after`
+ * is known by being the same one as in `before`.
+ */
+function rerunsOf(
+  request: MutationRequest,
+  before: readonly Ran[],
+  after: readonly Ran[],
+): Pick<LedgerRow, 'retested' | 'rescored' | 'rebuilt' | 'rebuiltAgain'> {
+  const outOfTime = new Set(
+    before
+      .filter((each) => didBuildRunOutOfTime(each.outcome, request))
+      .map((each) => each.mutant),
+  );
+  const rebuilt = after.filter((each) => outOfTime.has(each.mutant));
+  const retested = timeoutsIn(before);
+  return {
+    retested,
+    rescored: retested - timeoutsIn(after),
+    rebuilt: rebuilt.length,
+    rebuiltAgain: rebuilt.filter((each) => isUnbuilt(each.outcome)).length,
+  };
 }
 
 async function runRequest(
@@ -120,8 +150,9 @@ async function runRequest(
   if (!Array.isArray(first)) {
     return first;
   }
-  // Every worker has finished: a mutant that timed out is now run again
-  // with nothing else of this run beside it, a worker at a time.
+  // Every worker has finished: a mutant whose tests or build ran out of
+  // time is now run again with nothing else of this run beside it, a
+  // worker at a time.
   const done: Done[] = [];
   for (const [worker, result] of first.entries()) {
     const again = await retestTimeouts(seams, request, worker, result);
@@ -145,15 +176,13 @@ async function runRequest(
       results: resultsOf(file, ran.get(file.path)),
     })),
   );
-  const retested = timeoutsIn(first);
   const row = ledgerRow(report, {
     at: new Date(started).toISOString(),
     packageRoot: request.packageRoot,
     workers: done.length,
     baselineBuildMs: Math.max(0, ...done.map((each) => each.baselineBuildMs)),
     baselineTestMs: Math.max(0, ...done.map((each) => each.baselineTestMs)),
-    retested,
-    rescored: retested - timeoutsIn(done),
+    ...rerunsOf(request, ranIn(first), ranIn(done)),
     totalMs: seams.now() - started,
   });
   return { kind: 'report', report, row };
@@ -165,8 +194,33 @@ function summaryOf(row: LedgerRow): string {
     `swift-mutate: ${row.packageRoot}: ${String(row.mutants)} mutant(s): ` +
     `${String(row.killed)} killed, ${String(row.survived)} survived, ` +
     `${String(row.timeout)} timed out, ${String(row.compileError)} did ` +
-    `not compile, ${String(row.ignored)} ignored (${seconds} s)`
+    `not compile, ${String(row.buildTimeout)} did not build in time, ` +
+    `${String(row.ignored)} ignored (${seconds} s)`
   );
+}
+
+/**
+What was run again alone, a line for each kind there was any of.
+*/
+function rerunLines(row: LedgerRow): string[] {
+  const { retested, rescored, rebuilt, rebuiltAgain } = row;
+  return [
+    ...(retested > 0
+      ? [
+          `swift-mutate: re-tested ${String(retested)} timed-out mutant(s) ` +
+            `alone: ${String(retested - rescored)} timed out again (killed), ` +
+            `${String(rescored)} re-scored.`,
+        ]
+      : []),
+    ...(rebuilt > 0
+      ? [
+          `swift-mutate: built ${String(rebuilt)} mutant(s) whose build ran ` +
+            `out of time once more, alone: ${String(rebuiltAgain)} ran out of ` +
+            `time again (failing the gate), ` +
+            `${String(rebuilt - rebuiltAgain)} re-scored.`,
+        ]
+      : []),
+  ];
 }
 
 /**
@@ -235,13 +289,8 @@ async function run(
     `${JSON.stringify(outcome.report, undefined, 2)}\n`,
   );
   appendRow(request, seams, outcome.row);
-  const { retested, rescored } = outcome.row;
-  if (retested > 0) {
-    seams.log(
-      `swift-mutate: re-tested ${String(retested)} timed-out mutant(s) ` +
-        `alone: ${String(retested - rescored)} timed out again (killed), ` +
-        `${String(rescored)} re-scored.`,
-    );
+  for (const line of rerunLines(outcome.row)) {
+    seams.log(line);
   }
   seams.log(summaryOf(outcome.row));
   return EXIT_REPORTED;

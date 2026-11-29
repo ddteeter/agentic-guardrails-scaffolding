@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { isUnbuilt, unbuiltReason } from '../src/swift-mutate/report.js';
 import type { MutationRequest } from '../src/swift-mutate/request.js';
 import type { SpawnResult } from '../src/swift-mutate/sandbox.js';
 import type { Mutant } from '../src/swift-mutate/types.js';
@@ -689,6 +690,208 @@ describe('retestTimeouts', () => {
         },
       ]),
     );
+  });
+
+  describe('a mutant whose build ran out of time', () => {
+    const OUT_OF_TIME = {
+      status: 'CompileError' as const,
+      statusReason: 'swift build --build-tests did not finish in 120000 ms',
+      duration: 120_000,
+    };
+
+    it('is built and tested once more in the worker’s sandbox, under the same limits, and taken back out', async () => {
+      const { calls, held, seams } = harness([{ ms: 1200 }, { ms: 800 }]);
+
+      await retestTimeouts(
+        seams,
+        REQUEST,
+        1,
+        done([{ status: 'Killed', duration: 5 }, OUT_OF_TIME]),
+      );
+
+      expect(calls).toStrictEqual([
+        {
+          command: 'swift',
+          args: BUILD,
+          cwd: PACKAGE,
+          timeoutMs: 120_000,
+          onDisk: 'a >= b\nc || d\n',
+        },
+        {
+          command: 'swift',
+          args: TEST,
+          cwd: PACKAGE,
+          timeoutMs: 8000,
+          onDisk: 'a >= b\nc || d\n',
+        },
+      ]);
+      expect(held.get(`${PACKAGE}/${TIER}`)).toBe(SOURCE);
+    });
+
+    it('is not built again when its limit was not the request’s', async () => {
+      const { calls, seams } = harness([]);
+      const first = done([
+        {
+          ...OUT_OF_TIME,
+          statusReason: 'swift build --build-tests did not finish in 9000 ms',
+        },
+      ]);
+
+      expect(await retestTimeouts(seams, REQUEST, 1, first)).toStrictEqual(
+        first,
+      );
+      expect(calls).toStrictEqual([]);
+    });
+
+    it.each([
+      ['survived', { ms: 800 }, 'Survived' as const],
+      ['was killed', { ms: 800, code: 1 }, 'Killed' as const],
+    ])(
+      'is scored by its tests when it builds the second time and %s',
+      async (_name, test, status) => {
+        const { seams } = harness([{ ms: 1200 }, test]);
+
+        const result = await retestTimeouts(
+          seams,
+          REQUEST,
+          1,
+          done([OUT_OF_TIME]),
+        );
+
+        expect(result).toStrictEqual(
+          done([
+            {
+              status,
+              statusReason: SWIFT_RETESTED_REASON,
+              duration: 122_000,
+            },
+          ]),
+        );
+      },
+    );
+
+    it('is unbuilt, and not tested, when its build runs out of time again', async () => {
+      const { calls, seams } = harness([{ ms: 120_000, timedOut: true }]);
+
+      const result = await retestTimeouts(
+        seams,
+        REQUEST,
+        1,
+        done([OUT_OF_TIME]),
+      );
+
+      expect(result).toStrictEqual(
+        done([
+          {
+            status: 'CompileError',
+            statusReason: unbuiltReason(120_000),
+            duration: 240_000,
+          },
+        ]),
+      );
+      expect(calls.map((call) => call.args[0])).toStrictEqual(['build']);
+    });
+
+    it('names the request’s own limit when it is unbuilt', async () => {
+      const { seams } = harness([{ ms: 9000, timedOut: true }]);
+      const request = { ...REQUEST, buildTimeoutMs: 9000 };
+
+      const result = await retestTimeouts(
+        seams,
+        request,
+        1,
+        done([
+          {
+            ...OUT_OF_TIME,
+            statusReason: 'swift build --build-tests did not finish in 9000 ms',
+          },
+        ]),
+      );
+
+      const [outcome] =
+        result.kind === 'done' ? (result.files[0]?.ran ?? []) : [];
+      expect(outcome?.outcome.statusReason).toBe(unbuiltReason(9000));
+      expect(outcome && isUnbuilt(outcome.outcome)).toBe(true);
+    });
+
+    it('keeps the compiler’s words when the second build fails', async () => {
+      const { seams } = harness([
+        { ms: 300, code: 1, stdout: 'x.swift:1:1: error: real\n' },
+      ]);
+
+      const result = await retestTimeouts(
+        seams,
+        REQUEST,
+        1,
+        done([OUT_OF_TIME]),
+      );
+
+      expect(result).toStrictEqual(
+        done([
+          {
+            status: 'CompileError',
+            statusReason: 'error: real',
+            duration: 120_300,
+          },
+        ]),
+      );
+    });
+
+    it('stays a timeout, with what its tests did, when its tests run out of time alone', async () => {
+      const { seams } = harness([{ ms: 1000 }, { ms: 8000, timedOut: true }]);
+
+      const result = await retestTimeouts(
+        seams,
+        REQUEST,
+        1,
+        done([OUT_OF_TIME]),
+      );
+
+      expect(result).toStrictEqual(
+        done([
+          {
+            status: 'Timeout',
+            statusReason: 'the tests did not finish in 8000 ms',
+            duration: 129_000,
+          },
+        ]),
+      );
+    });
+  });
+
+  it.each([
+    ['failed', 'error: cannot convert X to Y'],
+    ['was ended by a signal', 'swift build --build-tests was ended by SIGKILL'],
+  ])(
+    'does not build again a mutant whose build %s',
+    async (_name, statusReason) => {
+      const { calls, seams } = harness([]);
+      const first = done([
+        { status: 'CompileError', statusReason, duration: 40 },
+      ]);
+
+      expect(await retestTimeouts(seams, REQUEST, 1, first)).toStrictEqual(
+        first,
+      );
+      expect(calls).toStrictEqual([]);
+    },
+  );
+
+  it('makes a timed-out mutant whose build runs out of time alone unbuilt', async () => {
+    const { calls, seams } = harness([{ ms: 120_000, timedOut: true }]);
+
+    const result = await retestTimeouts(seams, REQUEST, 1, done([TIMED_OUT]));
+
+    expect(result).toStrictEqual(
+      done([
+        {
+          status: 'CompileError',
+          statusReason: unbuiltReason(120_000),
+          duration: 129_000,
+        },
+      ]),
+    );
+    expect(calls).toHaveLength(1);
   });
 
   it('re-tests every timed-out mutant of every file, one after another', async () => {

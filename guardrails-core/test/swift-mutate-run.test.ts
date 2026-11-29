@@ -18,6 +18,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { nodeFiles, requestPathIn } from '../src/swift-mutate/cli.js';
+import { unbuiltReason } from '../src/swift-mutate/report.js';
 import { swiftMutate } from '../src/swift-mutate/run.js';
 import type { Files, SpawnResult } from '../src/swift-mutate/sandbox.js';
 
@@ -223,6 +224,8 @@ describe('swiftMutate', () => {
         baselineTestMs: 1000,
         retested: 0,
         rescored: 0,
+        rebuilt: 0,
+        rebuiltAgain: 0,
         totalMs: 7000,
         files: 1,
         mutants: 2,
@@ -230,12 +233,13 @@ describe('swiftMutate', () => {
         survived: 1,
         timeout: 0,
         compileError: 0,
+        buildTimeout: 0,
         ignored: 0,
       })}\n`,
     );
     expect(lines).toStrictEqual([
       'swift-mutate: pkgs/Core: 2 mutant(s): 1 killed, 1 survived, 0 timed ' +
-        'out, 0 did not compile, 0 ignored (7.0 s)',
+        'out, 0 did not compile, 0 did not build in time, 0 ignored (7.0 s)',
     ]);
     expect(
       calls.map((call) => [call.command, call.args[0], call.cwd]),
@@ -302,7 +306,7 @@ describe('swiftMutate', () => {
       'swift-mutate: re-tested 1 timed-out mutant(s) alone: 0 timed out ' +
         'again (killed), 1 re-scored.',
       'swift-mutate: pkgs/Core: 2 mutant(s): 0 killed, 2 survived, 0 timed ' +
-        'out, 0 did not compile, 0 ignored (10.0 s)',
+        'out, 0 did not compile, 0 did not build in time, 0 ignored (10.0 s)',
     ]);
   });
 
@@ -328,6 +332,125 @@ describe('swiftMutate', () => {
       'swift-mutate: re-tested 1 timed-out mutant(s) alone: 1 timed out ' +
         'again (killed), 0 re-scored.',
     );
+  });
+
+  it('builds a mutant whose build ran out of time once more after the workers finish, and leaves it unbuilt when it runs out again', async () => {
+    const { seams, calls, lines, read } = harness(
+      withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
+      // The boundary mutant's build never finishes in time.
+      (call, onDisk) =>
+        call.args[0] === 'build' && onDisk(TIER).includes('a > b')
+          ? { timedOut: true }
+          : {},
+    );
+
+    const code = await swiftMutate(ARGS, seams);
+
+    expect(code).toBe(0);
+    const report = JSON.parse(read('out/report.json') ?? '{}') as {
+      files: Record<string, { mutants: Record<string, unknown>[] }>;
+    };
+    expect(report.files[`pkgs/Core/${TIER}`]?.mutants[0]).toMatchObject({
+      status: 'CompileError',
+      statusReason: unbuiltReason(120_000),
+      duration: 2000,
+    });
+    expect(JSON.parse(read('out/ledger.jsonl') ?? '{}')).toMatchObject({
+      retested: 0,
+      rescored: 0,
+      rebuilt: 1,
+      rebuiltAgain: 1,
+      compileError: 0,
+      buildTimeout: 1,
+      survived: 1,
+    });
+    // Built again last, and never tested.
+    expect(calls.map((call) => call.args[0])).toStrictEqual([
+      '-a',
+      'build',
+      'test',
+      'build',
+      'build',
+      'test',
+      'build',
+    ]);
+    expect(lines).toStrictEqual([
+      'swift-mutate: built 1 mutant(s) whose build ran out of time once ' +
+        'more, alone: 1 ran out of time again (failing the gate), 0 ' +
+        're-scored.',
+      'swift-mutate: pkgs/Core: 2 mutant(s): 0 killed, 1 survived, 0 timed ' +
+        'out, 0 did not compile, 1 did not build in time, 0 ignored (7.0 s)',
+    ]);
+  });
+
+  it('scores a mutant whose build ran out of time by its tests when it builds alone', async () => {
+    let builds = 0;
+    const { seams, lines, read } = harness(
+      withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
+      (call, onDisk) => {
+        if (call.args[0] !== 'build' || !onDisk(TIER).includes('a > b')) {
+          return {};
+        }
+        builds += 1;
+        return builds === 1 ? { timedOut: true } : {};
+      },
+    );
+
+    expect(await swiftMutate(ARGS, seams)).toBe(0);
+    const report = JSON.parse(read('out/report.json') ?? '{}') as {
+      files: Record<string, { mutants: Record<string, unknown>[] }>;
+    };
+    expect(report.files[`pkgs/Core/${TIER}`]?.mutants[0]).toMatchObject({
+      status: 'Survived',
+      statusReason:
+        'it timed out in the full run but not when re-tested alone, so ' +
+        'that timeout was the machine’s load, not this mutant',
+    });
+    expect(JSON.parse(read('out/ledger.jsonl') ?? '{}')).toMatchObject({
+      rebuilt: 1,
+      rebuiltAgain: 0,
+      buildTimeout: 0,
+      survived: 2,
+    });
+    expect(lines[0]).toBe(
+      'swift-mutate: built 1 mutant(s) whose build ran out of time once ' +
+        'more, alone: 0 ran out of time again (failing the gate), 1 ' +
+        're-scored.',
+    );
+  });
+
+  it('never builds a mutant a disable directive names, however its build would end', async () => {
+    const source =
+      '// guardrails-mutate:disable-next-line RelationalBoundary -- the ' +
+      'type checker cannot finish this one in time\n' +
+      COMPARE;
+    const { seams, calls, read } = harness(
+      withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: source }),
+      (call, onDisk) =>
+        call.args[0] === 'build' && onDisk(TIER).includes('a > b')
+          ? { timedOut: true }
+          : {},
+    );
+
+    expect(await swiftMutate(ARGS, seams)).toBe(0);
+    const report = JSON.parse(read('out/report.json') ?? '{}') as {
+      files: Record<string, { mutants: Record<string, unknown>[] }>;
+    };
+    expect(report.files[`pkgs/Core/${TIER}`]?.mutants).toMatchObject([
+      {
+        mutatorName: 'RelationalBoundary',
+        status: 'Ignored',
+        statusReason: 'the type checker cannot finish this one in time',
+      },
+      { mutatorName: 'RelationalNegation', status: 'Survived' },
+    ]);
+    expect(JSON.parse(read('out/ledger.jsonl') ?? '{}')).toMatchObject({
+      rebuilt: 0,
+      buildTimeout: 0,
+      ignored: 1,
+    });
+    // The baseline's build, and the one mutant's: nothing built again.
+    expect(calls.filter((call) => call.args[0] === 'build')).toHaveLength(2);
   });
 
   it('exits 3 when a re-tested mutant cannot be taken back out of its sandbox', async () => {
@@ -466,7 +589,7 @@ describe('swiftMutate', () => {
     });
     expect(lines).toStrictEqual([
       'swift-mutate: pkgs/Core: 2 mutant(s): 0 killed, 0 survived, 0 timed ' +
-        'out, 0 did not compile, 2 ignored (0.0 s)',
+        'out, 0 did not compile, 0 did not build in time, 2 ignored (0.0 s)',
     ]);
   });
 

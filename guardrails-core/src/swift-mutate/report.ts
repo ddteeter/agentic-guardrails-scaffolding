@@ -93,6 +93,40 @@ export function buildReport(files: readonly MutatedFile[]): MutationReport {
 }
 
 /**
+ * Why a mutant whose build ran out of time, and ran out of it again when it
+ * was built alone after the workers had finished, has the status it has.
+ *
+ * It is a `CompileError` by status, the nearest the schema has, but it is not
+ * one: no test ever ran against it, and nothing showed it does not compile.
+ * Dropped like a compile error, it would be a green gate over a mutant nobody
+ * tested, so the analyzer fails the gate on it, and knows it by these words
+ * (`isUnbuilt`); the report is all that crosses from the runner's process.
+ */
+export function unbuiltReason(limitMs: number): string {
+  return (
+    `swift build --build-tests did not finish in ${String(limitMs)} ms, ` +
+    'even when built alone'
+  );
+}
+
+const UNBUILT_REASON =
+  /^swift build --build-tests did not finish in \d+ ms, even when built alone$/u;
+
+/**
+True for a mutant whose build ran out of time even when built alone
+(`unbuiltReason`). Takes a report's mutant, read off disk.
+*/
+export function isUnbuilt(mutant: {
+  readonly status: string;
+  readonly statusReason?: unknown;
+}): boolean {
+  return (
+    mutant.status === 'CompileError' &&
+    UNBUILT_REASON.test(String(mutant.statusReason))
+  );
+}
+
+/**
 What a run measured of itself, for its ledger row.
 */
 export interface RunMeasure {
@@ -115,12 +149,21 @@ export interface RunMeasure {
   */
   readonly retested: number;
   readonly rescored: number;
+  /**
+  Mutants whose build ran out of time, built again alone, and how many of them
+  ran out of time again.
+  */
+  readonly rebuilt: number;
+  readonly rebuiltAgain: number;
   readonly totalMs: number;
 }
 
 /**
-One run in the ledger: what it measured, and its mutants by status.
-*/
+ * One run in the ledger: what it measured, and its mutants by status. A
+ * mutant whose build ran out of time even alone is `buildTimeout`, not
+ * `compileError`: the compile-error share is a measure of the operators, and
+ * such a mutant says nothing about them.
+ */
 export type LedgerRow = RunMeasure &
   Readonly<
     Record<
@@ -130,6 +173,7 @@ export type LedgerRow = RunMeasure &
       | 'survived'
       | 'timeout'
       | 'compileError'
+      | 'buildTimeout'
       | 'ignored',
       number
     >
@@ -140,19 +184,19 @@ export function ledgerRow(
   measured: RunMeasure,
 ): LedgerRow {
   const files = Object.values(report.files);
-  const statuses = files.flatMap((file) =>
-    file.mutants.map((mutant) => mutant.status),
-  );
+  const mutants = files.flatMap((file) => file.mutants);
   const count = (status: Outcome['status']): number =>
-    statuses.filter((found) => found === status).length;
+    mutants.filter((mutant) => mutant.status === status).length;
+  const unbuilt = mutants.filter((mutant) => isUnbuilt(mutant)).length;
   return {
     ...measured,
     files: files.length,
-    mutants: statuses.length,
+    mutants: mutants.length,
     killed: count('Killed'),
     survived: count('Survived'),
     timeout: count('Timeout'),
-    compileError: count('CompileError'),
+    compileError: count('CompileError') - unbuilt,
+    buildTimeout: unbuilt,
     ignored: count('Ignored'),
   };
 }

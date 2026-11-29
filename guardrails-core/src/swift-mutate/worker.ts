@@ -8,7 +8,7 @@
  */
 
 import { applyMutant } from './generate.js';
-import type { Outcome } from './report.js';
+import { type Outcome, unbuiltReason } from './report.js';
 import type { MutationRequest } from './request.js';
 import {
   type Files,
@@ -159,13 +159,20 @@ function didNotPass(ran: Ran): boolean {
 }
 
 /**
+What is said of a command that ran out of time.
+*/
+function outOfTime(args: readonly string[], limitMs: number): string {
+  return `${['swift', ...args].join(' ')} did not finish in ${String(limitMs)} ms`;
+}
+
+/**
 The command, and how it ended: `swift build --build-tests exited 1`.
 */
 function ending(ran: Ran): string {
-  const command = ['swift', ...ran.args].join(' ');
   if (isOutOfTime(ran)) {
-    return `${command} did not finish in ${String(ran.limitMs)} ms`;
+    return outOfTime(ran.args, ran.limitMs);
   }
+  const command = ['swift', ...ran.args].join(' ');
   const { signal, code } = ran.result;
   return signal === undefined
     ? `${command} exited ${String(code)}`
@@ -197,7 +204,8 @@ function buildFailure(build: Ran): string {
 /**
  * What the mutant now in the sandbox comes to. A build that runs out of
  * time is a compile error and not a timeout: a timeout counts as killed,
- * and a compiler that hangs has shown nothing about the tests.
+ * and a compiler that hangs has shown nothing about the tests. It is built
+ * once more, alone, before it counts as anything (`retestTimeouts`).
  */
 async function verdictOf(
   seams: WorkerSeams,
@@ -353,13 +361,47 @@ export async function runWorker(
 type Done = Extract<WorkerResult, { kind: 'done' }>;
 
 /**
- * What a mutant that timed out, and was run again alone, comes to: still a
- * timeout if it timed out again, and otherwise whatever the second run
- * found, which is the one made without the first run's load.
+ * True when `outcome` is a build that ran out of the request's time, in the
+ * words `ending` gives it; only a `CompileError` is given them. Such a mutant
+ * has shown nothing either way, about its tests or about whether it compiles.
  */
-function retested(first: Verdict, second: Verdict): Verdict {
+export function didBuildRunOutOfTime(
+  outcome: Outcome,
+  request: MutationRequest,
+): boolean {
+  return outcome.statusReason === outOfTime(BUILD, request.buildTimeoutMs);
+}
+
+/**
+True for a mutant that is run once more, alone: its tests or its build ran out of time.
+*/
+function isRunAgain(outcome: Outcome, request: MutationRequest): boolean {
+  return outcome.status === 'Timeout' || didBuildRunOutOfTime(outcome, request);
+}
+
+/**
+ * What a mutant that ran out of time, and was run again alone, comes to.
+ *
+ * A build out of time the second time too is unbuilt (`unbuiltReason`): not
+ * a kill and not a compile error, but a mutant no test ever ran against,
+ * which the analyzer fails the gate on. Tests out of time twice stay a
+ * timeout. Anything else is what the second run found, which is the one
+ * made without the first run's load.
+ */
+function retested(
+  first: Verdict,
+  second: Verdict,
+  request: MutationRequest,
+): Verdict {
   const duration = first.duration + second.duration;
-  return second.status === 'Timeout'
+  if (didBuildRunOutOfTime(second, request)) {
+    return {
+      status: 'CompileError',
+      statusReason: unbuiltReason(request.buildTimeoutMs),
+      duration,
+    };
+  }
+  return first.status === 'Timeout' && second.status === 'Timeout'
     ? {
         status: 'Timeout',
         statusReason: `${String(first.statusReason)}, and again when re-tested alone`,
@@ -373,8 +415,8 @@ function retested(first: Verdict, second: Verdict): Verdict {
 }
 
 /**
- * `file` with each of its timed-out mutants run once more; `undefined` when
- * one could not be taken back out of the sandbox.
+ * `file` with each of its mutants that ran out of time run once more;
+ * `undefined` when one could not be taken back out of the sandbox.
  */
 async function retestFile(
   bench: Bench,
@@ -382,31 +424,38 @@ async function retestFile(
 ): Promise<RanFile | undefined> {
   const ran: RanFile['ran'][number][] = [];
   for (const each of file.ran) {
-    const second =
-      each.outcome.status === 'Timeout'
-        ? await runMutant(bench, file, each.mutant)
-        : each.outcome;
+    const second = isRunAgain(each.outcome, bench.request)
+      ? await runMutant(bench, file, each.mutant)
+      : each.outcome;
     if (second === undefined) {
       return undefined;
     }
     ran.push(
       second === each.outcome
         ? each
-        : { mutant: each.mutant, outcome: retested(each.outcome, second) },
+        : {
+            mutant: each.mutant,
+            outcome: retested(each.outcome, second, bench.request),
+          },
     );
   }
   return { ...file, ran };
 }
 
 /**
- * Run each of a finished worker's timed-out mutants once more, in its own
- * sandbox, and answer the worker's result with their verdicts replaced.
+ * Run each of a finished worker's mutants that ran out of time once more,
+ * in its own sandbox, and answer the worker's result with their verdicts
+ * replaced.
  *
  * A timeout counts as a kill, and a run slowed by the machine's load can
  * time out on a mutant the tests do not catch. So a timeout is believed
  * only when it happens twice, the second time with nothing else running:
  * the caller runs this after every worker has finished, one worker at a
  * time. The limit is the one the worker's own baseline set.
+ *
+ * A build out of time is run again for the same reason the other way
+ * round: dropped as a compile error, a mutant the load kept from building
+ * is a mutant nobody tested (`QUESTIONS.md` entry 23).
  */
 export async function retestTimeouts(
   seams: WorkerSeams,

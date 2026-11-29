@@ -10,7 +10,9 @@ import {
   type MutatedFile,
   type Outcome,
   buildReport,
+  isUnbuilt,
   ledgerRow,
+  unbuiltReason,
 } from '../src/swift-mutate/report.js';
 import type { Mutant } from '../src/swift-mutate/types.js';
 import {
@@ -199,6 +201,19 @@ describe('the report, read by the Stryker adapter', () => {
   });
 });
 
+const EMPTY_MEASURE = {
+  at: 'now',
+  packageRoot: 'p',
+  workers: 1,
+  baselineBuildMs: 0,
+  baselineTestMs: 0,
+  retested: 0,
+  rescored: 0,
+  rebuilt: 0,
+  rebuiltAgain: 0,
+  totalMs: 1,
+};
+
 describe('ledgerRow', () => {
   it('counts the report by status beside what the run measured', () => {
     const measured = {
@@ -209,6 +224,8 @@ describe('ledgerRow', () => {
       baselineTestMs: 1700,
       retested: 2,
       rescored: 1,
+      rebuilt: 3,
+      rebuiltAgain: 2,
       totalMs: 20_000,
     };
 
@@ -220,6 +237,8 @@ describe('ledgerRow', () => {
       baselineTestMs: 1700,
       retested: 2,
       rescored: 1,
+      rebuilt: 3,
+      rebuiltAgain: 2,
       totalMs: 20_000,
       files: 2,
       mutants: 6,
@@ -227,31 +246,105 @@ describe('ledgerRow', () => {
       survived: 2,
       timeout: 1,
       compileError: 1,
+      buildTimeout: 0,
       ignored: 1,
     });
   });
 
-  it('is all zeroes for an empty report', () => {
-    const measured = {
-      at: 'now',
-      packageRoot: 'p',
-      workers: 1,
-      baselineBuildMs: 0,
-      baselineTestMs: 0,
-      retested: 0,
-      rescored: 0,
-      totalMs: 1,
-    };
+  it('counts a mutant whose build ran out of time even alone apart from one that did not compile', () => {
+    const files: MutatedFile[] = [
+      {
+        path: TIER,
+        source: 'let tier = 2\n',
+        results: [
+          result(2, {
+            status: 'CompileError',
+            statusReason: 'error: cannot convert X to Y',
+            duration: 400,
+          }),
+          result(3, {
+            status: 'CompileError',
+            statusReason: unbuiltReason(120_000),
+            duration: 240_000,
+          }),
+          result(4, {
+            status: 'CompileError',
+            statusReason: unbuiltReason(9000),
+            duration: 18_000,
+          }),
+        ],
+      },
+    ];
 
-    expect(ledgerRow(buildReport([]), measured)).toStrictEqual({
-      ...measured,
+    expect(ledgerRow(buildReport(files), EMPTY_MEASURE)).toMatchObject({
+      mutants: 3,
+      compileError: 1,
+      buildTimeout: 2,
+    });
+  });
+
+  it('is all zeroes for an empty report', () => {
+    expect(ledgerRow(buildReport([]), EMPTY_MEASURE)).toStrictEqual({
+      ...EMPTY_MEASURE,
       files: 0,
       mutants: 0,
       killed: 0,
       survived: 0,
       timeout: 0,
       compileError: 0,
+      buildTimeout: 0,
       ignored: 0,
     });
+  });
+});
+
+describe('a mutant whose build ran out of time even when built alone', () => {
+  it('says so, naming the command and the limit', () => {
+    expect(unbuiltReason(120_000)).toBe(
+      'swift build --build-tests did not finish in 120000 ms, even when ' +
+        'built alone',
+    );
+  });
+
+  it.each([120_000, 1, 987_654])(
+    'is known by its reason, for a limit of %d ms',
+    (limitMs) => {
+      expect(
+        isUnbuilt({
+          status: 'CompileError',
+          statusReason: unbuiltReason(limitMs),
+        }),
+      ).toBe(true);
+    },
+  );
+
+  it.each([
+    ['a compile error', 'CompileError', 'error: cannot convert X to Y'],
+    [
+      'a build that ran out of time once',
+      'CompileError',
+      'swift build --build-tests did not finish in 120000 ms',
+    ],
+    [
+      'the reason with more before it',
+      'CompileError',
+      `error: x; ${unbuiltReason(5)}`,
+    ],
+    [
+      'the reason with more after it',
+      'CompileError',
+      `${unbuiltReason(5)}, twice`,
+    ],
+    [
+      'a limit that is not a number',
+      'CompileError',
+      'swift build --build-tests did not finish in many ms, even when built ' +
+        'alone',
+    ],
+    ['another status with the reason', 'Timeout', unbuiltReason(5)],
+    ['a reason that is not text', 'CompileError', 120_000],
+    ['no reason', 'CompileError', undefined],
+  ])('is not %s', (_name, status, statusReason) => {
+    expect(isUnbuilt({ status, statusReason })).toBe(false);
   });
 });
