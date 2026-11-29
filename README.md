@@ -25,14 +25,14 @@ analyzer costs, and the clean-baseline prerequisite.
 `guardrails-core` is delivered as a GitHub Release asset, not from npm:
 
 ```bash
-npm i -D https://github.com/ddteeter/agentic-guardrails-scaffolding/releases/download/v0.19.1/guardrails-core-0.19.1.tgz
+npm i -D https://github.com/ddteeter/agentic-guardrails-scaffolding/releases/download/v0.20.0/guardrails-core-0.20.0.tgz
 ```
 
 Each release is a pushed `v*` tag: `.github/workflows/release.yml` verifies the
 tag matches `guardrails-core`'s version, runs the tarball smoke test, and
 attaches the `.tgz`. Cutting one renames `guardrails-core/upgrades/unreleased.md`
 to `<version>.md` and starts a fresh `unreleased.md`; the build fails on a
-version with no notes. The URL above resolves once `v0.19.1` has been through that.
+version with no notes. The URL above resolves once `v0.20.0` has been through that.
 
 **What a URL dependency costs you, stated plainly:** no semver range, no dedupe,
 and Dependabot will not track it. Upgrading means editing the URL by hand. This
@@ -223,8 +223,10 @@ hook trust; inspect and approve `.codex/hooks.json` with `/hooks` in a fresh
 session. Beneath that loop sits the tool-agnostic floor: this repo's
 `.husky/pre-commit` runs `guardrails gate --mode=commit` on every commit;
 consumer repos activate the identical check via
-`git config core.hooksPath .githooks` (see `.githooks/pre-commit`). Husky
-pre-push + CI remain the hard backstops. See
+`git config core.hooksPath .githooks` (see `.githooks/pre-commit`). Those
+hooks catch an accidental bypass early; the boundary is CI's required checks
+with branch protection, and a consumer needs both (`docs/adoption.md`,
+"Local hooks are an early catch, not the boundary"). See
 `docs/live-loop-verification.md` to run the loop, and
 `docs/superpowers/specs/2026-07-12-dogfooding-pivot-design.md` for the design.
 

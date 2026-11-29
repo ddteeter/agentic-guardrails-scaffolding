@@ -11,10 +11,10 @@ this doc is wrong until it is updated to match, not the other way around.
 `guardrails-core` ships as a GitHub Release tarball, not from npm:
 
 ```bash
-npm i -D https://github.com/ddteeter/agentic-guardrails-scaffolding/releases/download/v0.19.1/guardrails-core-0.19.1.tgz
+npm i -D https://github.com/ddteeter/agentic-guardrails-scaffolding/releases/download/v0.20.0/guardrails-core-0.20.0.tgz
 ```
 
-That URL resolves once `v0.19.1`'s release workflow has run — a release is a
+That URL resolves once `v0.20.0`'s release workflow has run — a release is a
 pushed `v*` tag, which packs the tarball and attaches it. A later version is a
 new tag, a new release asset, and a hand-edited URL — see the cost note below.
 
@@ -687,6 +687,18 @@ prohibition outright, because in a repo an agent develops on its own there is
 no human holding the bypass. Remove the `Bash` entry from
 `.claude/settings.json` if you want the flag back for the agent too — with the
 same caveat as the kill-switch below, that the next `init --apply` re-merges it.
+
+**Local hooks are an early catch, not the boundary.** The git hooks and the
+PreToolUse gate catch an agent's accidental bypass early, while it is still
+cheap to fix. They are not what enforces the gate. That is CI's required
+checks with branch protection: the `guardrails` job required on the default
+branch, under `enforcement: "block"`. A consumer needs both. The PreToolUse
+gate recognises a bypass by reading the command, and no reading of commands
+can be complete. Known gaps: an environment switch a hook manager reads itself
+(`HUSKY=0 git commit` skips husky's hooks, and the gate does not see it), and
+a heredoc body fed to a shell by a route the gate does not model
+(`eval "$(cat <<'EOF' … EOF)"`). A commit made either way still meets CI. A
+general local catch, one that does not depend on spelling, is tracked as #256.
 
 **The Claude Code and Codex Stop loops are never softened by this field.** The
 per-turn Stop hook (`gate --mode=stop`) always blocks on a violation, bounded
