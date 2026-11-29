@@ -16,6 +16,21 @@ version: unreleased
   Resolve it by staging the rest (`git add <file>`) or setting it aside
   (`git stash --keep-index`). The push and ci rungs are unchanged. No fixer
   can resolve this one: it is about the index, which a fixer cannot touch.
+- **A file renamed and edited in one change is now checked.** With git's
+  rename detection on (its default) such a file has the status `R`, and the
+  changed-file lists asked only for added, copied and modified files, so no
+  linter, test run, mutation run or per-file check was handed it, at any
+  rung. The lists now take renamed files, and a renamed file's line ranges
+  are the lines edited since its old name. Expect findings on files a
+  rename used to hide.
+- **A file whose name git prints quoted is now read.** Under
+  `core.quotePath` (git's default) a name with a byte above 0x7f (an accent,
+  CJK), a quote, a backslash or a control character is printed in double
+  quotes with octal escapes. Read literally, it matched no pack's source
+  files and the diff auditor had no reader for it, so it was checked by
+  nothing. The changed-file lists, the auditor's file headers and the
+  line-range diff now unquote it. Expect findings on such files for the
+  first time.
 - **Otherwise nothing changes for a repository with no `stacks` key.** guardrails
   now reaches everything TypeScript-specific through a language **pack**
   (which files are source, which analyzers gate them, how a tool is
