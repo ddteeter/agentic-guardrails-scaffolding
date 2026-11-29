@@ -225,7 +225,8 @@ function kindOf(kind: unknown): { name: string; text: string } | undefined {
  * the rest of those tools' settings are not Swift's to judge.
  */
 function settingOf(setting: unknown): string | undefined {
-  if (!isRecord(setting) || !isRecord(setting.kind)) {
+  // `kindOf` reads a kind that is no record as none.
+  if (!isRecord(setting)) {
     return undefined;
   }
   const kind = kindOf(setting.kind);

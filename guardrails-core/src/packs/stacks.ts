@@ -179,11 +179,13 @@ const JSCPD_CONFIG_PLACES = [
 export function jscpdConfigFilesOf(
   stacks: readonly StackConfig[] | undefined,
 ): string[] {
-  return (stacks ?? [])
-    .filter((stack) => stack.pack === 'swift')
-    .flatMap((stack) =>
-      JSCPD_CONFIG_PLACES.map((place) => path.posix.join(stack.root, place)),
-    );
+  return (
+    stacks
+      ?.filter((stack) => stack.pack === 'swift')
+      .flatMap((stack) =>
+        JSCPD_CONFIG_PLACES.map((place) => path.posix.join(stack.root, place)),
+      ) ?? []
+  );
 }
 
 /**
@@ -195,7 +197,9 @@ export function jscpdConfigFilesOf(
 export function importRulesFilesOf(
   stacks: readonly StackConfig[] | undefined,
 ): string[] {
-  return (stacks ?? []).flatMap((stack) =>
-    stack.importRules === undefined ? [] : [stack.importRules],
+  return (
+    stacks?.flatMap((stack) =>
+      stack.importRules === undefined ? [] : [stack.importRules],
+    ) ?? []
   );
 }

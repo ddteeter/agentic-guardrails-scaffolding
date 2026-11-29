@@ -69,9 +69,14 @@ function loweredCounts(pair: Pair): string[] {
 }
 
 /**
-A setting's name as it is printed, and how it is read off a stack.
+A setting's name as it is printed, and how it is read off a stack: one
+that may be missing on a side (`SCOPE`, `PRESENCE`), or one read only
+where both sides have the stack (`SETTINGS`).
 */
-type SettingReader = [string, (stack: StackConfig | undefined) => unknown];
+type SettingReader<Stack = StackConfig | undefined> = [
+  string,
+  (stack: Stack) => unknown,
+];
 
 /**
 What mutation testing covers: each key that says so, and how it is read.
@@ -82,11 +87,16 @@ const SCOPE: readonly SettingReader[] = [
   ['mutation.operators', (stack) => stack?.mutation?.operators],
 ];
 
-function changesIn(keys: typeof SCOPE, pair: Pair): string[] {
+function changesIn<Stack>(
+  keys: readonly SettingReader<Stack>[],
+  root: string,
+  base: Stack,
+  head: Stack,
+): string[] {
   return keys.flatMap(([key, read]) => {
-    const was = shown(read(pair.base));
-    const is = shown(read(pair.head));
-    return was === is ? [] : [`  - ${pair.root}: ${key} ${was} → ${is}`];
+    const was = shown(read(base));
+    const is = shown(read(head));
+    return was === is ? [] : [`  - ${root}: ${key} ${was} → ${is}`];
   });
 }
 
@@ -98,7 +108,7 @@ function changesIn(keys: typeof SCOPE, pair: Pair): string[] {
  * see: a `tools` pin taken out turns its tool off, a glob taken out of
  * `packages` narrows what ci covers, an `app` taken out builds no app.
  */
-const SETTINGS: typeof SCOPE = [
+const SETTINGS: readonly SettingReader<StackConfig>[] = [
   ...(
     [
       'exclude',
@@ -114,11 +124,11 @@ const SETTINGS: typeof SCOPE = [
       'dupesExclude',
       'app',
     ] as const
-  ).map((key): SettingReader => [key, (stack) => stack?.[key]]),
+  ).map((key): SettingReader<StackConfig> => [key, (stack) => stack[key]]),
   ...(['workers', 'timeoutFactor', 'timeoutMs', 'buildTimeoutMs'] as const).map(
-    (key): SettingReader => [
+    (key): SettingReader<StackConfig> => [
       `mutation.${key}`,
-      (stack) => stack?.mutation?.[key],
+      (stack) => stack.mutation?.[key],
     ],
   ),
 ];
@@ -133,9 +143,11 @@ const PRESENCE: typeof SCOPE = [['pack', (stack) => stack?.pack]];
  * or new, is one line: nothing gates its files as Swift any more, or
  * everything it sets is new.
  */
-function settingChanges(pair: Pair): string[] {
-  const isOnBothSides = pair.base !== undefined && pair.head !== undefined;
-  return changesIn(isOnBothSides ? SETTINGS : PRESENCE, pair);
+function settingChanges({ root, base, head }: Pair): string[] {
+  if (base === undefined || head === undefined) {
+    return changesIn(PRESENCE, root, base, head);
+  }
+  return changesIn(SETTINGS, root, base, head);
 }
 
 /**
@@ -148,7 +160,9 @@ export function stackChangeReport(
 ): string[] {
   const paired = pairs(base, head);
   const lowered = paired.flatMap((pair) => loweredCounts(pair));
-  const scope = paired.flatMap((pair) => changesIn(SCOPE, pair));
+  const scope = paired.flatMap((pair) =>
+    changesIn(SCOPE, pair.root, pair.base, pair.head),
+  );
   const settings = paired.flatMap((pair) => settingChanges(pair));
   return [
     ...(lowered.length > 0

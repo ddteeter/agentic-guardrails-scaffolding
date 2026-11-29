@@ -66,16 +66,16 @@ interface YamlPlace {
  * continuation) belongs to it.
  *
  * `before` holds the post-change lines above the hunk. Without it the key a
- * hunk begins under is unknown, and a line under an unknown key is treated as
- * an escape: an over-match rather than a miss, the same choice the Swift
- * lexer makes for a hunk that begins inside a comment.
+ * hunk begins under is unknown, and a line under no key is handed to the
+ * rule with `key` undefined, which the rule treats as an escape: an
+ * over-match rather than a miss, the same choice the Swift lexer makes for a
+ * hunk that begins inside a comment.
  */
 function yamlAuditor(
   isEscapeAt: (place: YamlPlace) => boolean,
   before: readonly string[] | undefined,
 ): ToolConfigAuditor {
   let key: string | undefined;
-  let isKeyKnown = false;
   const isEscape = (text: string): boolean => {
     const content = withoutComment(text);
     if (content.trim() === '') {
@@ -83,12 +83,9 @@ function yamlAuditor(
     }
     const found = YAML_KEY.exec(content);
     if (found === null) {
-      return (
-        !isKeyKnown || isEscapeAt({ key, value: content, opensKey: false })
-      );
+      return isEscapeAt({ key, value: content, opensKey: false });
     }
     key = found[2];
-    isKeyKnown = true;
     return isEscapeAt({
       key,
       value: content.slice(found[0].length),
@@ -96,9 +93,7 @@ function yamlAuditor(
     });
   };
   if (before !== undefined) {
-    // A readable file starts under no key at all, and its lines above the
-    // hunk say which key the hunk begins under.
-    isKeyKnown = true;
+    // The lines above the hunk say which key the hunk begins under.
     for (const line of before) {
       isEscape(line);
     }
@@ -156,8 +151,11 @@ function stacksTracker(): (text: string) => boolean {
     // A bracket that closes more than the value opened closes the object
     // the key is in, which is no part of the value.
     depth = Math.max(0, depth + opened);
-    isAwaitingValue =
-      shape.trim() === '' && depth === 0 && (key !== null || isAwaitingValue);
+    // Read only at depth 0, and a line reaches here at depth 0 only after
+    // the key or while awaiting its value. A blank line inside the value
+    // leaves it set for nothing: the line that brings the depth back to 0
+    // is not blank, and clears it.
+    isAwaitingValue = shape.trim() === '';
     return true;
   };
 }

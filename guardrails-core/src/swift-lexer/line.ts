@@ -176,8 +176,10 @@ function lexCode(cursor: Cursor): void {
   }
   const regexOpener = matchAt(multilineRegexOpenerPattern(), text, index);
   if (regexOpener !== undefined) {
-    // The token takes the whitespace that ends the line with it.
-    emitTo(cursor, 'regex', text.length);
+    // Cursor still on the opener: the regex body scan finds no closer on
+    // this line (the opener ends it), so it emits the opener, and the
+    // whitespace that ends the line, as the frame's first token. Opening and
+    // continuing a multi-line regex are one code path, as for a comment.
     cursor.frames = [
       ...cursor.frames,
       { kind: 'regex', hashes: regexOpener.indexOf('/') },
