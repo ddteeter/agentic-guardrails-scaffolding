@@ -1758,9 +1758,27 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
   other 36 were scored killed unexamined, and the only sign of it is one
   line, `36 stay counted as killed`. A green rung over many timeouts is
   partial. `retestLimit` is config-only, so a release run cannot ask for a
-  full re-test without editing the config. This branch re-tests
-  them by hand on its re-run. It is the TypeScript side of the Swift pack's QUESTIONS
-  entry 23.
+  full re-test without editing the config. It is the TypeScript side of the
+  Swift pack's QUESTIONS entry 23.
+  - **The hand re-test, at the green head `8d72068`.** The rung had 62
+    timeouts and re-tested 10, all killed, so 52 were counted killed
+    unexamined. Every in-scope mutant still `Timeout` in the gate's report
+    (81: the 52, plus timeouts in files the branch changed outside the
+    rung's line ranges) was re-run alone, with incremental off,
+    concurrency 1 and a 60 s timeout. Matched one to one, by location,
+    mutator and replacement, the 81 came back as **45 killed, 36 timed out
+    again, 0 survived and 0 unmatched**. The 36 hang even alone, so they
+    count as kills: 29 in `swift-lexer/line.ts`, 6 in `atoms.ts` and 1 in
+    `manifest-analyzers.ts`, all mutants that stop a loop advancing.
+  - **The hand re-test miscounted at first.** Keyed on location and mutator
+    only, it counted every re-run mutant that shared a key with a picked
+    one. A line-range `--mutate` re-runs every mutant on those lines, so it
+    reported 70 killed out of 81. Adding the replacement to the key made
+    the match one to one. The earlier re-run's split (at `f5f8732`) had the
+    same fault. Its three survivors were fixed in `8d72068` all the same,
+    and `8d72068`'s own re-test is the one that counts. Whatever #254
+    builds should match mutants by their full identity, as
+    `verify/timeout-retest.ts`'s `mutantKey` already does.
 - **Open (2026-11-29, same lane): fixers in parallel, one equivalence each
   time.** Three thorough fixers took the 49 survivors in disjoint file groups,
   and the scope-lock stood aside because no `.pre-fix.json` marker was open.
