@@ -12,7 +12,7 @@ import type { Mutant } from '../src/swift-mutate/types.js';
 import {
   type PlannedFile,
   type WorkerResult,
-  RETESTED_REASON,
+  SWIFT_RETESTED_REASON,
   retestTimeouts,
   runWorker,
 } from '../src/swift-mutate/worker.js';
@@ -60,6 +60,7 @@ interface Step {
   code?: number;
   signal?: string;
   timedOut?: true;
+  spawnFailed?: true;
   stdout?: string;
   stderr?: string;
 }
@@ -118,6 +119,9 @@ function harness(steps: readonly Step[], env: NodeJS.ProcessEnv = {}) {
         code: step.code ?? 0,
         ...(step.signal !== undefined && { signal: step.signal }),
         ...(step.timedOut !== undefined && { timedOut: step.timedOut }),
+        ...(step.spawnFailed !== undefined && {
+          spawnFailed: step.spawnFailed,
+        }),
         stdout: step.stdout ?? '',
         stderr: step.stderr ?? '',
       });
@@ -137,6 +141,17 @@ const TEST = [
 ];
 
 describe('runWorker', () => {
+  it('ends the run, naming the command and the trimmed reason, when swift cannot start', async () => {
+    const { seams } = harness([
+      { ms: 5 }, // rsync
+      { ms: 1, code: 1, spawnFailed: true, stderr: '  EMFILE\n' },
+    ]);
+
+    await expect(runWorker(seams, REQUEST, 1, PLANNED)).rejects.toThrow(
+      'could not start swift build --build-tests: EMFILE. No verdict',
+    );
+  });
+
   it('syncs, takes a baseline, then builds and tests each mutant in the sandbox', async () => {
     const { calls, held, seams } = harness([
       { ms: 5 }, // rsync
@@ -729,6 +744,6 @@ describe('retestTimeouts', () => {
 
   it('gives the reason the TypeScript gate gives for its own re-test', () => {
     // The report's reader looks for these exact words (`stryker-adapter.ts`).
-    expect(RETESTED_REASON).toBe(TYPESCRIPT_RETESTED_REASON);
+    expect(SWIFT_RETESTED_REASON).toBe(TYPESCRIPT_RETESTED_REASON);
   });
 });

@@ -81,7 +81,7 @@ export type WorkerResult =
  * its own re-test (`verify/timeout-retest.ts`), so the report's reader
  * says the same thing of both; a test holds the two together.
  */
-export const RETESTED_REASON =
+export const SWIFT_RETESTED_REASON =
   'it timed out in the full run but not when re-tested alone, so that ' +
   'timeout was the machine’s load, not this mutant';
 
@@ -367,7 +367,7 @@ function retested(first: Verdict, second: Verdict): Verdict {
       }
     : {
         status: second.status,
-        statusReason: second.statusReason ?? RETESTED_REASON,
+        statusReason: second.statusReason ?? SWIFT_RETESTED_REASON,
         duration,
       };
 }
