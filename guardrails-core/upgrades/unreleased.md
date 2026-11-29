@@ -127,9 +127,17 @@ version: unreleased
   a `tool-config-escape`**, whichever pack the entry names: one line does
   not say whether it loosens (`exclude`, `debugTargets`, an emptied
   `requiredSettings`, an approval in `allowlist`, a time limit no mutant's
-  build can meet, a tool pin), so each is the developer's to approve. A
+  build can meet), so each is the developer's to approve. A
   line under `mutate`, `mutateExclude` or `operators` is one wherever it
   stands.
+- **A tool pin moved to an exact version is not one.** Under a Swift
+  stack's `tools`, an added line that is one pin and nothing else,
+  `"swiftlint": "0.66.0",` (`x.y.z` in plain digits, at most a comma after
+  it, the stack's `"pack": "swift"` above it), passes the diff auditor.
+  Any other value (a range, a tag, `latest`, empty, not a string), the
+  lines that open or close `tools`, and a pin in a stack of another pack
+  are still findings. A pin taken out adds no line and is printed by
+  `sanctions-check`, as before.
 - **`sanctions-check` prints what a branch changed in a Swift stack since
   the merge base**, after the new grants and under their own headings: an
   import count that went down, any change to `mutate`, `mutateExclude` or

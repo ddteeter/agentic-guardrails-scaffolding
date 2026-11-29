@@ -1667,14 +1667,25 @@ unsafe ones.
   requires nothing, `allowPluginsIn` and `allowlist` approve what
   `spm-lock` refuses, `importRules` points at another file, the runner's
   `buildTimeoutMs` set low makes every mutant one that did not build, a
-  `tools` pin that no longer matches turns its tool off. The block is now
+  `tools` pin that is not a version turns its tool off. The block is now
   followed by its brackets (strings aside, however it is laid out) and
   every added line in it is a finding; the three keys are still flagged
   wherever they stand. With the lines above a hunk unreadable, a hunk that
   does not name `stacks` flags nothing, as before. **Guess 44:** this
   holds a TypeScript stack's entry too (its `exclude` takes files out of
-  every TypeScript check), and a tool pin moved to a new version needs
-  the owner's approval like any other line there.
+  every TypeScript check). **One exemption, by the owner's decision
+  (`QUESTIONS.md` entry 24, 2026-11-29):** a tool pin moved to an exact
+  version under a Swift stack's `tools` is not a finding. The line must be
+  that one pin and nothing else, `"<tool>": "<major>.<minor>.<patch>"`
+  (ASCII digits, no space or escape inside the quotes) with at most a
+  comma after it. It must stand directly inside the `tools` of a stack of
+  the top-level `stacks`, with that stack's own `"pack": "swift"` above
+  it. Such a line says all it does: the tool runs at that version, or the
+  run fails on the pin. A range, a tag, `latest`, an empty or non-string
+  value, a padded or escaped name or version, a second key on the line,
+  the lines that open or close `tools`, and a pin whose stack is of
+  another pack or names its pack below `tools` are still findings. A pin
+  taken out adds no line, and is the next item's to print.
 - **`sanctions-check` prints every changed setting of a Swift stack**,
   under a third heading, beside the lowered counts and the mutation scope:
   a deleted line is invisible to the auditor, and a `tools` pin or a
@@ -2430,7 +2441,8 @@ live fixture had none on disk to read.
   whole post-change file, and `everyLineAuditor` is the rule for a config
   in which no line tightens. A new tool's config (jscpd's) is one more
   name there, and one more name on the fixer denylist in `scope.ts`.
-- An added line anywhere inside `stacks` is a finding. A new stack key
+- An added line anywhere inside `stacks` is a finding, except a Swift
+  stack's tool pin moved to an exact version (entry 24). A new stack key
   needs no auditor rule of its own; it does need a line in
   `stack-changes.ts`'s `SETTINGS` to be printed by `sanctions-check`.
 - A pack may name build inputs (`isBuildInput`): the Swift pack hands its

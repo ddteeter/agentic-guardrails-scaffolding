@@ -6,9 +6,9 @@ recommendation, and what the branch does. The design is
 
 Entries marked DECIDED were answered by the owner on 2026-11-27 and the
 branch reflects the answer. **Still open:** 14 and the rest of 6 (owner-only items for the later lanes),
-and 23 and 24 (from closing the review's silent passes). Entry 5 is verified
+and 23 (from closing the review's silent passes). Entry 5 is verified
 (GR-07); entries 10, 20, 21 and 22 are decided, and 10, 21 and 22 are built
-with GR-15. Entry 6's duplication gate is decided (jscpd) and is built as
+with GR-15. Entry 24 was decided on 2026-11-29 and is built. Entry 6's duplication gate is decided (jscpd) and is built as
 `swift-dupes`.
 
 ## 1. Release numbering for the pack — DECIDED
@@ -485,7 +485,36 @@ line.
 **Meanwhile.** Unchanged: `CompileError`, with the reason saying the build
 did not finish.
 
-## 24. The config rules now flag more than loosenings — OPEN, for the release call
+## 24. The config rules now flag more than loosenings — DECIDED, and built
+
+**Decided (owner, 2026-11-29, relayed by the sprint coordinator): keep
+the strict rules, with one exemption.** In `guardrails.config.json`, an
+added line under a Swift stack's `tools` whose value is an exact version
+(a pin bump) passes unflagged. Everything else stays strict.
+
+**Built.** The auditor leaves alone a line that is one pin and nothing
+else, `"<tool>": "<major>.<minor>.<patch>"` with at most a comma after it,
+standing directly inside the `tools` of a stack in the top-level `stacks`
+whose `"pack": "swift"` is above it. An exact version is the shape the
+config keeps as a pin and every pinned tool prints: three runs of ASCII
+digits joined by dots. It must be written with no space or escape inside
+the quotes, so the line means what it shows. Still findings: a range, a prefix, a
+tag or a pre-release (`^0.66.0`, `0.66`, `v0.66.0`, `0.66.0-beta.1`),
+`latest`, an empty string, a number, `null` or `false`, a padded or
+escaped name or version, a second key on the line, the lines that open
+or close `tools`, a pin in a stack of another pack or one whose `pack`
+comes after its `tools`, and `mutate` as a tool's name. A pin taken out
+adds no line: `sanctions-check` prints it as before. A pin moved to a
+version that is not installed is not a loosening, since the run then
+fails on the pin.
+
+**What the line alone cannot show.** The tool's name is not checked
+against the tools a stack runs. A pin renamed in one change (`swiftlint`
+deleted, `swiftLint` added) turns SwiftLint off, and its added line
+passes. The deletion is the loosening, and `sanctions-check` prints it
+under the stack's `tools` change, as for any pin taken out.
+
+The original entry follows.
 
 **What.** Closing the review's gaps, four `tool-config-escape` rules were
 turned round: instead of a list of keys that loosen, every added line is a
