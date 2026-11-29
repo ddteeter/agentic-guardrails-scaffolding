@@ -86,6 +86,123 @@ function eslintError(): string {
   ]);
 }
 
+/**
+An eslint run that reports one error and, on another file, two warnings.
+*/
+function eslintErrorAndWarnings(): string {
+  return JSON.stringify([
+    {
+      filePath: path.join(root, 'src/foo.ts'),
+      messages: [{ ruleId: 'no-console', severity: 2, message: 'x', line: 2 }],
+    },
+    {
+      filePath: path.join(root, 'src/bar.ts'),
+      messages: [
+        { ruleId: 'prefer-const', severity: 1, message: 'y', line: 1 },
+        { ruleId: 'prefer-const', severity: 1, message: 'y', line: 4 },
+      ],
+    },
+  ]);
+}
+
+/**
+A Stop gate over two changed files whose eslint run answers `eslintJson`.
+*/
+function stopOver(eslintJson: () => string): StopGateOptions {
+  return options(
+    makeExec((line) => {
+      if (line.includes('--name-only')) return ok('src/foo.ts\nsrc/bar.ts');
+      if (line.includes('eslint')) return ok(eslintJson());
+      if (line.includes('--showConfig'))
+        return ok(JSON.stringify({ files: ['src/foo.ts', 'src/bar.ts'] }));
+      return ok('');
+    }),
+  );
+}
+
+/**
+ * The owner's ruling on the hardening lane's fifth question (2026-11-27): the
+ * Stop rung gets the commit rung's rule. A warning is printed for whoever is
+ * reading; it is not counted in the pointer, not handed to a fixer, and not
+ * tallied as a mistake that keeps recurring.
+ */
+describe('runStopGate: a pointer counts, and a fixer is handed, what blocks', () => {
+  it('counts the error and not the warnings beside it', async () => {
+    const { decision } = await runStopGate(stopOver(eslintErrorAndWarnings));
+
+    expect(decision.message).toContain('1 guardrail violation(s) written to ');
+    expect(decision.log.violations).toBe(1);
+    expect(decision.log.rules).toEqual({ 'no-console': 1 });
+  });
+
+  it('writes the error and not the warnings to the manifest', async () => {
+    await runStopGate(stopOver(eslintErrorAndWarnings));
+
+    expect(
+      readViolations(stateDirectory(root), 'sid').map((violation) => [
+        violation.ruleId,
+        violation.file,
+      ]),
+    ).toEqual([['no-console', 'src/foo.ts']]);
+  });
+
+  it('claims the file with the error and not the one with only warnings', async () => {
+    await runStopGate(stopOver(eslintErrorAndWarnings));
+
+    expect(leases().map((lease) => lease.files)).toEqual([['src/foo.ts']]);
+  });
+
+  it('does not tally a warning as a rule that failed this turn', async () => {
+    const { decision } = await runStopGate(stopOver(eslintErrorAndWarnings));
+
+    expect(decision.nextSession.ruleCounts).toEqual({ 'no-console': 1 });
+  });
+
+  it('routes on what blocks: a loose warning does not pick the thorough fixer', async () => {
+    const { decision } = await runStopGate({
+      ...stopOver(eslintErrorAndWarnings),
+      config: {
+        ...config,
+        isLoose: (violation) => violation.ruleId === 'prefer-const',
+      },
+    });
+
+    expect(decision.fixerAgent).toBe('guardrail-fixer');
+  });
+
+  it('hands the warnings back to its caller, apart from what blocks', async () => {
+    const result = await runStopGate(stopOver(eslintErrorAndWarnings));
+
+    expect(
+      result.advisories.map((violation) => [violation.ruleId, violation.line]),
+    ).toEqual([
+      ['prefer-const', 1],
+      ['prefer-const', 4],
+    ]);
+    expect(result.manifestPath).toBe(
+      path.join('.guardrails', 'state', 'sid.last.json'),
+    );
+    expect(result.waitFor).toBeUndefined();
+  });
+
+  it('lets a turn with only warnings end, with nothing in the manifest', async () => {
+    const onlyWarnings = (): string =>
+      JSON.stringify([
+        {
+          filePath: path.join(root, 'src/bar.ts'),
+          messages: [
+            { ruleId: 'prefer-const', severity: 1, message: 'y', line: 1 },
+          ],
+        },
+      ]);
+    const { decision } = await runStopGate(stopOver(onlyWarnings));
+
+    expect(decision.outcome).toBe('clean');
+    expect(readViolations(stateDirectory(root), 'sid')).toEqual([]);
+    expect(decision.log.violations).toBe(0);
+  });
+});
+
 describe('runStopGate', () => {
   /**
    * #83: the caller, not `decideGate`, writes the decision log — the engine is
@@ -583,12 +700,15 @@ describe('runStopGate — the working diff could not be read', () => {
     // A fix loop is open, so a readable diff carrying a suppression would be
     // reported; an unreadable one must not read as "the fixer added nothing".
     writeSnapshot(JSON.stringify([]));
-    const { decision, auditFindings } = await runStopGate(
+    const { decision, auditFindings, advisories, waitFor } = await runStopGate(
       options(execKilling('git diff HEAD', 'SIGTERM')),
     );
     expect(decision.block).toBe(true);
     expect(decision.outcome).toBe('escalate');
     expect(auditFindings).toEqual([]);
+    // Nothing was verified, so nothing was set aside and nobody is waited on.
+    expect(advisories).toEqual([]);
+    expect(waitFor).toBeUndefined();
   });
 
   it('names the git call, the signal, and what the developer should do', async () => {
@@ -1645,6 +1765,67 @@ describe('fixer leases across the two rungs', () => {
 });
 
 /**
+ * #216. `.husky/pre-commit` runs the commit gate with no hook payload, so its
+ * block belongs to no session and nobody is known to have spawned the fixer it
+ * names. It used to claim the files anyway. The session's next commit through
+ * the PreToolUse gate then read that claim as a fixer at work and said "wait
+ * for it to report" -- for a fixer that did not exist, or after the agent had
+ * fixed the findings itself. The only way through was to delete the manifest.
+ */
+async function hookBlocks(): Promise<void> {
+  const { sessionId: _omitted, ...noSession } = blockedOptions();
+  await runCommitGate(noSession);
+}
+
+describe('a commit gate run with no session claims no files (#216)', () => {
+  it('leaves no claim behind when a git hook blocks', async () => {
+    await hookBlocks();
+
+    expect(leases()).toEqual([]);
+  });
+
+  it('lets the session that commits next be told to spawn, not to wait', async () => {
+    await hookBlocks();
+    const result = await runCommitGate(blockedOptions());
+
+    expect(result.delegation?.waitFor).toBeUndefined();
+    expect(leases().map((lease) => lease.owner)).toEqual(['commit:sid-commit']);
+  });
+
+  it("drops a claim an earlier version left under the hook's name", async () => {
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+      leasesFile(directory),
+      JSON.stringify([
+        {
+          owner: 'commit:nosession-commit',
+          manifestPath: '.guardrails/state/nosession-commit.last.json',
+          fixerAgent: 'guardrail-fixer',
+          files: ['src/foo.ts'],
+          grantedAt: Date.now(),
+          deferrals: 0,
+        },
+      ]),
+    );
+
+    await hookBlocks();
+
+    expect(leases()).toEqual([]);
+  });
+
+  it("still tells a hook run when a session's fixer holds the files", async () => {
+    // Observing is not claiming: the hook's block reports the overlap it
+    // finds, it just takes no claim of its own.
+    await runCommitGate(blockedOptions());
+    const { sessionId: _omitted, ...noSession } = blockedOptions();
+    const result = await runCommitGate(noSession);
+
+    expect(result.delegation?.waitFor?.owner).toBe('commit:sid-commit');
+  });
+});
+
+/**
  * A clean repo whose fingerprint is whatever `tree.current` holds, counting
  * every eslint spawn. `rev-parse --git-path index` names a file that does
  * not exist, so the fingerprint starts from an empty throwaway index.
@@ -1684,6 +1865,8 @@ describe('runStopGate: an unchanged tree is not re-verified', () => {
 
     expect(eslintRuns()).toBe(1);
     expect(second.decision.outcome).toBe('clean');
+    // A run that was skipped found nothing, of either kind.
+    expect(second.advisories).toEqual([]);
   });
 
   it('remembers a clean tree, and only a clean one', async () => {

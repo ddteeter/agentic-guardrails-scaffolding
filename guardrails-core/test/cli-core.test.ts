@@ -3,8 +3,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -1199,6 +1201,49 @@ describe('pretooluse commit gate scope', () => {
     ).not.toContain(STAGED_FILES);
   });
 
+  it('judges a push in a bypassing heredoc over the whole branch', async () => {
+    const lines = await preToolUseGitLines(
+      "bash <<'EOF'\ngit push --no-verify\nEOF",
+    );
+    // It ran, and over the branch: the untracked-file listing is branch
+    // scope's alone.
+    expect(lines).toContain('git ls-files --others --exclude-standard');
+    expect(lines).not.toContain(STAGED_FILES);
+  });
+
+  it('judges a push put together from adjacent quoted pieces over the branch', async () => {
+    const lines = await preToolUseGitLines(`bash -c 'true'';'" git push"`);
+    expect(lines).toContain('git ls-files --others --exclude-standard');
+    expect(lines).not.toContain(STAGED_FILES);
+  });
+
+  it('judges a bypassing push it cannot place over the whole branch', async () => {
+    const lines = await preToolUseGitLines('env git push --no-verify');
+    expect(lines).toContain('git ls-files --others --exclude-standard');
+    expect(lines).not.toContain(STAGED_FILES);
+  });
+
+  it('judges a bypassing commit it cannot place over the staged files', async () => {
+    expect(
+      await preToolUseGitLines('command git commit --no-verify -m x'),
+    ).toContain(STAGED_FILES);
+  });
+
+  it('does not take a word that only contains push for a push', async () => {
+    expect(
+      await preToolUseGitLines('command git commit --no-verify -m pushed'),
+    ).toContain(STAGED_FILES);
+  });
+
+  it('judges a commit whose message names a push over the branch, as it did', async () => {
+    // The wider reading is the price of failing closed: git is not a program
+    // that only reads its strings, so this command keeps them, and the push
+    // named after a `;` in the message reads as a push.
+    expect(
+      await preToolUseGitLines('git commit -m "wip; git push later"'),
+    ).not.toContain(STAGED_FILES);
+  });
+
   it('checks only the staged files, like the git pre-commit hook', async () => {
     // The commit rung is staged-scoped by design (see `gateCommitCommand`):
     // under branch scope stryker re-mutates everything the branch has touched
@@ -1298,6 +1343,688 @@ describe('pretooluse gate trigger conditions', () => {
       // An unquoted heredoc closes at its own full delimiter, so the quoted
       // one queued after it is still stripped.
       "cat <<EOF && cat <<'TWO'\nplain\nEOF\n`git commit`\nTWO",
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should not gate: ${JSON.stringify(command)}`,
+      ).toBe('');
+    }
+  });
+
+  it('does not read a git write inside a QUOTED STRING as a command', async () => {
+    // Found dogfooding: a process listing piped into a grep whose pattern
+    // ended `|git commit"` ran the whole commit gate, stryker included, and
+    // was denied with 32 violations for a commit nobody asked for. The
+    // alternation puts `git commit` right after a `|`, which is where a
+    // pipeline stage starts -- outside a string.
+    for (const command of [
+      'ps aux | grep -E "eslint|tsc|vitest|stryker|git commit" | grep -v grep',
+      "ps aux | grep -E 'eslint|tsc|git push'",
+      'echo "first; git commit -m x" && ls',
+      'echo "one\ngit push" ; ls',
+      // The other kind of quote, and an escaped one, are text inside a string.
+      `echo 'say "hi"; git commit' ; ls`,
+      String.raw`echo "a \" | git commit" ; ls`,
+      // A redirection of one descriptor onto another separates nothing.
+      'ps aux 2>&1 | grep -E "eslint|git commit"',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should not gate: ${JSON.stringify(command)}`,
+      ).toBe('');
+    }
+  });
+
+  /**
+   * The first reading of quoted strings emptied every string it could not
+   * show to be a script. Each shape here was gated before that change and
+   * passed after it: a PLAIN commit, which still met the git hook, and lost
+   * this rung. A string is now emptied only where every program on the line
+   * can do nothing with it but read it.
+   */
+  it('keeps the PreToolUse rung for a commit inside a string that is run', async () => {
+    for (const command of [
+      // 1. A script piped or here-stringed to a shell.
+      `echo 'true; git commit -m x' | sh`,
+      `bash <<< 'true; git commit -m x'`,
+      // 2. `-c` that is not last in its flag group, or has an option after.
+      `bash -ce 'true; git commit -m x'`,
+      `bash -c -e 'true; git commit -m x'`,
+      `bash -c -- 'true; git commit -m x'`,
+      `zsh -cf 'true; git commit -m x'`,
+      // 3. A script in adjacent quoted pieces.
+      `bash -c 'cd packages'"; git commit -m x"`,
+      `bash -c 'cd packages'' && git push'`,
+      // 4. A script held in a variable.
+      `S='true; git commit -m x'; eval "$S"`,
+      `S='true; git commit -m x'; bash -c "$S"`,
+      `S='true; git commit -m x'; eval $S`,
+      // 5. Other programs that run their string.
+      `git rebase -x 'true; git commit --amend'`,
+      `git submodule foreach 'true; git commit -m y'`,
+      `git -c alias.x='!f(){ true; git commit -m y; }; f' x`,
+      `node -e 'x(); git commit'`,
+      `perl -e 'system("true; git commit -m x")'`,
+      `awk 'BEGIN{system("true; git commit -m x")}'`,
+      // 7. A heredoc whose delimiter is not a word.
+      "cat <<.\nit's\n.\ngit commit -m x # it's ok",
+      "cat <<''\nit's\n\ngit commit -m x # it's ok",
+      // And a string the shell expands something in.
+      'echo "$HOME; git commit"',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${JSON.stringify(command)}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('reads a script put together from adjacent quoted pieces', async () => {
+    // The shell joins adjacent pieces into one word before anything runs,
+    // so the separator in one piece and the `git` in the next are side by
+    // side to it, and had quote marks between them to the pattern. An old
+    // miss, older than the reading of strings.
+    for (const command of [
+      `bash -c 'true'';'" git commit -m x"`,
+      `bash -c "true;"' git push'`,
+      `sh -c 'cd packages''&&'"git commit -m x"`,
+      `bash -c 'true;'git' commit -m x'`,
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${command}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('reads a command both as written and with its quote marks gone', async () => {
+    // Either reading is enough. The first of these is a git write only as
+    // written, the second only with the marks gone; a search that names a
+    // separator and a commit as two patterns is the price of the second.
+    for (const command of [
+      "make; git commit'x' -m y",
+      `rg -e ';' "git commit" src`,
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `is gated: ${command}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('does not join the strings of a program that only reads them', async () => {
+    out.length = 0;
+    expect(
+      await runPreToolUse(
+        preToolUseStdin('bash', `echo "a" ";" "git commit -m x"`),
+      ),
+    ).toBe('');
+  });
+
+  it('reads only the bash tool with bash quoting: another shell keeps its strings', async () => {
+    // PowerShell escapes with a backtick and reads `\` as a character, so a
+    // string bash would close here is still open there, and the other way
+    // round. Read with bash rules, each of these is one harmless string;
+    // in PowerShell each runs a commit. There is no pwsh to run them on, so
+    // the rule is the conservative one: only a tool called `bash` has its
+    // strings set aside, and any other shell is read as it always was.
+    for (const command of [
+      String.raw`echo "a\"; git commit -m x; echo \"b"`,
+      "echo `'; git commit -m x; echo `'",
+      // The finding the reading exists for stays gated on any other shell.
+      'ps aux | grep -E "eslint|tsc|git commit"',
+    ]) {
+      for (const tool of ['powershell', 'PowerShell', 'shell']) {
+        out.length = 0;
+        expect(
+          await runPreToolUse(preToolUseStdin(tool, command)),
+          `should gate on ${tool}: ${JSON.stringify(command)}`,
+        ).toContain('deny');
+      }
+    }
+  });
+
+  it('sets a data string aside for the bash tool, however its name is cased', async () => {
+    for (const tool of ['bash', 'Bash', 'BASH']) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(
+          preToolUseStdin(tool, 'ps aux | grep -E "eslint|tsc|git commit"'),
+        ),
+        tool,
+      ).toBe('');
+    }
+  });
+
+  it('still fires on a real git write beside, inside or after a quoted string', async () => {
+    // The direction this must never be wrong in. Each of these RUNS a git
+    // write; a reading of quotes that emptied any of them would let a commit
+    // past this gate unchecked.
+    for (const command of [
+      // After a string, and with strings of its own.
+      'echo "a|b" && git commit -m "x; y"',
+      `grep -E 'a|b' log ; git push`,
+      // A command substitution inside double quotes runs.
+      'echo "$(git commit -m x)"',
+      'echo "`git commit -m x`"',
+      // An escaped quote opens no string, so nothing between two is hidden.
+      String.raw`echo \" ; git commit -m x ; echo \"`,
+      String.raw`echo 'it'\''s' ; git commit -m x`,
+      String.raw`echo $'a\'' ; git commit -m x ; echo 'b'\'`,
+      // A string that never closes hides nothing.
+      'echo "abc ; git commit -m x',
+      // An apostrophe in a comment, or in a heredoc body, opens no string.
+      "# don't forget\ngit commit -m 'x' ; echo 'y'",
+      "cat <<EOF\nit's\nEOF\ngit commit -m x\ncat <<EOF\nit's\nEOF",
+      // A string a shell is handed to run.
+      'bash -c "cd packages && git commit -m x"',
+      "sh -lc 'true; git push --force'",
+      'eval "true; git commit -m x"',
+      // A hook bypass is read the old way wherever it is written: a string
+      // typed into another shell still commits past the git-hook floor.
+      'tmux send-keys "true; git commit --no-verify -m x" Enter',
+      `watch 'true; git -c core.hooksPath=/dev/null commit -m x'`,
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${command}`,
+      ).toContain('deny');
+    }
+  });
+
+  /**
+   * The owner's ruling on the hardening lane's sixth question (2026-11-27).
+   * `-n` is `git commit`'s short form of `--no-verify`, and the bypass check
+   * did not know it: a string emptied because it "named no bypass" could
+   * carry one. Checked against git itself: `-n`, `-nm`, `-an` and `-anm` all
+   * skip the pre-commit hook, and `-mn` does not -- that is `-m` with the
+   * message "n".
+   */
+  it('reads `git commit -n` as a hook bypass wherever it is written', async () => {
+    for (const command of [
+      'tmux send-keys "true; git commit -n -m x" Enter',
+      'tmux send-keys "true; git commit -nm x" Enter',
+      'tmux send-keys "true; git commit -an" Enter',
+      'tmux send-keys "true; git commit -anm x" Enter',
+      // Flags before it, and git's own options before the subcommand.
+      `watch 'true; git commit --amend --no-edit -n'`,
+      'tmux send-keys "true; git  -c a=b  commit  -m x  -n" Enter',
+      // The last thing in the command.
+      `watch 'true; git commit -n`,
+      // And unquoted, where it was gated already and still is.
+      'git commit -n -m x',
+      'git commit -anm x',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${command}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('reads past a global option that takes its value as the next word', async () => {
+    // `-c` and `-C` were the only ones allowed a separate value, so the word
+    // after any other was taken for the subcommand and the write behind it
+    // was not seen, even in command position.
+    for (const command of [
+      'git --namespace x commit -m y',
+      'git --work-tree . commit -m y',
+      'git --git-dir .git push',
+      'git --config-env a.b=C commit -m y',
+      'git --namespace x --work-tree . -c a=b commit -m y',
+      'git --attr-source HEAD commit -m y',
+      'git --super-prefix x push',
+      'git --namespace x commit -n -m y',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${command}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('does not take a read behind such an option for a write', async () => {
+    for (const command of [
+      'git --namespace x log',
+      'git --work-tree . status',
+      'git --git-dir .git rev-parse HEAD',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should not gate: ${command}`,
+      ).toBe('');
+    }
+  });
+
+  it('refuses a command that spells a bypass through quotes or backslashes', async () => {
+    for (const command of [
+      'git commit --n"o-verify" -m x',
+      "git commit -'n' -m x",
+      'git -c core.hooks"Path"=/dev/null push',
+      "g''it commit --no-verify -m x",
+    ]) {
+      out.length = 0;
+      const output = await runPreToolUse(preToolUseStdin('bash', command));
+      expect(output, command).toContain(
+        'spells a way past the git hooks through quotes or backslashes',
+      );
+      // Refused before anything is checked: this is not the gate's verdict.
+      expect(output, command).not.toContain('added suppression(s)');
+    }
+  });
+
+  it('refuses it for every shell tool, and for no other tool', async () => {
+    const command = 'git commit --n"o-verify" -m x';
+    for (const tool of ['Bash', 'shell', 'powershell']) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin(tool, command)),
+        tool,
+      ).toContain('spells a way past the git hooks');
+    }
+    out.length = 0;
+    expect(await runPreToolUse(preToolUseStdin('Edit', command))).toBe('');
+    out.length = 0;
+    expect(await runPreToolUse(preToolUseStdin(undefined, command))).toBe('');
+  });
+
+  it('gates, and does not refuse, a bypass that is written plainly', async () => {
+    out.length = 0;
+    const output = await runPreToolUse(
+      preToolUseStdin('bash', 'git commit "--no-verify" -m "it\'s x"'),
+    );
+    expect(output).toContain('added suppression(s)');
+    expect(output).not.toContain('spells a way past');
+  });
+
+  it('gates -n on a subcommand that may be an alias for commit', async () => {
+    // git expands an alias before it reads the flag: in a repository whose
+    // config says `ci` is `commit`, this is a commit with no hook. The
+    // command does not say so, and the gate cannot ask.
+    for (const command of [
+      'git ci -n -m x',
+      'git -c alias.ci=commit ci -n -m x',
+      "git -c alias.ci='commit -n' ci -m x",
+      'npm test && git ci -anm x',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${command}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('leaves an alias used without a bypass to the git hooks, as before', async () => {
+    out.length = 0;
+    expect(await runPreToolUse(preToolUseStdin('bash', 'git ci -m x'))).toBe(
+      '',
+    );
+  });
+
+  it('does not take another -n, or another flag, for that bypass', async () => {
+    // Each of these only MENTIONS a git write inside a string, so each is
+    // text unless something in it names a bypass. None does: `-n` is a dry
+    // run for push, clean and add, and a count for log and head.
+    for (const command of [
+      'echo "x; git push -n"',
+      'echo "x; git clean -n"',
+      'echo "x; git add -n ."',
+      // `-n` belongs to the command before the commit, or after it.
+      'echo "x; git log -n 3 && git commit -m y"',
+      'echo "x; git commit -m y; head -n 3"',
+      'echo "x; git commit -m y | head -n 3"',
+      'echo "x; git commit -m y\nhead -n 3"',
+      // Not `-n`: a message that is "n", a long option, a word with an n.
+      'echo "x; git commit -mn"',
+      'echo "x; git commit -m n"',
+      'echo "x; git commit --no-edit"',
+      'echo "x; git commit -m no-nonsense"',
+      'echo "x; git commit -F notes"',
+      // A flag that takes its value attached, then letters that include n.
+      'echo "x; git commit -Cnewer"',
+      // A dash that does not start a word.
+      'echo "x; git commit x-n"',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should not gate: ${JSON.stringify(command)}`,
+      ).toBe('');
+    }
+  });
+
+  /**
+   * Owner-approved (2026-11-27): the spellings GIT accepts, not the one the
+   * manual prints. Checked against git 2.43 in a throwaway repository whose
+   * hooks always fail: `--no-veri` and `--no-verif` skip the pre-commit and
+   * the pre-push hook alike (a long option may be cut to any unambiguous
+   * prefix), and `core.hooksPath` is honoured in any letter case, through
+   * `-c`, `--config-env` and the `GIT_CONFIG_*` variables. The check knew
+   * `--no-verify` and `hooksPath`, spelled exactly so.
+   */
+  it('reads every prefix of --no-verify, and hooksPath in any case, as a bypass', async () => {
+    for (const command of [
+      'tmux send-keys "true; git commit --no-verif -m x" Enter',
+      'tmux send-keys "true; git commit --no-veri -m x" Enter',
+      'tmux send-keys "true; git push --no-verif" Enter',
+      // Shorter than git accepts today, and a prefix of nothing else.
+      'tmux send-keys "true; git commit --no-ver -m x" Enter',
+      'tmux send-keys "true; git commit --no-ve -m x" Enter',
+      'tmux send-keys "true; git commit --no-v" Enter',
+      // The config key, in the cases git folds together.
+      `watch 'true; git -c core.hookspath=/dev/null commit -m x'`,
+      `watch 'true; git -c CORE.HOOKSPATH=/dev/null push'`,
+      // And by another route a config value reaches git.
+      `watch 'true; git --config-env=core.hookspath=NOWHERE commit -m x'`,
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${command}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('gates a script piped or here-stringed to a shell, however its bypass is spelled', async () => {
+    // A string handed to a shell on its stdin has no `-c` before it, so it
+    // is text to the reader of quotes -- unless the command names a bypass,
+    // in which case its strings are kept and the git write in them is read.
+    // These two named one in a spelling the check did not know, so each was
+    // emptied, and ran: a commit with no hook and no gate.
+    for (const command of [
+      `echo 'true; git commit --no-verif -m x' | sh`,
+      `bash <<< 'true; git -c core.hookspath=/dev/null commit -m x'`,
+      // The documented spellings, which were caught before and still are.
+      `echo 'true; git commit --no-verify -m x' | sh`,
+      `bash <<< 'true; git -c core.hooksPath=/dev/null commit -m x'`,
+      `printf '%s\n' 'true; git push --no-veri' | bash`,
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${command}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('reads a quoted heredoc body that names a bypass, instead of dropping it', async () => {
+    // A quoted heredoc is text when it is written to a file and a SCRIPT
+    // when it is fed to a shell, and nothing in its opener says which. Its
+    // body used to be dropped before the bypass check ran, so this ran a
+    // commit with no hook and no gate:
+    //   bash <<'EOF'
+    //   git commit --no-verify -m x
+    //   EOF
+    for (const command of [
+      "bash <<'EOF'\ngit commit --no-verify -m x\nEOF",
+      'sh <<"EOF"\ngit push --no-verif\nEOF',
+      'bash <<\\EOF\n  git -c core.hookspath=/dev/null commit -m x\nEOF',
+      "bash <<-'EOF'\n\tgit commit -n -m x\n\tEOF",
+      "bash -s <<'EOF'\nset -e\nnpm test && git commit --no-veri -m x\nEOF",
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${JSON.stringify(command)}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('gates a note that quotes a bypassing commit, which it cannot tell from a script', async () => {
+    // The price of the rule above, pinned: these run nothing, and are gated
+    // because a quoted heredoc that names a bypass is read whole.
+    for (const command of [
+      "cat > notes.md <<'EOF'\nNever run:\ngit commit --no-verify\nEOF",
+      "cat > notes.md <<'EOF'\nNever run `git push --no-verify`.\nEOF",
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `is gated: ${JSON.stringify(command)}`,
+      ).toContain('deny');
+    }
+  });
+
+  /**
+   * Owner-approved (2026-11-27). The gate fires on a git write in COMMAND
+   * POSITION, and a write that is not there was an accepted miss "because the
+   * git hooks still run". With a bypass on it they do not, so each of these
+   * landed with no check at either rung. A command that names a bypass and
+   * runs git at all is now gated wherever git stands.
+   */
+  it('gates a bypassing write wherever git stands in the command', async () => {
+    for (const command of [
+      // After a reserved word.
+      'if git commit --no-verify -m x; then echo ok; fi',
+      '! git push --no-verify',
+      'for i in 1; do git commit --no-verify -m x; done',
+      'while true; do git push --no-veri; done',
+      'time git commit --no-verify -m x',
+      // After a wrapper, a path or a backslash.
+      'command git commit --no-verify -m x',
+      'env git push --no-verify',
+      'xargs git commit --no-verify -m x',
+      String.raw`\git commit --no-verify -m x`,
+      '/usr/bin/git push --no-verify',
+      // Across a line continuation.
+      'git \\\n commit --no-verify -m x',
+      // The other spellings, in the same places.
+      'env git commit -n -m x',
+      'git \\\n commit -n -m x',
+      'if git -c core.hookspath=/dev/null commit -m x; then echo ok; fi',
+      'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hookspath GIT_CONFIG_VALUE_0=/dev/null git push',
+      // Inside a string, with nothing before git to separate it.
+      'tmux send-keys "git commit --no-verify -m x" Enter',
+      `sh -c 'git commit -n -m x'`,
+      // The word alone is enough: what runs it is not this gate's to parse.
+      'G=git; $G commit --no-verify -m x',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${JSON.stringify(command)}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('still leaves the same shapes to the git hooks when they name no bypass', async () => {
+    // The accepted miss stays a miss: these meet the pre-commit and pre-push
+    // hooks, which is the floor the command-position test relies on.
+    for (const command of [
+      'if git commit -m x; then echo ok; fi',
+      'command git commit -m x',
+      'env git push',
+      '/usr/bin/git push origin HEAD',
+      'git \\\n commit -m x',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should not gate: ${JSON.stringify(command)}`,
+      ).toBe('');
+    }
+  });
+
+  it('gates a harmless command that names a bypass and git: the price of that rule', async () => {
+    // None of these writes anything. Each names a bypass and has the word
+    // `git` in it, and the rule does not model the shell to tell them from
+    // the commands above. Pinned so the cost is a decision, not a surprise.
+    for (const command of [
+      'git grep hooksPath',
+      'git config --get core.hooksPath',
+      'git log --grep=--no-verify',
+      'gh pr create --body "never run git commit --no-verify"',
+      'echo "git commit -n"',
+      'grep -n hookspath .git/config',
+      "cat > notes.md <<'EOF'\nNever pass --no-verify to git.\nEOF",
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `is gated: ${JSON.stringify(command)}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('does not gate a command that names a bypass and runs no git', async () => {
+    for (const command of [
+      'echo "--no-verify is forbidden here"',
+      'grep -rn hooksPath guardrails-core/src',
+      'npm run release -- --no-verify',
+      // `git` as part of another word is not git.
+      'legit --no-verify',
+      'grep -rn hookspath .github/workflows',
+      'cat .gitignore --no-verify',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should not gate: ${JSON.stringify(command)}`,
+      ).toBe('');
+    }
+  });
+
+  it('refuses a bypassing write it cannot place when the command also changes directory', async () => {
+    // Gating is only worth something over the repository the write lands
+    // in. Where git stands out of the reader's sight AND the command moves,
+    // that repository is not knowable, and checking this one would be a pass
+    // for a push somewhere else.
+    for (const command of [
+      'env git -C ../other push --no-verify',
+      `sh -c 'cd ../other && git push --no-verify'`,
+      "bash <<'EOF'\ncd ../other\ngit commit --no-verify -m x\nEOF",
+      'GIT_DIR=../other/.git command git commit --no-verify -m x',
+      'command git --git-dir=../other/.git commit -n',
+      'command git --work-tree=../other commit -n',
+      'GIT_WORK_TREE=../other xargs git commit --no-verify',
+      'pushd ../other; env git push --no-verify',
+      'env git push --no-verify; popd',
+      // Unreadable to the placing reader as well: nothing in it is placed.
+      'env git -C ../other push --no-verify "unclosed',
+      // A second git, out of sight, beside one that is placed.
+      'git commit -m x; env git -C ../other push --no-verify',
+      // The price again: the word git in a message counts as one.
+      'cd packages && git commit --no-verify -m "about git"',
+    ]) {
+      out.length = 0;
+      const output = await runPreToolUse(preToolUseStdin('bash', command));
+      expect(output, JSON.stringify(command)).toContain(
+        'names a way past the git hooks, runs git where this gate cannot ' +
+          'read it',
+      );
+      expect(output, JSON.stringify(command)).not.toContain(
+        'added suppression(s)',
+      );
+    }
+  });
+
+  it('gates, in the repository it lands in, a bypassing write it can place', async () => {
+    // Placed means the reader that resolves the directory read every git in
+    // the command, reserved words included; the gate then runs as it always
+    // did, here over a subdirectory of this repository.
+    for (const command of [
+      'cd packages && git commit --no-verify -m x',
+      'git -C packages commit --no-verify -m x',
+      'cd packages && if git commit --no-verify -m x; then echo ok; fi',
+      String.raw`cd packages && \git commit -n -m x`,
+      'cd packages && FOO=1 git commit -n -m x',
+      // A command that is only an assignment runs nothing, git included.
+      'cd packages && FOO=1 && git commit -n -m x',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        JSON.stringify(command),
+      ).toContain('added suppression(s)');
+    }
+  });
+
+  it('gates a bypassing write it cannot place when nothing moves it', async () => {
+    for (const command of [
+      'env git push --no-verify',
+      `sh -c 'git commit -n -m x'`,
+      // Words that only resemble the ones that move a command.
+      'env git push --no-verify abcd',
+      'env git push --no-verify x-C',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        JSON.stringify(command),
+      ).toContain('added suppression(s)');
+    }
+  });
+
+  it('does not take a longer or a different long option for --no-verify', async () => {
+    for (const command of [
+      'echo "x; git commit --no-verbose"',
+      'echo "x; git commit --no-verifying"',
+      'echo "x; git commit --no-vx"',
+      'echo "x; git commit --no-edit"',
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should not gate: ${JSON.stringify(command)}`,
+      ).toBe('');
+    }
+  });
+
+  it('finds no bypass in a long run of commits in time that grows with it', async () => {
+    // The scan from each `git commit` runs to the end of its command, so a
+    // command that never ends one is the costly shape.
+    const command = `echo "${'git commit -m x '.repeat(3000)}"`;
+    const started = process.hrtime.bigint();
+    await runPreToolUse(preToolUseStdin('bash', command));
+    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(2000);
+  });
+
+  it('reads a quoted heredoc as a script when it is fed to a shell', async () => {
+    // Quoting a heredoc's delimiter stops the OUTER shell expanding its
+    // body; it says nothing about who reads it. Fed to a shell it is a
+    // script, and its body used to be dropped like a note's, so a plain
+    // commit on one of its lines skipped this rung.
+    for (const command of [
+      "bash <<'EOF'\ngit commit -m x\nEOF",
+      'sh <<"EOF"\n  git push\nEOF',
+      "/bin/bash -s <<'EOF'\nset -e\ngit commit -m x\nEOF",
+      'sudo zsh <<\\EOF\ngit commit -m x\nEOF',
+      "cat setup | bash<<'EOF'\ngit commit -m x\nEOF",
+      "dash <<'EOF'\ngit commit -m x\nEOF",
+      "ksh <<'EOF'\ngit commit -m x\nEOF",
+      "fish <<'EOF'\ngit commit -m x\nEOF",
+      "env FOO=1 /usr/bin/env bash <<-'EOF'\n\tgit commit -m x\n\tEOF",
+    ]) {
+      out.length = 0;
+      expect(
+        await runPreToolUse(preToolUseStdin('bash', command)),
+        `should gate: ${JSON.stringify(command)}`,
+      ).toContain('deny');
+    }
+  });
+
+  it('still drops a quoted heredoc that is written to a file or read as data', async () => {
+    for (const command of [
+      // A file whose name ends in a shell's name is not a shell.
+      "cat > install.sh <<'EOF'\ngit commit -m x\nEOF",
+      "cat > notes-on-bash.md <<'EOF'\ngit commit -m x\nEOF",
+      "tee crash.log <<'EOF'\ngit commit -m x\nEOF",
+      // Nor is a program whose name only begins like one.
+      "shasum <<'EOF'\ngit commit -m x\nEOF",
+      // Another interpreter's source is not shell: a line of it that looks
+      // like a command is not one.
+      "python3 - <<'EOF'\nprint('x')  # then `git push`\nEOF",
+      "node <<'EOF'\n// `git commit -m x`\nEOF",
     ]) {
       out.length = 0;
       expect(
@@ -3453,6 +4180,36 @@ describe('sanctions-check placement guard', () => {
   });
 });
 
+/**
+A CLI path that is in no test's repository.
+*/
+const ELSEWHERE_CLI = path.join(
+  tmpdir(),
+  'guardrails-elsewhere',
+  'node_modules',
+  'guardrails-core',
+  'dist',
+  'cli.mjs',
+);
+
+/**
+ * A guardrails-core under `nodeModules` that resolves the way the hook command
+ * imports it, and the real path its `./cli` export lands on.
+ */
+function writeOwnInstall(nodeModules: string): string {
+  const packageRoot = path.join(nodeModules, 'guardrails-core');
+  mkdirSync(path.join(packageRoot, 'dist'), { recursive: true });
+  writeFileSync(
+    path.join(packageRoot, 'package.json'),
+    JSON.stringify({
+      name: 'guardrails-core',
+      exports: { './cli': './dist/cli.mjs' },
+    }),
+  );
+  writeFileSync(path.join(packageRoot, 'dist', 'cli.mjs'), '');
+  return realpathSync(path.join(packageRoot, 'dist', 'cli.mjs'));
+}
+
 describe('out-of-repo self-check', () => {
   it('refuses to run when resolved from outside the repository', async () => {
     // Node's node_modules walk does not stop at the repo, so an install in an
@@ -3476,6 +4233,60 @@ describe('out-of-repo self-check', () => {
     expect(code).not.toBe(0);
     expect(errors.join('')).toContain(outside);
     expect(errors.join('')).toContain(root);
+  });
+
+  /**
+   * The dogfooding finding: in a fresh worktree `npx guardrails-core` ran an
+   * enclosing checkout's build, and the refusal said only "npm install" -- in
+   * a checkout that HAD its own install and lacked nothing but the bin link.
+   */
+  it('says to install when this checkout has no guardrails-core', async () => {
+    mkdirSync(path.join(root, '.git'));
+
+    await runCommand('verify', [], dependencies({ selfPath: ELSEWHERE_CLI }));
+
+    const said = errors.join('');
+    expect(said).toContain(
+      `pointing outside the repo. Run \`npm ci\` in ${root} to install it ` +
+        `there, then retry.\n`,
+    );
+    expect(said).not.toContain('npm rebuild');
+  });
+
+  it('says how to reach the copy this checkout already has', async () => {
+    mkdirSync(path.join(root, '.git'));
+    const own = writeOwnInstall(path.join(root, 'node_modules'));
+
+    await runCommand('verify', [], dependencies({ selfPath: ELSEWHERE_CLI }));
+
+    const said = errors.join('');
+    expect(said).toContain(
+      `pointing outside the repo. ${root} has its own copy, at ${own}, ` +
+        'which this command did not reach: `npx guardrails-core` walks up ' +
+        'to an enclosing directory when node_modules/.bin/guardrails-core ' +
+        `is missing. Run \`npm rebuild guardrails-core\` in ${root} to ` +
+        `create that link, or run \`node ${own}\` directly.\n`,
+    );
+    expect(said).not.toContain('npm ci');
+  });
+
+  it('does not count a linked install that points outside as its own', async () => {
+    mkdirSync(path.join(root, '.git'));
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'guardrails-linked-'));
+    try {
+      writeOwnInstall(elsewhere);
+      mkdirSync(path.join(root, 'node_modules'));
+      symlinkSync(
+        path.join(elsewhere, 'guardrails-core'),
+        path.join(root, 'node_modules', 'guardrails-core'),
+      );
+
+      await runCommand('verify', [], dependencies({ selfPath: ELSEWHERE_CLI }));
+
+      expect(errors.join('')).toContain(`Run \`npm ci\` in ${root}`);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it('runs normally when resolved from inside the repository', async () => {
@@ -3981,6 +4792,18 @@ describe('session-start guidance staleness', () => {
     expect(said).toContain(guidancePath);
   });
 
+  it('warns a session that starts in a subdirectory of the repository', async () => {
+    // The scaffold manifest and the vendored docs are named from the
+    // repository's root; asked from below it, both read as absent and a
+    // session opened there was told nothing.
+    scaffoldedAs('guidance as it was written at 0.1.0\n');
+    mkdirSync(path.join(root, '.git'));
+    const below = path.join(root, 'packages', 'web');
+    mkdirSync(below, { recursive: true });
+    await runCommand('session-start', [], dependencies({ cwd: below }));
+    expect(out.join('') + errors.join('')).toContain(guidancePath);
+  });
+
   it('says nothing in a repo that never scaffolded guidance', async () => {
     // The common case, on every session. It must not grow a line.
     expect(await runCommand('session-start', [], dependencies({}))).toBe(0);
@@ -3997,6 +4820,375 @@ describe('session-start guidance staleness', () => {
     utimesSync(stale, new Date(0), new Date(0));
     await runCommand('session-start', [], dependencies({}));
     expect(existsSync(stale)).toBe(false);
+  });
+});
+
+/**
+ * A checkout laid out like this repository: fixer agents written by hand under
+ * `guardrails-plugin/agents/`, and `built` of them copied to `.claude/agents/`
+ * as the build would.
+ */
+function generatesFixerAgents(built: Record<string, string> = {}): void {
+  const source = path.join(root, 'guardrails-plugin', 'agents');
+  mkdirSync(source, { recursive: true });
+  for (const name of ['guardrail-fixer', 'guardrail-fixer-thorough']) {
+    writeFileSync(path.join(source, `${name}.md`), `# ${name}\n`);
+  }
+  const generated = path.join(root, '.claude', 'agents');
+  mkdirSync(generated, { recursive: true });
+  for (const [name, content] of Object.entries(built)) {
+    writeFileSync(path.join(generated, `${name}.md`), content);
+  }
+}
+
+const BOTH_FIXERS_BUILT = {
+  'guardrail-fixer': '# guardrail-fixer\n',
+  'guardrail-fixer-thorough': '# guardrail-fixer-thorough\n',
+};
+
+/**
+ * Found dogfooding: `.claude/agents/` is generated by the build and Claude
+ * Code loads agents when a session starts, so a session that began before the
+ * first build was told to spawn an agent type it did not have.
+ */
+describe('session-start: fixer agents the build has not written', () => {
+  it('says to build and start a new session when none are there', async () => {
+    generatesFixerAgents();
+    expect(await runCommand('session-start', [], dependencies())).toBe(0);
+    expect(errors).toEqual([
+      'guardrails: the fixer agents in .claude/agents/ are missing or behind ' +
+        'guardrails-plugin/agents/ (guardrail-fixer, ' +
+        'guardrail-fixer-thorough). `npm run build` generates them, and a ' +
+        'session loads its agents when it starts: build, then start a new ' +
+        'session. In this one a gate may name a fixer you cannot spawn; ' +
+        'resolve its violations yourself from the manifest it names.\n',
+    ]);
+  });
+
+  it('names only the one that is behind its source', async () => {
+    generatesFixerAgents({
+      ...BOTH_FIXERS_BUILT,
+      'guardrail-fixer-thorough': '# as it was before the last pull\n',
+    });
+    await runCommand('session-start', [], dependencies());
+    expect(errors.join('')).toContain(
+      'guardrails-plugin/agents/ (guardrail-fixer-thorough). ',
+    );
+  });
+
+  it('asks about the fixers this repository configured', async () => {
+    generatesFixerAgents(BOTH_FIXERS_BUILT);
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({ fastFixer: 'house-fixer' }),
+    );
+    writeFileSync(
+      path.join(root, 'guardrails-plugin', 'agents', 'house-fixer.md'),
+      '# house-fixer\n',
+    );
+    await runCommand('session-start', [], dependencies());
+    expect(errors.join('')).toContain(
+      'guardrails-plugin/agents/ (house-fixer). ',
+    );
+  });
+
+  it('says nothing once they are built', async () => {
+    generatesFixerAgents(BOTH_FIXERS_BUILT);
+    await runCommand('session-start', [], dependencies());
+    expect(out.join('') + errors.join('')).toBe('');
+  });
+
+  it('says it to a session that starts in a subdirectory of the repository', async () => {
+    // The source and the generated copies are named
+    // from the repository's root, and a session opened below it was told
+    // nothing.
+    generatesFixerAgents();
+    mkdirSync(path.join(root, '.git'));
+    const below = path.join(root, 'guardrails-core', 'src');
+    mkdirSync(below, { recursive: true });
+    await runCommand('session-start', [], dependencies({ cwd: below }));
+    expect(errors.join('')).toContain(
+      'guardrails-plugin/agents/ (guardrail-fixer, guardrail-fixer-thorough). ',
+    );
+  });
+});
+
+/**
+The note a pointer carries when the fixer it names has no definition here.
+*/
+const noDefinitionFor = (fixer: string, manifest: string): string =>
+  ` NOTE: this checkout has no definition for ${fixer} ` +
+  `(.claude/agents/${fixer}.md is missing: \`npm run build\` generates it, ` +
+  'and a session loads its agents when it starts). If you cannot spawn it, ' +
+  `read .guardrails/state/${manifest}.last.json and resolve the violations ` +
+  'yourself; then build and start a new session.';
+
+/**
+ * A commit blocked by `rules`, one finding each on `src/foo.ts`. The eslint
+ * adapter passes a rule id through untouched, which is all the pointer
+ * reads; the `dupes` analyzer's own output is `fallow-adapter.test.ts`'s.
+ */
+function blockedBy(...rules: string[]): CliDependencies {
+  const base = blockingPreToolUseDependencies('block');
+  const eslintJson = JSON.stringify([
+    {
+      filePath: path.join(root, 'src/foo.ts'),
+      messages: rules.map((ruleId, index) => ({
+        ruleId,
+        severity: 2,
+        message: 'x',
+        line: index + 1,
+      })),
+    },
+  ]);
+  return {
+    ...base,
+    exec: (command, args, options) =>
+      [command, ...args].join(' ').includes('eslint')
+        ? Promise.resolve(ok(eslintJson))
+        : base.exec(command, args, options),
+  };
+}
+
+describe('a denied commit whose manifest holds duplication findings', () => {
+  it("says the extraction into a new module is the main agent's", async () => {
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      blockedBy('fallow/code-duplication', 'no-console'),
+    );
+    expect(out.join('')).toContain(
+      'then commit again. 1 of them are duplication findings ' +
+        '(fallow/code-duplication): where the fix is a NEW module that both ' +
+        'copies import, that extraction is yours to do',
+    );
+  });
+
+  it('says nothing about extraction when nothing is duplicated', async () => {
+    await runCommand('gate', ['--mode=pretooluse'], blockedBy('no-console'));
+    expect(out.join('')).toContain('then commit again.');
+    expect(out.join('')).not.toContain('duplication findings');
+  });
+
+  it('says nothing about extraction while another fixer holds the file', async () => {
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    saveLeases(directory, [
+      {
+        owner: 'stop:sid',
+        manifestPath: '.guardrails/state/sid.last.json',
+        fixerAgent: 'guardrail-fixer-thorough',
+        files: ['src/foo.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      blockedBy('fallow/code-duplication'),
+    );
+    expect(out.join('')).toContain('do NOT spawn a fixer yet');
+    expect(out.join('')).not.toContain('duplication findings');
+  });
+});
+
+/**
+The reason a Stop is blocked with, on a failing verify.
+*/
+async function blockedStopReason(...dialect: string[]): Promise<string> {
+  await runCommand(
+    'gate',
+    ['--mode=stop', ...dialect],
+    dependencies({
+      exec: failingVerifyExec(),
+      readStdin: () => Promise.resolve(JSON.stringify({ cwd: root })),
+    }),
+  );
+  return (JSON.parse(out.join('')) as { reason: string }).reason;
+}
+
+/**
+The reason a `git commit` through a shell tool is denied with.
+*/
+async function deniedCommitReason(...dialect: string[]): Promise<string> {
+  await runCommand(
+    'gate',
+    ['--mode=pretooluse', ...dialect],
+    blockingPreToolUseDependencies('block'),
+  );
+  const printed = JSON.parse(out.join('')) as {
+    permissionDecisionReason?: string;
+    hookSpecificOutput?: { permissionDecisionReason: string };
+  };
+  return (
+    printed.hookSpecificOutput?.permissionDecisionReason ??
+    printed.permissionDecisionReason ??
+    ''
+  );
+}
+
+/**
+An eslint run with one error and two warnings, for a Stop to be blocked by.
+*/
+function errorAndWarningsExec(): Exec {
+  const eslintJson = JSON.stringify([
+    {
+      filePath: path.join(root, 'src/foo.ts'),
+      messages: [
+        { ruleId: 'no-console', severity: 2, message: 'x', line: 2 },
+        { ruleId: 'prefer-const', severity: 1, message: 'y', line: 3 },
+        { ruleId: 'prefer-const', severity: 1, message: 'y', line: 4 },
+      ],
+    },
+  ]);
+  const inner = failingVerifyExec();
+  return (command, args, options) =>
+    [command, ...args].join(' ').includes('eslint')
+      ? Promise.resolve(ok(eslintJson))
+      : inner(command, args, options);
+}
+
+/**
+What a Stop over `exec` prints.
+*/
+async function stopOn(exec: Exec): Promise<string> {
+  await runCommand(
+    'gate',
+    ['--mode=stop'],
+    dependencies({
+      exec,
+      readStdin: () => Promise.resolve(JSON.stringify({ cwd: root })),
+    }),
+  );
+  return out.join('');
+}
+
+describe('a blocked Stop that also raised warnings', () => {
+  it('says how many warnings did not block, after the pointer', async () => {
+    const printed = JSON.parse(await stopOn(errorAndWarningsExec())) as {
+      reason: string;
+    };
+    expect(
+      printed.reason.endsWith(
+        'Then try to stop again. 2 warning(s) did not block and are not in ' +
+          'the manifest: prefer-const ×2.',
+      ),
+    ).toBe(true);
+  });
+
+  it('says nothing about warnings when the turn raised none', async () => {
+    expect(await stopOn(failingVerifyExec())).not.toContain('warning(s)');
+  });
+});
+
+describe('a gate that names a fixer this checkout has not built', () => {
+  it('tells a blocked Stop what to do when the fixer cannot be spawned', async () => {
+    generatesFixerAgents();
+    const reason = await blockedStopReason();
+    expect(reason).toContain(
+      `Then try to stop again.${noDefinitionFor('guardrail-fixer', 'default')}`,
+    );
+    expect(reason.endsWith('start a new session.')).toBe(true);
+  });
+
+  it('adds nothing to a blocked Stop whose fixer is built', async () => {
+    generatesFixerAgents(BOTH_FIXERS_BUILT);
+    const reason = await blockedStopReason();
+    expect(reason.endsWith('Then try to stop again.')).toBe(true);
+  });
+
+  it('adds nothing to a blocked Stop for a host that loads no Claude agents', async () => {
+    generatesFixerAgents();
+    const reason = await blockedStopReason('--dialect=copilot');
+    expect(reason.endsWith('Then try to stop again.')).toBe(true);
+  });
+
+  it('tells a denied commit the same', async () => {
+    generatesFixerAgents();
+    const reason = await deniedCommitReason();
+    expect(reason).toContain(
+      `then commit again.${noDefinitionFor('guardrail-fixer', 'nosession-commit')}`,
+    );
+    expect(reason.endsWith('start a new session.')).toBe(true);
+  });
+
+  it('adds nothing to a denied commit whose fixer is built', async () => {
+    generatesFixerAgents(BOTH_FIXERS_BUILT);
+    const reason = await deniedCommitReason();
+    expect(reason.endsWith('then commit again.')).toBe(true);
+  });
+
+  it('adds nothing to a denied commit for a host that loads no Claude agents', async () => {
+    generatesFixerAgents();
+    const reason = await deniedCommitReason('--dialect=copilot');
+    expect(reason.endsWith('then commit again.')).toBe(true);
+  });
+
+  /**
+   * "Do NOT spawn a fixer yet ... wait for that one to
+   * report" and "resolve the violations yourself" cannot both be said: the
+   * second sends the agent into files the first says a fixer is editing.
+   */
+  it('does not tell a denied commit to resolve them itself while it is told to wait', async () => {
+    generatesFixerAgents();
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    saveLeases(directory, [
+      {
+        owner: 'stop:sid',
+        manifestPath: '.guardrails/state/sid.last.json',
+        fixerAgent: 'guardrail-fixer-thorough',
+        files: ['src/foo.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+    const reason = await deniedCommitReason();
+    expect(reason).toContain('do NOT spawn a fixer yet');
+    expect(reason.endsWith('to report, then commit again.')).toBe(true);
+  });
+
+  it('does not tell a blocked Stop to resolve them itself while it is told to wait', async () => {
+    generatesFixerAgents();
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    saveLeases(directory, [
+      {
+        owner: 'commit:default-commit',
+        manifestPath: '.guardrails/state/default-commit.last.json',
+        fixerAgent: 'guardrail-fixer-thorough',
+        files: ['src/foo.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+    const reason = await blockedStopReason();
+    expect(reason).toContain('do NOT spawn a fixer yet');
+    expect(reason.endsWith('to report, then try to stop again.')).toBe(true);
+  });
+
+  it('says it under the findings a git hook prints', async () => {
+    generatesFixerAgents();
+    await runCommand(
+      'gate',
+      ['--mode=commit'],
+      blockingCommitDependencies('block'),
+    );
+    expect(errors.at(-1)).toBe(
+      `guardrails:${noDefinitionFor('guardrail-fixer', 'nosession-commit')}\n`,
+    );
+  });
+
+  it('prints no such line from a git hook whose fixer is built', async () => {
+    generatesFixerAgents(BOTH_FIXERS_BUILT);
+    await runCommand(
+      'gate',
+      ['--mode=commit'],
+      blockingCommitDependencies('block'),
+    );
+    expect(errors.join('')).not.toContain('NOTE');
+    expect(errors.at(-1)).toContain('instead of working through it inline.');
   });
 });
 
@@ -4201,6 +5393,89 @@ function shellStdin(command: string, extra: Record<string, unknown> = {}) {
     ...extra,
   });
 }
+
+/**
+The reason an ancestor's copy of the CLI denies a `git commit` with.
+*/
+async function installRemedyOnCommit(): Promise<string> {
+  await runCommand(
+    'gate',
+    ['--mode=pretooluse'],
+    ancestorInstall(shellStdin('git commit -m x')),
+  );
+  const printed = JSON.parse(out.join('')) as {
+    hookSpecificOutput: { permissionDecisionReason: string };
+  };
+  return printed.hookSpecificOutput.permissionDecisionReason;
+}
+
+/**
+ * The owner's ruling on the hardening lane's fourth question (2026-11-27):
+ * message only. This refusal is shown to exactly the session that began
+ * before its checkout was installed, which in a checkout that BUILDS its
+ * fixer agents is a session that cannot have loaded them. So it says to start
+ * a new one -- and writes nothing: a copy of the CLI the code does not trust
+ * leaves no marker behind for a later gate to read.
+ */
+describe('the install remedy, where the install also builds the fixer agents', () => {
+  const NEW_SESSION =
+    ' Afterwards, start a new session: that install also builds this ' +
+    "checkout's fixer agents (guardrail-fixer, guardrail-fixer-thorough), " +
+    'and a session loads its agents when it starts, so this one cannot ' +
+    'spawn the fixer a gate names.';
+
+  it('tells a denied git write to start a new session after installing', async () => {
+    generatesFixerAgents();
+    expect(await installRemedyOnCommit()).toBe(
+      'guardrails: guardrails-core is not installed in this checkout ' +
+        `(${root}) -- the copy that ran belongs to an enclosing directory, ` +
+        'which is what a fresh worktree nested inside another checkout ' +
+        `resolves to. Run \`npm ci\` in ${root}, then retry.${NEW_SESSION}`,
+    );
+  });
+
+  it('tells a blocked stop the same', async () => {
+    generatesFixerAgents();
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      ancestorInstall(JSON.stringify({ cwd: root })),
+    );
+    const decision = JSON.parse(out.join('')) as { reason: string };
+    expect(decision.reason.endsWith(`then retry.${NEW_SESSION}`)).toBe(true);
+  });
+
+  it('names only the agents the install has still to build', async () => {
+    generatesFixerAgents({ 'guardrail-fixer': '# guardrail-fixer\n' });
+    const reason = await installRemedyOnCommit();
+    expect(reason).toContain(
+      "checkout's fixer agents (guardrail-fixer-thorough), and a session",
+    );
+  });
+
+  it('says only to install and retry once the agents are built', async () => {
+    generatesFixerAgents(BOTH_FIXERS_BUILT);
+    const reason = await installRemedyOnCommit();
+    expect(reason.endsWith(`Run \`npm ci\` in ${root}, then retry.`)).toBe(
+      true,
+    );
+  });
+
+  it('says only to install and retry in a checkout that builds no agents', async () => {
+    // A consumer's agents are committed files: its session loaded them when
+    // it started, install or no install, and has no reason to end.
+    const reason = await installRemedyOnCommit();
+    expect(reason.endsWith(`Run \`npm ci\` in ${root}, then retry.`)).toBe(
+      true,
+    );
+  });
+
+  it('leaves nothing behind in the checkout', async () => {
+    generatesFixerAgents();
+    await installRemedyOnCommit();
+    expect(existsSync(path.join(root, '.guardrails'))).toBe(false);
+  });
+});
 
 describe('an untrusted install never fails open, and never denies everything', () => {
   it('denies a git write with the install remedy', async () => {
@@ -4911,6 +6186,290 @@ describe('gate --mode=push: a push that never gets the mutation lock', () => {
 });
 
 /**
+ * The dogfooding finding behind this block: with the mutation lock busy, a
+ * commit that had two real errors was reported as "9 violation(s)" and all
+ * nine were handed to a fixer, seven of them `guardrails/mutation-deferred`
+ * warnings whose own text is "Nothing to do". A pointer counts, and a manifest
+ * holds, what blocks.
+ */
+/**
+One eslint error on `src/feature.ts`, and a lock that never frees.
+*/
+function busyLockWithAnError(): Exec {
+  const eslintJson = JSON.stringify([
+    {
+      filePath: path.join(root, 'src/feature.ts'),
+      messages: [
+        {
+          ruleId: 'no-console',
+          severity: 2,
+          message: 'Unexpected console.',
+          line: 1,
+        },
+      ],
+    },
+  ]);
+  const inner = lockHeldExec('src/feature.ts\nsrc/other.ts');
+  return (command, args, options) =>
+    [command, ...args].join(' ').includes('eslint')
+      ? Promise.resolve(ok(eslintJson))
+      : inner(command, args, options);
+}
+
+/**
+A repo with stryker and eslint declared, and `analyzers` over the defaults.
+*/
+function configureBusyLockRepo(analyzers: Record<string, string>): void {
+  writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({
+      devDependencies: { '@stryker-mutator/core': '*', eslint: '*' },
+    }),
+  );
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({
+      enforcement: 'block',
+      analyzers: {
+        tsc: 'off',
+        knip: 'off',
+        'dependency-cruiser': 'off',
+        dupes: 'off',
+        ...analyzers,
+      },
+    }),
+  );
+  mkdirSync(path.join(root, 'src'), { recursive: true });
+  writeFileSync(path.join(root, 'src', 'feature.ts'), 'export {};\n');
+  writeFileSync(path.join(root, 'src', 'other.ts'), 'export {};\n');
+}
+
+/**
+The deny reason a Claude Code `git commit` through Bash is given.
+*/
+async function commitThroughBash(exec: Exec): Promise<string> {
+  const stdin = JSON.stringify({
+    cwd: root,
+    session_id: 'sid',
+    tool_name: 'Bash',
+    tool_input: { command: 'git commit -m x' },
+  });
+  await runCommand(
+    'gate',
+    ['--mode=pretooluse'],
+    dependencies({ exec, readStdin: () => Promise.resolve(stdin) }),
+  );
+  const printed = JSON.parse(out.join('')) as {
+    hookSpecificOutput: { permissionDecisionReason: string };
+  };
+  return printed.hookSpecificOutput.permissionDecisionReason;
+}
+
+/**
+The manifest a block wrote under `id`.
+*/
+function manifestOf(id: string): Violation[] {
+  return JSON.parse(
+    readFileSync(path.join(stateDirectory(root), `${id}.last.json`), 'utf8'),
+  ) as Violation[];
+}
+
+describe('a blocked commit while the mutation lock is busy', () => {
+  beforeEach(() => {
+    vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('counts the error and not the two deferrals in the deny', async () => {
+    configureBusyLockRepo({});
+    const reason = await commitThroughBash(busyLockWithAnError());
+    expect(reason).toContain(
+      'guardrails: 1 violation(s), 0 added suppression(s). ',
+    );
+  });
+
+  it('hands the fixer the error and not the deferrals', async () => {
+    configureBusyLockRepo({});
+    await commitThroughBash(busyLockWithAnError());
+    expect(
+      manifestOf('sid-commit').map((violation) => [
+        violation.ruleId,
+        violation.file,
+      ]),
+    ).toEqual([['no-console', 'src/feature.ts']]);
+  });
+
+  it('routes on what blocks: a warning in a loose class does not pick the thorough fixer', async () => {
+    // `guardrails/mutation-deferred` is not loose, so the loose warning here
+    // is an eslint one, at severity 1, beside the blocking no-console error.
+    configureBusyLockRepo({ stryker: 'off' });
+    const eslintJson = JSON.stringify([
+      {
+        filePath: path.join(root, 'src/feature.ts'),
+        messages: [
+          { ruleId: 'no-console', severity: 2, message: 'x', line: 1 },
+          {
+            ruleId: 'vitest/expect-expect',
+            severity: 1,
+            message: 'y',
+            line: 2,
+          },
+        ],
+      },
+    ]);
+    const inner = changedExec('src/feature.ts');
+    const reason = await commitThroughBash((command, args, options) =>
+      [command, ...args].join(' ').includes('eslint')
+        ? Promise.resolve(ok(eslintJson))
+        : inner(command, args, options),
+    );
+    expect(reason).toContain('Spawn the guardrail-fixer subagent');
+  });
+
+  it('says in the deny to run the push rung before reporting done (#229)', async () => {
+    configureBusyLockRepo({});
+    expect(await commitThroughBash(busyLockWithAnError())).toContain(
+      'then commit again. Also, mutation testing was deferred for 2 file(s) because the mutation ' +
+        'lock is busy, so this rung did not measure them: before you report ' +
+        'done, run `guardrails gate --mode=push` in the background.',
+    );
+  });
+
+  it('says it after a wait too, when a Stop-rung fixer holds the file', async () => {
+    configureBusyLockRepo({});
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    saveLeases(directory, [
+      {
+        owner: 'stop:sid',
+        manifestPath: '.guardrails/state/sid.last.json',
+        fixerAgent: 'guardrail-fixer',
+        files: ['src/feature.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+    const reason = await commitThroughBash(busyLockWithAnError());
+    expect(reason).toContain('guardrails: 1 violation(s), ');
+    expect(reason).toContain(
+      'Wait for that guardrail-fixer to report, then commit again. Also, ' +
+        'mutation testing was deferred for 2 file(s)',
+    );
+  });
+
+  it('ends a wait with no deferral on the instruction to commit again', async () => {
+    configureBusyLockRepo({ stryker: 'off' });
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    saveLeases(directory, [
+      {
+        owner: 'stop:sid',
+        manifestPath: '.guardrails/state/sid.last.json',
+        fixerAgent: 'guardrail-fixer',
+        files: ['src/feature.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+    const reason = await commitThroughBash(busyLockWithAnError());
+    expect(
+      reason.endsWith('guardrail-fixer to report, then commit again.'),
+    ).toBe(true);
+  });
+
+  /**
+   * A warning is in neither the manifest nor the count,
+   * and a blocked PreToolUse prints nothing but its pointer, so an advisory
+   * raised on a blocked iteration was seen by nobody.
+   */
+  it('says in the deny how many warnings did not block, and which rules', async () => {
+    configureBusyLockRepo({});
+    expect(await commitThroughBash(busyLockWithAnError())).toContain(
+      ' 2 warning(s) did not block and are not in the manifest: ' +
+        'guardrails/mutation-deferred ×2.',
+    );
+  });
+
+  it('says nothing about warnings in a deny that has none', async () => {
+    configureBusyLockRepo({ stryker: 'off' });
+    expect(await commitThroughBash(busyLockWithAnError())).not.toContain(
+      'warning(s)',
+    );
+  });
+
+  it('says nothing about the push rung in a deny with no deferral', async () => {
+    configureBusyLockRepo({ stryker: 'off' });
+    const reason = await commitThroughBash(busyLockWithAnError());
+    expect(reason).toContain('1 violation(s)');
+    expect(reason).not.toContain('gate --mode=push');
+    expect(reason.endsWith('then commit again.')).toBe(true);
+  });
+
+  it('says it on the hook surface too, where the commit is blocked', async () => {
+    configureBusyLockRepo({});
+    expect(
+      await runCommand(
+        'gate',
+        ['--mode=commit'],
+        dependencies({ exec: busyLockWithAnError() }),
+      ),
+    ).toBe(1);
+    const said = errors.join('');
+    expect(said).toContain(
+      'guardrails: mutation testing was deferred for 2 file(s) because the ' +
+        'mutation lock is busy, so this rung did not measure them: before ' +
+        'you report done, run `guardrails gate --mode=push` in the ' +
+        'background.\n',
+    );
+    // The warnings stay in a developer's terminal; only the manifest drops
+    // them, and the line that names it says which part it holds.
+    expect(said).toContain('[guardrails/mutation-deferred]');
+    expect(said).toContain(
+      'guardrails: the blocking findings above are also written to ' +
+        '.guardrails/state/nosession-commit.last.json',
+    );
+    expect(manifestOf('nosession-commit')).toHaveLength(1);
+  });
+
+  it('says it when the deferral is all there is and the commit passes (#229)', async () => {
+    configureBusyLockRepo({ eslint: 'off' });
+    expect(
+      await runCommand(
+        'gate',
+        ['--mode=commit'],
+        dependencies({ exec: lockHeldExec('src/feature.ts') }),
+      ),
+    ).toBe(0);
+    expect(errors.join('')).toContain(
+      'guardrails: mutation testing was deferred for 1 file(s) because the ' +
+        'mutation lock is busy',
+    );
+  });
+
+  it('is silent about the push rung on a commit that deferred nothing', async () => {
+    configureBusyLockRepo({ stryker: 'off' });
+    expect(
+      await runCommand(
+        'gate',
+        ['--mode=commit'],
+        dependencies({ exec: busyLockWithAnError() }),
+      ),
+    ).toBe(1);
+    // Every line, so a note printed with nothing to say is seen too.
+    expect(errors).toEqual([
+      'src/feature.ts:1 [no-console] Unexpected console. (eslint)\n',
+      'guardrails: the blocking findings above are also written to ' +
+        '.guardrails/state/nosession-commit.last.json — an agent can spawn ' +
+        'the guardrail-fixer subagent against that path instead of working ' +
+        'through it inline.\n',
+    ]);
+  });
+});
+
+/**
  * A machine with `lockf`, whose lock is busy or free, and whose `ps` lists
  * lockf 400 holding the lock for stryker 500 with `waiting` others queued.
  */
@@ -5086,6 +6645,61 @@ describe('pretooluse leaves a push to the pre-push hook that gates it', () => {
         'git push -u origin HEAD',
         hookedExec('.githooks/pre-push'),
       ),
+    ).toBe('');
+  });
+
+  it.each([
+    // Failing closed: a line with git in it keeps its strings, so the commit
+    // named in the echo counts and this is not a plain push.
+    ['names a commit', 'git push && echo "pushed; git commit next"'],
+    // Whatever shell that string is typed into, the push gate must not be
+    // left to a hook the string says to skip.
+    [
+      'carries a hook bypass',
+      'git push && tmux send-keys "true; git push --no-verify" Enter',
+    ],
+    [
+      'carries a commit with -n',
+      'git push && tmux send-keys "true; git commit -n -m x" Enter',
+    ],
+  ])('gates a push here when a string beside it %s', async (_what, command) => {
+    writeHook('.githooks/pre-push', GATED_HOOK);
+    expect(
+      await pushVerdict(command, hookedExec('.githooks/pre-push')),
+    ).toContain('deny');
+  });
+
+  it.each([
+    'git push --no-verif',
+    'git push --no-veri origin HEAD',
+    'git -c core.hookspath=/dev/null push',
+    'git -c CORE.HOOKSPATH=/dev/null push',
+    'git --config-env=core.hookspath=NOWHERE push',
+    // In a quoted heredoc fed to a shell, whose body is no longer dropped.
+    "bash <<'EOF'\ngit push --no-verify\nEOF",
+    // With a commit beside it that only shows once the quote marks are gone.
+    `git push && bash -c 'true'';'" git commit -m x"`,
+    // Where the hooks path can be in a file the command points git at.
+    'GIT_CONFIG_GLOBAL=/tmp/other.gitconfig git push',
+    'HOME=/tmp/elsewhere git push',
+    'git -c include.path=/tmp/other.gitconfig push',
+    // Where git is not in command position.
+    'env git push --no-verify',
+    '! git push --no-verif',
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hookspath GIT_CONFIG_VALUE_0=/dev/null git push',
+  ])('never leaves %s to the pre-push hook it skips', async (command) => {
+    // These were classed as a PLAIN push and left to the hook: the one
+    // check they had was the one they were written to avoid.
+    writeHook('.githooks/pre-push', GATED_HOOK);
+    expect(
+      await pushVerdict(command, hookedExec('.githooks/pre-push')),
+    ).toContain('deny');
+  });
+
+  it('leaves a dry-run push to its hook: -n is no bypass there', async () => {
+    writeHook('.githooks/pre-push', GATED_HOOK);
+    expect(
+      await pushVerdict('git push -n', hookedExec('.githooks/pre-push')),
     ).toBe('');
   });
 

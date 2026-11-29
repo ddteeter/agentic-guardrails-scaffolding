@@ -452,6 +452,9 @@ directories in one command. Unchanged, and still outside the matcher:
   Seen again on #176 (2026-11-19), worse: no fixer had been spawned for the
   `nosession` manifest at all, so "wait for that one" could never end. The
   main agent spawned one against its own session manifest instead.
+  Fixed 2026-11-27 with #216, the other way round from the candidates above:
+  a commit-gate run with no session takes no lease at all (see the hardening
+  lane entry below).
 - **A fixer games the clone detector (2026-11-19, open; found on #176).**
   Given `fallow/code-duplication` findings on four small parsers, one fixer
   extracted a helper. The next, given the clones that were left, rewrote the
@@ -1304,7 +1307,7 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
   - **#216, a stale manifest read as a fixer in progress.** After husky's
     pre-commit blocked, the PreToolUse commit gate refused the next commit
     saying a fixer was already working the manifest, though none had been
-    spawned.
+    spawned. Fixed 2026-11-27 (hardening lane entry below).
   - **#217, fixers can't run the check they fix.** No shell, so every fix
     is blind; two fixes would have failed unchecked, each costing a gate
     round.
@@ -1332,6 +1335,254 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
   - The feature ran on its own development: one push gate re-tested 2
     timed-out mutants under load (load1 15–21), and both were re-scored, not
     confirmed as hangs.
+- **Hardening lane (2026-11-27): small findings from two days of building a
+  Swift pack here with the loop switched on.** One sub-entry per fix, each
+  landed with a test that failed first.
+  - **A blocked commit counted advisory deferrals as violations (fixed
+    2026-11-27; #229's wording with it).** With the mutation lock busy, a
+    commit with two real errors and seven `guardrails/mutation-deferred`
+    warnings was denied as "9 violation(s) … spawn the fixer", and all nine
+    went into the manifest, seven of them saying "Nothing to do". The commit
+    rung now counts, routes on, leases and writes only what blocks
+    (`blockingViolations`); the hook surface still prints the warnings for
+    whoever is reading the terminal. When a commit rung deferred its mutation
+    run, the deny and the hook output now say so in a sentence an agent acts
+    on: run `guardrails gate --mode=push` in the background before reporting
+    done (#229). The Stop rung had the same shape and got the same filter
+    the same day, by the owner's ruling on QUESTIONS.md entry 5: its pointer,
+    its manifest, its lease, its fixer tier and its recurrence tallies now
+    read only what blocks. The tallies are the part worth knowing about: a
+    warning present on three blocked turns used to be reported as a rule
+    that "has failed verification in 3 separate turns".
+  - **A fresh install had no `node_modules/.bin/guardrails-core` (fixed
+    2026-11-27).** The workspace's `bin` points at `dist/cli.mjs`, which only
+    `prepare` builds, after npm has linked bins; npm skips a bin whose target
+    is missing. In a new worktree `npx guardrails-core …` then walked up to an
+    enclosing checkout's build and was refused as "resolved from … which is
+    outside". `prepare` now ends with npm's own bin-linking pass, a
+    `rebuild` of the one workspace with scripts ignored (0.7s, and the right
+    shims on every platform), so one `npm ci` is enough;
+    `fresh-install-bin.test.ts` drives it through real npm in a throwaway
+    workspace, with a control that reproduces the missing link. The refusal
+    now says what to do: `npm ci` where the checkout has no copy, and
+    `npm rebuild guardrails-core` (or `node <path>`) where it has one that the
+    command did not reach.
+  - **The PreToolUse commit gate ran on a `git commit` that was only text
+    in a quoted string (fixed 2026-11-27).** A process listing piped into
+    `grep -E "eslint|tsc|…|git commit"` ran the whole commit gate, stryker
+    included, and was denied with 32 violations for a commit nobody asked
+    for: the alternation puts `git commit` right after a `|`, which the
+    command-position test reads as the start of a pipeline stage.
+    `withoutInertStrings` (`shell-command.ts`) now empties quoted strings before
+    the git-write patterns are matched. It is not a parser, and it is wrong in
+    one direction only: whatever it does not model leaves the command
+    untouched (an unterminated string, `$'…'`, a command substitution inside
+    double quotes, any heredoc), a string handed to a shell to run is kept
+    (`-c`, `eval`, `--exec`), a comment opens no string, and a command naming
+    a hook bypass anywhere is read exactly as before. Known and accepted, in
+    the direction the matcher already accepts for `xargs git commit`: a commit
+    typed into another program as a plain string (through `tmux send-keys`,
+    say) used to match by accident and no longer does; the git-native hook
+    still runs for it. The foreground-wait matcher already had a quote
+    stripper of its own (`withoutQuotedText`), wrong in the opposite direction
+    on purpose: it may only miss a denial, so it drops what follows an
+    unterminated quote. The two stay separate for that reason. The same day,
+    by the owner's ruling on QUESTIONS.md entry 6, the bypass check learned
+    `git commit -n`, the short form of `--no-verify`, alone or in a cluster
+    (`-nm`, `-an`), and only on a commit: `git push -n` is a dry run and
+    `git commit -mn` is a message. Checked against git itself, which also
+    showed that an abbreviated `--no-veri` skips the hook and is not
+    recognised; that one is entry 8, built the same day with the rest of the
+    bypass spellings (next sub-entry).
+  - **The quoted-string fix above was wrong seven ways, and was rebuilt to
+    fail closed (2026-11-27, found by review).** It emptied every string it
+    could not show to be a script, so each shape it had not thought of lost
+    the PreToolUse rung for a plain commit: a script piped or here-stringed to
+    a shell; `-c` in the middle of a flag group; a script in two adjacent
+    quoted pieces; a script assigned to a variable; a program other than a
+    shell that runs its argument (`git rebase -x`, `node -e`, `awk`); a shell
+    with other quoting rules; a heredoc whose delimiter is not a word. All
+    seven are one mistake, listing what is dangerous. `withoutInertStrings`
+    now lists what is safe: a string is emptied only when every simple
+    command on the line is one of twenty programs that can only read their
+    strings, named plainly, and the line holds no heredoc, no expansion
+    outside single quotes, no comment and no open string. Everything else is
+    read as it was before the fix existed, so the original finding (a
+    `grep -E` pattern) stays fixed and nothing else moved. Two things the
+    first version bought are given back: a push named in a commit message is
+    a push again, and a string beside a `git push` counts.
+    The seventh shape has its own commit: only a tool named `bash` is read
+    with bash quoting. PowerShell escapes with a backtick and reads a
+    backslash as a character, and there is no pwsh here to test against, so
+    it and a bare `shell` keep their strings.
+  - **Four hook-bypass holes in the PreToolUse gate, on `main` until now
+    (closed 2026-11-27, owner-approved, one commit each).** Each let a commit
+    or push land with no check at either rung: the git hook was skipped, and
+    the gate either did not fire or left the write to that hook.
+    - **Spellings.** The bypass check knew `--no-verify` and `hooksPath`,
+      exactly so. git takes any unambiguous prefix of a long option
+      (`--no-veri`, `--no-verif`) and a config key in any letter case, through
+      `-c`, `--config-env` and the `GIT_CONFIG_*` variables. A push spelled
+      that way was classed as a plain push and left to the hook it skipped.
+      The check now reads all of them, each confirmed against git 2.43 in a
+      repository whose hooks always fail.
+    - **A script piped or here-stringed to a shell.** A string that reaches a
+      shell on its stdin (`echo '…' | sh`, `bash <<< '…'`) has no `-c` before
+      it, so the reader of quotes empties it unless the command names a
+      bypass. Written with a spelling the check did not know, it was emptied,
+      and ran. Closed by the spellings above; a test holds the two inputs,
+      and fails when that pattern is put back.
+    - **A quoted heredoc fed to a shell.** `bash <<'EOF'` with a bypassing
+      commit in its body: a quoted heredoc is a note when it is written to a
+      file and a script when it is fed to a shell, and its body was dropped
+      before the bypass check ran. The bypass is now looked for in the raw
+      command, before anything is dropped, and a command that names one is
+      read whole. The price, pinned by a test: a note that quotes a
+      bypassing commit on a line of its own, or in backticks, is gated too.
+    - **A bypass where git is not in command position.** After a reserved
+      word, a wrapper, a path or a backslash, across a line continuation, or
+      in a string handed to another program, a git write was an accepted
+      miss, "because the git hooks still run". With a bypass on it they do
+      not. A command that names a bypass and has the word `git` in it is now
+      gated whatever its shape, with a push among them judged over the
+      branch. It models no shell and over-matches on purpose: a search for
+      `hooksPath` with `git grep` is gated, and so is a note that names both.
+      Where such a
+      command also moves (`cd`, `-C`, `GIT_DIR` and the like) and holds a git
+      the directory reader could not place, it is refused, because gating
+      this repository would be a pass for a push into another.
+    - **The rule caught its own author within the hour.** The Bash command
+      that wrote these tests, a heredoc holding the test text, was denied by
+      this session's PreToolUse gate: it named a bypass and git. Nothing was
+      staged; the gate ran over the branch because the text also said push,
+      and found one violation in the hook's own environment. The tests were
+      written through a file instead. That is the cost in the upgrade notes,
+      met in the first place it could be.
+  - **A second round of bypass shapes, also on `main` (closed 2026-11-27,
+    owner-approved).** The detection moved to `hook-bypass.ts`, where it is
+    tested directly. Now read as a bypass: `-n` on a commit reached through
+    an alias, or on any subcommand it is not known to mean something else
+    for; `-n` written after a separator inside a quoted message; an alias
+    defined in the command; a config file the command points git at
+    (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `HOME`, `XDG_CONFIG_HOME`,
+    `include.path`, `includeIf`). Now seen in command position: a write
+    behind a global option with a separate value, a script assembled from
+    adjacent quoted pieces, a quoted heredoc fed to a shell. `chdir` in any
+    form and `sudo -D` count as a move. A bypass that only reads as one with
+    its quotes and backslashes removed is refused outright. Every shape was
+    confirmed against git 2.43 first. What a text gate cannot stop (a word
+    built by shell expansion, hook-less plumbing, a script in a file, what
+    an earlier command stored) is stated as a limit in the upgrade notes, by
+    class. A last pass the same day added `--attr-source` and
+    `--super-prefix` to the options read with a separate value, took escaped
+    separators out of the scan for `-n`, and taught the list of moves a
+    `cwd` option, `find -execdir`, `--directory` and tmux's start directory.
+  - **Autofix traded one lint error for another (fixed 2026-11-27, in this
+    repo's own config).** PostToolUse `eslint --fix` rewrote
+    `readSource: () => undefined` to `readSource: () => {}`:
+    `unicorn/no-useless-undefined` is fixable and checks arrow bodies by
+    default, and the result is a `@typescript-eslint/no-empty-function` error
+    with no fix. Reconciled the pair with `checkArrowFunctionBody: false`
+    rather than dropping the rule's fix: ESLint has no per-rule switch for
+    fixes, an arrow whose body is `undefined` is the explicit spelling of
+    "returns nothing on purpose", and the rule's other checks keep their fix.
+    `drift/autofix-trade.test.ts` holds it against the real plugins, with a
+    control that reproduces the trade. `main` has no SEEDED ESLint config to
+    fix this in (`init` never writes one), so consumers still meet it in a
+    config they wrote; the general cure is #215's, a fix that leaves a new
+    error is reverted. See QUESTIONS.md. Filed by the owner the same day as
+    #253, to schedule after the release.
+  - **A session that started before the first build could not spawn the
+    fixer the gate named (partly fixed 2026-11-27).** `.claude/agents/` is
+    generated by `npm run build` and gitignored, and Claude Code loads agents
+    when a session starts, so a fresh clone's first session met "spawn the
+    guardrail-fixer" with no such agent type. `session-start` now says so when
+    a configured fixer's generated copy is missing or differs from
+    `guardrails-plugin/agents/` (build, then start a new session), and the
+    Stop, PreToolUse and git-hook pointers name the fallback when the fixer
+    they name has no definition on disk. Both read the disk, and only in a
+    checkout that has the source directory, so consumers see nothing new.
+    What that leaves, and why it is "partly": before the first build there is
+    no CLI for the SessionStart hook to run, and once the session has built,
+    the files exist, so the gate cannot tell that this session never loaded
+    them. See QUESTIONS.md. The owner's ruling on entry 4, the same day, was
+    message only: the "not installed in this checkout … run `npm ci`"
+    refusal, which is shown to exactly the session that predates its
+    install, now adds "afterwards, start a new session" where that install
+    also builds the fixer agents. No marker is written, because that refusal
+    runs in a copy of the CLI the code does not trust; so a later gate in
+    that session still names the fixer plainly.
+  - **Three message findings from review of the two entries above (fixed
+    2026-11-27).** A pointer that said to WAIT for another rung's fixer also
+    got the missing-fixer note's "resolve the violations yourself", which is
+    an instruction to edit under a fixer that holds the files (#76); the
+    note is now withheld from a wait, and names its manifest by path instead
+    of "that manifest". Warnings set aside from the manifest were also set
+    aside from view on a blocked PreToolUse or Stop, which prints only its
+    pointer; the pointer now counts them by rule. And `session-start` asked
+    about unbuilt fixers from the directory the session started in, so one
+    opened below the repository's root was told nothing; it asks from the
+    root.
+  - **A duplication fix needed a new file, and the fixer may not create one
+    (pointer fixed 2026-11-27; the scope-lock is unchanged).** Four
+    `fallow/code-duplication` findings between two new adapters wanted a
+    third file both import. The fixer, scope-locked to the files the manifest
+    names, put the shared helper inside one adapter: green, and a dependency
+    pointing the wrong way. The smaller of the two candidates is done: a
+    pointer that orders a spawn (Stop and commit rungs) now says, when the
+    manifest holds duplication findings, that extraction into a new module is
+    the main agent's to do. Left as it was: the lock itself, and the fixer
+    prompt, which still does not tell a fixer to report such a finding back
+    instead of forcing it into a named file. #108 is the neighbouring case (a
+    finding on a file no fixer may edit) and is not touched.
+  - **#216: a manifest left by a blocked hook run was read as a fixer
+    already in progress (fixed 2026-11-27).** `.husky/pre-commit` runs the
+    commit gate with no session, and its block claimed the files it named
+    (a lease owned by `commit:nosession-commit`) although nobody is known to
+    have spawned the fixer it suggests. The session's next commit through the
+    PreToolUse gate read that claim as a fixer at work and said to wait for
+    it; after an inline fix the only way through was deleting the manifest.
+    Done as the issue's second proposal, in one change: a commit-gate run
+    with no session settles its lease cycle as a rung that named nobody, so
+    it takes no claim and releases any an earlier version left. It still
+    reports an overlap it OBSERVES. The cost, accepted: when an agent does
+    spawn a fixer against the hook's manifest, the Stop rung no longer knows
+    those files are held, so the two-fixers-in-one-file guard (#76) does not
+    cover that fixer. Recording a spawn when it happens (the issue's first
+    proposal) is what would close that, and nothing here records one.
+  - **#55: the dependency-cruiser seed did not exclude `.stryker-tmp/`
+    (fixed 2026-11-27).** `init` seeds both that config and
+    `stryker.conf.json`, so it knows a mutation run leaves a sandbox, and an
+    interrupted one leaves it behind; `.gitignore` hides it from git only. An
+    adopter's commit gate then failed on its own architecture rule, reported
+    against a copied file. The seeded `exclude` now names the sandbox at any
+    depth. SEED-ONCE, so a config already seeded is not rewritten: the
+    unreleased upgrade notes tell an adopter to add it. This repo's own
+    `.dependency-cruiser.cjs` is not the seed and was left alone: its two
+    path rules are anchored at `^guardrails-core/src`, which a sandbox path
+    does not match, and a copy has no cycle its source lacks.
+  - **Seen while running this lane, and not fixed (2026-11-27, open).**
+    - **A duplicate export name passed every commit-rung check and failed
+      only `check:graph`, at the end of the pre-push script.** Item 3 first
+      named its function `withoutQuotedText`, which `foreground-wait.ts`
+      already exports. tsc, eslint and knip were content at the commit
+      rung; fallow's duplicate-exports check runs after the push gate's
+      mutation run and the coverage run, so one name cost a 17-minute push.
+      Candidate: fallow's dead-code pass at the commit rung, where it takes
+      a fraction of a second.
+    - **The hook surface named a fixer the session could not spawn, twice.**
+      A cloud session has the agent types its harness defines and no
+      `guardrail-fixer-thorough`; both blocks (surviving mutants) were worked
+      from the printed lines. Item 5 covers a checkout that has not built
+      its agents, not a host that never loads them.
+    - **The suite assumes it is not root and that `NODE_PATH` is unset.**
+      Eleven tests fail on untouched `main` in a container that is both
+      (QUESTIONS.md, entry 1).
+    - **A cost test found a real quadratic.** Item 3's scanner sliced the
+      string it was still building, which costs that string's whole length
+      each time; the timing test written to pin "linear" failed on the
+      first honest input, at 1.9s for 360KB. It reads the command instead
+      and takes 12ms.
 
 ## Roadmap: analyzer opt-in (pack composition, not all-or-nothing) — shipped
 

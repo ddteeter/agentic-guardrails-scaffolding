@@ -78,7 +78,8 @@ import {
 } from './state.js';
 import {
   ADDED_SUPPRESSION_RULE,
-  hasErrors,
+  advisoryViolations,
+  blockingViolations,
   type Violation,
 } from './violation.js';
 import { parseFileList } from './verify/git.js';
@@ -173,6 +174,22 @@ export interface StopGateOptions extends ForwardedVerifyOptions {
 export interface StopGateResult {
   decision: GateDecision;
   auditFindings: AuditFinding[];
+  /**
+   * The warnings this turn's verify raised. They are in neither the manifest
+   * nor the pointer's count, so the caller says how many there were: a
+   * blocked turn must not be the one place an advisory is never seen.
+   */
+  advisories: Violation[];
+  /**
+   * The claim another rung's fixer holds on files this block names (#76), as
+   * the pointer was told of it. The caller must not add "resolve them
+   * yourself" to a pointer that says to wait for that fixer.
+   */
+  waitFor: LeaseOverlap | undefined;
+  /**
+  Repo-relative manifest this rung wrote, for a note that has to name it.
+  */
+  manifestPath: string;
 }
 
 export interface CommitGateOptions extends ForwardedVerifyOptions {
@@ -726,6 +743,10 @@ async function stopGate(
   const snapshotPath = snapshotFile(directory, sessionId);
   const isHadSnapshot = existsSync(snapshotPath);
   const baseline = readSnapshot(snapshotPath);
+  const manifestPath = path.relative(
+    repoRoot,
+    manifestFile(directory, sessionId),
+  );
 
   const diff = await workingDiff(options);
   if (diff.unreadable !== undefined) {
@@ -751,6 +772,9 @@ async function stopGate(
         log,
       },
       auditFindings: [],
+      advisories: [],
+      waitFor: undefined,
+      manifestPath,
     };
   }
   const present = auditDiff(diff.diff);
@@ -780,9 +804,16 @@ async function stopGate(
     : await treeFingerprint(exec, repoRoot, baseBranch);
   const isUnchanged =
     fingerprint !== undefined && loadCleanTree(directory) === fingerprint;
-  const { violations } = isUnchanged
+  // Only what BLOCKS, as at the commit rung: a warning is not a violation to
+  // fix. Left in, it was counted in the pointer, written to the manifest the
+  // fixer reads, claimed as a file somebody is editing, allowed to pick the
+  // fixer's tier, and tallied as a rule that keeps failing -- so a deferral
+  // seen on three blocked turns was reported as a recurring mistake.
+  const { violations: found } = isUnchanged
     ? { violations: [] }
     : await runVerify(verifyOptions);
+  const violations = blockingViolations(found);
+  const advisories = advisoryViolations(found);
   // Guidance rides on the violation so it reaches the fixer through the
   // manifest — the one channel every runtime reads. `runVerify`'s violations
   // are already attributed; `withPackages` is idempotent, so re-applying is a
@@ -794,10 +825,6 @@ async function stopGate(
   );
 
   writeViolations(directory, sessionId, combined);
-  const manifestPath = path.relative(
-    repoRoot,
-    manifestFile(directory, sessionId),
-  );
 
   // Resolved BEFORE the decision, because the overlap is one of its inputs: a
   // commit-rung fixer already editing these files is the one fact that turns
@@ -855,7 +882,13 @@ async function stopGate(
     rmSync(snapshotPath, { force: true });
   }
 
-  return { decision, auditFindings };
+  return {
+    decision,
+    auditFindings,
+    advisories,
+    waitFor: cycle.overlap,
+    manifestPath,
+  };
 }
 
 /** Diff of the branch vs its merge-base with the base branch, so suppressions
@@ -1052,7 +1085,12 @@ async function commitGate(
     options.sanctionedFiles,
   );
   const guided = withGuidance(violations);
-  const isBlocked = hasErrors(guided) || findings.length > 0;
+  // What blocks is what a fixer is handed and what the pointer counts. With
+  // the mutation lock busy, a commit with two errors went out as "9
+  // violation(s)" and a nine-entry manifest, seven of them
+  // `guardrails/mutation-deferred` warnings that say "Nothing to do".
+  const blocking = blockingViolations(guided);
+  const isBlocked = blocking.length > 0 || findings.length > 0;
   // Delegation for the commit rung (#49). The manifest carries the same shape
   // the stop rung writes -- violations plus the audit findings, guidance
   // attached -- so `guardrail-fixer` needs no second format to understand.
@@ -1082,7 +1120,7 @@ async function commitGate(
   }
 
   const combined = forTheFixer(
-    [...guided, ...findings.map((finding) => toViolation(finding))],
+    [...blocking, ...findings.map((finding) => toViolation(finding))],
     options.repoRoot,
   );
   writeViolations(directory, manifestId, combined);
@@ -1109,7 +1147,17 @@ async function commitGate(
   // The same cycle the stop gate runs, so the guard is symmetric: whichever
   // rung fires second is the observer and is the one told to wait.
   const cycle = openLeaseCycle(directory, owner, manifestPath, combined);
-  settleLeaseCycle(cycle, fixerAgent);
+  // Only a session's block claims the files (#216). A git hook's block has no
+  // session: it names a fixer for whoever reads the terminal, and nobody is
+  // known to have spawned one. Its claim used to make the session's next
+  // commit wait for a fixer that did not exist -- after the agent had fixed
+  // the findings itself, the only way through was deleting the manifest. So
+  // it settles as a rung that named nobody, which also releases any claim an
+  // earlier version left under the hook's name.
+  settleLeaseCycle(
+    cycle,
+    options.sessionId === undefined ? undefined : fixerAgent,
+  );
 
   return {
     violations: guided,

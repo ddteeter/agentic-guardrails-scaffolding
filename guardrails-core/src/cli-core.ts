@@ -34,8 +34,13 @@ import {
   type CommitDelegation,
   type CommitGateOptions,
 } from './gate.js';
-import { leaseWaitNote } from './gate-decision.js';
+import {
+  duplicationNote,
+  leaseWaitNote,
+  ruleBreakdown,
+} from './gate-decision.js';
 import { findGitRoot, resolveRepoRoot } from './repo-root.js';
+import { isFixerAgentMissing, unbuiltFixerAgents } from './fixer-agents.js';
 import { repoSourceReader } from './repo-source.js';
 import {
   formatGrantReport,
@@ -86,10 +91,21 @@ import {
   machineLock,
 } from './mutation-lock.js';
 import { foregroundWait, foregroundWaitDenial } from './foreground-wait.js';
+import {
+  GIT_GLOBAL_OPTIONS,
+  hasHookBypass,
+  isAssembledBypass,
+  isBypassingGit,
+  isBypassOutOfReach,
+} from './hook-bypass.js';
 import { lockCommand } from './command-lock.js';
 import { commandTarget } from './command-target.js';
 import { isPushGatedByHook, PUSH_GATE_ARGS } from './push-hook.js';
-import { COMMAND_START, withoutQuotedHeredocBodies } from './shell-command.js';
+import {
+  COMMAND_START,
+  withoutQuotedHeredocBodies,
+  withoutInertStrings,
+} from './shell-command.js';
 import { collectSessionScope, isWithinRepo } from './scope.js';
 import {
   baseReferenceCache,
@@ -113,7 +129,14 @@ import {
 } from './preflight.js';
 import { type PushGate, ship, shipSummary, writeShipStatus } from './ship.js';
 import { withHeartbeat } from './state.js';
-import { hasErrors, isViolation, type Violation } from './violation.js';
+import {
+  advisoryViolations,
+  blockingViolations,
+  hasErrors,
+  isViolation,
+  MUTATION_DEFERRED_RULE,
+  type Violation,
+} from './violation.js';
 import type { Rung } from './verify/analyzer-policy.js';
 import {
   runVerify,
@@ -508,7 +531,7 @@ async function gateStopCommand(
   // Quiet, and cached: this runs on every turn, so it must cost at most one
   // host call per branch per TTL and must not add a line to the hook channel.
   const base = await resolveBase(dependencies, repoRoot, config);
-  const { decision } = await runStopGate({
+  const { decision, advisories, waitFor, manifestPath } = await runStopGate({
     repoRoot,
     sessionId,
     baseBranch: base.base,
@@ -526,10 +549,26 @@ async function gateStopCommand(
     isRetry: input.stopHookActive,
     mutationLock: machineLock(config.mutationLock),
   });
+  const told = {
+    ...decision,
+    message:
+      decision.message +
+      // Read only when the turn is blocked: a turn that ends prints nothing.
+      advisoryNote(advisories) +
+      missingFixerNote({
+        repoRoot,
+        // A decision that names no fixer has no agent to be missing: the
+        // empty name has no source, so it adds nothing.
+        fixerAgent: decision.fixerAgent ?? '',
+        dialect,
+        manifestPath,
+        waitFor,
+      }),
+  };
   const output =
     dialect === 'claude'
-      ? formatStopHookOutput(decision)
-      : formatCopilotStopOutput(decision);
+      ? formatStopHookOutput(told)
+      : formatCopilotStopOutput(told);
   if (decision.outcome === 'release') {
     dependencies.stderr(
       'guardrails: releasing Stop retry with unresolved violations; ' +
@@ -568,15 +607,21 @@ async function gateStopCommand(
  * when a Stop-rung fixer already holds some of these files, this surface is
  * where the instruction to put a SECOND one in them would otherwise be given.
  * The wording mirrors the stop gate's — same facts, this rung's next move.
+ *
+ * The count is of what BLOCKS, which is also all the manifest holds: a
+ * warning is not a violation to fix, and counting seven "Nothing to do"
+ * deferrals beside two errors sent a fixer after nine.
  */
 function commitPointer(
-  violationCount: number,
+  violations: readonly Violation[],
   findingCount: number,
   delegation: CommitDelegation,
 ): string {
   const counts =
-    `guardrails: ${violationCount} violation(s), ` +
+    `guardrails: ${blockingViolations(violations).length} violation(s), ` +
     `${findingCount} added suppression(s). `;
+  const deferred = deferredMutationNote(violations);
+  const after = deferred === undefined ? '' : ` Also, ${deferred}`;
   if (delegation.waitFor !== undefined) {
     return (
       `${counts}Written to ${delegation.manifestPath}, but ` +
@@ -584,14 +629,39 @@ function commitPointer(
       `do NOT spawn a fixer yet: two fixers editing one file lose each ` +
       `other's work, and a dead-code or unused-import finding computed ` +
       `against a file another fixer is changing is not a finding. Wait for ` +
-      `that ${delegation.waitFor.fixerAgent} to report, then commit again.`
+      `that ${delegation.waitFor.fixerAgent} to report, then commit again.` +
+      after
     );
   }
   return (
     `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
     `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.`
+    `commit again.${duplicationNote(violations)}${after}`
   );
+}
+
+/**
+ * What to do about a commit rung that deferred its mutation run (#229), or
+ * `undefined` when nothing was deferred.
+ *
+ * A busy lock defers by design and the push rung re-mutates the whole branch,
+ * so nothing escapes. But a lane that commits and stops leaves its first
+ * sight of the survivors to its pre-push: on one lane, 46 of them. The
+ * per-file advisory says "Nothing to do", which is true of the commit; this
+ * says what is left to do before the work is called done.
+ */
+function deferredMutationNote(
+  violations: readonly Violation[],
+): string | undefined {
+  const deferred = violations.filter(
+    (violation) => violation.ruleId === MUTATION_DEFERRED_RULE,
+  ).length;
+  return deferred === 0
+    ? undefined
+    : `mutation testing was deferred for ${deferred} file(s) because the ` +
+        `mutation lock is busy, so this rung did not measure them: before ` +
+        `you report done, run \`guardrails gate --mode=push\` in the ` +
+        `background.`;
 }
 
 async function gateCommitCommand(
@@ -632,6 +702,10 @@ async function gateCommitCommand(
   // Before the pass/block decision, because it qualifies either one: a gate
   // that blocked still checked less than the adopter thinks it did.
   warnAboutSilentSkips(dependencies, skippedAnalyzers);
+  const deferred = deferredMutationNote(violations);
+  if (deferred !== undefined) {
+    dependencies.stderr(`guardrails: ${deferred}\n`);
+  }
   if (unreadable !== undefined) {
     // Deliberately ABOVE the `enforcement === 'warn'` softening below, and
     // returning 1 unconditionally: `warn` trades a block for a report on
@@ -664,10 +738,21 @@ async function gateCommitCommand(
   // PreToolUse gate before reaching here. So this surface gains the pointer
   // rather than trading the detail for it (#49).
   dependencies.stderr(
-    `guardrails: the above is also written to ${delegation.manifestPath} — ` +
-      `an agent can spawn the ${delegation.fixerAgent} subagent against that ` +
-      `path instead of working through it inline.\n`,
+    `guardrails: the blocking findings above are also written to ` +
+      `${delegation.manifestPath} — an agent can spawn the ` +
+      `${delegation.fixerAgent} subagent against that path instead of ` +
+      `working through it inline.\n`,
   );
+  // A git hook cannot tell which host ran the commit, so it speaks to the one
+  // whose agents can be missing.
+  const unbuilt = missingFixerNote({
+    repoRoot,
+    dialect: 'claude',
+    ...delegation,
+  });
+  if (unbuilt !== '') {
+    dependencies.stderr(`guardrails:${unbuilt}\n`);
+  }
   // `enforcement` governs the commit and preToolUse gates only; the Claude Code
   // Stop loop is deliberately never softened (see RepoConfig.enforcement). Under
   // `warn` the findings are still printed in full above — a zero exit must never
@@ -735,28 +820,6 @@ const SHELL_TOOLS = /^(?:bash|shell|powershell)$/i;
  * `xargs git commit` remain misses, for the reason already recorded -- neither
  * skips the git hooks, so the git-native floor still catches them.
  */
-/**
- * git's global options: a flag token, or `-c`/`-C` plus its separate value.
- *
- * The value alternative requires a NON-`-` first character, and that is what
- * keeps the run linear. Without it the two alternatives can tile the same token
- * sequence two ways -- `-c -c` as one flag-plus-value, or as two flags -- so a
- * run of k flags has Fibonacci(k) equivalent partitions, every one of which a
- * failing overall match must exhaust. That is the textbook `(a|aa)*`
- * catastrophic-backtracking shape, and it was real here: measured 5.69s at 40
- * tokens and 51s at 64, on `input.command` from the Bash PreToolUse hook --
- * the agent's highest-frequency tool, so a long enough command would have hung
- * the session. With the constraint, a token beginning `-` can only be read as
- * a flag and a token that does not can only be a value: exactly one parse.
- *
- * `sonarjs/regex-complexity` cannot see this. Assembling the pattern from
- * `String.raw` fragments -- done to get the literal under the complexity
- * ceiling -- also takes it out of static analysis, which is how this shipped
- * past a lint that had caught the same class before. `cli-core.test.ts` pins
- * the property by TIMING instead: the guarantee is "no exponential path
- * exists", which no example input can assert on its own.
- */
-const GIT_GLOBAL_OPTIONS = String.raw`(?:[ \t]+(?:-[cC][ \t]+[^-\s][^ \t]*|-[^ \t]+))*`;
 const GIT_WRITE = new RegExp(
   `${COMMAND_START}git${GIT_GLOBAL_OPTIONS}[ \t]+(?:commit|push)\\b`,
 );
@@ -767,31 +830,99 @@ const GIT_PUSH = new RegExp(
   `${COMMAND_START}git${GIT_GLOBAL_OPTIONS}[ \t]+push\\b`,
 );
 
+const PUSH_ANYWHERE = /\bpush\b/;
+
+const ASSEMBLED_BYPASS =
+  'guardrails: this command spells a way past the git hooks through quotes ' +
+  'or backslashes: it names one only once they are taken out. It was ' +
+  'refused, not checked. Write the git command plainly, and without the ' +
+  'bypass.';
+
+const OUT_OF_REACH =
+  'guardrails: this command names a way past the git hooks, runs git where ' +
+  'this gate cannot read it (after a wrapper or a path, or inside a string, ' +
+  'a heredoc or a substitution), and changes directory, so the repository ' +
+  'it writes to could not be checked. Run the git write as its own command ' +
+  '(`git -C <dir> ...`), without the bypass.';
+
+/**
+ * The part of a command the git-write patterns are matched against: what the
+ * shell RUNS, with what it merely holds as text taken out -- the bodies of
+ * quoted heredocs, and, for bash, the strings that can only be data.
+ *
+ * What is taken out is exactly where a hook bypass can hide: a quoted heredoc
+ * is a note when it is written to a file and a script when it is fed to a
+ * shell. That is not this function's to guard. `isBypassingGit` asks the RAW
+ * command, before anything here is dropped, and a command that names a
+ * bypass is gated by it whatever this returns.
+ */
+function commandText(input: ShellCall): string {
+  const text = withoutQuotedHeredocBodies(input.command);
+  return input.toolName.toLowerCase() === BASH_TOOL
+    ? withoutInertStrings(text)
+    : text;
+}
+
+/**
+ * Does `pattern` find its git write in what this call runs -- read as it is
+ * written, or read again with the quote marks gone?
+ *
+ * The second reading is for a script put together from adjacent quoted
+ * pieces (`bash -c 'true'';'" git commit"`): the shell joins them into one
+ * word, so the `;` and the `git` are side by side to it and have quote marks
+ * between them to the pattern. Either reading is enough. It over-matches -- a
+ * search that names a separator and a commit as two patterns reads as a
+ * write -- which is the direction to be wrong in.
+ */
+function hasWrite(pattern: RegExp, call: ShellCall): boolean {
+  const text = commandText(call);
+  return pattern.test(text) || pattern.test(text.replaceAll(/['"]/g, ''));
+}
+
+/**
+ * The one tool whose strings are read with bash quoting.
+ *
+ * `SHELL_TOOLS` admits `powershell` and a bare `shell` to this gate as well,
+ * and PowerShell quotes differently: a backtick escapes there and a
+ * backslash is a character, so a string bash would close is still open, and
+ * a commit bash sees inside a string is outside one. A tool this cannot name
+ * as bash keeps its strings, which is how every tool was read before strings
+ * were set aside at all.
+ */
+const BASH_TOOL = 'bash';
+
+/**
+A shell tool's call: the command, and which tool is running it.
+*/
+interface ShellCall {
+  command: string;
+  toolName: string;
+}
+
+function shellCall(input: HookInput): ShellCall {
+  return { command: input.command ?? '', toolName: input.toolName ?? '' };
+}
+
 /**
  * Which change set this git write is judged over. A commit alone is the commit
  * rung, which is staged-scoped like `.husky/pre-commit`; anything with a push
  * in it is judged over the whole branch, as the push rung is.
  */
-function writeScope(command: string): 'staged' | 'branch' {
-  return GIT_PUSH.test(withoutQuotedHeredocBodies(command))
-    ? 'branch'
-    : 'staged';
+function writeScope(call: ShellCall): 'staged' | 'branch' {
+  // A bypassing write git is not in command position for has no `git push`
+  // for the pattern to find; the word is taken for it.
+  const isPush =
+    hasWrite(GIT_PUSH, call) ||
+    (isBypassingGit(call.command) && PUSH_ANYWHERE.test(call.command));
+  return isPush ? 'branch' : 'staged';
 }
-
-/**
- * What takes a push out of reach of its pre-push hook: the flag that skips it,
- * or a hooks path chosen on the command line. A push carrying either is gated
- * here as it always was, whatever the hook says.
- */
-const HOOK_BYPASS = /--no-verify\b|hooksPath/;
 
 /**
  * Is this a push and nothing else -- no commit riding along, no hook bypass --
  * so that the pre-push hook is the gate it will meet?
  */
-function isPlainPush(command: string): boolean {
-  const text = withoutQuotedHeredocBodies(command);
-  return !GIT_COMMIT.test(text) && !HOOK_BYPASS.test(text);
+function isPlainPush(call: ShellCall): boolean {
+  return !hasWrite(GIT_COMMIT, call) && !hasHookBypass(call.command);
 }
 
 /**
@@ -808,7 +939,7 @@ function isShellGitWrite(input: HookInput): boolean {
     SHELL_TOOLS.test(input.toolName) &&
     // Stryker disable next-line ConditionalExpression
     input.command !== undefined &&
-    GIT_WRITE.test(withoutQuotedHeredocBodies(input.command))
+    (hasWrite(GIT_WRITE, shellCall(input)) || isBypassingGit(input.command))
   );
 }
 
@@ -875,8 +1006,13 @@ async function writeRepoRoot(
   input: HookInput,
   dialect: Dialect,
 ): Promise<string | undefined> {
+  const command = input.command ?? '';
+  if (isBypassOutOfReach(command)) {
+    denyPreToolUse(dependencies, OUT_OF_REACH, dialect);
+    return undefined;
+  }
   const target = commandTarget(
-    input.command ?? '',
+    command,
     input.cwd ?? dependencies.cwd,
     homedir(),
   );
@@ -916,6 +1052,18 @@ function resolveCliFrom(repoRoot: string): { cli?: string } {
 }
 
 /**
+ * `repoRoot`'s OWN guardrails-core CLI: the one that resolves from it and
+ * lives inside it. `undefined` when nothing resolves, and when what resolves
+ * belongs to an enclosing directory or a link pointing outside.
+ */
+function ownCli(repoRoot: string): string | undefined {
+  const { cli } = resolveCliFrom(repoRoot);
+  return cli !== undefined && isWithinRepo(realpathSync(repoRoot), cli)
+    ? cli
+    : undefined;
+}
+
+/**
  * The deny for a write into a repository that adopted guardrails but has no
  * guardrails-core of its own (#115's remedy, naming the target).
  */
@@ -944,8 +1092,7 @@ async function delegateToTarget(
   repoRoot: string,
   dialect: Dialect,
 ): Promise<void> {
-  const { cli } = resolveCliFrom(repoRoot);
-  if (cli === undefined || !isWithinRepo(realpathSync(repoRoot), cli)) {
+  if (ownCli(repoRoot) === undefined) {
     if (existsSync(path.join(repoRoot, CONFIG_FILE_NAME))) {
       denyPreToolUse(dependencies, targetInstallRemedy(repoRoot), dialect);
     }
@@ -1025,6 +1172,11 @@ async function gatePreToolUseCommand(
   if (didDenyForegroundWait(dependencies, input, dialect)) {
     return;
   }
+  const call = shellCall(input);
+  if (SHELL_TOOLS.test(call.toolName) && isAssembledBypass(call.command)) {
+    denyPreToolUse(dependencies, ASSEMBLED_BYPASS, dialect);
+    return;
+  }
   if (!isShellGitWrite(input)) {
     return; // allow (silent)
   }
@@ -1036,7 +1188,7 @@ async function gatePreToolUseCommand(
   // checks there, under the machine-wide lock. Pre-running them here bought an
   // unlocked, deadline-bounded duplicate. A commit is unchanged.
   if (
-    isPlainPush(input.command ?? '') &&
+    isPlainPush(shellCall(input)) &&
     (await isPushGatedByHook(dependencies.exec, repoRoot))
   ) {
     return; // allow (silent): the pre-push hook is the gate
@@ -1056,7 +1208,7 @@ async function gatePreToolUseCommand(
       // Staged for a commit, as `.husky/pre-commit` asks for: under branch
       // scope every agent commit re-mutated the whole branch -- untracked
       // files included -- until it outgrew the hook deadline.
-      changedScope: writeScope(input.command ?? ''),
+      changedScope: writeScope(shellCall(input)),
     });
   if (!blocked) {
     return; // allow (silent)
@@ -1072,7 +1224,10 @@ async function gatePreToolUseCommand(
   // so the compiler already knows a block carries one. That is the point of the
   // union -- the guard it replaces was unreachable code the tests could never
   // reach and a mutant could therefore never be killed on.
-  const reason = commitPointer(violations.length, findings.length, delegation);
+  const reason =
+    commitPointer(violations, findings.length, delegation) +
+    advisoryNote(advisoryViolations(violations)) +
+    missingFixerNote({ repoRoot, dialect, ...delegation });
   // Under `warn` the gate reports and allows. stderr rather than a deny payload,
   // because both hook dialects treat a deny payload as the block itself — there
   // is no "allow, but say this" channel — and stderr still surfaces in the
@@ -2024,7 +2179,32 @@ function outsideRepoMessage(dependencies: CliDependencies): string | undefined {
     `${repoRoot}. This happens when guardrails-core comes from an ` +
     `ancestor directory's node_modules, or from a linked install ` +
     `(npm link, or a file: dependency) pointing outside the repo. ` +
-    `Install guardrails-core in this repository (npm install) instead.\n`
+    `${outsideRemedy(repoRoot)}\n`
+  );
+}
+
+/**
+ * What to do about a CLI that resolved from outside `repoRoot`.
+ *
+ * Two different situations used to get one answer, "npm install". A checkout
+ * with no guardrails-core needs exactly that. But a fresh clone of a repo
+ * whose bin target is BUILT (this one) has its own copy and no
+ * `node_modules/.bin` link to it -- npm links bins before `prepare` builds the
+ * target, and skips a bin whose target is missing -- so `npx guardrails-core`
+ * walks up to an enclosing checkout. Installing again is not what that needs;
+ * the link is, and the copy can be run by path meanwhile.
+ */
+function outsideRemedy(repoRoot: string): string {
+  const own = ownCli(repoRoot);
+  if (own === undefined) {
+    return `Run \`npm ci\` in ${repoRoot} to install it there, then retry.`;
+  }
+  return (
+    `${repoRoot} has its own copy, at ${own}, which this command did not ` +
+    `reach: \`npx guardrails-core\` walks up to an enclosing directory when ` +
+    `node_modules/.bin/guardrails-core is missing. Run ` +
+    `\`npm rebuild guardrails-core\` in ${repoRoot} to create that link, or ` +
+    `run \`node ${own}\` directly.`
   );
 }
 
@@ -2082,6 +2262,104 @@ function warnAboutStaleGuidance(
         `\`npx guardrails-core init --apply --force\`.\n`,
     );
   }
+}
+
+/**
+The configured fixers this checkout generates and has not built.
+*/
+function unbuiltFixersOf(repoRoot: string): string[] {
+  const config = loadConfig(repoRoot);
+  return unbuiltFixerAgents(
+    [config.fastFixer, config.thoroughFixer],
+    repoSourceReader(repoRoot),
+  );
+}
+
+/**
+ * Say, as a session starts, that it starts without its fixer agents.
+ *
+ * Only a checkout that GENERATES them can be in this state (see
+ * `fixer-agents.ts`), and the moment to say it is now: Claude Code loads
+ * agents when a session starts, so a build run later in this session changes
+ * the files and not what the session can spawn. Silent everywhere else, and
+ * once the build has run -- this fires on every session.
+ */
+function warnAboutUnbuiltFixers(
+  dependencies: CliDependencies,
+  repoRoot: string,
+): void {
+  const unbuilt = unbuiltFixersOf(repoRoot);
+  if (unbuilt.length > 0) {
+    dependencies.stderr(
+      `guardrails: the fixer agents in .claude/agents/ are missing or behind ` +
+        `guardrails-plugin/agents/ (${unbuilt.join(', ')}). \`npm run build\` ` +
+        `generates them, and a session loads its agents when it starts: ` +
+        `build, then start a new session. In this one a gate may name a ` +
+        `fixer you cannot spawn; resolve its violations yourself from the ` +
+        `manifest it names.\n`,
+    );
+  }
+}
+
+/**
+ * What a pointer adds when the fixer it names has no definition in this
+ * checkout, or nothing.
+ *
+ * A pointer that says only "spawn the guardrail-fixer" leaves a session with
+ * no such agent type nowhere to go: the gate blocks until the fixer has run.
+ * So where the definition is missing the fallback is named -- and only there,
+ * because "resolve them yourself" is the instruction the pointer otherwise
+ * exists to withhold. Claude Code only: `.claude/agents/` is its directory,
+ * and the other hosts' agents are committed files.
+ *
+ * Never on a pointer that says to WAIT for another rung's fixer (`waitFor`).
+ * That fixer exists and holds some of these files; "resolve them yourself"
+ * beside "do not spawn a fixer yet" is an instruction to edit under it, the
+ * two-writers-in-one-file collision the wait is there to prevent (#76).
+ *
+ * The manifest is named, not pointed at: after "do NOT read it", "that
+ * manifest" is the one sentence in the message that must not be ambiguous.
+ */
+function missingFixerNote(asked: {
+  repoRoot: string;
+  fixerAgent: string;
+  dialect: Dialect;
+  manifestPath: string;
+  waitFor?: CommitDelegation['waitFor'];
+}): string {
+  const { fixerAgent } = asked;
+  if (
+    asked.dialect !== 'claude' ||
+    asked.waitFor !== undefined ||
+    !isFixerAgentMissing(fixerAgent, repoSourceReader(asked.repoRoot))
+  ) {
+    return '';
+  }
+  return (
+    ` NOTE: this checkout has no definition for ${fixerAgent} ` +
+    `(.claude/agents/${fixerAgent}.md is missing: \`npm run build\` ` +
+    `generates it, and a session loads its agents when it starts). If you ` +
+    `cannot spawn it, read ${asked.manifestPath} and resolve the violations ` +
+    `yourself; then build and start a new session.`
+  );
+}
+
+/**
+ * What a pointer adds when the gate also raised warnings, or nothing.
+ *
+ * A warning is not in the manifest and not in the pointer's count: it is not
+ * a violation to fix. On the hook surface it is printed in full. A blocked
+ * PreToolUse or Stop has no such surface -- the pointer is all the agent is
+ * given -- so without this an advisory raised on a blocked iteration
+ * (`guardrails/analyzer-unknown`, an out-of-scope file, a warn-level
+ * architecture rule) was seen by nobody. An aggregate, like the escalation's:
+ * what there is to know is that they exist and which rules they are.
+ */
+function advisoryNote(advisories: readonly Violation[]): string {
+  return advisories.length === 0
+    ? ''
+    : ` ${advisories.length} warning(s) did not block and are not in the ` +
+        `manifest: ${ruleBreakdown(advisories)}.`;
 }
 
 /**
@@ -2302,7 +2580,37 @@ function installRemedy(dependencies: CliDependencies): string {
     `guardrails: guardrails-core is not installed in this checkout ` +
     `(${checkout}) -- the copy that ran belongs to an enclosing directory, ` +
     `which is what a fresh worktree nested inside another checkout resolves ` +
-    `to. Run \`npm ci\` in ${checkout}, then retry.`
+    `to. Run \`npm ci\` in ${checkout}, then retry.${newSessionNote(checkout)}`
+  );
+}
+
+/**
+ * What the install remedy adds in a checkout whose install also BUILDS its
+ * fixer agents, or nothing.
+ *
+ * The remedy is shown to exactly the session that began before its checkout
+ * was installed. Where the agents are generated by that install, such a
+ * session cannot have loaded them -- Claude Code loads agents when a session
+ * starts -- and the install will not change that: the files appear, and the
+ * session still has no such agent type. So this is the one moment the fact
+ * is known, and it is said here. Said only where it is true: a checkout that
+ * commits its agents has a session that loaded them, and telling it to
+ * restart would cost it its context for nothing.
+ *
+ * It reads the checkout and writes nothing. This runs in a copy of the CLI
+ * the code does not trust, which is why there is no marker for a later gate
+ * to read.
+ */
+function newSessionNote(checkout: string): string {
+  const unbuilt = unbuiltFixersOf(checkout);
+  if (unbuilt.length === 0) {
+    return '';
+  }
+  return (
+    ` Afterwards, start a new session: that install also builds this ` +
+    `checkout's fixer agents (${unbuilt.join(', ')}), and a session loads ` +
+    `its agents when it starts, so this one cannot spawn the fixer a gate ` +
+    `names.`
   );
 }
 
@@ -2518,7 +2826,12 @@ export async function runCommand(
     }
     case 'session-start': {
       sweepStale(stateDirectory(dependencies.cwd), SESSION_TTL_MS, Date.now());
-      warnAboutStaleGuidance(dependencies, dependencies.cwd);
+      // Both warnings are about files named from the repository's root, so
+      // they are asked from there and not from wherever the session started:
+      // one opened in a subdirectory would be told nothing.
+      const root = findGitRoot(dependencies.cwd) ?? dependencies.cwd;
+      warnAboutStaleGuidance(dependencies, root);
+      warnAboutUnbuiltFixers(dependencies, root);
       return 0;
     }
     case 'init': {
