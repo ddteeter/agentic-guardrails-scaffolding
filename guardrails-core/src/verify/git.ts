@@ -8,6 +8,8 @@
 import path from 'node:path';
 
 import type { Exec } from '../exec.js';
+import { unquoteGitPath } from '../git-path.js';
+import { TEST_DIRECTORIES, isConfigFile } from '../packs/typescript-files.js';
 
 /**
  * Resolve the configured base branch to a ref that actually exists, preferring
@@ -130,10 +132,14 @@ async function ifResolves(
   return result.code === 0 && result.signal === undefined ? [ref] : [];
 }
 
+/**
+The names in a list git printed, one a line; a name git quoted is read back
+(`unquoteGitPath`).
+*/
 export function parseFileList(stdout: string): string[] {
   return stdout
     .split('\n')
-    .map((line) => line.trim().replace(/^\.\//, ''))
+    .map((line) => unquoteGitPath(line.trim()).replace(/^\.\//, ''))
     .filter((line) => line.length > 0);
 }
 
@@ -165,42 +171,6 @@ export function mergeChangedFiles(
     ...new Set([...parseFileList(trackedDiff), ...parseFileList(untracked)]),
   ].filter((file) => !isDependencyPath(file));
 }
-
-export function isTypeScriptFile(file: string): boolean {
-  return /\.tsx?$/.test(file) && !file.endsWith('.d.ts');
-}
-
-/**
- * Test material: a `*.test.ts`/`*.spec.ts` file, OR any file living under a
- * test directory.
- *
- * The directory half exists because a suite is not only its spec files. A
- * helper module a test imports -- a fixture builder, a harness, a shared
- * predicate -- carries no `.test.` in its name, so the extension rule alone
- * classed it as PRODUCTION and handed it to stryker, which then reported
- * `no-coverage` on a module no test asserts about directly and no fixer can
- * honestly do anything with. Found by dogfooding, on this repo's own
- * `test/drift/under-mutation.ts`.
- *
- * The segment must be the WHOLE directory name (`test/`, `tests/`,
- * `__tests__/`), not a substring: `src/testing/latest.ts` is production, and a
- * rule that swallowed it would silently stop mutating real code.
- */
-export function isTestFile(file: string): boolean {
-  if (/\.(test|spec)\.tsx?$/.test(file)) {
-    return true;
-  }
-  return file
-    .split(/[/\\]/)
-    .slice(0, -1)
-    .some((segment) => TEST_DIRECTORIES.has(segment));
-}
-
-const TEST_DIRECTORIES: ReadonlySet<string> = new Set([
-  'test',
-  'tests',
-  '__tests__',
-]);
 
 /**
  * A file that declares tests of its own: `*.test.*` / `*.spec.*`, in any
@@ -325,24 +295,6 @@ export function isWiredToEveryTest(file: string): boolean {
     // these has no extension, so it is wired either way.
     segments.some((segment) => WIRED_DIRECTORIES.has(segment))
   );
-}
-
-/**
- * Config-as-TypeScript: `vitest.config.ts`, `eslint.config.mts`,
- * `playwright.config.ts`, and every other `*.config.*ts` a modern TypeScript
- * repo declares its tooling in.
- *
- * These are TypeScript and are not named `*.test.ts`, so a plain
- * "TypeScript minus tests" production filter classes them as mutable source.
- * Every mutant they yield is `NoCoverage` by construction — a config literal is
- * read by a tool at startup, never by a test — so mutation-testing them hands
- * the fixer violations no honest fix can clear, and the only exits left are a
- * sanctioned suppression or a stryker `mutate` exclusion the adopter has to
- * know to write. Excluded from MUTATION only: eslint and tsc still check these
- * files, which is where their real defects surface.
- */
-export function isConfigFile(file: string): boolean {
-  return /(^|\/)[^/]*\.config\.[cm]?tsx?$/.test(file);
 }
 
 const WORKTREE_PREFIX = 'worktree ';

@@ -143,6 +143,26 @@ type DefaultMode = AnalyzerMode | 'auto-if-declared';
 const DEFAULT_MODES: Readonly<Record<string, DefaultMode>> = {
   dupes: 'off',
   complexity: 'auto-if-declared',
+  // The Swift tools that are held to a pin (GR-07). A Swift stack declares
+  // a tool by pinning it in `tools`, so an unpinned one resolves to `off`:
+  // it neither runs at whatever version is installed nor nags.
+  swiftlint: 'auto-if-declared',
+  swiftformat: 'auto-if-declared',
+  'ast-grep': 'auto-if-declared',
+  periphery: 'auto-if-declared',
+  // The app-target build (GR-10), on XcodeGen: declared by a stack that
+  // names an `app`, or pins the tool.
+  'swift-app-build': 'auto-if-declared',
+  // The Swift mutation runner (GR-15). Off until a repository turns it on:
+  // when it gates a stack, and whether the coverage floor then comes off,
+  // is decided with that stack's own timings.
+  'swift-mutate': 'off',
+  // The Swift duplication scan, on jscpd. Off until a repository turns it
+  // on, whatever its `package.json` names: jscpd reads 224 languages, so a
+  // repository that installed it for its JavaScript has not asked for a
+  // Swift gate, and one at another version than this package's pin would
+  // be blocked by it.
+  'swift-dupes': 'off',
 };
 
 function resolveDefault(

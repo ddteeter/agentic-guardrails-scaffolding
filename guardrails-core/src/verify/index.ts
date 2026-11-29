@@ -54,24 +54,41 @@ import process from 'node:process';
 
 import { CONFIG_FILE_NAME } from '../config.js';
 import {
-  LOCK_TIMEOUT_MARKER,
-  MUTATION_LOCK_TIMEOUT_RULE,
   type MutationLock,
   runUnderLock,
   type LockedRun,
 } from '../mutation-lock.js';
-import { type Exec, type ExecResult, signalFromExitCode } from '../exec.js';
+import type { Exec, ExecResult } from '../exec.js';
 import { parseJsonText, readJsonFile } from '../json-file.js';
+import {
+  mutationDeferredViolation,
+  mutationLockTimeoutViolation,
+} from './lock-violations.js';
 import {
   holderEnvironment,
   runSummaryPath,
   PROGRESS_REPORTER,
   progressPluginBeside,
 } from '../lock-holder.js';
+import type { PackAnalyzer, StackConfig, StackPack } from '../packs/pack.js';
+import {
+  implicitStack,
+  implicitStacks,
+  packOf,
+  perPack,
+  stackOf,
+} from '../packs/stacks.js';
+import { swiftPack } from '../packs/swift.js';
+import { npmInstallHint, typescriptPack } from '../packs/typescript.js';
+import { nodeSwiftSeams, swiftAnalyzers } from '../swift-pack/analyzers.js';
 import { repoSourceReader } from '../repo-source.js';
 import { sanctionIntegrity, toIntegrityViolations } from '../sanctions.js';
-import { MUTATION_DEFERRED_RULE, type Violation } from '../violation.js';
-import { loadWorkspaceResolver, withPackages } from '../workspaces.js';
+import {
+  importCountDrift,
+  toImportCountViolations,
+} from '../swift-pack/import-counts.js';
+import type { Violation } from '../violation.js';
+import { withPackages } from '../workspaces.js';
 import {
   type AnalyzerMode,
   RUNG_ORDER,
@@ -80,6 +97,12 @@ import {
   decideAnalyzer,
   declaredProviders,
 } from './analyzer-policy.js';
+import {
+  type FailedRun,
+  analyzerFailedViolation,
+  withExitCodeCheck,
+  withReportCheck,
+} from './analyzer-failure.js';
 import { parseDepcruiseJson } from './depcruise-adapter.js';
 import { parseEslintJson } from './eslint-adapter.js';
 import {
@@ -88,9 +111,11 @@ import {
 } from './fallow-adapter.js';
 import {
   isConfigFile,
-  isInsideNestedWorktree,
   isTestFile,
   isTypeScriptFile,
+} from '../packs/typescript-files.js';
+import {
+  isInsideNestedWorktree,
   mergeChangedFiles,
   nestedWorktreePaths,
   parseFileList,
@@ -277,6 +302,30 @@ export interface VerifyOptions {
   Told what the stryker run amounted to, once it has run or been put off.
   */
   onMutationRun?: ((record: MutationRunRecord) => void) | undefined;
+  /**
+   * The repository's stacks (`RepoConfig.stacks`). Absent means the
+   * repository configured none: one TypeScript stack at the root, which is
+   * the behaviour from before stacks existed. Present, even holding that same
+   * single stack, also stamps each violation with the stack it came from.
+   */
+  stacks?: readonly StackConfig[] | undefined;
+  /**
+   * What config parsing could not read in `stacks`, one line each
+   * (`RepoConfig.stacks.warnings`). Each is reported as an error: see
+   * `malformedStackViolation`.
+   */
+  stackProblems?: readonly string[] | undefined;
+  /**
+   * The packs this run knows. Defaults to `stackPacks()`; injected in tests
+   * so a second stack can be exercised without its tools.
+   */
+  packs?: readonly StackPack<Analyzer>[] | undefined;
+  /**
+   * `--stack=<id>`: run only the stacks of this pack, so a Linux job and a
+   * macOS job each run their own tools and neither reports the other's
+   * missing. The sanction-integrity check runs either way.
+   */
+  stack?: string | undefined;
 }
 
 export interface VerifyResult {
@@ -300,214 +349,6 @@ export interface VerifyResult {
   mutationRun?: MutationRunRecord;
 }
 
-/** How much of a failed tool's stderr reaches the violation message. Five
- *  meaningful lines clears the deepest real case measured -- eslint puts its
- *  diagnosis on line 3, behind a banner and a version line -- without letting
- *  a stack trace become the whole manifest. */
-const OUTPUT_DETAIL_LINES = 5;
-const OUTPUT_DETAIL_CHARS = 500;
-
-/**
- * The useful head of what a tool actually said, for a violation message that
- * names *why* it failed rather than just that it did. `undefined` when it said
- * nothing on either stream.
- *
- * Blank lines are dropped; decorative banners are NOT. eslint's first line is
- * `Oops! Something went wrong! :(`, and teaching this function to recognise
- * that would hardcode a third-party tool's copy -- the class of coupling that
- * rots silently on upgrade, which this repo's guidance calls out by name.
- * Keeping several lines gets past every banner without knowing any of them.
- *
- * Before this, only the first line was kept, so the most likely first-adoption
- * failure -- eslint with no flat config -- reported exactly `Oops!` to an
- * unattended agent, with the actionable sentence three lines further down.
- *
- * And before this, only STDERR was read -- which is the wrong stream for half
- * the pack. tsc and knip write diagnostics to stdout, so the most likely `tsc`
- * misconfiguration in a first adoption (`error TS5058: The specified path does
- * not exist: 'tsconfig.json'`) produced a violation carrying no diagnosis at
- * all, while tsc had said precisely what was wrong.
- *
- * Both streams are read, and each gets its OWN line budget rather than sharing
- * one. Concatenating them and taking the first five lines of the result would
- * reintroduce the same bug one level in: a tool that puts a stack trace on
- * stderr and its actual message on stdout would have the message dropped
- * entirely, which is again "the diagnosis is on the stream you are not
- * reading". Only the character cap is shared, because that is the limit that
- * actually protects the manifest from a runaway tool.
- */
-/**
- * A line that reads like a tool announcing a failure, in any of the shapes the
- * pack's analyzers actually use.
- *
- * Generic on purpose. Recognising `Oops! Something went wrong!` would hardcode
- * one tool's copy -- the coupling this file's guidance calls out by name --
- * but "a line that says ERROR, error:, or FAIL" is a convention rather than a
- * product's wording, and a tool that stops using it degrades to the head,
- * which is the behaviour before this existed.
- */
-const ERROR_MARKER = /\b(error|fail)/i;
-
-/**
- * The lines worth quoting: the window starting at the first error marker, or
- * the head when there is no marker at all.
- *
- * Taking the head is the wrong end for a tool whose preamble is warnings and
- * whose verdict is last (#105). Stryker emits one `WARN OptionsValidator
- * Unknown stryker config option` per commented key, and a consumer using
- * `//`-prefixed keys as JSON comments -- a common, harmless idiom -- gets 13
- * of them before anything else. The five lines that survived were
- * deterministically those warnings, and the failing test name, twenty lines
- * down, was never reported.
- */
-function headLines(text: string): string[] {
-  const lines = text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  const marker = lines.findIndex((line) => ERROR_MARKER.test(line));
-  // `-1` (no marker) and `0` (the tool led with it) both mean "start at the
-  // top", which is why this is a max rather than a branch.
-  return lines.slice(
-    Math.max(marker, 0),
-    Math.max(marker, 0) + OUTPUT_DETAIL_LINES,
-  );
-}
-
-function outputDetail(stderr: string, stdout: string): string | undefined {
-  const lines = [...headLines(stderr), ...headLines(stdout)];
-  if (lines.length === 0) {
-    return undefined;
-  }
-  const joined = lines.join('; ');
-  return joined.length <= OUTPUT_DETAIL_CHARS
-    ? joined
-    : `${joined.slice(0, OUTPUT_DETAIL_CHARS)}…`;
-}
-
-/** The fields of an `ExecResult` a failure report is derived from. Taken as one
- *  object so the signal cannot be dropped at a call site the way a trailing
- *  positional argument can. */
-type FailedRun = Pick<ExecResult, 'code' | 'stderr' | 'stdout' | 'signal'>;
-
-/**
- * A run that was KILLED, not one that failed.
- *
- * The distinction matters because the two point in opposite directions. A
- * crash is something wrong with the repository — its config, its code — which
- * is where `analyzerFailedViolation`'s three candidate causes send a reader. A
- * kill is something about the invocation environment, and every minute spent
- * reading `guardrails.config.json` for it is wasted (#74: ten-plus turns on a
- * push-rung mutation sweep that had simply outlived its caller's timeout).
- *
- * Nothing the tool printed is quoted here, deliberately. A killed process was
- * interrupted mid-stream, so its last few lines are whatever it happened to be
- * saying — not a diagnosis. In the field those lines were stryker's routine
- * `WARN OptionsValidator` chatter, and under a message that had just said
- * "a bad config" they read as a smoking gun.
- */
-function analyzerKilledViolation(
-  tool: string,
-  signal: NodeJS.Signals,
-): Violation {
-  return {
-    ruleId: 'guardrails/analyzer-failed',
-    file: 'package.json',
-    message:
-      `${tool} was killed by ${signal} before it reported — it did not fail ` +
-      `and it did not finish, so the empty result it left behind is not a ` +
-      `verdict. Treating the check as failed, not clean. A kill comes from ` +
-      `the invocation environment rather than from this repository: a ` +
-      `caller's command timeout, a cancelled CI job, an OOM killer, a Ctrl-C. ` +
-      `Re-run the check without a timeout (or in the background) before ` +
-      `looking for a config problem — the long analyzers, mutation testing ` +
-      `above all, are the ones that outlive a caller's patience.`,
-    severity: 'error',
-    fixable: false,
-    tool: 'guardrails',
-  };
-}
-
-/** A guard that ran and then crashed/misconfigured, distinct from
- *  `guardrails/analyzer-missing` (which means the binary never started) and
- *  from a kill (which means it never finished). Named after the tool, its exit
- *  code, and — when present — the useful head of what it printed, so a
- *  consumer can tell why without re-running it. */
-function analyzerFailedViolation(tool: string, run: FailedRun): Violation {
-  // `signal` when the child was ours to observe; the exit code when a wrapper
-  // between us and the tool already collapsed the kill into 128+N.
-  const signal = run.signal ?? signalFromExitCode(run.code);
-  if (signal !== undefined) {
-    return analyzerKilledViolation(tool, signal);
-  }
-  const head = outputDetail(run.stderr, run.stdout);
-  const detail = head === undefined ? '' : ` output: "${head}"`;
-  return {
-    ruleId: 'guardrails/analyzer-failed',
-    file: 'package.json',
-    message:
-      `${tool} exited with code ${run.code} and produced no parseable violations — ` +
-      `it either did not complete cleanly (a bad config, a crash, an ` +
-      `unexpected flag) or reported only issue kinds this adapter does not ` +
-      `map. A failed analyzer is a failed gate, not a clean one.` +
-      detail,
-    severity: 'error',
-    fixable: false,
-    tool: 'guardrails',
-  };
-}
-
-/**
- * eslint/tsc/knip/dependency-cruiser all use a non-zero exit to report
- * *findings* — that is the normal case and would have parsed into violations.
- * So the failure signal is the conjunction: non-zero exit AND nothing parsed.
- * `spawnFailed` is excluded because that case is reported separately as
- * `guardrails/analyzer-missing` by the caller's spawn tracking.
- *
- * A KILL is not part of that conjunction, and is checked on its own. Two
- * reasons it cannot ride along with the exit code: a killed child reports code
- * 0 (see `ExecResult.signal`), so the conjunction never fires for it at all;
- * and what a killed run managed to print before it died is not evidence that it
- * checked anything, so unlike a non-zero exit it must be reported even when
- * something did parse. `signalFromExitCode`'s 128+N reading is deliberately
- * NOT given that power — it only rewords a failure already being reported.
- */
-function withExitCodeCheck(
-  tool: string,
-  execResult: ExecResult,
-  violations: Violation[],
-): Violation[] {
-  return withReportCheck(tool, execResult, {
-    violations,
-    isReport: violations.length > 0,
-  });
-}
-
-/**
- * `withExitCodeCheck` with "something parsed" supplied by the adapter instead
- * of inferred from the violation count. The inference is right for a tool
- * whose every finding becomes a violation; it is wrong for `fallow health`,
- * which exits 1 on findings the adapter then DROPS (CRAP-only ones, and every
- * finding outside the diff). There, a parsed report with nothing left in it
- * is a clean check, and only an unparseable one alongside a non-zero exit is
- * a crash.
- */
-function withReportCheck(
-  tool: string,
-  execResult: ExecResult,
-  parsed: { violations: Violation[]; isReport: boolean },
-): Violation[] {
-  const { violations, isReport } = parsed;
-  if (execResult.spawnFailed === true) {
-    return violations;
-  }
-  const isKilled = execResult.signal !== undefined;
-  if (isKilled || (!isReport && execResult.code !== 0)) {
-    return [...violations, analyzerFailedViolation(tool, execResult)];
-  }
-  return violations;
-}
-
 /** `true` when a git invocation did not answer: it exited non-zero, or it was
  *  killed before it could.
  *
@@ -526,7 +367,32 @@ function didGitCallFail(result: ExecResult): boolean {
   return result.signal !== undefined || result.code !== 0;
 }
 
-async function changedTypeScriptFiles(
+/**
+ * The change set of a run git could not answer for: no files, and what is
+ * said about why. Nothing is said when git could not be started at all,
+ * because `runVerify` reports that itself.
+ */
+function noFiles(violations: Violation[] = []): {
+  files: string[];
+  violations: Violation[];
+} {
+  return { files: [], violations };
+}
+
+/**
+ * The statuses of a file a change leaves in the tree: added, copied, modified
+ * and renamed. Without the last, git's rename detection (on by default) gives
+ * a file moved and edited in one change the status `R`, and a list that asks
+ * only for `ACM` leaves it out: no analyzer was ever handed the file.
+ */
+const CHANGED_STATUSES = '--diff-filter=ACMR';
+
+/**
+ * Every file the rung's change set holds, whatever its language. Each stack
+ * takes its own share in `runVerify`: the files it owns that its pack calls
+ * source or config.
+ */
+async function changedFiles(
   options: VerifyOptions,
 ): Promise<{ files: string[]; violations: Violation[] }> {
   const { exec, repoRoot, baseBranch } = options;
@@ -537,31 +403,23 @@ async function changedTypeScriptFiles(
   if (options.changedScope === 'staged') {
     const staged = await exec(
       'git',
-      ['diff', '--cached', '--name-only', '--diff-filter=ACM'],
+      ['diff', '--cached', '--name-only', CHANGED_STATUSES],
       { cwd: repoRoot },
     );
     if (staged.spawnFailed === true) {
-      return { files: [], violations: [] };
+      return noFiles();
     }
     if (didGitCallFail(staged)) {
-      return {
-        files: [],
-        violations: [analyzerFailedViolation('git', staged)],
-      };
+      return noFiles([analyzerFailedViolation('git', staged)]);
     }
-    return {
-      files: parseFileList(staged.stdout).filter((file) =>
-        isTypeScriptFile(file),
-      ),
-      violations: [],
-    };
+    return { files: parseFileList(staged.stdout), violations: [] };
   }
   const base = await resolveDiffBase(exec, repoRoot, baseBranch);
   if (base.spawnFailed === true) {
     // A spawn failure is git being absent entirely; runVerify reports that
     // separately via its own tracker, so stay silent here rather than blaming
     // the base branch for it.
-    return { files: [], violations: [] };
+    return noFiles();
   }
 
   let tracked: ExecResult;
@@ -572,22 +430,16 @@ async function changedTypeScriptFiles(
       { cwd: repoRoot },
     );
     if (head.spawnFailed === true) {
-      return { files: [], violations: [] };
+      return noFiles();
     }
     // A killed `rev-parse` reports exit 0 (see `ExecResult.signal`), which
     // would otherwise be read as "HEAD exists" and blamed on the consumer's
     // `baseBranch` — the wrong-blame failure again. git did not answer.
     if (head.signal !== undefined) {
-      return {
-        files: [],
-        violations: [analyzerFailedViolation('git', head)],
-      };
+      return noFiles([analyzerFailedViolation('git', head)]);
     }
     if (head.code === 0) {
-      return {
-        files: [],
-        violations: [unresolvableBaseViolation(baseBranch)],
-      };
+      return noFiles([unresolvableBaseViolation(baseBranch)]);
     }
     // An unborn repository has no base or HEAD yet. Its truthful changed set
     // is the whole index plus every untracked file; treating the absent base as
@@ -596,7 +448,7 @@ async function changedTypeScriptFiles(
   } else {
     tracked = await exec(
       'git',
-      ['diff', '--name-only', '--diff-filter=ACM', base.ref],
+      ['diff', '--name-only', CHANGED_STATUSES, base.ref],
       { cwd: repoRoot },
     );
   }
@@ -611,15 +463,12 @@ async function changedTypeScriptFiles(
     didGitCallFail(result),
   );
   if (failedGitCall !== undefined) {
-    return {
-      files: [],
-      violations: [analyzerFailedViolation('git', failedGitCall)],
-    };
+    return noFiles([analyzerFailedViolation('git', failedGitCall)]);
   }
-  const files = mergeChangedFiles(tracked.stdout, untracked.stdout).filter(
-    (file) => isTypeScriptFile(file),
-  );
-  return { files, violations: [] };
+  return {
+    files: mergeChangedFiles(tracked.stdout, untracked.stdout),
+    violations: [],
+  };
 }
 
 /**
@@ -1191,66 +1040,6 @@ function strykerReportMissingViolation(reportPath: string): Violation {
  * crushing-mutants guidance — a fix method for a file nobody is being asked to
  * mutate. `guardrails/analyzer-unknown` is the precedent for this shape.
  */
-/**
- * A changed file this rung did NOT mutate, because another checkout held the
- * machine lock past this rung's wait. A warning: the next rung re-mutates the
- * whole branch, so nothing escapes -- and the message says so in as many words,
- * because an agent told only "lock busy" retries in a loop or waits in the
- * foreground, and neither helps.
- */
-function mutationDeferredViolation(
-  file: string,
-  rung: Rung,
-  holding: string,
-): Violation {
-  return {
-    ruleId: MUTATION_DEFERRED_RULE,
-    file,
-    message:
-      `mutation testing deferred: the machine-wide mutation lock is busy ` +
-      `(${holding}). This file will be mutation-tested at the ` +
-      `${nextRungAfter(rung)} rung. Nothing to do — do not retry to force it, ` +
-      `and do not wait for the lock.`,
-    severity: 'warn',
-    fixable: false,
-    tool: 'guardrails',
-  };
-}
-
-/**
-Where a deferred mutation run is picked up again.
-*/
-function nextRungAfter(rung: Rung): string {
-  return rung === 'stop' ? 'commit' : 'push';
-}
-
-/**
- * The push rung waited its whole wait and never got the lock. Not a code
- * violation -- no edit resolves it -- so the gate reports it apart from a block
- * and names no fixer (see `runCommitGate`). The marker is the string `ship`
- * classifies as a lock timeout.
- */
-function mutationLockTimeoutViolation(
-  file: string,
-  lock: MutationLock,
-  holding: string,
-): Violation {
-  const wait = lock.config.pushWaitSeconds;
-  const lockPath = lock.path;
-  return {
-    ruleId: MUTATION_LOCK_TIMEOUT_RULE,
-    file,
-    message:
-      `${LOCK_TIMEOUT_MARKER} after ${String(wait)}s (${holding}). Re-run the push to re-queue (in the background if your ` +
-      `harness supports it); never bypass it with --no-verify. The lock is ` +
-      `held on a file descriptor, so it frees itself if its holder dies: if ` +
-      `nothing is running, report it rather than deleting ${lockPath}.`,
-    severity: 'error',
-    fixable: false,
-    tool: 'guardrails',
-  };
-}
-
 function strykerOutOfScopeViolation(file: string): Violation {
   return {
     ruleId: 'guardrails/stryker-out-of-scope',
@@ -2408,7 +2197,11 @@ type AnalyzerOptions = VerifyOptions & {
   onMutationRun: (record: MutationRunRecord) => void;
 };
 
-interface Analyzer {
+/**
+ * An analyzer as the orchestrator runs it: what selection reads
+ * (`PackAnalyzer`), plus the runner. Exported so a test can build a pack.
+ */
+export interface Analyzer extends PackAnalyzer {
   tool: string;
   /** npm package providing the binary — named in the missing-analyzer message
    *  and kept in sync with peerDependencies by a test. */
@@ -2428,10 +2221,15 @@ interface Analyzer {
   /** Run-trigger: 'changed-files' runs only when the turn changed >=1 TS file
    *  (and receives the list); 'whole-project' runs whenever the rung is active. */
   scope: Scope;
+  /**
+   * `stack` is the stack this pass is for: a Swift tool needs its root,
+   * developer directory and pins. The TypeScript runners ignore it.
+   */
   run: (
     options: AnalyzerOptions,
     resolveBin: (tool: string) => string,
     files: string[],
+    stack: StackConfig,
   ) => Promise<Violation[]>;
 }
 
@@ -2510,6 +2308,33 @@ const ANALYZERS: Analyzer[] = [
   },
 ];
 
+/**
+ * The TypeScript pack, built from the table above. The table and its runners
+ * stay in this file (see `packs/typescript.ts` for why); everything else
+ * TypeScript-specific is behind the pack.
+ */
+const TYPESCRIPT_PACK: StackPack<Analyzer> = typescriptPack(ANALYZERS);
+
+/**
+ * The Swift pack (GR-07). Its table and runners are in
+ * `swift-pack/analyzers.ts`; nothing of it runs unless a `swift` stack is
+ * configured.
+ */
+const SWIFT_PACK: StackPack<Analyzer> = swiftPack(
+  swiftAnalyzers(),
+  nodeSwiftSeams,
+);
+
+/**
+ * Every pack this version of guardrails-core has. A configured stack whose
+ * pack is not here runs nothing and says so
+ * (`guardrails/stack-unsupported`); every id this version knows has a pack,
+ * so that is reached only by a registry a caller injects.
+ */
+export function stackPacks(): readonly StackPack<Analyzer>[] {
+  return [TYPESCRIPT_PACK, SWIFT_PACK];
+}
+
 /** The npm packages a consumer repo must provide. Exported so a test can hold it
  *  against guardrails-core's peerDependencies — an analyzer added without its
  *  declaration would surface as a runtime error instead of an install warning. */
@@ -2538,37 +2363,43 @@ export const ANALYZER_PROVIDERS: readonly string[] = ANALYZERS.map(
 export const NON_PACKAGE_PROVIDERS: ReadonlySet<string> = new Set(['npm']);
 
 /**
- * Analyzer tool name -> the npm package that provides it, for every analyzer
- * a consumer can actually install. Read by `silentlySkippedAnalyzers` below,
- * which has to name both halves: the tool the consumer configures and the
- * package they type into `npm install`. Module-private now that the warning it
- * feeds lives here rather than in the scaffolder.
- *
- * A function rather than a module-level constant, deliberately. Top-level code
- * runs once when the module is imported, which is before any mutant is
- * switched on -- so a mutation in the expression below would be unkillable by
- * construction, and would have read as a survivor no test could ever address.
- * Computing it per call puts the expression back inside the tests' reach. The
- * table is six entries; there is nothing here worth memoising.
- */
-function installableAnalyzerProviders(): Readonly<Record<string, string>> {
-  return Object.fromEntries(
-    ANALYZERS.filter(
-      (analyzer) => !NON_PACKAGE_PROVIDERS.has(analyzer.provider),
-    ).map((analyzer) => [analyzer.tool, analyzer.provider]),
-  );
-}
-
-/**
- * Analyzers that are enabled but whose provider package the repo does not
- * declare — so `decideAnalyzer('auto', false)` runs-and-never-reports them and
- * the run prints `clean (0 violations)` having checked nothing.
+ * A pack's analyzers that are enabled but whose provider the repository did
+ * not declare — so `decideAnalyzer('auto', false)` runs-and-never-reports
+ * them and the run prints `clean (0 violations)` having checked nothing.
  *
  * `required` is excluded because it is precisely the fix: a missing binary is
  * then a blocking `guardrails/analyzer-missing`, which can never read as clean.
  * `off` is excluded because the consumer said so. Only analyzers with an
  * installable provider are considered — `npm-peers` shells out to `npm`, which
  * no repo declares and nobody should be told to install.
+ *
+ * Computed per call rather than held in a module-level table, deliberately.
+ * Top-level code runs once when the module is imported, which is before any
+ * mutant is switched on -- so a mutation in the expression below would be
+ * unkillable by construction, and would have read as a survivor no test could
+ * ever address. A pack's table is a handful of entries; there is nothing here
+ * worth memoising.
+ */
+function silentlySkippedIn(
+  pack: StackPack<Analyzer>,
+  stack: StackConfig,
+  analyzers: Readonly<Record<string, AnalyzerMode>>,
+  declared: ReadonlySet<string>,
+): (readonly [string, string])[] {
+  return pack.analyzers
+    .filter((analyzer) => !NON_PACKAGE_PROVIDERS.has(analyzer.provider))
+    .map((analyzer) => [analyzer.tool, analyzer.provider] as const)
+    .filter(([tool, provider]) => {
+      const isDeclared = pack.isProviderDeclared(stack, provider, declared);
+      return (
+        !isDeclared && analyzerMode(analyzers, tool, isDeclared) === 'auto'
+      );
+    });
+}
+
+/**
+ * The TypeScript pack's silently skipped analyzers, for a repository's one
+ * implicit stack: the question `init` asks before any stack is configured.
  *
  * Lives here rather than in the scaffolder because the warning belongs at every
  * rung that makes a claim about the repo, not only at the one that wrote the
@@ -2579,13 +2410,11 @@ export function silentlySkippedAnalyzers(
   analyzers: Readonly<Record<string, AnalyzerMode>>,
   declared: ReadonlySet<string>,
 ): readonly (readonly [string, string])[] {
-  return Object.entries(installableAnalyzerProviders()).filter(
-    ([tool, provider]) => {
-      const isDeclared = declared.has(provider);
-      return (
-        !isDeclared && analyzerMode(analyzers, tool, isDeclared) === 'auto'
-      );
-    },
+  return silentlySkippedIn(
+    TYPESCRIPT_PACK,
+    implicitStack(),
+    analyzers,
+    declared,
   );
 }
 
@@ -2637,15 +2466,21 @@ export const ANALYZER_TOOLS: readonly string[] = ANALYZERS.map(
 
 function unknownAnalyzerViolations(
   analyzers: Readonly<Record<string, AnalyzerMode>>,
+  packs: readonly StackPack<Analyzer>[],
 ): Violation[] {
+  // Every pack's names, whether or not a stack of that pack is configured:
+  // analyzer names are unique across packs, so one block serves them all.
+  const known = packs.flatMap((pack) =>
+    pack.analyzers.map((analyzer) => analyzer.tool),
+  );
   return Object.keys(analyzers)
-    .filter((key) => !ANALYZER_TOOLS.includes(key))
+    .filter((key) => !known.includes(key))
     .map((key) => ({
       ruleId: 'guardrails/analyzer-unknown',
       file: 'guardrails.config.json',
       message:
         `"${key}" in the "analyzers" block is not a known analyzer, so the ` +
-        `entry has no effect. Known analyzers: ${ANALYZER_TOOLS.join(', ')}. ` +
+        `entry has no effect. Known analyzers: ${known.join(', ')}. ` +
         `Check for a typo: whatever you meant this entry to do — turn an ` +
         `analyzer off, or require it — did not happen.`,
       severity: 'warn' as const,
@@ -2673,13 +2508,16 @@ function trackSpawnFailures(exec: Exec): { exec: Exec; failures: string[] } {
   return { exec: tracked, failures };
 }
 
-function missingToolViolation(tool: string, provider: string): Violation {
+/**
+`installHint` is the command that installs the tool, as its pack words it.
+*/
+function missingToolViolation(tool: string, installHint: string): Violation {
   return {
     ruleId: 'guardrails/analyzer-missing',
     file: 'package.json',
     message:
       `${tool} could not be started — it is not installed in this repo, so its ` +
-      `checks did NOT run. Install it: \`npm install --save-dev ${provider}\`. ` +
+      `checks did NOT run. Install it: ${installHint}. ` +
       `A missing analyzer is a failed gate, not a clean one.`,
     severity: 'error',
     fixable: false,
@@ -2724,22 +2562,46 @@ interface SelectedAnalyzer {
 }
 
 /**
- * Which analyzers run this pass, and whether each one's absence is an error.
- * Pure: the opt-in policy, the cadence rung, and the changed-files trigger are
- * all decisions, so they are made here and `runVerify` is left with the I/O.
+The inputs `selectAnalyzers` decides from, named for callers outside it.
+*/
+export interface AnalyzerSelection {
+  analyzers: Readonly<Record<string, AnalyzerMode>>;
+  analyzerRungs: Readonly<Record<string, Rung>>;
+  declared: ReadonlySet<string>;
+  profile: Rung;
+  hasChangedFiles: boolean;
+}
+
+/**
+One stack's selection: whose table, and whether its whole-project half runs.
+*/
+interface StackSelection extends AnalyzerSelection {
+  pack: StackPack<Analyzer>;
+  stack: StackConfig;
+  /**
+   * Whether the stack's whole-project analyzers run on this pass: at ci
+   * always; below it, when the stack's `wholeProjectTrigger` is `always` or
+   * the stack owns a changed file.
+   */
+  runsWholeProject: boolean;
+}
+
+/**
+ * Which of a stack's analyzers run this pass, and whether each one's absence
+ * is an error. Pure: the opt-in policy, the cadence rung, and the two
+ * triggers are all decisions, so they are made here and `runVerify` is left
+ * with the I/O.
  */
-function selectAnalyzers(
-  analyzers: Readonly<Record<string, AnalyzerMode>>,
-  analyzerRungs: Readonly<Record<string, Rung>>,
-  declared: ReadonlySet<string>,
-  profile: Rung,
-  hasChangedFiles: boolean,
-): SelectedAnalyzer[] {
+function selectAnalyzers(selection: StackSelection): SelectedAnalyzer[] {
   const selected: SelectedAnalyzer[] = [];
-  for (const analyzer of ANALYZERS) {
-    const isDeclared = declared.has(analyzer.provider);
+  for (const analyzer of selection.pack.analyzers) {
+    const isDeclared = selection.pack.isProviderDeclared(
+      selection.stack,
+      analyzer.provider,
+      selection.declared,
+    );
     const decision = decideAnalyzer(
-      analyzerMode(analyzers, analyzer.tool, isDeclared),
+      analyzerMode(selection.analyzers, analyzer.tool, isDeclared),
       isDeclared,
     );
     if (!decision.run) {
@@ -2747,11 +2609,15 @@ function selectAnalyzers(
     }
     // The consumer's override REPLACES the table's floor when present — see
     // `VerifyOptions.analyzerRungs`.
-    const rung = analyzerRungs[analyzer.tool] ?? analyzer.minRung;
-    if (RUNG_ORDER[profile] < RUNG_ORDER[rung]) {
+    const rung = selection.analyzerRungs[analyzer.tool] ?? analyzer.minRung;
+    if (RUNG_ORDER[selection.profile] < RUNG_ORDER[rung]) {
       continue;
     }
-    if (!hasChangedFiles && analyzer.scope === 'changed-files') {
+    const isTriggered =
+      analyzer.scope === 'changed-files'
+        ? selection.hasChangedFiles
+        : selection.runsWholeProject;
+    if (!isTriggered) {
       continue;
     }
     // `analyzer.provider` is already `string | undefined`, so a provider-less
@@ -2766,32 +2632,272 @@ function selectAnalyzers(
 }
 
 /**
-The inputs `selectAnalyzers` decides from, named for callers outside it.
-*/
-export interface AnalyzerSelection {
-  analyzers: Readonly<Record<string, AnalyzerMode>>;
-  analyzerRungs: Readonly<Record<string, Rung>>;
-  declared: ReadonlySet<string>;
-  profile: Rung;
-  hasChangedFiles: boolean;
-}
-
-/**
- * Would `runVerify` run `tool` on this pass? A view over `selectAnalyzers`
- * rather than a second copy of its rules, so a caller deciding something ahead
- * of the run (the pre-push lock probe) cannot disagree with the run itself.
+ * Would `runVerify` run `tool` on this pass, in a repository with no stacks
+ * configured? A view over `selectAnalyzers` rather than a second copy of its
+ * rules, so a caller deciding something ahead of the run (the pre-push lock
+ * probe) cannot disagree with the run itself.
  */
 export function isAnalyzerSelected(
   tool: string,
   selection: AnalyzerSelection,
 ): boolean {
-  return selectAnalyzers(
-    selection.analyzers,
-    selection.analyzerRungs,
-    selection.declared,
-    selection.profile,
-    selection.hasChangedFiles,
-  ).some(({ analyzer }) => analyzer.tool === tool);
+  return selectAnalyzers({
+    ...selection,
+    pack: TYPESCRIPT_PACK,
+    stack: implicitStack(),
+    runsWholeProject: true,
+  }).some(({ analyzer }) => analyzer.tool === tool);
+}
+
+/**
+ * A configured stack whose pack this version does not have. An error: a
+ * stack that was asked for and ran nothing must not read as a pass, the same
+ * rule a missing analyzer is held to. (The diff auditor is keyed by file
+ * extension, not by stack, so the stack's files are still audited.)
+ */
+function unsupportedStackViolation(stack: StackConfig): Violation {
+  return {
+    ruleId: 'guardrails/stack-unsupported',
+    file: CONFIG_FILE_NAME,
+    message:
+      `the "${stack.pack}" stack at "${stack.root}" is configured, but this ` +
+      `version of guardrails-core has no ${stack.pack} pack, so none of its ` +
+      `analyzers ran. The diff auditor still reads its files. Upgrade ` +
+      `guardrails-core to a version that ships the pack, or remove the entry ` +
+      `until then. A stack that ran nothing is a failed gate, not a clean one.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
+ * Something in `stacks` the config parser could not read: an entry it
+ * dropped, or a key of a kept entry it dropped. An error, because what was
+ * dropped is checked by nothing: an entry whose `pack` is misspelt gates none
+ * of its files (the TypeScript stack beside it excludes them), and a tool
+ * whose pin is not a version does not run. Said on stderr alone it read as a
+ * pass at every rung.
+ */
+function malformedStackViolation(problem: string): Violation {
+  return {
+    ruleId: 'guardrails/stack-malformed',
+    file: CONFIG_FILE_NAME,
+    message:
+      `${problem}. What "stacks" says and the gate cannot read is checked ` +
+      `by nothing, so this is a failed gate, not a warning. Correct the ` +
+      `entry in guardrails.config.json.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
+ * `--stack=<id>` named a pack no configured stack uses. An error, because the
+ * alternative is a job that selects nothing and reads clean for ever: the
+ * macOS job of a repository whose Swift stack was deleted from the config.
+ */
+function unmatchedStackViolation(selected: string): Violation {
+  return {
+    ruleId: 'guardrails/stack-unmatched',
+    file: CONFIG_FILE_NAME,
+    message:
+      `--stack=${selected} selects no stack: no entry of "stacks" in ` +
+      `guardrails.config.json has "pack": "${selected}", so no analyzer ran. ` +
+      `Add the stack, or drop the flag. A run that checked nothing is a ` +
+      `failed gate, not a clean one.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
+A stack this run selected, with the pack that gates it.
+*/
+interface RunnableStack {
+  stack: StackConfig;
+  pack: StackPack<Analyzer>;
+}
+
+/**
+ * A staged file whose content on disk is not what is staged.
+ *
+ * The commit rung takes its file list from the index and then every analyzer
+ * reads the file from disk, so such a file is judged on content the commit
+ * does not hold: staged half-way with `git add -p`, or edited while the gate
+ * was running. An error, and nothing softer: the alternative is a pass about
+ * some other content than the one being committed. Found by dogfooding (a
+ * staged clone pair passed the commit gate because the working copy had been
+ * edited meanwhile; plan.md, "Roadmap: fixer-loop hardening").
+ */
+function stagedDiffersViolation(file: string): Violation {
+  return {
+    ruleId: 'guardrails/staged-differs',
+    file,
+    message:
+      `${file} is staged, and the file on disk has changes that are not ` +
+      `staged. The gate reads files from disk, so it would be judging ` +
+      `content this commit does not hold. Stage the rest (\`git add ` +
+      `${file}\`) or set it aside (\`git stash --keep-index\`), then ` +
+      `commit again.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
+ * The staged files that differ on disk, each as a violation; or git's own
+ * failure, when it cannot say. `git ls-files --modified` lists the tracked
+ * files whose working copy differs from the index, a deleted one included.
+ */
+async function stagedFilesEditedOnDisk(
+  options: VerifyOptions,
+  staged: readonly string[],
+): Promise<Violation[]> {
+  const modified = await options.exec('git', ['ls-files', '--modified'], {
+    cwd: options.repoRoot,
+  });
+  if (didGitCallFail(modified)) {
+    return [analyzerFailedViolation('git', modified)];
+  }
+  return parseFileList(modified.stdout)
+    .filter((file) => staged.includes(file))
+    .map((file) => stagedDiffersViolation(file));
+}
+
+/**
+ * `run`'s findings, with the commit rung's guard around it: at that rung a
+ * staged file that differs on disk refuses the commit before any analyzer is
+ * spawned, and one that comes to differ while they run refuses it after. The
+ * push and ci rungs judge the branch as it stands on disk, so there is
+ * nothing to guard.
+ */
+async function withStagedGuard(
+  options: VerifyOptions,
+  staged: readonly string[],
+  run: () => Promise<Violation[]>,
+): Promise<Violation[]> {
+  // Nothing staged (or git could not list it, which is already reported):
+  // there is no staged content to compare the disk with.
+  if (options.changedScope !== 'staged' || staged.length === 0) {
+    return run();
+  }
+  const before = await stagedFilesEditedOnDisk(options, staged);
+  if (before.length > 0) {
+    return before;
+  }
+  const found = await run();
+  return [...found, ...(await stagedFilesEditedOnDisk(options, staged))];
+}
+
+/**
+ * Which stacks this run gates: those whose pack `only` names (all of them
+ * when it names none), each with its pack. A stack whose pack this version
+ * does not have is reported, and so is an `only` that matches no stack.
+ */
+function selectStacks(
+  stacks: readonly StackConfig[],
+  packs: readonly StackPack<Analyzer>[],
+  only: string | undefined,
+): { runnable: RunnableStack[]; violations: Violation[] } {
+  const selected =
+    only === undefined ? stacks : stacks.filter((stack) => stack.pack === only);
+  const runnable: RunnableStack[] = [];
+  const violations: Violation[] = [];
+  for (const stack of selected) {
+    const pack = packOf(packs, stack);
+    if (pack === undefined) {
+      violations.push(unsupportedStackViolation(stack));
+    } else {
+      runnable.push({ stack, pack });
+    }
+  }
+  if (only !== undefined && selected.length === 0) {
+    violations.push(unmatchedStackViolation(only));
+  }
+  return { runnable, violations };
+}
+
+/**
+What one stack's analyzers are run with: the same for every stack of a run.
+*/
+interface StackPass {
+  options: AnalyzerOptions;
+  resolveBin: (tool: string) => string;
+  /**
+  Commands that could not be started so far, appended to as analyzers run.
+  */
+  failures: readonly string[];
+  /**
+  Every changed file of the rung, whatever its stack.
+  */
+  changed: readonly string[];
+  stacks: readonly StackConfig[];
+  analyzers: Readonly<Record<string, AnalyzerMode>>;
+  declared: ReadonlySet<string>;
+  profile: Rung;
+}
+
+/**
+ * Run one stack's selected analyzers, in table order, over the stack's own
+ * share of the change set: the files it owns that its pack calls source or
+ * config. An analyzer that could not be started is reported in its pack's
+ * words when the repository asked for it.
+ */
+async function runStack(
+  { stack, pack }: RunnableStack,
+  pass: StackPass,
+): Promise<Violation[]> {
+  const owned = pass.changed.filter(
+    (file) => stackOf(file, pass.stacks) === stack,
+  );
+  const files = owned.filter(
+    (file) =>
+      pack.isSourceFile(file) ||
+      pack.isConfigFile(file) ||
+      pack.isBuildInput?.(file) === true,
+  );
+  const selected = selectAnalyzers({
+    pack,
+    stack,
+    analyzers: pass.analyzers,
+    analyzerRungs: pass.options.analyzerRungs ?? {},
+    declared: pass.declared,
+    profile: pass.profile,
+    hasChangedFiles: files.length > 0,
+    runsWholeProject:
+      pass.profile === 'ci' ||
+      stack.wholeProjectTrigger === 'always' ||
+      owned.length > 0,
+  });
+  const violations: Violation[] = [];
+  for (const { analyzer, missingProvider } of selected) {
+    const before = pass.failures.length;
+    violations.push(
+      ...(await analyzer.run(pass.options, pass.resolveBin, files, stack)),
+    );
+    if (missingProvider !== undefined && pass.failures.length > before) {
+      violations.push(
+        missingToolViolation(analyzer.tool, pack.installHint(missingProvider)),
+      );
+    }
+  }
+  return violations;
+}
+
+/**
+ * `violations`, each marked with the pack it came from. Applied only for a
+ * repository that configured `stacks`: one that did not gets each violation
+ * exactly as the analyzer returned it, as it always has.
+ */
+function stampedWith(
+  violations: readonly Violation[],
+  stack: StackConfig,
+): Violation[] {
+  return violations.map((violation) => ({ ...violation, stack: stack.pack }));
 }
 
 export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
@@ -2805,8 +2911,8 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
       options.onMutationRun?.(record);
     },
   };
-  const { files, violations: gitViolations } =
-    await changedTypeScriptFiles(tracked);
+  const { files: changed, violations: gitViolations } =
+    await changedFiles(tracked);
   const resolveBin = options.resolveBin ?? ((tool) => tool);
   const profile = options.profile ?? 'stop';
 
@@ -2814,7 +2920,7 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
   // git failing to start is catastrophic and was equally silent: no changed
   // files means every diff-scoped analyzer is skipped, and the gate passes.
   if (failures.length > 0) {
-    violations.push(missingToolViolation('git', 'git'));
+    violations.push(missingToolViolation('git', npmInstallHint('git')));
   }
   const analyzers = options.analyzers ?? {};
   // KNOWN LIMIT: only the repo ROOT's package.json is read. A monorepo that
@@ -2831,7 +2937,9 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
     declaredProviders(
       readJsonFile(path.join(options.repoRoot, 'package.json')).parsed,
     );
-  violations.push(...unknownAnalyzerViolations(analyzers));
+  const packs = options.packs ?? stackPacks();
+  const stacks = options.stacks ?? implicitStacks();
+  violations.push(...unknownAnalyzerViolations(analyzers, packs));
   // The sanction-integrity check (#103). File reads only -- no git, no base
   // revision, no analyzer spawn -- so it runs on EVERY rung that reaches this
   // function (Stop, commit, push, ci and `npm run verify` alike) rather than
@@ -2840,22 +2948,48 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
   // checked-in policy file, not of this run's change set.
   const readSource = options.readSource ?? repoSourceReader(options.repoRoot);
   const integrity = sanctionIntegrity(readSource(CONFIG_FILE_NAME), readSource);
-  violations.push(...toIntegrityViolations(integrity, CONFIG_FILE_NAME));
+  // With them, the import counts of a Swift stack, for the same reason: two
+  // file reads say whether a rule was deleted from the stack's import
+  // rules, which no diff shows as an added line.
+  violations.push(
+    ...toIntegrityViolations(integrity, CONFIG_FILE_NAME),
+    ...toImportCountViolations(
+      importCountDrift(stacks, readSource),
+      CONFIG_FILE_NAME,
+    ),
+  );
 
-  const selected = selectAnalyzers(
+  const selection = selectStacks(stacks, packs, options.stack);
+  violations.push(
+    ...(options.stackProblems ?? []).map((problem) =>
+      malformedStackViolation(problem),
+    ),
+    ...selection.violations,
+  );
+  const pass: StackPass = {
+    options: tracked,
+    resolveBin,
+    failures,
+    changed,
+    stacks,
     analyzers,
-    options.analyzerRungs ?? {},
     declared,
     profile,
-    files.length > 0,
+  };
+  violations.push(
+    ...(await withStagedGuard(options, changed, async () => {
+      const found: Violation[] = [];
+      for (const entry of selection.runnable) {
+        const fromStack = await runStack(entry, pass);
+        found.push(
+          ...(options.stacks === undefined
+            ? fromStack
+            : stampedWith(fromStack, entry.stack)),
+        );
+      }
+      return found;
+    })),
   );
-  for (const { analyzer, missingProvider } of selected) {
-    const before = failures.length;
-    violations.push(...(await analyzer.run(tracked, resolveBin, files)));
-    if (missingProvider !== undefined && failures.length > before) {
-      violations.push(missingToolViolation(analyzer.tool, missingProvider));
-    }
-  }
   // A nested worktree is a whole second checkout of this repository, and every
   // analyzer that walks the tree reports it. Filtering HERE rather than inside
   // each adapter means one rule covers all of them -- including any analyzer
@@ -2875,11 +3009,17 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
   );
 
   // Attribution is per-file, so it happens here rather than inside any adapter.
-  // Built once per run: the resolver reads the filesystem at construction and is
-  // pure thereafter.
+  // Each file is asked of the pack whose stack owns it. A pack's resolver is
+  // built once per run, the first time one of its files is asked about: it
+  // reads the filesystem at construction and is pure thereafter.
+  const ownerOf = perPack(stacks, packs, (pack, stack) =>
+    pack.ownerOf({ repoRoot: options.repoRoot, stack }),
+  );
   return {
-    violations: withPackages(scoped, loadWorkspaceResolver(options.repoRoot)),
-    skippedAnalyzers: silentlySkippedAnalyzers(analyzers, declared),
+    violations: withPackages(scoped, ownerOf),
+    skippedAnalyzers: selection.runnable.flatMap(({ stack, pack }) =>
+      silentlySkippedIn(pack, stack, analyzers, declared),
+    ),
     ...(mutationRun !== undefined && { mutationRun }),
   };
 }

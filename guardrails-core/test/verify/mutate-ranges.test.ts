@@ -164,7 +164,7 @@ describe('parseDiffHunks', () => {
     );
   });
 
-  it('leaves a quoted path out, which would never match a changed-file name', () => {
+  it('reads a quoted path back to the name the changed-file list has', () => {
     const diff = [
       String.raw`diff --git "a/src/\303\251.ts" "b/src/\303\251.ts"`,
       String.raw`--- "a/src/\303\251.ts"`,
@@ -173,7 +173,9 @@ describe('parseDiffHunks', () => {
       '-old',
       '+new',
     ].join('\n');
-    expect(parseDiffHunks(diff).size).toBe(0);
+    expect(parseDiffHunks(diff)).toEqual(
+      new Map([['src/é.ts', [{ start: 2, end: 2 }]]]),
+    );
   });
 
   it('does not credit one file’s hunks to a binary file after it', () => {
@@ -629,7 +631,7 @@ describe('changedLineRanges', () => {
     expect(diff).toEqual(
       expect.arrayContaining([
         '--unified=0',
-        '--diff-filter=ACMD',
+        '--diff-filter=ACMRD',
         '--no-color',
         '--no-ext-diff',
         '--src-prefix=a/',

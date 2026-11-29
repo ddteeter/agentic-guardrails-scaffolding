@@ -120,6 +120,7 @@ function factsWithManifest(manifestRaw: string | undefined): RepoFacts {
     manifest,
     hooksPath: undefined,
     existingAnalyzers: undefined,
+    swift: { roots: [], hasStack: false },
   };
 }
 

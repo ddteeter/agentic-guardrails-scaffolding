@@ -51,6 +51,7 @@
  */
 
 import { parseJsonText } from '../json-file.js';
+import { cloneViolations } from './clone-message.js';
 import { isRecord } from './report-shape.js';
 import { DUPLICATION_RULE, type Violation } from '../violation.js';
 
@@ -59,11 +60,6 @@ import { DUPLICATION_RULE, type Violation } from '../violation.js';
  *  `test/drift/registry.test.ts` so an upstream rename fails the build rather
  *  than silently routing findings nowhere. */
 const RULE_ID = DUPLICATION_RULE;
-
-/** How many sibling locations one violation's message names before it stops.
- *  A clone group is normally 2–4 sites; a runaway group (a generated file
- *  matching itself dozens of times) must not become the whole manifest. */
-const MAX_SIBLINGS_NAMED = 8;
 
 interface CloneInstance {
   file: string;
@@ -101,47 +97,21 @@ function isDupesReport(value: unknown): value is { clone_groups: unknown[] } {
   return isRecord(value) && Array.isArray(value.clone_groups);
 }
 
-function locationOf(instance: CloneInstance): string {
-  return `${instance.file}:${instance.start_line}`;
-}
-
 /**
- * One violation per instance, each naming the OTHER sites in its group. The
- * message carries the decision criterion rather than an instruction, because
- * the right answer is genuinely "extract" or "leave it" depending on whether
- * the two copies should evolve together — and a fixer told only to deduplicate
- * will always deduplicate.
+ * One violation per instance, each naming the OTHER sites in its group, in
+ * the words every clone detector's findings share (`clone-message.ts`).
  */
 function toViolations(group: CloneGroup): Violation[] {
   // `line_count` is documented but not depended on: a report that drops it
   // still yields an actionable violation, just without the size.
   const size =
     typeof group.line_count === 'number' ? ` (${group.line_count} lines)` : '';
-  return group.instances.map((instance, position) => {
-    // Sibling selection is BY INDEX, not by object identity. Two instances of
-    // the same group can legitimately carry identical field values (the same
-    // fragment at the same line of two files is not possible, but a defensive
-    // identity filter would silently drop a real site if upstream ever
-    // deduplicated its own objects), and an index is the one thing guaranteed
-    // to distinguish "this instance" from "an equal one".
-    const siblings = group.instances
-      .filter((_, other) => other !== position)
-      .slice(0, MAX_SIBLINGS_NAMED)
-      .map((other) => locationOf(other))
-      .join(', ');
-    return {
-      ruleId: RULE_ID,
-      file: instance.file,
-      line: instance.start_line,
-      message:
-        `Duplicated code${size}, also at ${siblings}. Extract the shared ` +
-        `logic when the duplicated behaviour should evolve together; leave it ` +
-        `duplicated when the similarity is accidental and likely to diverge.`,
-      severity: 'error',
-      fixable: false,
-      tool: 'dupes',
-    } satisfies Violation;
-  });
+  const sites = group.instances.map((instance) => ({
+    file: instance.file,
+    line: instance.start_line,
+    size,
+  }));
+  return cloneViolations(sites, { ruleId: RULE_ID, tool: 'dupes' });
 }
 
 /**

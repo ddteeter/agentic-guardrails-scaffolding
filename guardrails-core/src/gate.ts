@@ -35,8 +35,16 @@ import process from 'node:process';
 import { auditDiff, findingKey, type AuditFinding } from './audit.js';
 import type { SanctionedFile, SanctionedSuppression } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
-import { readTestCorpus, withCoveringTests } from './covering-tests.js';
-import { createImportResolver } from './import-graph.js';
+import { withRelatedTests } from './covering-tests.js';
+import type { StackConfig } from './packs/pack.js';
+import {
+  debugTargetsOf,
+  implicitStacks,
+  importRulesFilesOf,
+  jscpdConfigFilesOf,
+  perPack,
+} from './packs/stacks.js';
+import { repoSourceReader } from './repo-source.js';
 import { withGuidance } from './guidance.js';
 import {
   decideGate,
@@ -83,10 +91,9 @@ import {
   type Violation,
 } from './violation.js';
 import { parseFileList } from './verify/git.js';
-import { runVerify } from './verify/index.js';
+import { runVerify, stackPacks } from './verify/index.js';
 import type { MutationLock } from './mutation-lock.js';
-import { loadWorkspaceResolver, withPackages } from './workspaces.js';
-import { repoSourceReader } from './repo-source.js';
+import { withPackages } from './workspaces.js';
 import { logGateRun, startRun } from './gate-run-log.js';
 import type { MutationRunRecord } from './verify/mutation-run.js';
 import { resolveBaseReference } from './verify/git.js';
@@ -131,6 +138,19 @@ interface ForwardedVerifyOptions {
    * The incremental-cache seed — see `VerifyOptions.mutationCacheSeed`.
    */
   mutationCacheSeed?: SeedSettings | undefined;
+  /**
+   * The repository's stacks — see `VerifyOptions.stacks`. Also decides which
+   * pack attributes a violation's package and finds its related tests.
+   */
+  stacks?: readonly StackConfig[] | undefined;
+  /**
+  What `stacks` parsing dropped — see `VerifyOptions.stackProblems`.
+  */
+  stackProblems?: readonly string[] | undefined;
+  /**
+  `--stack=<id>` — see `VerifyOptions.stack`.
+  */
+  stack?: string | undefined;
 }
 
 /**
@@ -150,6 +170,9 @@ function forwardedMutationSettings(options: ForwardedVerifyOptions) {
     mutationTimeoutRetestLimit: options.mutationTimeoutRetestLimit,
     mutationScope: options.mutationScope,
     mutationCacheSeed: options.mutationCacheSeed,
+    stacks: options.stacks,
+    stackProblems: options.stackProblems,
+    stack: options.stack,
   };
 }
 
@@ -663,16 +686,48 @@ function settleLeaseCycle(
   saveLeases(cycle.directory, next);
 }
 
+/**
+ * The diff auditor, told what only the repository knows: each file as it
+ * stands after the change (a hunk can begin inside a multi-line Swift
+ * comment, or under a YAML key the diff does not show), the targets
+ * where `#if DEBUG` is not an escape, the files a stack names as its
+ * import rules, and the files a Swift stack's duplication scan reads its
+ * config from.
+ */
+function audited(
+  diff: string,
+  options: { repoRoot: string; stacks?: readonly StackConfig[] | undefined },
+): AuditFinding[] {
+  return auditDiff(diff, {
+    readSource: repoSourceReader(options.repoRoot),
+    debugTargets: debugTargetsOf(options.stacks),
+    importRules: importRulesFilesOf(options.stacks),
+    jscpdConfigs: jscpdConfigFilesOf(options.stacks),
+  });
+}
+
+/**
+ * The manifest a fixer reads: each violation with its owning package, its
+ * guidance and the tests that cover its file. Package and tests are asked of
+ * the pack whose stack owns the file, so a Swift file is never answered by
+ * the TypeScript import graph. `stacks` absent means the implicit one.
+ */
 function forTheFixer(
   violations: readonly Violation[],
   repoRoot: string,
+  configured: readonly StackConfig[] | undefined,
 ): Violation[] {
-  const attributed = withPackages(violations, loadWorkspaceResolver(repoRoot));
-  return withCoveringTests(
+  const stacks = configured ?? implicitStacks();
+  const packs = stackPacks();
+  const attributed = withPackages(
+    violations,
+    perPack(stacks, packs, (pack, stack) => pack.ownerOf({ repoRoot, stack })),
+  );
+  return withRelatedTests(
     withGuidance(attributed),
-    () => readTestCorpus(repoRoot),
-    () => createImportResolver(repoRoot),
-    repoSourceReader(repoRoot),
+    perPack(stacks, packs, (pack, stack) =>
+      pack.coveringTests({ repoRoot, stack }),
+    ),
   );
 }
 
@@ -777,7 +832,7 @@ async function stopGate(
       manifestPath,
     };
   }
-  const present = auditDiff(diff.diff);
+  const present = audited(diff.diff, options);
   // No snapshot means no fix loop is open, so there is no fixer whose work
   // this could be. See the module docstring.
   const auditFindings = isHadSnapshot
@@ -822,6 +877,7 @@ async function stopGate(
   const combined = forTheFixer(
     [...violations, ...auditFindings.map((finding) => toViolation(finding))],
     repoRoot,
+    options.stacks,
   );
 
   writeViolations(directory, sessionId, combined);
@@ -1080,7 +1136,7 @@ async function commitGate(
     };
   }
   const findings = spendBudget(
-    auditDiff(branch.diff),
+    audited(branch.diff, options),
     budget,
     options.sanctionedFiles,
   );
@@ -1122,6 +1178,7 @@ async function commitGate(
   const combined = forTheFixer(
     [...blocking, ...findings.map((finding) => toViolation(finding))],
     options.repoRoot,
+    options.stacks,
   );
   writeViolations(directory, manifestId, combined);
   // Open a scope-lock loop for the fixer this block is about to name. Without

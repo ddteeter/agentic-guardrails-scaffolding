@@ -1,0 +1,958 @@
+/**
+ * The Swift pack's analyzers: `swift-build`, `swiftlint`, `swiftformat` and
+ * `ast-grep` (GR-07), `swift-test` with the coverage floor (GR-09), the
+ * manifest analyzers and Periphery (GR-08), `swift-dupes`,
+ * `swift-app-build` (GR-10) and `swift-mutate` (GR-15).
+ *
+ * Every one runs from the stack root with no `--config`, so each tool finds
+ * the consumer's own configuration the way it does on the command line, and
+ * with `DEVELOPER_DIR` set to an Xcode. Before a tool is spawned its
+ * stack's developer directory is resolved and its version is held to the
+ * stack's pin; both are worked out once per run. `swift-dupes` is the
+ * exception to both: see `dupesAnalyzer`.
+ *
+ * The runners take a structural slice of the orchestrator's options rather
+ * than importing its types: the orchestrator imports the packs.
+ */
+
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+
+import { CONFIG_FILE_NAME } from '../config.js';
+import type { Exec, ExecResult } from '../exec.js';
+import { type MutationLock, runUnderLock } from '../mutation-lock.js';
+import type { PackAnalyzer, StackConfig } from '../packs/pack.js';
+import { isSwiftFile } from '../packs/swift-files.js';
+import {
+  analyzerFailedViolation,
+  withExitCodeCheck,
+} from '../verify/analyzer-failure.js';
+import type { Rung } from '../verify/analyzer-policy.js';
+import { changedLineRanges } from '../verify/mutate-ranges.js';
+import type { Violation } from '../violation.js';
+import { parseAstGrepStream } from './ast-grep-adapter.js';
+import { coverageFloor, parseCoverageExport } from './coverage-floor.js';
+import { importRulesOf } from './import-counts.js';
+import { rootForms } from './diagnostic-paths.js';
+import {
+  type ManifestRead,
+  type PackageRun,
+  spmLockOver,
+  swiftImportsOver,
+  swiftSettingsOver,
+} from './manifest-analyzers.js';
+import { parseDumpPackage, sourcesOf } from './manifest.js';
+import { parsePeripheryJson } from './periphery-adapter.js';
+import { packageCheckFailed } from './package-failure.js';
+import { isInMutationScope } from './mutation-scope.js';
+import { packageOf, touchedPackages } from './packages.js';
+import { appBuildOver } from './swift-app-build-analyzer.js';
+import { parseSwiftBuildOutput } from './swift-build-adapter.js';
+import { jscpdPinMismatch, swiftDupesOver } from './swift-dupes-analyzer.js';
+import {
+  type RunnerCommand,
+  runnerBeside,
+  swiftMutateOver,
+} from './swift-mutate-analyzer.js';
+import { parseTestEvents, parseXctestFailures } from './swift-test-adapter.js';
+import { parseSwiftformatJson } from './swiftformat-adapter.js';
+import { parseSwiftlintJson } from './swiftlint-adapter.js';
+import {
+  type ProbedVersion,
+  pinMismatch,
+  probeVersion,
+} from './tool-versions.js';
+import { type Toolchain, resolveToolchain } from './toolchain.js';
+
+/**
+What the runners read from disk and the environment; injected in tests.
+*/
+export interface SwiftSeams {
+  env: () => NodeJS.ProcessEnv;
+  /**
+  Does this absolute path exist?
+  */
+  exists: (file: string) => boolean;
+  realpath: (directory: string) => string;
+  /**
+  The paths under `cwd` that match any of `patterns`, relative to it.
+  */
+  glob: (patterns: readonly string[], cwd: string) => string[];
+  /**
+  The text of a file, or `undefined` when it cannot be read.
+  */
+  readFile: (file: string) => string | undefined;
+  /**
+  Remove a file, which may not be there.
+  */
+  removeFile: (file: string) => void;
+}
+
+export const nodeSwiftSeams: SwiftSeams = {
+  env: () => process.env,
+  exists: existsSync,
+  realpath: realpathSync,
+  glob: (patterns, cwd) => globSync([...patterns], { cwd }),
+  readFile: (file) =>
+    existsSync(file) ? readFileSync(file, 'utf8') : undefined,
+  removeFile: (file) => {
+    rmSync(file, { force: true });
+  },
+};
+
+/**
+What the analyzers that write into the repository reach the machine through.
+*/
+export interface MutationSeams {
+  /**
+  Write a file, making its directory first.
+  */
+  writeFile: (file: string, text: string) => void;
+  /**
+   * What the mutation runner is started with, when there is a built CLI
+   * beside the module at `moduleUrl`.
+   */
+  runner: (moduleUrl: string) => RunnerCommand | undefined;
+}
+
+export const nodeMutationSeams: MutationSeams = {
+  writeFile: (file, text) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  },
+  runner: runnerBeside,
+};
+
+/**
+Where an analyzer that writes its report to a file is given to write it.
+*/
+export interface ScratchSeams {
+  /**
+  Run `use` with a new empty directory, which is gone when it returns.
+  */
+  withScratch: <Result>(
+    use: (directory: string) => Promise<Result>,
+  ) => Promise<Result>;
+}
+
+export const nodeScratchSeams: ScratchSeams = {
+  withScratch: async (use) => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-scratch-'));
+    try {
+      return await use(directory);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+};
+
+/**
+What a Swift runner reads of the orchestrator's options.
+*/
+interface SwiftRunOptions {
+  exec: Exec;
+  repoRoot: string;
+  profile?: Rung;
+  /**
+  The branch the change is measured from; absent, no diff is read.
+  */
+  baseBranch?: string;
+  changedScope?: 'branch' | 'staged';
+  /**
+  The machine-wide lock a mutation run is held under; absent, it runs bare.
+  */
+  mutationLock?: MutationLock | undefined;
+  /**
+  Where the lock's own lines go. Defaults to stderr.
+  */
+  progress?: (line: string) => void;
+}
+
+export interface SwiftAnalyzer extends PackAnalyzer {
+  run: (
+    options: SwiftRunOptions,
+    resolveBin: (tool: string) => string,
+    files: string[],
+    stack: StackConfig,
+  ) => Promise<Violation[]>;
+}
+
+/**
+ * What one run has worked out so far. Keyed on the run's `exec`, which the
+ * orchestrator creates once per run, so nothing here outlives a run or
+ * needs to be threaded through it.
+ */
+interface RunMemo {
+  toolchains: Map<StackConfig, Promise<Toolchain>>;
+  versions: Map<string, Promise<ProbedVersion>>;
+  /**
+  What `dump-package` answered for each package directory, absolute.
+  */
+  manifests: Map<string, Promise<ExecResult>>;
+  /**
+  The stacks whose missing Xcode has already been reported.
+  */
+  reported: Set<StackConfig>;
+}
+
+/**
+What a tool is run with, once its stack has an Xcode and it is at its pin.
+*/
+interface ToolRun {
+  exec: Exec;
+  env: NodeJS.ProcessEnv;
+  /**
+  The stack root, absolute: every tool's working directory.
+  */
+  cwd: string;
+  repoRoot: string;
+  stack: StackConfig;
+  bin: string;
+  profile: Rung | undefined;
+  /**
+  The changed Swift files, relative to the stack root.
+  */
+  swiftFiles: string[];
+  /**
+  Every changed file of the stack, repo-relative.
+  */
+  files: string[];
+  /**
+  The run's options, for the analyzer that needs more of them than a tool.
+  */
+  options: SwiftRunOptions;
+}
+
+function unpinnedViolation(tool: string, stack: StackConfig): Violation {
+  return {
+    ruleId: 'guardrails/analyzer-failed',
+    file: CONFIG_FILE_NAME,
+    message:
+      `${tool} is enabled for the Swift stack at "${stack.root}" but has ` +
+      `no pin, so its checks did NOT run. Add its exact version to the ` +
+      `stack’s "tools" in ${CONFIG_FILE_NAME} (for example "${tool}": ` +
+      `"1.2.3"; \`${tool} --version\` prints the installed one): an ` +
+      `unpinned tool is a gate whose rules change with whatever is ` +
+      `installed.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
+Where a package's Swift Testing event stream is written, under its `.build`.
+*/
+const EVENT_STREAM_FILE = 'guardrails-test-events.jsonl';
+
+/**
+The target types whose Swift source the coverage floor expects tests to run.
+*/
+const FLOOR_TARGET_TYPES: ReadonlySet<string> = new Set([
+  'regular',
+  'executable',
+  'macro',
+]);
+
+/**
+ * A package whose tests passed and whose coverage could not be read. The
+ * floor was not applied, which must not read as the floor being met.
+ */
+function coverageUnread(directory: string, why: string): Violation {
+  return packageCheckFailed(
+    directory,
+    `the tests of ${directory} passed, but their coverage could not be ` +
+      `read (${why}), so the coverage floor was NOT checked. Run \`swift ` +
+      `test --enable-code-coverage\` in the package to see why none was ` +
+      `written. A floor that was not checked is a failed gate, not a clean ` +
+      `one.`,
+  );
+}
+
+function writeStderrLine(line: string): void {
+  process.stderr.write(`${line}\n`);
+}
+
+type PackageAnalyzerScope = PackAnalyzer['scope'];
+
+/**
+The provider that is the toolchain itself, and so has no pin of its own.
+*/
+const TOOLCHAIN = 'swift';
+
+interface Spec {
+  tool: string;
+  provider: string;
+  minRung: Rung;
+  /**
+  Absent means `changed-files`.
+  */
+  scope?: PackageAnalyzerScope;
+  /**
+  Does it only read the changed Swift files? If so, none means no run.
+  */
+  needsSwiftFiles: boolean;
+  run: (tool: ToolRun) => Promise<Violation[]>;
+}
+
+/**
+ * The shape the three file-scoped tools share: one spawn over the changed
+ * Swift files, and a non-zero exit with nothing parsed is a crash.
+ */
+async function runOverFiles(
+  tool: ToolRun,
+  name: string,
+  args: string[],
+  parse: (stdout: string) => Violation[],
+): Promise<Violation[]> {
+  const result = await tool.exec(tool.bin, args, {
+    cwd: tool.cwd,
+    env: tool.env,
+  });
+  return withExitCodeCheck(name, result, parse(result.stdout));
+}
+
+const PERIPHERY_SCAN = [
+  'scan',
+  '--format',
+  'json',
+  '--retain-public',
+  '--quiet',
+  '--disable-update-check',
+] as const;
+
+/**
+ * `each`, over one package after another, never two at once: SwiftPM is
+ * CPU-heavy, and the gate shares its machine with whatever else is running.
+ */
+async function inTurn(
+  directories: readonly string[],
+  each: (directory: string) => Promise<Violation[]>,
+): Promise<Violation[]> {
+  const violations: Violation[] = [];
+  for (const directory of directories) {
+    violations.push(...(await each(directory)));
+  }
+  return violations;
+}
+
+/**
+ * The Swift analyzer table. Built by a function so a test can hand it
+ * seams, and so each table has its own per-run memory.
+ */
+export function swiftAnalyzers(
+  seams: SwiftSeams = nodeSwiftSeams,
+  mutation: MutationSeams = nodeMutationSeams,
+  scratch: ScratchSeams = nodeScratchSeams,
+): SwiftAnalyzer[] {
+  const memos = new WeakMap<Exec, RunMemo>();
+
+  function memoOf(exec: Exec): RunMemo {
+    let memo = memos.get(exec);
+    if (memo === undefined) {
+      memo = {
+        toolchains: new Map(),
+        versions: new Map(),
+        manifests: new Map(),
+        reported: new Set(),
+      };
+      memos.set(exec, memo);
+    }
+    return memo;
+  }
+
+  function toolchainOf(memo: RunMemo, exec: Exec, stack: StackConfig) {
+    let toolchain = memo.toolchains.get(stack);
+    if (toolchain === undefined) {
+      toolchain = resolveToolchain(stack, {
+        exec,
+        exists: seams.exists,
+        env: seams.env(),
+      });
+      memo.toolchains.set(stack, toolchain);
+    }
+    return toolchain;
+  }
+
+  /**
+   * Is `provider` at its pin? Answers with the violations that say it is
+   * not (none when the tool could not be started: the orchestrator reports
+   * that), or `undefined` when it may run.
+   */
+  async function pinViolations(
+    memo: RunMemo,
+    probe: { exec: Exec; bin: string; env: NodeJS.ProcessEnv },
+    provider: string,
+    stack: StackConfig,
+  ): Promise<Violation[] | undefined> {
+    if (provider === TOOLCHAIN) {
+      return undefined;
+    }
+    const pin = stack.tools?.[provider];
+    if (pin === undefined) {
+      return [unpinnedViolation(provider, stack)];
+    }
+    const { isStarted, version } = await versionOf(memo, probe, provider);
+    if (!isStarted) {
+      return [];
+    }
+    const mismatch = pinMismatch(provider, pin, version);
+    return mismatch === undefined ? undefined : [mismatch];
+  }
+
+  function analyzer(spec: Spec): SwiftAnalyzer {
+    return {
+      tool: spec.tool,
+      provider: spec.provider,
+      minRung: spec.minRung,
+      scope: spec.scope ?? 'changed-files',
+      run: async (options, resolveBin, files, stack) => {
+        const swiftFiles = files
+          .filter((file) => isSwiftFile(file))
+          .map((file) => path.posix.relative(stack.root, file));
+        if (spec.needsSwiftFiles && swiftFiles.length === 0) {
+          return [];
+        }
+        const memo = memoOf(options.exec);
+        const toolchain = await toolchainOf(memo, options.exec, stack);
+        if ('missing' in toolchain) {
+          const isFirst = !memo.reported.has(stack);
+          memo.reported.add(stack);
+          return isFirst ? [toolchain.missing] : [];
+        }
+        const bin = resolveBin(spec.provider);
+        const refused = await pinViolations(
+          memo,
+          { exec: options.exec, bin, env: toolchain.env },
+          spec.provider,
+          stack,
+        );
+        if (refused !== undefined) {
+          return refused;
+        }
+        return spec.run({
+          exec: options.exec,
+          env: toolchain.env,
+          cwd: path.join(options.repoRoot, stack.root),
+          repoRoot: options.repoRoot,
+          stack,
+          bin,
+          profile: options.profile,
+          swiftFiles,
+          files,
+          options,
+        });
+      },
+    };
+  }
+
+  /**
+   * `provider`'s version, asked for once per run however many analyzers
+   * and stacks are held to it.
+   */
+  function versionOf(
+    memo: RunMemo,
+    probe: { exec: Exec; bin: string; env: NodeJS.ProcessEnv },
+    provider: string,
+  ): Promise<ProbedVersion> {
+    let probed = memo.versions.get(probe.bin);
+    if (probed === undefined) {
+      probed = probeVersion(probe.exec, provider, probe.bin, probe.env);
+      memo.versions.set(probe.bin, probed);
+    }
+    return probed;
+  }
+
+  /**
+   * `swift-dupes`. Not built by `analyzer`, which puts a tool behind the
+   * stack's Xcode and its `tools` pin: jscpd reads text, runs without a
+   * developer directory, and is held to guardrails-core's own pin.
+   */
+  function dupesAnalyzer(): SwiftAnalyzer {
+    return {
+      tool: 'swift-dupes',
+      provider: 'jscpd',
+      minRung: 'commit',
+      scope: 'changed-files',
+      run: async (options, resolveBin, files, stack) => {
+        const changed = files.filter((file) => isSwiftFile(file));
+        if (changed.length === 0) {
+          return [];
+        }
+        const { exec, repoRoot } = options;
+        const tool = { exec, bin: resolveBin('jscpd'), env: seams.env() };
+        const { isStarted, version } = await versionOf(
+          memoOf(exec),
+          tool,
+          'jscpd',
+        );
+        if (!isStarted) {
+          return [];
+        }
+        const mismatch = jscpdPinMismatch(version);
+        if (mismatch !== undefined) {
+          return [mismatch];
+        }
+        return scratch.withScratch((directory) =>
+          swiftDupesOver({
+            ...tool,
+            repoRoot,
+            stack,
+            changed,
+            roots: rootsOf(repoRoot),
+            exists: seams.exists,
+            readFile: seams.readFile,
+            scratch: directory,
+          }),
+        );
+      },
+    };
+  }
+
+  function rootsOf(repoRoot: string): string[] {
+    return rootForms(repoRoot, seams.realpath(repoRoot));
+  }
+
+  function manifestProbe(repoRoot: string): (directory: string) => boolean {
+    return (directory) =>
+      seams.exists(path.join(repoRoot, directory, 'Package.swift'));
+  }
+
+  /**
+   * One spawn of the tool per package, and what `read` makes of each
+   * answer. `args` and `cwd` are handed the package's absolute directory.
+   */
+  function overPackages(
+    tool: ToolRun,
+    directories: readonly string[],
+    spawn: {
+      args: (absolute: string) => string[];
+      cwd: (absolute: string) => string;
+      read: (result: ExecResult, roots: readonly string[]) => Violation[];
+    },
+  ): Promise<Violation[]> {
+    const roots = rootsOf(tool.repoRoot);
+    return inTurn(directories, async (directory) => {
+      const absolute = path.join(tool.repoRoot, directory);
+      const result = await tool.exec(tool.bin, spawn.args(absolute), {
+        cwd: spawn.cwd(absolute),
+        env: tool.env,
+      });
+      return spawn.read(result, roots);
+    });
+  }
+
+  /**
+   * The packages a build covers: those the change touched, and at ci every
+   * package the stack's `packages` globs name, whatever changed.
+   */
+  function packagesToBuild(tool: ToolRun): string[] {
+    const hasManifest = manifestProbe(tool.repoRoot);
+    const touched = touchedPackages(tool.files, tool.stack.root, hasManifest);
+    if (tool.profile !== 'ci') {
+      return touched;
+    }
+    const configured = seams
+      .glob(tool.stack.packages ?? [], tool.repoRoot)
+      .filter((directory) => hasManifest(directory));
+    return [...new Set([...touched, ...configured])];
+  }
+
+  /**
+   * The packages a manifest analyzer covers: as a build's, and every
+   * configured package too when the stack's import rules are in the change
+   * (a rule can now forbid what an untouched package already does).
+   */
+  function coveredPackages(tool: ToolRun): string[] {
+    return packagesToBuild(
+      tool.files.includes(importRulesOf(tool.stack))
+        ? { ...tool, profile: 'ci' }
+        : tool,
+    );
+  }
+
+  /**
+   * One package's manifest, dumped once per run however many analyzers ask.
+   * A dump that did not yield a manifest is `analyzer`'s failure to report.
+   */
+  async function manifestOf(
+    tool: ToolRun,
+    analyzer: string,
+    directory: string,
+  ): Promise<ManifestRead> {
+    const { manifests } = memoOf(tool.exec);
+    const absolute = path.join(tool.repoRoot, directory);
+    let dumped = manifests.get(absolute);
+    if (dumped === undefined) {
+      dumped = tool.exec(
+        tool.bin,
+        ['package', 'dump-package', '--package-path', absolute],
+        { cwd: tool.cwd, env: tool.env },
+      );
+      manifests.set(absolute, dumped);
+    }
+    const result = await dumped;
+    return (
+      parseDumpPackage(result.stdout) ?? [
+        analyzerFailedViolation(analyzer, result),
+      ]
+    );
+  }
+
+  /**
+   * Periphery over each covered package, from the package's own directory.
+   * It builds the package itself (an incremental build when `swift-test`
+   * has just run), so what it indexes is what is on disk now; reading an
+   * index a past build left would be faster and could be stale.
+   */
+  function runPeriphery(tool: ToolRun): Promise<Violation[]> {
+    return overPackages(tool, coveredPackages(tool), {
+      args: () => [...PERIPHERY_SCAN],
+      cwd: (absolute) => absolute,
+      read: (result, roots) => {
+        const report = parsePeripheryJson(result.stdout, roots);
+        // Periphery exits 0 with or without findings, so a scan that
+        // printed no report did not run, whatever it exited with. One that
+        // could not be started is the orchestrator's to report.
+        const hasFailed = result.signal !== undefined || !report.isReport;
+        return hasFailed && result.spawnFailed !== true
+          ? [...report.violations, analyzerFailedViolation('periphery', result)]
+          : report.violations;
+      },
+    });
+  }
+
+  function packageRun(tool: ToolRun, analyzer: string): PackageRun {
+    return {
+      repoRoot: tool.repoRoot,
+      stack: tool.stack,
+      packages: coveredPackages(tool),
+      roots: rootsOf(tool.repoRoot),
+      manifestOf: (directory) => manifestOf(tool, analyzer, directory),
+      readFile: seams.readFile,
+    };
+  }
+
+  function runSwiftBuild(tool: ToolRun): Promise<Violation[]> {
+    return overPackages(tool, packagesToBuild(tool), {
+      args: (absolute) => [
+        'build',
+        '--build-tests',
+        '-Xswiftc',
+        '-diagnostic-style=llvm',
+        '--package-path',
+        absolute,
+      ],
+      cwd: () => tool.cwd,
+      read: (result, roots) =>
+        withExitCodeCheck(
+          'swift-build',
+          result,
+          parseSwiftBuildOutput(result.stdout, result.stderr, roots),
+        ),
+    });
+  }
+
+  /**
+   * The coverage floor over one package whose tests passed: what is short
+   * of it, or the one violation that says the coverage could not be read.
+   */
+  async function floorOf(
+    tool: ToolRun,
+    directory: string,
+  ): Promise<Violation[]> {
+    const shown = await tool.exec(
+      tool.bin,
+      [
+        'test',
+        '--show-codecov-path',
+        '--package-path',
+        path.join(tool.repoRoot, directory),
+      ],
+      { cwd: tool.cwd, env: tool.env },
+    );
+    const exportPath =
+      shown.signal === undefined && shown.code === 0
+        ? (shown.stdout.trim().split('\n').at(-1) ?? '')
+        : '';
+    if (exportPath === '') {
+      return [
+        coverageUnread(
+          directory,
+          '`swift test --show-codecov-path` did not name an export',
+        ),
+      ];
+    }
+    const report = parseCoverageExport(seams.readFile(exportPath) ?? '');
+    if (report === undefined) {
+      return [coverageUnread(directory, `no llvm-cov export at ${exportPath}`)];
+    }
+    const manifest = await manifestOf(tool, 'swift-test', directory);
+    if (Array.isArray(manifest)) {
+      return manifest;
+    }
+    // Where each target's sources are is the manifest's to say: a target
+    // with a `path:` of its own is not under `Sources/`.
+    const targets = manifest.targets
+      .filter((target) => FLOOR_TARGET_TYPES.has(target.type))
+      .map((target) => ({ name: target.name, directory: sourcesOf(target) }));
+    return coverageFloor(report, {
+      roots: rootsOf(tool.repoRoot),
+      packageDirectory: directory,
+      isInScope: (file) => isInMutationScope(tool.stack, file),
+      targets,
+      sourceFiles: seams.glob(
+        targets.map((target) =>
+          path.posix.join(directory, target.directory, '**', '*.swift'),
+        ),
+        tool.repoRoot,
+      ),
+    });
+  }
+
+  /**
+   * Test one package: its failures; or, when it passes and the stack has a
+   * mutation scope, what its coverage is short of.
+   */
+  async function testPackage(
+    tool: ToolRun,
+    directory: string,
+  ): Promise<Violation[]> {
+    const absolute = path.join(tool.repoRoot, directory);
+    const events = path.join(absolute, '.build', EVENT_STREAM_FILE);
+    // A stream left by an earlier run must not be read as this one's.
+    seams.removeFile(events);
+    const result = await tool.exec(
+      tool.bin,
+      [
+        'test',
+        '--enable-code-coverage',
+        '--package-path',
+        absolute,
+        '--event-stream-output-path',
+        events,
+      ],
+      { cwd: tool.cwd, env: tool.env },
+    );
+    const roots = rootsOf(tool.repoRoot);
+    const failures = [
+      ...parseXctestFailures(result.stdout, roots),
+      ...parseTestEvents(
+        seams.readFile(events) ?? '',
+        roots,
+        path.posix.join(directory, 'Package.swift'),
+      ),
+    ];
+    seams.removeFile(events);
+    const checked = withExitCodeCheck('swift-test', result, failures);
+    const hasScope = (tool.stack.mutate ?? []).length > 0;
+    return !hasScope || checked.length > 0 || result.code !== 0
+      ? checked
+      : floorOf(tool, directory);
+  }
+
+  function runSwiftTest(tool: ToolRun): Promise<Violation[]> {
+    return inTurn(packagesToBuild(tool), (directory) =>
+      testPackage(tool, directory),
+    );
+  }
+
+  /**
+   * Mutate the changed lines of the stack's mutation scope: the runner is
+   * this Node and guardrails-core's own CLI, started from the repository
+   * root with the machine's lock held around it and nothing else.
+   */
+  function runSwiftMutate(tool: ToolRun): Promise<Violation[]> {
+    const { options, repoRoot } = tool;
+    const hasManifest = manifestProbe(repoRoot);
+    const rung = tool.profile ?? 'stop';
+    const runner = mutation.runner(import.meta.url);
+    const { baseBranch } = options;
+    return swiftMutateOver({
+      repoRoot,
+      stack: tool.stack,
+      rung,
+      files: tool.files,
+      roots: rootsOf(repoRoot),
+      developerDir: tool.env.DEVELOPER_DIR,
+      packageOf: (file) => packageOf(file, tool.stack.root, hasManifest),
+      manifestOf: (directory) => manifestOf(tool, 'swift-mutate', directory),
+      lineRanges: () =>
+        baseBranch === undefined
+          ? Promise.resolve(new Map())
+          : changedLineRanges(tool.exec, repoRoot, {
+              baseBranch,
+              changedScope: options.changedScope,
+            }),
+      launch:
+        runner &&
+        ((args) =>
+          runUnderLock({
+            exec: tool.exec,
+            rung,
+            lock: options.mutationLock,
+            command: runner.command,
+            args: [...runner.args, ...args],
+            cwd: repoRoot,
+            progress: options.progress ?? writeStderrLine,
+          })),
+      readFile: seams.readFile,
+      writeFile: mutation.writeFile,
+      removeFile: seams.removeFile,
+    });
+  }
+
+  /**
+   * The stack's app, when it names one: generated, built, and the bundle
+   * the build writes kept in a directory that is gone afterwards.
+   */
+  function runAppBuild(tool: ToolRun): Promise<Violation[]> {
+    const { app } = tool.stack;
+    if (app === undefined) {
+      return Promise.resolve([]);
+    }
+    return scratch.withScratch((directory) =>
+      appBuildOver({
+        exec: tool.exec,
+        env: tool.env,
+        bin: tool.bin,
+        repoRoot: tool.repoRoot,
+        cwd: tool.cwd,
+        app,
+        roots: rootsOf(tool.repoRoot),
+        scratch: directory,
+        writeFile: mutation.writeFile,
+      }),
+    );
+  }
+
+  return [
+    analyzer({
+      tool: 'swift-build',
+      provider: TOOLCHAIN,
+      minRung: 'stop',
+      needsSwiftFiles: false,
+      run: runSwiftBuild,
+    }),
+    analyzer({
+      tool: 'swiftlint',
+      provider: 'swiftlint',
+      minRung: 'stop',
+      needsSwiftFiles: true,
+      run: (tool) =>
+        runOverFiles(
+          tool,
+          'swiftlint',
+          [
+            'lint',
+            '--reporter',
+            'json',
+            '--quiet',
+            '--force-exclude',
+            ...tool.swiftFiles,
+          ],
+          (stdout) => parseSwiftlintJson(stdout, rootsOf(tool.repoRoot)),
+        ),
+    }),
+    analyzer({
+      tool: 'swiftformat',
+      provider: 'swiftformat',
+      minRung: 'stop',
+      needsSwiftFiles: true,
+      // Paths first: SwiftFormat reads what follows `--quiet` as its value
+      // in some versions (the plan's spike).
+      run: (tool) =>
+        runOverFiles(
+          tool,
+          'swiftformat',
+          [...tool.swiftFiles, '--lint', '--reporter', 'json', '--quiet'],
+          (stdout) => parseSwiftformatJson(stdout, rootsOf(tool.repoRoot)),
+        ),
+    }),
+    analyzer({
+      tool: 'ast-grep',
+      provider: 'ast-grep',
+      minRung: 'stop',
+      needsSwiftFiles: true,
+      run: (tool) =>
+        runOverFiles(
+          tool,
+          'ast-grep',
+          ['scan', '--json=stream', ...tool.swiftFiles],
+          (stdout) => parseAstGrepStream(stdout, tool.stack.root),
+        ),
+    }),
+    analyzer({
+      tool: 'swift-test',
+      provider: TOOLCHAIN,
+      minRung: 'commit',
+      needsSwiftFiles: false,
+      run: runSwiftTest,
+    }),
+    analyzer({
+      tool: 'swift-settings',
+      provider: TOOLCHAIN,
+      minRung: 'commit',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: (tool) => swiftSettingsOver(packageRun(tool, 'swift-settings')),
+    }),
+    analyzer({
+      tool: 'spm-lock',
+      provider: TOOLCHAIN,
+      minRung: 'commit',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: (tool) => spmLockOver(packageRun(tool, 'spm-lock')),
+    }),
+    analyzer({
+      tool: 'swift-imports',
+      provider: TOOLCHAIN,
+      minRung: 'commit',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: (tool) =>
+        swiftImportsOver({
+          ...packageRun(tool, 'swift-imports'),
+          rulesFile: importRulesOf(tool.stack),
+          glob: seams.glob,
+        }),
+    }),
+    analyzer({
+      tool: 'periphery',
+      provider: 'periphery',
+      minRung: 'commit',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: runPeriphery,
+    }),
+    dupesAnalyzer(),
+    // Before the mutation run, which waits for the machine's lock.
+    analyzer({
+      tool: 'swift-app-build',
+      provider: 'xcodegen',
+      minRung: 'push',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: runAppBuild,
+    }),
+    analyzer({
+      tool: 'swift-mutate',
+      provider: TOOLCHAIN,
+      minRung: 'push',
+      needsSwiftFiles: true,
+      run: runSwiftMutate,
+    }),
+  ];
+}

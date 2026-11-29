@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { swiftAnalyzers } from '../src/swift-pack/analyzers.js';
+import { JSCPD_VERSION } from '../src/swift-pack/tool-versions.js';
 import {
   ANALYZER_PROVIDERS,
   NON_PACKAGE_PROVIDERS,
@@ -37,6 +39,12 @@ const packageProviders = ANALYZER_PROVIDERS.filter(
   (provider) => !NON_PACKAGE_PROVIDERS.has(provider),
 );
 
+/**
+ * The Swift pack's one provider that is an npm package. Its other tools
+ * are installed with Homebrew and pinned by the stack.
+ */
+const JSCPD = 'jscpd';
+
 describe('analyzer peer dependencies', () => {
   it('declares a peer dependency for every analyzer provider', () => {
     const declared = Object.keys(manifest.peerDependencies ?? {});
@@ -57,7 +65,7 @@ describe('analyzer peer dependencies', () => {
     // the table must not leave a phantom requirement on consumers.
     const declaredPeers = Object.keys(manifest.peerDependencies ?? {});
     for (const declared of declaredPeers) {
-      expect(packageProviders, declared).toContain(declared);
+      expect([...packageProviders, JSCPD], declared).toContain(declared);
     }
   });
 
@@ -65,9 +73,28 @@ describe('analyzer peer dependencies', () => {
     // Which tools a repo needs depends on which rungs and analyzers it runs, so
     // npm must warn rather than hard-fail. The runtime check is the enforcement.
     const meta = manifest.peerDependenciesMeta ?? {};
-    for (const provider of packageProviders) {
+    for (const provider of [...packageProviders, JSCPD]) {
       expect(meta[provider]?.optional, provider).toBe(true);
     }
+  });
+
+  it('declares jscpd, which a Swift analyzer is provided by, at one exact version', () => {
+    // The pin is this package's, not a stack's: the analyzer refuses any
+    // other version, so a range here would install one it will not run.
+    expect(swiftAnalyzers().map((analyzer) => analyzer.provider)).toContain(
+      JSCPD,
+    );
+    expect(manifest.peerDependencies?.[JSCPD]).toBe(JSCPD_VERSION);
+    expect(JSCPD_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it('develops against the jscpd it pins', () => {
+    // The live guard (`test/drift/swift-dupes-runner.test.ts`) runs the one
+    // this repository installs.
+    const root = JSON.parse(
+      readFileSync(path.resolve(here, '../../package.json'), 'utf8'),
+    ) as { devDependencies?: Record<string, string> };
+    expect(root.devDependencies?.[JSCPD]).toBe(JSCPD_VERSION);
   });
 
   it('keeps the runtime dependency tree empty', () => {

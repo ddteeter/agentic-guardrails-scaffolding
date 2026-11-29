@@ -1070,3 +1070,703 @@ describe('ship.preflight (#243)', () => {
     expect(loadConfig(root).ship).toEqual({ preflight: [], warnings: [] });
   });
 });
+
+function stacksOf(stacks: unknown): ReturnType<typeof loadConfig>['stacks'] {
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({ stacks }),
+  );
+  return loadConfig(root).stacks;
+}
+
+describe('stacks (GR-02)', () => {
+  const web = {
+    pack: 'typescript',
+    root: '.',
+    exclude: [],
+    wholeProjectTrigger: 'always',
+    debugTargets: [],
+  };
+
+  it('configures none by default, so the implicit TypeScript stack applies', () => {
+    expect(defaultConfig().stacks).toEqual({
+      configured: undefined,
+      warnings: [],
+    });
+  });
+
+  it('configures none for a config with no stacks key, and warns of nothing', () => {
+    writeFileSync(path.join(root, 'guardrails.config.json'), '{}');
+    expect(loadConfig(root).stacks).toEqual({
+      configured: undefined,
+      warnings: [],
+    });
+  });
+
+  it('reads every key of an entry', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'typescript',
+          root: '.',
+          exclude: [' ios/** ', 'docs/**'],
+          wholeProjectTrigger: 'stack-changes',
+        },
+        {
+          pack: 'swift',
+          root: 'ios',
+          debugTargets: ['DialedDebugHooks', ' Other '],
+          wholeProjectTrigger: 'always',
+        },
+      ]),
+    ).toEqual({
+      configured: [
+        {
+          ...web,
+          exclude: ['ios/**', 'docs/**'],
+          wholeProjectTrigger: 'stack-changes',
+        },
+        {
+          pack: 'swift',
+          root: 'ios',
+          exclude: [],
+          wholeProjectTrigger: 'always',
+          debugTargets: ['DialedDebugHooks', 'Other'],
+        },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('defaults the trigger by pack: always for TypeScript, stack-changes for Swift', () => {
+    expect(
+      stacksOf([
+        { pack: 'typescript', root: '.' },
+        { pack: 'swift', root: 'ios', wholeProjectTrigger: 'sometimes' },
+      ]).configured?.map((stack) => stack.wholeProjectTrigger),
+    ).toEqual(['always', 'stack-changes']);
+  });
+
+  it.each([
+    ['./', '.'],
+    ['.', '.'],
+    ['ios/', 'ios'],
+    ['./ios//Packages/', 'ios/Packages'],
+    ['  ios  ', 'ios'],
+    ['..hidden', '..hidden'],
+  ])('normalises the root %j to %j', (written, read) => {
+    expect(
+      stacksOf([{ pack: 'swift', root: written }]).configured?.[0]?.root,
+    ).toBe(read);
+  });
+
+  it('reads a wrongly typed optional key as its default', () => {
+    expect(
+      stacksOf([
+        { pack: 'typescript', root: '.', exclude: 'ios/**', debugTargets: 3 },
+      ]).configured,
+    ).toEqual([web]);
+  });
+
+  it('accepts and ignores the keys later packs will read', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'typescript',
+          root: '.',
+          tools: { swiftlint: '0.65.1' },
+          mutate: ['ios/Packages/*/Sources/**'],
+        },
+      ]),
+    ).toEqual({ configured: [web], warnings: [] });
+  });
+
+  it('drops an entry it cannot use, naming it by position and reason', () => {
+    expect(
+      stacksOf([
+        'typescript',
+        { pack: 'java', root: '.' },
+        { root: '.' },
+        { pack: 'typescript' },
+        { pack: 'typescript', root: '  ' },
+        { pack: 'typescript', root: '/abs' },
+        { pack: 'typescript', root: '..' },
+        { pack: 'typescript', root: '../outside' },
+        { pack: 'typescript', root: 'a/../..' },
+        { pack: 'typescript', root: '.' },
+      ]),
+    ).toEqual({
+      configured: [web],
+      warnings: [
+        'stacks entry 1 is not an object; ignored',
+        'stacks entry 2 names no known pack (typescript, swift); ignored',
+        'stacks entry 3 names no known pack (typescript, swift); ignored',
+        'stacks entry 4 has no root inside the repository; ignored',
+        'stacks entry 5 has no root inside the repository; ignored',
+        'stacks entry 6 has no root inside the repository; ignored',
+        'stacks entry 7 has no root inside the repository; ignored',
+        'stacks entry 8 has no root inside the repository; ignored',
+        'stacks entry 9 has no root inside the repository; ignored',
+      ],
+    });
+  });
+
+  it.each([
+    ['a stacks that is not a list', { pack: 'typescript', root: '.' }],
+    ['a stacks that is a string', 'typescript'],
+  ])('reads %s as none configured, and says so', (_label, stacks) => {
+    expect(stacksOf(stacks)).toEqual({
+      configured: undefined,
+      warnings: ['stacks is not a list; the TypeScript default applies'],
+    });
+  });
+
+  it('reads a list with no usable entry as none configured, and says so', () => {
+    expect(stacksOf([])).toEqual({
+      configured: undefined,
+      warnings: [
+        'stacks holds no usable entry; the TypeScript default applies',
+      ],
+    });
+    expect(stacksOf([3])).toEqual({
+      configured: undefined,
+      warnings: [
+        'stacks entry 1 is not an object; ignored',
+        'stacks holds no usable entry; the TypeScript default applies',
+      ],
+    });
+  });
+});
+
+describe('stacks: the Swift keys (GR-07)', () => {
+  const ios = {
+    pack: 'swift',
+    root: 'ios',
+    exclude: [],
+    wholeProjectTrigger: 'stack-changes',
+    debugTargets: [],
+  };
+
+  it('reads developerDir, tools and packages of a Swift stack', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          developerDir: ' /Applications/Xcode.app/Contents/Developer ',
+          tools: { swiftlint: '0.65.1', ' ast-grep ': ' 0.51.3 ' },
+          packages: ['ios/Packages/*', ' ios/Tools/Lint '],
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          ...ios,
+          developerDir: '/Applications/Xcode.app/Contents/Developer',
+          tools: { swiftlint: '0.65.1', 'ast-grep': '0.51.3' },
+          packages: ['ios/Packages/*', 'ios/Tools/Lint'],
+        },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('leaves each key out of a Swift stack that does not set it', () => {
+    expect(stacksOf([{ pack: 'swift', root: 'ios' }])).toStrictEqual({
+      configured: [ios],
+      warnings: [],
+    });
+  });
+
+  it('reads none of them for a TypeScript stack', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'typescript',
+          root: '.',
+          developerDir: '/Applications/Xcode.app/Contents/Developer',
+          tools: { swiftlint: '0.65.1' },
+          packages: ['ios/Packages/*'],
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          pack: 'typescript',
+          root: '.',
+          exclude: [],
+          wholeProjectTrigger: 'always',
+          debugTargets: [],
+        },
+      ],
+      warnings: [],
+    });
+  });
+
+  it.each([
+    ['a relative path', 'Xcode.app/Contents/Developer'],
+    ['a blank string', ' '],
+    ['a number', 3],
+  ])('drops a developerDir that is %s, and says so', (_label, written) => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', developerDir: written }]),
+    ).toStrictEqual({
+      configured: [ios],
+      warnings: [
+        'stacks entry 1: developerDir is not an absolute path; ignored',
+      ],
+    });
+  });
+
+  it.each([
+    ['a list', ['swiftlint']],
+    ['a string', 'swiftlint@0.65.1'],
+  ])('drops a tools block that is %s, and says so', (_label, tools) => {
+    expect(stacksOf([{ pack: 'swift', root: 'ios', tools }])).toStrictEqual({
+      configured: [ios],
+      warnings: [
+        'stacks entry 1: tools is not an object of tool to version; ignored',
+      ],
+    });
+  });
+
+  it('drops a pin that is not exactly x.y.z, naming the tool and the entry', () => {
+    expect(
+      stacksOf([
+        { pack: 'typescript', root: '.' },
+        {
+          pack: 'swift',
+          root: 'ios',
+          tools: {
+            swiftlint: '0.65',
+            swiftformat: '^0.64.7',
+            periphery: 3,
+            xcodegen: '2.46.0-beta',
+            xcbeautify: 'v3.2.1',
+            'ast-grep': '0.51.3',
+            '  ': '1.2.3',
+          },
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          pack: 'typescript',
+          root: '.',
+          exclude: [],
+          wholeProjectTrigger: 'always',
+          debugTargets: [],
+        },
+        { ...ios, tools: { 'ast-grep': '0.51.3' } },
+      ],
+      warnings: [
+        'stacks entry 2: tools.swiftlint is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools.swiftformat is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools.periphery is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools.xcodegen is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools.xcbeautify is not an exact x.y.z version; ignored',
+        'stacks entry 2: tools has a pin with no tool name; ignored',
+      ],
+    });
+  });
+
+  it('reads a pin whose parts have several digits', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          tools: { swiftlint: '10.2.3', periphery: '1.2.30' },
+        },
+      ]).configured?.[0]?.tools,
+    ).toStrictEqual({ swiftlint: '10.2.3', periphery: '1.2.30' });
+  });
+
+  const UNKNOWN_TOOL =
+    'is not a tool a Swift stack pins (ast-grep, periphery, swiftformat, ' +
+    'swiftlint, xcbeautify, xcodegen), so the tool it was meant for runs ' +
+    'unpinned; ignored';
+
+  it.each([
+    ['a misspelling', 'swiftlnit'],
+    ['another case (swiftlint renamed swiftLint)', 'swiftLint'],
+    ['a tool the pack does not run', 'swiftgen'],
+    ['a tool that is not pinned by the stack (jscpd)', 'jscpd'],
+    ['the toolchain', 'swift'],
+  ])('refuses a pin under a name that is %s', (_label, name) => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          tools: { [name]: '0.66.0', periphery: '3.8.0' },
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [{ ...ios, tools: { periphery: '3.8.0' } }],
+      warnings: [`stacks entry 1: tools.${name} ${UNKNOWN_TOOL}`],
+    });
+  });
+
+  it('keeps a pin for every tool a Swift stack pins, and says nothing', () => {
+    const tools = {
+      'ast-grep': '0.51.3',
+      periphery: '3.8.0',
+      swiftformat: '0.58.7',
+      swiftlint: '0.66.0',
+      xcbeautify: '3.1.4',
+      xcodegen: '2.49.0',
+    };
+    expect(stacksOf([{ pack: 'swift', root: 'ios', tools }])).toStrictEqual({
+      configured: [{ ...ios, tools }],
+      warnings: [],
+    });
+  });
+
+  it('names an unknown tool once, whatever its version', () => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', tools: { swiftLint: '0.66' } }])
+        .warnings,
+    ).toStrictEqual([`stacks entry 1: tools.swiftLint ${UNKNOWN_TOOL}`]);
+  });
+
+  it('keeps an empty tools block as one that pins nothing', () => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', tools: {} }]).configured,
+    ).toStrictEqual([{ ...ios, tools: {} }]);
+  });
+
+  it('reads packages that is not a list as none, and keeps only names', () => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', packages: 'ios/Packages/*' }])
+        .configured,
+    ).toStrictEqual([ios]);
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', packages: [3, ' ', 'ios/A'] }])
+        .configured,
+    ).toStrictEqual([{ ...ios, packages: ['ios/A'] }]);
+  });
+
+  it('reads mutate and mutateExclude as lists of globs, and leaves each out when unset', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          mutate: [' ios/Packages/*/Sources/** ', 3, ''],
+          mutateExclude: ['ios/Packages/UI/**'],
+        },
+      ]).configured,
+    ).toStrictEqual([
+      {
+        ...ios,
+        mutate: ['ios/Packages/*/Sources/**'],
+        mutateExclude: ['ios/Packages/UI/**'],
+      },
+    ]);
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', mutate: 'ios/**', mutateExclude: 3 },
+      ]).configured,
+    ).toStrictEqual([ios]);
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', mutateExclude: [] }]).configured,
+    ).toStrictEqual([{ ...ios, mutateExclude: [] }]);
+  });
+
+  it('reads dupesExclude as a list of globs, and leaves it out when unset or no list', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          dupesExclude: [' ios/**/Generated/** ', 3, ''],
+        },
+      ]).configured,
+    ).toStrictEqual([{ ...ios, dupesExclude: ['ios/**/Generated/**'] }]);
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', dupesExclude: 'ios/**' }])
+        .configured,
+    ).toStrictEqual([ios]);
+  });
+
+  it('reads app as a spec and a scheme, and drops it, named, when either is missing', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          app: { xcodegen: ' ios/project.yml ', scheme: ' DemoApp ' },
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, app: { xcodegen: 'ios/project.yml', scheme: 'DemoApp' } },
+      ],
+      warnings: [],
+    });
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', app: { xcodegen: 'ios/project.yml' } },
+        { pack: 'swift', root: 'mac', app: { xcodegen: ' ', scheme: 'Mac' } },
+        { pack: 'swift', root: 'tv', app: { xcodegen: 3, scheme: 'Tv' } },
+        { pack: 'swift', root: 'watch', app: { xcodegen: 'w.yml', scheme: 3 } },
+        { pack: 'swift', root: 'car', app: 'ios/project.yml' },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        ios,
+        { ...ios, root: 'mac' },
+        { ...ios, root: 'tv' },
+        { ...ios, root: 'watch' },
+        { ...ios, root: 'car' },
+      ],
+      warnings: [
+        'stacks entry 1: app needs an "xcodegen" spec and a "scheme"; ignored',
+        'stacks entry 2: app needs an "xcodegen" spec and a "scheme"; ignored',
+        'stacks entry 3: app needs an "xcodegen" spec and a "scheme"; ignored',
+        'stacks entry 4: app needs an "xcodegen" spec and a "scheme"; ignored',
+        'stacks entry 5: app is not an object; ignored',
+      ],
+    });
+  });
+
+  it('reads the import counts, each a whole number that is not negative', () => {
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', importCounts: { rules: 6, names: 0 } },
+        { pack: 'swift', root: 'mac', importCounts: { names: 19, extra: 1 } },
+        { pack: 'swift', root: 'tv', importCounts: {} },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, importCounts: { rules: 6, names: 0 } },
+        { ...ios, root: 'mac', importCounts: { names: 19 } },
+        { ...ios, root: 'tv', importCounts: {} },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('drops an import count of the wrong shape, by name', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          importCounts: { rules: -1, names: 2.5 },
+        },
+        { pack: 'swift', root: 'mac', importCounts: { rules: '6', names: 4 } },
+        { pack: 'swift', root: 'tv', importCounts: 6 },
+        { pack: 'swift', root: 'car', importCounts: [6, 19] },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, importCounts: {} },
+        { ...ios, root: 'mac', importCounts: { names: 4 } },
+        { ...ios, root: 'tv' },
+        { ...ios, root: 'car' },
+      ],
+      warnings: [
+        'stacks entry 1: importCounts.rules is not a whole number, 0 or ' +
+          'more; ignored',
+        'stacks entry 1: importCounts.names is not a whole number, 0 or ' +
+          'more; ignored',
+        'stacks entry 2: importCounts.rules is not a whole number, 0 or ' +
+          'more; ignored',
+        'stacks entry 3: importCounts is not an object of counts; ignored',
+        'stacks entry 4: importCounts is not an object of counts; ignored',
+      ],
+    });
+  });
+
+  it('reads the mutation runner’s settings', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          mutation: {
+            operators: ['EqualityOperator', 'MethodSwap'],
+            workers: 3,
+            timeoutFactor: 2,
+            timeoutMs: 0,
+            buildTimeoutMs: 60_000,
+            unknown: true,
+          },
+        },
+        { pack: 'swift', root: 'mac', mutation: {} },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          ...ios,
+          mutation: {
+            operators: ['EqualityOperator', 'MethodSwap'],
+            workers: 3,
+            timeoutFactor: 2,
+            timeoutMs: 0,
+            buildTimeoutMs: 60_000,
+          },
+        },
+        { ...ios, root: 'mac', mutation: {} },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('drops a mutation setting of the wrong shape, by name, and keeps the rest', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          mutation: { operators: ['Nope'], workers: 2.5, timeoutMs: 100 },
+        },
+        { pack: 'swift', root: 'mac', mutation: ['workers'] },
+        { pack: 'swift', root: 'tv', mutation: 'default' },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, mutation: { timeoutMs: 100 } },
+        { ...ios, root: 'mac' },
+        { ...ios, root: 'tv' },
+      ],
+      warnings: [
+        'stacks entry 1: mutation.operators must be "default" or a list of ' +
+          'one or more operator names; ignored (every operator runs)',
+        'stacks entry 1: mutation.workers must be a whole number, 1 or ' +
+          'more; ignored',
+        'stacks entry 2: mutation is not an object of settings; ignored',
+        'stacks entry 3: mutation is not an object of settings; ignored',
+      ],
+    });
+  });
+
+  it('reads allowPluginsIn, requiredSettings and importRules', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          allowPluginsIn: [' ios/Tools/* ', 3],
+          requiredSettings: ['strictMemorySafety', ''],
+          importRules: ' ios/guardrails-imports.json ',
+        },
+      ]).configured,
+    ).toStrictEqual([
+      {
+        ...ios,
+        allowPluginsIn: ['ios/Tools/*'],
+        requiredSettings: ['strictMemorySafety'],
+        importRules: 'ios/guardrails-imports.json',
+      },
+    ]);
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          allowPluginsIn: 'ios/Tools/*',
+          requiredSettings: 3,
+          importRules: ['a.json'],
+        },
+        { pack: 'swift', root: 'mac', importRules: '  ', requiredSettings: [] },
+      ]).configured,
+    ).toStrictEqual([ios, { ...ios, root: 'mac', requiredSettings: [] }]);
+  });
+
+  it('reads the allowlist, each entry an identity at an exact version', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          allowlist: [
+            { identity: ' swift-openapi-runtime ', version: ' 1.8.2 ' },
+            {
+              identity: 'gtm-session-fetcher',
+              version: '3.5.0',
+              via: ' googlesignin-ios ',
+            },
+            { identity: 'no-via', version: '1.0.0', via: '  ' },
+            { identity: 'numeric-via', version: '1.0.0', via: 3 },
+          ],
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          ...ios,
+          allowlist: [
+            { identity: 'swift-openapi-runtime', version: '1.8.2' },
+            {
+              identity: 'gtm-session-fetcher',
+              version: '3.5.0',
+              via: 'googlesignin-ios',
+            },
+            { identity: 'no-via', version: '1.0.0' },
+            { identity: 'numeric-via', version: '1.0.0' },
+          ],
+        },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('drops an allowlist entry it cannot use, naming it by position', () => {
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          allowlist: [
+            'swift-log',
+            null,
+            { identity: 'a' },
+            { identity: 'b', version: '^1.0.0' },
+            { identity: '  ', version: '1.0.0' },
+            { identity: 3, version: '1.0.0' },
+            { identity: 'c', version: 1 },
+            { identity: 'kept', version: '10.20.30' },
+          ],
+        },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, allowlist: [{ identity: 'kept', version: '10.20.30' }] },
+      ],
+      warnings: [1, 2, 3, 4, 5, 6, 7].map(
+        (position) =>
+          `stacks entry 1: allowlist entry ${String(position)} needs an ` +
+          'identity and an exact x.y.z version; ignored',
+      ),
+    });
+  });
+
+  it('drops an allowlist that is not a list, and says so', () => {
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', allowlist: { a: '1.0.0' } }]),
+    ).toStrictEqual({
+      configured: [ios],
+      warnings: ['stacks entry 1: allowlist is not a list; ignored'],
+    });
+    expect(
+      stacksOf([{ pack: 'swift', root: 'ios', allowlist: [] }]).configured,
+    ).toStrictEqual([{ ...ios, allowlist: [] }]);
+  });
+
+  it('names dropped entries first, then what was dropped inside kept ones', () => {
+    expect(
+      stacksOf([
+        { pack: 'swift', root: 'ios', developerDir: 'relative' },
+        'nonsense',
+        { pack: 'swift', root: 'mac', tools: 3 },
+      ]).warnings,
+    ).toStrictEqual([
+      'stacks entry 2 is not an object; ignored',
+      'stacks entry 1: developerDir is not an absolute path; ignored',
+      'stacks entry 3: tools is not an object of tool to version; ignored',
+    ]);
+  });
+});

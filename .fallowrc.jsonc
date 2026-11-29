@@ -9,7 +9,15 @@
   // imports it and its exports are read by stryker's plugin loader. knip finds
   // it through its tsup plugin (it is a tsup entry); fallow does not, so it is
   // named here.
-  "entry": ["guardrails-core/src/stryker-progress-plugin.ts"],
+  //
+  // The live Swift guard (`npm run test:swift-live`) is a second vitest suite
+  // whose files end in `.live.ts`, outside the default suite's include, so
+  // nothing reaches them from an entry fallow knows. Keep in sync with
+  // knip.json's matching entry.
+  "entry": [
+    "guardrails-core/src/stryker-progress-plugin.ts",
+    "guardrails-core/test/swift-live/**/*.live.ts",
+  ],
   "ignorePatterns": [
     "dist/",
     "coverage/",
@@ -34,10 +42,15 @@
   // a require.resolve string argument, so both report it unused; verified by
   // removing this entry (fallow then flags it) rather than assumed. Keep in sync
   // with knip.json's matching entry.
+  //
+  // `jscpd` IS used: test/drift/swift-dupes-runner.test.ts runs its binary
+  // from node_modules/.bin, by a path it builds, to hold the Swift
+  // duplication analyzer to the real tool. Keep in sync with knip.json.
   "ignoreDependencies": [
     "@anthropic-ai/claude-agent-sdk",
     "@stryker-mutator/vitest-runner",
     "mutation-testing-report-schema",
+    "jscpd",
   ],
   // Clone detection, consumed by the `dupes` analyzer
   // (`fallow dupes --format json --quiet`, run at the commit rung) as well as

@@ -22,6 +22,7 @@ import {
   type RepoConfig,
   type SanctionedFile,
   parseSanctionsJson,
+  parseStacksJson,
   readConfigText,
   seedSettingsOf,
   toGateConfig,
@@ -143,9 +144,16 @@ import {
   silentSkipWarning,
   writeMutationFingerprint,
 } from './verify/index.js';
+import { STACK_PACK_IDS, isStackPackId } from './packs/stacks.js';
 import { parseRuns, runLogPath } from './run-log.js';
 import { formatStats, parseSince, summarizeRuns } from './run-stats.js';
 import { resolveBaseReference } from './verify/git.js';
+import { swiftMutate } from './swift-mutate/run.js';
+import {
+  type ImportCountDrift,
+  importCountDrift,
+} from './swift-pack/import-counts.js';
+import { stackChangeReport } from './swift-pack/stack-changes.js';
 
 export interface CliDependencies {
   exec: Exec;
@@ -190,6 +198,29 @@ export interface CliDependencies {
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * What every rung forwards to `runVerify` straight from the config file:
+ * which analyzers, at which rung, with which mutation settings, over which
+ * stacks. `verify`, the stop gate and the commit-rung gates each listed
+ * these field by field until the `dupes` analyzer reported the copies; a
+ * setting forwarded on one rung and not another is a rung that silently
+ * checks something else.
+ */
+function verifySettingsOf(config: RepoConfig) {
+  return {
+    analyzers: config.analyzers,
+    analyzerRungs: config.analyzerRungs,
+    mutationCacheInvalidation: config.mutationCache.invalidation,
+    mutationVerdictDependencies: config.mutationCache.verdictDependencies,
+    mutationCacheMaxTracedModules: config.mutationCache.maxTracedModules,
+    mutationTimeoutRetestLimit: config.mutationTimeouts.retestLimit,
+    mutationScope: config.mutationScope,
+    mutationCacheSeed: seedSettingsOf(config),
+    stacks: config.stacks.configured,
+    stackProblems: config.stacks.warnings,
+  };
+}
+
 function binResolver(repoRoot: string): (tool: string) => string {
   return (tool) => resolveLocalBin(repoRoot, tool);
 }
@@ -225,6 +256,8 @@ function commitGateOptionsFromConfig(
   | 'mutationTimeoutRetestLimit'
   | 'mutationScope'
   | 'mutationCacheSeed'
+  | 'stacks'
+  | 'stackProblems'
   | 'config'
   | 'mutationLock'
 > {
@@ -235,17 +268,37 @@ function commitGateOptionsFromConfig(
     resolveBin: binResolver(repoRoot),
     sanctionedSuppressions: config.sanctionedSuppressions,
     sanctionedFiles: config.sanctionedFiles,
-    analyzers: config.analyzers,
-    analyzerRungs: config.analyzerRungs,
-    mutationCacheInvalidation: config.mutationCache.invalidation,
-    mutationVerdictDependencies: config.mutationCache.verdictDependencies,
-    mutationCacheMaxTracedModules: config.mutationCache.maxTracedModules,
-    mutationTimeoutRetestLimit: config.mutationTimeouts.retestLimit,
-    mutationScope: config.mutationScope,
-    mutationCacheSeed: seedSettingsOf(config),
+    ...verifySettingsOf(config),
     config: toGateConfig(config),
     mutationLock: machineLock(config.mutationLock),
   };
+}
+
+const STACK_FLAG_USAGE = `guardrails: --stack must be one of: ${STACK_PACK_IDS.join(', ')}.\n`;
+
+const STACK_FLAG_SCOPE =
+  'guardrails: --stack applies to `verify` and `gate --mode=ci` only; ' +
+  'the commit and push rungs gate every stack.\n';
+
+/**
+ * Why a command's `--stack` cannot be honoured, or `undefined` when it can
+ * (or was not given). The flag splits one repository's gates across two CI
+ * machines, so only the commands a CI job runs take it; anywhere else it is
+ * refused rather than ignored, because a rung that silently gated less than
+ * it was asked to is the failure this tool exists to prevent.
+ */
+function refusedStackFlag(
+  rest: string[],
+  canTakeFlag: boolean,
+): string | undefined {
+  const stack = flag(rest, 'stack');
+  if (stack === undefined) {
+    return undefined;
+  }
+  if (!canTakeFlag) {
+    return STACK_FLAG_SCOPE;
+  }
+  return isStackPackId(stack) ? undefined : STACK_FLAG_USAGE;
 }
 
 function printViolations(
@@ -389,6 +442,24 @@ async function directContext(
 }
 
 /**
+ * `directContext` for the commands a `--stack` flag can reach: `undefined`
+ * (having said why) when the flag cannot be honoured here, and otherwise the
+ * context.
+ */
+async function stackAwareContext(
+  dependencies: CliDependencies,
+  rest: string[],
+  canTakeFlag: boolean,
+): Promise<Awaited<ReturnType<typeof directContext>> | undefined> {
+  const refusal = refusedStackFlag(rest, canTakeFlag);
+  if (refusal !== undefined) {
+    dependencies.stderr(refusal);
+    return undefined;
+  }
+  return directContext(dependencies, rest);
+}
+
+/**
  * The one-line verdict, with warnings counted apart from errors: a
  * non-blocking advisory printed as "1 violation(s)." beside a zero exit sent
  * agents looking for a failure that was not there.
@@ -408,21 +479,19 @@ async function verifyCommand(
   dependencies: CliDependencies,
   rest: string[],
 ): Promise<number> {
-  const { repoRoot, config, base } = await directContext(dependencies, rest);
+  const context = await stackAwareContext(dependencies, rest, true);
+  if (context === undefined) {
+    return 2;
+  }
+  const { repoRoot, config, base } = context;
   const { violations, skippedAnalyzers } = await runVerify({
     repoRoot,
     baseBranch: base.base,
     exec: dependencies.exec,
     profile: 'ci',
+    stack: flag(rest, 'stack'),
     resolveBin: binResolver(repoRoot),
-    analyzers: config.analyzers,
-    analyzerRungs: config.analyzerRungs,
-    mutationCacheInvalidation: config.mutationCache.invalidation,
-    mutationVerdictDependencies: config.mutationCache.verdictDependencies,
-    mutationCacheMaxTracedModules: config.mutationCache.maxTracedModules,
-    mutationTimeoutRetestLimit: config.mutationTimeouts.retestLimit,
-    mutationScope: config.mutationScope,
-    mutationCacheSeed: seedSettingsOf(config),
+    ...verifySettingsOf(config),
   });
   printViolations(dependencies, violations);
   dependencies.stderr(`guardrails: ${verdictLine(violations)}\n`);
@@ -480,6 +549,7 @@ async function autofixCommand(dependencies: CliDependencies): Promise<number> {
     files: hookFilePaths(input),
     exec: dependencies.exec,
     resolveBin: binResolver(repoRoot),
+    stacks: loadConfig(repoRoot).stacks.configured,
   });
   return 0;
 }
@@ -538,14 +608,7 @@ async function gateStopCommand(
     exec: dependencies.exec,
     config: toGateConfig(config),
     resolveBin: binResolver(repoRoot),
-    analyzers: config.analyzers,
-    analyzerRungs: config.analyzerRungs,
-    mutationCacheInvalidation: config.mutationCache.invalidation,
-    mutationVerdictDependencies: config.mutationCache.verdictDependencies,
-    mutationCacheMaxTracedModules: config.mutationCache.maxTracedModules,
-    mutationTimeoutRetestLimit: config.mutationTimeouts.retestLimit,
-    mutationScope: config.mutationScope,
-    mutationCacheSeed: seedSettingsOf(config),
+    ...verifySettingsOf(config),
     isRetry: input.stopHookActive,
     mutationLock: machineLock(config.mutationLock),
   });
@@ -670,7 +733,11 @@ async function gateCommitCommand(
   profile: Rung,
   rest: string[],
 ): Promise<number> {
-  const { repoRoot, config, base } = await directContext(dependencies, rest);
+  const context = await stackAwareContext(dependencies, rest, profile === 'ci');
+  if (context === undefined) {
+    return 2;
+  }
+  const { repoRoot, config, base } = context;
   const {
     violations,
     findings,
@@ -688,6 +755,7 @@ async function gateCommitCommand(
     ),
     changedScope,
     profile,
+    stack: flag(rest, 'stack'),
   });
   if (cached === true) {
     // Said, so a two-second push gate is never mistaken for one that ran. No
@@ -1352,6 +1420,32 @@ function reportPlacementIssues(
   );
 }
 
+/**
+ * A Swift stack's import count that its rules file no longer matches
+ * (`swift-pack/import-counts.ts`). Factual, like a sanction count that
+ * drifted, so it blocks: a deleted rule is a boundary nobody approved
+ * loosening.
+ */
+function reportImportCountDrift(
+  dependencies: CliDependencies,
+  drifts: readonly ImportCountDrift[],
+): void {
+  for (const drift of drifts) {
+    const declared =
+      drift.declared === undefined ? 'nothing' : String(drift.declared);
+    dependencies.stderr(
+      `  - ${drift.root}: importCounts.${drift.what} declares ${declared}, ` +
+        `${drift.file} has ${drift.found}\n`,
+    );
+  }
+  dependencies.stderr(
+    `guardrails: ${drifts.length} import count(s) in ${CONFIG_FILE} no ` +
+      `longer match a Swift stack’s import rules. A rule or a name was ` +
+      `removed or added without its count: change the count only with the ` +
+      `developer’s approval, as for a sanction.\n`,
+  );
+}
+
 async function sanctionsCheckCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
@@ -1388,6 +1482,12 @@ async function sanctionsCheckCommand(
   }
 
   const config = loadConfig(dependencies.cwd);
+  const stacks = Object.values(config.stacks.configured ?? {});
+  const importDrift = importCountDrift(stacks, readSource);
+  if (importDrift.length > 0) {
+    reportImportCountDrift(dependencies, importDrift);
+    return 1;
+  }
   // Resolve the base branch first: in a CI checkout it exists only as
   // `origin/<branch>`, and an unresolved merge-base would silently make every
   // entry read as newly granted -- turning the one report a reviewer relies on
@@ -1421,12 +1521,19 @@ async function sanctionsCheckCommand(
   // ArrayDeclaration mutant would be provably equivalent and need a sanctioned
   // suppression. (StringLiteral is globally excluded in stryker.conf.json, so
   // the literal introduces no mutant of its own.)
-  const baseParsed = parseSanctionsJson(base.code === 0 ? base.stdout : '{}');
+  const baseText = base.code === 0 ? base.stdout : '{}';
+  const baseParsed = parseSanctionsJson(baseText);
   const known = baseParsed.valid;
   const knownFiles = baseParsed.files;
   const grants = newlySanctioned(known, headSanctions);
   const fileGrants = newlySanctionedFiles(knownFiles, headFiles);
   reportNewGrants(dependencies, grants, fileGrants);
+  // What the branch did to a Swift stack that the diff auditor cannot see
+  // as an added line. Printed like a grant, and for the same reader.
+  const changes = stackChangeReport(parseStacksJson(baseText), stacks);
+  for (const line of changes) {
+    dependencies.stderr(`${line}\n`);
+  }
   return 0;
 }
 
@@ -2767,6 +2874,29 @@ function statsCommand(dependencies: CliDependencies, rest: string[]): number {
 }
 
 /**
+ * `swift-mutate --request <file>`: the Swift mutation runner (GR-15), which
+ * the `swift-mutate` analyzer starts as a process of its own so that it can
+ * hold the machine's lock around it. The runner imports no `child_process`;
+ * this hands it the CLI's `exec`, with every command in a process group of
+ * its own: one that runs out of time is then stopped with an interrupt
+ * first, and only an interrupted `swift test` stops its test helper.
+ */
+function swiftMutateCommand(
+  dependencies: CliDependencies,
+  rest: string[],
+): Promise<number> {
+  return swiftMutate(rest, {
+    cwd: dependencies.cwd,
+    env: dependencies.env ?? process.env,
+    log: (line) => {
+      dependencies.stderr(`${line}\n`);
+    },
+    spawn: (command, args, options) =>
+      dependencies.exec(command, args, { ...options, processGroup: true }),
+  });
+}
+
+/**
 The commands that take nothing but the dependencies and their own arguments.
 */
 type PlainCommand = (
@@ -2788,6 +2918,7 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['mutation-fingerprint', mutationFingerprintCommand],
   ['lock', lockCommand],
   ['preflight', preflightCommand],
+  ['swift-mutate', swiftMutateCommand],
 ]);
 
 export async function runCommand(
@@ -2857,6 +2988,7 @@ export async function runCommand(
           '  lock [--timeout=<seconds>] -- <cmd> [args…]\n' +
           '  lock-status | mutation-fingerprint\n' +
           '  stats [--since=7d|24h|90m] [--project=<name>] [--repo=<folder>] [--json]\n' +
+          '  swift-mutate --request <file>\n' +
           '  autofix | audit | sanctions-check | install-hooks\n' +
           '  state | report | scope-check | session-start | session-end\n',
       );

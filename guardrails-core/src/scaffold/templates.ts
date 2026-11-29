@@ -39,6 +39,7 @@ import {
   KNIP_SEED,
   guardrailsConfigSeed,
   STRYKER_SEED,
+  SWIFTLINT_SEED,
 } from './seeds.js';
 
 /**
@@ -521,6 +522,8 @@ function isAnalyzerAsked(
   ).reportMissing;
 }
 
+const SWIFTLINT_CONFIG = '.swiftlint.yml';
+
 function seedOnceEntries(
   facts: RepoFacts,
   decisions: ScaffoldDecisions,
@@ -532,8 +535,14 @@ function seedOnceEntries(
   const entries: DesiredEntry[] = [
     [
       'guardrails.config.json',
-      guardrailsConfigSeed(facts.baseBranch, decisions),
+      guardrailsConfigSeed(facts.baseBranch, decisions, facts.swift.roots),
     ],
+    // One SwiftLint config per Swift root. It has one valid filename, so,
+    // like the config above, an existing one is simply left unchanged.
+    ...facts.swift.roots.map((root): DesiredEntry => [
+      path.posix.join(root, SWIFTLINT_CONFIG),
+      SWIFTLINT_SEED,
+    ]),
   ];
   for (const analyzer of SEED_ONCE_ANALYZERS) {
     if (

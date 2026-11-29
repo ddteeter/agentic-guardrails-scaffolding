@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { Exec, ExecResult } from '../../src/exec.js';
 import {
-  isDependencyPath,
-  isInsideNestedWorktree,
   isConfigFile,
   isTestFile,
   isTypeScriptFile,
+} from '../../src/packs/typescript-files.js';
+import {
+  isDependencyPath,
+  isInsideNestedWorktree,
   mergeChangedFiles,
   nestedWorktreePaths,
   parseFileList,
@@ -21,6 +23,14 @@ describe('parseFileList', () => {
       'src/a.ts',
       'src/b.ts',
     ]);
+  });
+
+  it('reads a name git quoted back to the name itself', () => {
+    expect(
+      parseFileList(
+        String.raw`  "Sources/Core/Caf\303\251.swift"` + '\nsrc/a.ts\n',
+      ),
+    ).toEqual(['Sources/Core/Café.swift', 'src/a.ts']);
   });
 
   it('is empty for empty output', () => {

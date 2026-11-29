@@ -427,6 +427,174 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **A fixer read a current manifest as stale, and did nothing
+  (2026-11-27, open; the Swift-pack lane, GR-10).** A
+  `fallow/code-duplication` finding named two lines of one file. fallow
+  starts a clone wherever its tokens start, here in the closing lines of
+  the function before each copy, so the two lines looked unrelated to
+  anything duplicated. With no shell to re-run the scan, the fixer
+  concluded the line numbers predated the file, edited nothing, and asked
+  for a fresh manifest; the main agent ran the scan and fixed it. The
+  same block counted three advisory `mutation-deferred` warnings in its
+  "5 violation(s)". Candidate: put fallow's `fragment` (or its first
+  distinctive line) in the violation's message, so a reader without a
+  shell can see what is duplicated.
+- **The loop did what it is for (2026-11-27; the same lane).** With the
+  lock free, one commit gate ran mutation testing and handed the thorough
+  fixer three survivors and a complexity finding; it killed two with
+  tests, removed an equivalent mutant by using `parseJsonText` instead of
+  a local `catch`, and split the function. All four held when compiled
+  and tested by the main agent, and the gate passed on the next commit.
+- **Every commit waited a minute for a lock it could not get (2026-11-27,
+  open; found on the Swift-pack lane, closing the review's silent passes).**
+  Twenty-three commits in one session each waited the commit rung's full
+  60 s for the mutation lock and then deferred, while the lock's holder
+  was a push gate that itself reported twenty minutes or more left, with
+  up to nine others waiting. That is about twenty-three minutes of waiting
+  for nothing, and none of the twenty-three met mutation before the push
+  rung. Candidate: skip the wait when the holder's own estimate (already
+  printed in the wait line) is longer than the wait, or when others are
+  already queued, and defer at once.
+- **The same two findings again, on the same lane (2026-11-27, open).**
+  The fixer has no shell, so both of its fixes this session (a duplicated
+  table of rows, an exported type nothing imports) came back unchecked and
+  had to be compiled and tested by the main agent; and both blocked
+  commits counted advisory `mutation-deferred` warnings in their
+  "N violation(s)" (three and four, for one real finding each).
+
+- **An autofix turned working code into a type error (2026-11-27, open;
+  found on the Swift-pack lane, GR-15).** PostToolUse `eslint --fix`
+  rewrote `OPERATOR_NAMES.some((name) => name === value)` to
+  `OPERATOR_NAMES.includes(value)` (`unicorn/prefer-includes`). `value` is
+  `unknown` and the list is a tuple of string literals, so `includes`
+  does not accept it: `tsc` failed on a line the author never wrote. The
+  second case of the silent class converting a finding rather than removing
+  it (the first is the `no-useless-undefined` pair below), and this one
+  breaks the build instead of trading lint errors. Candidate: run `tsc` on
+  the file after a fix that changed it and revert the fix when it adds an
+  error; or drop the fix for rules whose rewrite changes a call's types.
+- **The same three findings, on every commit of a second day (2026-11-27,
+  open; same lane).** Four code commits were each blocked once. What the
+  pointer counted against what blocked: 7 and 4, 14 and 5, 17 and 2, 13
+  and 4; the rest were `guardrails/mutation-deferred` warnings
+  that say "Nothing to do". Twice the fixer wanted a new file for shared
+  code and was refused it by the scope-lock, put the helper in a file that
+  happened to be in the manifest (`recording.ts`, `mutation-request.ts`),
+  and said so; the main agent moved one. And `fallow/code-duplication`
+  again paired two unrelated runs of `readonly` interface fields
+  (`packs/pack.ts` and the runner's `report.ts`); the green fix was to
+  rewrite one interface as a `Record` of its keys, which reads worse and
+  documents less. All three are recorded below from the first day; this
+  entry is the count.
+- **Committing in small steps fights the unused-export check (2026-11-27,
+  open; same lane).** A commit that adds a module before its caller is
+  blocked by `knip/types` for the exports the next commit needs. The fixer
+  removes the `export`; the next commit puts it back. Harmless, and it
+  pushes toward larger commits than the house rule asks for. Candidate:
+  none cheap; noted so the pattern is recognised.
+- **The scope-lock kept a fixer from putting shared code where it belonged
+  (2026-11-26, open; found on the Swift-pack lane, second half).** Four
+  `fallow/code-duplication` findings between two new adapters
+  (`swiftlint-adapter.ts`, `swiftformat-adapter.ts`). The right fix is a
+  third file both import. The thorough fixer saw that, was refused the new
+  file (only files the manifest names are editable), and put the shared
+  helper inside one adapter for the other to import: green, and a dependency
+  pointing the wrong way. It said so in its report, and the main agent moved
+  the helper. The fixer also has no shell, so it could not check that its
+  rewrite type-checked or kept the mutants killed; its second pass left a
+  redundant guard half (`'severity' in value && typeof value.severity …`)
+  that only the next gate run found. Candidates: let a duplication fix
+  create one new file beside the files it names; or have the pointer for a
+  duplication finding say that extraction into a new module is the main
+  agent's to do.
+- **A blocked commit counted advisory deferrals as violations
+  (2026-11-26, open; same lane).** With the mutation lock busy, the commit
+  rung reported two duplication errors and seven `guardrails/mutation-deferred`
+  warnings whose own text is "Nothing to do", and the pointer read
+  "9 violation(s) … spawn the fixer". The fixer correctly left seven of nine
+  alone. The count should be of what blocks.
+- **`guardrails/staged-differs` is handed to a fixer that cannot fix it
+  (2026-11-26, open; same lane).** `npm run build; git add …; git commit …`
+  as one command: the PreToolUse gate judged the index before `git add` ran
+  (the #151 finding below), found three staged files that differed on disk,
+  and pointed at `guardrail-fixer`. No fixer can touch the index; the upgrade
+  note already says so. The pointer for this rule should say "stage or stash,
+  then commit as a separate command" and name no agent.
+- **A fresh install has no `node_modules/.bin/guardrails-core`
+  (2026-11-26, open; same lane).** The workspace's `bin` points at
+  `dist/cli.mjs`, and `dist/` is built by `prepare`, after npm has linked
+  bins; npm skips a bin whose target does not exist. So in a new worktree or
+  clone, `npx guardrails-core …` (the form the docs give for
+  `guardrails lock`) walks up to an ancestor checkout's build, and the CLI
+  refuses with "resolved from … which is outside". Reproduced twice (a
+  worktree, a `git clone` with `npm ci`). A second
+  `npm install --ignore-scripts` creates the link. The hooks are unaffected
+  (they import `guardrails-core/cli` through `node_modules/guardrails-core`).
+  Candidates: have `prepare` create the link after the build; or have the
+  refusal say "run npm install once more".
+- **Autofix traded one lint error for another (2026-11-26, open; same
+  lane).** PostToolUse `eslint --fix` rewrote `readSource: () => undefined`
+  to `readSource: () => {}` (`unicorn/no-useless-undefined` is fixable),
+  which is a `@typescript-eslint/no-empty-function` error with no autofix.
+  The silent class is meant to remove findings, not convert them. Candidate:
+  note the pair in the house ESLint config, or drop the fixable rule's fix.
+
+- **The PreToolUse commit gate ran on a `ps | grep` whose pattern named a
+  git write (2026-11-27, open; found on the Swift-pack lane).** The command
+  was a process listing piped into `grep -E "eslint|tsc|…|git commit"`: the
+  alternation puts `git commit` directly after a `|`, which the
+  command-position test reads as the start of a pipeline stage, though it is
+  inside a quoted argument. The whole commit gate ran (Stryker included, and
+  it took the mutation lock, so a real commit running in the background
+  waited behind it), and the tool call was denied with "32 violation(s)" for
+  a commit nobody had asked for. The matcher is deliberately not a shell
+  parser, and the miss direction it accepts is the safe one; this is the
+  other direction, an over-match that costs minutes and a confusing denial.
+  Candidate: skip a `git` that sits inside a quoted string (track `'` and
+  `"` while scanning for separators), which needs no parser.
+- **The commit rung judged the file on disk, not the staged content
+  (2026-11-27, fixed on the Swift-pack lane as `guardrails/staged-differs`).**
+  Found as a disagreement: `gate --mode=pretooluse` refused a staged change
+  for 17 duplication findings, and the husky pre-commit gate passed the same
+  index minutes later. Cause: the commit rung takes its file list from the
+  index (`git diff --cached`), and every analyzer then reads the file from
+  the working tree. The working copy had been edited while the gate ran, so
+  the clone detector saw the edited file and the commit kept the staged one.
+  The same gap is open to ordinary partial staging (`git add -p`).
+  Reproduced with the `dupes` parity fixture: its staged clone pair blocks;
+  with one working copy edited and not staged, the gate exited 0. Now a
+  staged file that differs on disk is an error at the commit rung, checked
+  before the analyzers run (they are not spawned) and again after them (an
+  edit that lands mid-run). The push and ci rungs judge the branch as it
+  stands on disk and are unchanged. Cost, accepted by the owner: a partially
+  staged file is refused until the rest is staged or stashed
+  (`git stash --keep-index`).
+- **A session that starts before the first build cannot spawn the fixer the
+  gate names (2026-11-26, open; found on the Swift-pack lane).** The fixer
+  agents are generated into `.claude/agents/` by `npm run build`, and that
+  directory is gitignored, so a fresh clone has none. Agents load at session
+  start. A cloud session starts on a fresh clone, builds, and then meets a
+  commit-gate block whose pointer says "spawn the guardrail-fixer-thorough
+  subagent": no such agent type exists in the session, and none will until a
+  new one starts. The main agent fixed the violations itself from the gate's
+  printed lines, which is the fallback the hook's wording already allows, but
+  the pointer was wrong for the whole session. Candidates: have
+  `session-start` say so when `.claude/agents/` is empty or older than the
+  plugin source (build first, then start a new session); or have the pointer
+  name the fallback when the agent file is missing on disk at block time.
+- **`dupes` read two unrelated interfaces as a 71-line clone (2026-11-26,
+  worked around in code; found on the Swift-pack lane).** Adding one optional
+  member (`stack?`) to `Violation` made `fallow dupes` in semantic mode pair
+  `violation.ts:15-81` with `hook-io.ts:30-100`, the `HookInput` interface:
+  two member lists whose shapes rhyme once identifiers are normalised, with
+  nothing to extract. It was reported at the commit rung only because
+  `violation.ts` was in the diff. Resolved without an ignore entry, by
+  carrying the stamp in its own small interface that `Violation` extends.
+  The finding stands for adopters: semantic mode over long interfaces of
+  optional members is a false-positive source, and the fixer's only honest
+  move there is the restructuring above or an escalation. Candidates: seed
+  `init`'s fallow config with a note on this class, or have the adapter drop
+  a clone group whose every instance is a single interface body.
 - **The PreToolUse commit gate checks the index BEFORE a compound
   `git add -A && git commit` stages anything (2026-11-06, open; found on
   #151).** The hook fires once, on the whole Bash command, so it gates the
@@ -1584,6 +1752,40 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
       each time; the timing test written to pin "linear" failed on the
       first honest input, at 1.9s for 360KB. It reads the command instead
       and takes 12ms.
+- **Open (2026-11-29, found on the Swift pack's push rung): #254, a timeout
+  past `retestLimit` is a kill nobody checked.** The rung at `5b999c0` had 46
+  in-scope timeouts and re-tested 10 alone, and 4 of those 10 survived. The
+  other 36 were scored killed unexamined, and the only sign of it is one
+  line, `36 stay counted as killed`. A green rung over many timeouts is
+  partial. `retestLimit` is config-only, so a release run cannot ask for a
+  full re-test without editing the config. It is the TypeScript side of the
+  Swift pack's entry 23 (its design doc, Owner decisions 23).
+  - **The hand re-test, at the green head `8d72068`.** The rung had 62
+    timeouts and re-tested 10, all killed, so 52 were counted killed
+    unexamined. Every in-scope mutant still `Timeout` in the gate's report
+    (81: the 52, plus timeouts in files the branch changed outside the
+    rung's line ranges) was re-run alone, with incremental off,
+    concurrency 1 and a 60 s timeout. Matched one to one, by location,
+    mutator and replacement, the 81 came back as **45 killed, 36 timed out
+    again, 0 survived and 0 unmatched**. The 36 hang even alone, so they
+    count as kills: 29 in `swift-lexer/line.ts`, 6 in `atoms.ts` and 1 in
+    `manifest-analyzers.ts`, all mutants that stop a loop advancing.
+  - **The hand re-test miscounted at first.** Keyed on location and mutator
+    only, it counted every re-run mutant that shared a key with a picked
+    one. A line-range `--mutate` re-runs every mutant on those lines, so it
+    reported 70 killed out of 81. Adding the replacement to the key made
+    the match one to one. The earlier re-run's split (at `f5f8732`) had the
+    same fault. Its three survivors were fixed in `8d72068` all the same,
+    and `8d72068`'s own re-test is the one that counts. Whatever #254
+    builds should match mutants by their full identity, as
+    `verify/timeout-retest.ts`'s `mutantKey` already does.
+- **Open (2026-11-29, same lane): fixers in parallel, one equivalence each
+  time.** Three thorough fixers took the 49 survivors in disjoint file groups,
+  and the scope-lock stood aside because no `.pre-fix.json` marker was open.
+  They killed 41. Each of the other 8 came back as an equivalence argument
+  with a restructure the fixer may not make, and all 8 held up and were
+  restructured by the main agent. Every report also named a restructure that
+  was smaller than writing a test would have been.
 
 ## Roadmap: analyzer opt-in (pack composition, not all-or-nothing) — shipped
 

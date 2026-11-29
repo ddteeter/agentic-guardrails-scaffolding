@@ -37,7 +37,8 @@
     "knip": ">=6",
     "dependency-cruiser": ">=18",
     "@stryker-mutator/core": ">=9",
-    "fallow": ">=3"
+    "fallow": ">=3",
+    "jscpd": "5.4.3"
   },
   "peerDependenciesMeta": {
     "eslint": {
@@ -56,6 +57,9 @@
       "optional": true
     },
     "fallow": {
+      "optional": true
+    },
+    "jscpd": {
       "optional": true
     }
   }

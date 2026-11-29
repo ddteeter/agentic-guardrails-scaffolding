@@ -17,8 +17,8 @@
  *    applies, so the verdict can drop what stryker folds back from its cache
  *    but did not test this run (drift test 0.3).
  *
- * Every unknown widens: a file with no hunks, a quoted path, an unreadable
- * file or a failed `git diff` all mutate the whole file, which is exactly what
+ * Every unknown widens: a file with no hunks, an unreadable file or a
+ * failed `git diff` all mutate the whole file, which is exactly what
  * the gate did before this module existed. Ranges never REMOVE a file from
  * the run, so the pre-push lock probe, which asks `strykerScope` whether
  * anything will be mutated, cannot disagree with the run about it.
@@ -41,6 +41,7 @@ import path from 'node:path';
 import type { Exec, ExecResult } from '../exec.js';
 import { type Typescript, loadTypescriptParser } from '../typescript-loader.js';
 import { enclosingSpans, orphanedExportSpans } from './enclosing-spans.js';
+import { unquoteGitPath } from '../git-path.js';
 import { resolveDiffBase } from './git.js';
 import type { LineRange } from './line-range.js';
 
@@ -112,17 +113,18 @@ function hunkRange(start: number, count: number): LineRange {
 }
 
 /**
- * The repo-relative path on a `+++` line, or `undefined` for a deleted file
- * or a path git quoted. A quoted path is escaped (`"b/src/\303\251.ts"`) the
- * same way in `--name-only` output, and decoding one is not worth it here:
- * left out, the file is simply mutated whole.
+ * The repo-relative path on a `+++` line, or `undefined` for a deleted
+ * file. A name git quoted (`"b/src/\303\251.ts"`) is read back, so it
+ * matches the changed-file list, which reads it back the same way.
  *
  * git ends the name with a tab when it holds a space, so a patch tool can tell
  * where it stops.
  */
 function destinationPath(line: string): string | undefined {
   const field = line.slice(NEW_FILE_HEADER.length);
-  const name = field.endsWith('\t') ? field.slice(0, -1) : field;
+  const name = unquoteGitPath(
+    field.endsWith('\t') ? field.slice(0, -1) : field,
+  );
   if (!name.startsWith(DESTINATION_PREFIX)) {
     return undefined;
   }
@@ -395,10 +397,11 @@ const PARSEABLE_DIFF = [
   '--no-ext-diff',
   '--src-prefix=a/',
   '--dst-prefix=b/',
-  // The changed-file list's own filter (ACM), so both see the same files,
+  // The changed-file list's own filter (ACMR), so both see the same files,
   // plus deletions: a deleted file plans no ranges, but its removed lines
-  // name the exports it stopped calling.
-  '--diff-filter=ACMD',
+  // name the exports it stopped calling. A renamed file's hunks are the
+  // lines edited since its old name.
+  '--diff-filter=ACMRD',
 ];
 
 /**

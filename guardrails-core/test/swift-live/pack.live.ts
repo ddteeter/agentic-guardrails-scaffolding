@@ -1,0 +1,426 @@
+/**
+ * The Swift pack, end to end, against the real tools (`npm run
+ * test:swift-live`): the registered pack's own runners and autofix, the
+ * real file system and environment, one small package on disk. What the
+ * unit tests assert from recordings, this asserts from the binaries.
+ */
+
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { spawnExec } from '../../src/exec.js';
+import { SWIFTLINT_SEED } from '../../src/scaffold/seeds.js';
+import type { StackConfig } from '../../src/packs/pack.js';
+import { stackPacks } from '../../src/verify/index.js';
+import type { Violation } from '../../src/violation.js';
+import { TOOL_PINS, XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
+import { writeFiles } from '../swift-tools/recording.js';
+import {
+  APP,
+  APP_TYPE_ERROR,
+  CORE_MANIFEST,
+  DEAD_CODE,
+  FAILING_TESTS,
+  LAYERED_PACKAGE,
+  LINTED,
+  LIVE_PACKAGE,
+  PARTLY_COVERED,
+  RICH_MANIFEST,
+} from '../swift-tools/scenarios.js';
+
+const FILES = Object.keys(LIVE_PACKAGE);
+
+function stack(keys: Partial<StackConfig> = {}): StackConfig {
+  return {
+    pack: 'swift',
+    root: '.',
+    exclude: [],
+    wholeProjectTrigger: 'stack-changes',
+    debugTargets: [],
+    developerDir: XCODE_DEVELOPER_DIR,
+    tools: TOOL_PINS,
+    ...keys,
+  };
+}
+
+const pack = stackPacks().find((candidate) => candidate.id === 'swift');
+
+let root = '';
+
+/**
+Write `files` to a new temporary directory, and say where.
+*/
+function materialise(files: Readonly<Record<string, string>>): string {
+  const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-swift-pack-'));
+  writeFiles(directory, files);
+  return directory;
+}
+
+/**
+ * A package on disk for the tests of the enclosing `describe`: written
+ * before them, removed after. The function it returns says where.
+ */
+function packageOnDisk(files: Readonly<Record<string, string>>): () => string {
+  let directory = '';
+  beforeAll(() => {
+    directory = materialise(files);
+  });
+  afterAll(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return () => directory;
+}
+
+/**
+One of the registered pack's analyzers, run over a package on disk.
+*/
+async function analyze(
+  tool: string,
+  repoRoot: string,
+  files: string[],
+  over: StackConfig,
+): Promise<Violation[]> {
+  const analyzer = pack?.analyzers.find((candidate) => candidate.tool === tool);
+  if (analyzer === undefined) {
+    throw new Error(`the Swift pack has no ${tool} analyzer`);
+  }
+  // The runners read only `exec`, `repoRoot` and `profile` of these options;
+  // `onMutationRun` is Stryker's and is never called here.
+  return analyzer.run(
+    {
+      exec: spawnExec,
+      repoRoot,
+      baseBranch: 'main',
+      onMutationRun: () => {
+        throw new Error('no Swift analyzer reports a mutation run');
+      },
+    },
+    (name) => name,
+    files,
+    over,
+  );
+}
+
+function run(tool: string, over: StackConfig = stack()): Promise<Violation[]> {
+  return analyze(tool, root, FILES, over);
+}
+
+function places(violations: readonly Violation[], inFile?: string): string[] {
+  const kept =
+    inFile === undefined
+      ? violations
+      : violations.filter(({ file }) => file === inFile);
+  return kept.map(
+    ({ ruleId, file, line }) => `${ruleId} ${file}:${String(line)}`,
+  );
+}
+
+beforeAll(() => {
+  root = materialise(LIVE_PACKAGE);
+});
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('the Swift pack against the real tools', () => {
+  it('swift-build reports the type error, in the repository’s own path', async () => {
+    expect(places(await run('swift-build'))).toStrictEqual([
+      'swift-build/error Sources/Demo/Broken.swift:2',
+    ]);
+  });
+
+  it('swiftlint reports the force cast and the force unwrap', async () => {
+    expect(
+      places(await run('swiftlint'), 'Sources/Demo/Lint.swift'),
+    ).toStrictEqual([
+      'swiftlint/force_cast Sources/Demo/Lint.swift:2',
+      'swiftlint/force_unwrapping Sources/Demo/Lint.swift:3',
+    ]);
+  });
+
+  it('ast-grep reports the findings left standing, and honours each suppression', async () => {
+    expect(places(await run('ast-grep'))).toStrictEqual([
+      'ast-grep/no-print Sources/Demo/Printing.swift:2',
+      'ast-grep/no-dump Sources/Demo/Printing.swift:3',
+      'ast-grep/unused-suppression Sources/Demo/Printing.swift:11',
+      'ast-grep/no-print Sources/Demo/Printing.swift:12',
+      'ast-grep/no-print Sources/Demo/Printing.swift:14',
+      'ast-grep/no-print Sources/Demo/Printing.swift:16',
+    ]);
+  });
+
+  it('refuses a tool at another version than its pin', async () => {
+    const violations = await run(
+      'swiftlint',
+      stack({ tools: { ...TOOL_PINS, swiftlint: '0.0.1' } }),
+    );
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.message).toContain(
+      `swiftlint ${TOOL_PINS.swiftlint} is installed, but guardrails.config.json pins 0.0.1`,
+    );
+  });
+
+  it('refuses a developer directory that is not an Xcode', async () => {
+    const violations = await run(
+      'swiftlint',
+      stack({ developerDir: '/Library/Developer/CommandLineTools' }),
+    );
+    expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
+      'guardrails/analyzer-failed',
+    ]);
+    expect(violations[0]?.message).toContain('holds no usr/bin/xcodebuild');
+  });
+
+  it('swiftformat reports the unformatted file, and autofix leaves it clean', async () => {
+    const shout = 'Sources/Demo/Shout.swift';
+    const before = await run('swiftformat');
+    expect(places(before, shout)).toStrictEqual([
+      `swiftformat/indent ${shout}:2`,
+    ]);
+    await pack?.autofix(
+      {
+        repoRoot: root,
+        stack: stack(),
+        exec: spawnExec,
+        resolveBin: (name) => name,
+      },
+      [shout],
+    );
+    expect(readFileSync(path.join(root, shout), 'utf8')).toContain(
+      '\n    return text.uppercased()\n',
+    );
+    const after = await run('swiftformat');
+    expect(places(after, shout)).toStrictEqual([]);
+  });
+});
+
+describe('swift-test against the real toolchain', () => {
+  const packageRoot = packageOnDisk(PARTLY_COVERED);
+
+  const scoped = stack({ mutate: ['Sources/**'] });
+
+  function test(): Promise<Violation[]> {
+    return analyze(
+      'swift-test',
+      packageRoot(),
+      ['Sources/Demo/Tier.swift'],
+      scoped,
+    );
+  }
+
+  it('holds passing tests to the floor: the unrun regions, and the target nothing tests', async () => {
+    expect(places(await test())).toStrictEqual([
+      'swift-test/uncovered-region Sources/Demo/Tier.swift:5',
+      'swift-test/uncovered-region Sources/Demo/Tier.swift:8',
+      'swift-test/untested-target Package.swift:undefined',
+    ]);
+  });
+
+  it('reports a failure of each test library at its own line, and leaves no event stream behind', async () => {
+    writeFileSync(
+      path.join(packageRoot(), 'Tests/DemoTests/TierTests.swift'),
+      FAILING_TESTS,
+    );
+    expect(places(await test())).toStrictEqual([
+      'swift-test/failed Tests/DemoTests/TierTests.swift:23',
+      'swift-test/failed Tests/DemoTests/TierTests.swift:11',
+    ]);
+    expect(
+      existsSync(
+        path.join(packageRoot(), '.build', 'guardrails-test-events.jsonl'),
+      ),
+    ).toBe(false);
+  });
+});
+
+/**
+The rule ids `violations` hold, each once, in the order first seen.
+*/
+function rulesOf(violations: readonly Violation[]): string[] {
+  return [...new Set(violations.map(({ ruleId }) => ruleId))];
+}
+
+describe('the commit-rung package analyzers against the real tools', () => {
+  // With the local package it depends on beside it: the manifest rules
+  // follow a `.package(path:)` and read that manifest too.
+  const manifestOnly = packageOnDisk({
+    'Package.swift': RICH_MANIFEST,
+    'Core/Package.swift': CORE_MANIFEST,
+  });
+  const deadCode = packageOnDisk({
+    'Package.swift': CORE_MANIFEST,
+    'Sources/Core/Core.swift': DEAD_CODE,
+  });
+  const allowed = stack({
+    allowlist: [{ identity: 'swift-tagged', version: '0.10.0' }],
+  });
+
+  it.each([
+    {
+      tool: 'swift-settings',
+      root: manifestOnly,
+      over: stack(),
+      found: [
+        'swift-settings/language-mode',
+        'swift-settings/missing',
+        'swift-settings/downgrade',
+      ],
+    },
+    {
+      tool: 'spm-lock',
+      root: manifestOnly,
+      over: allowed,
+      found: [
+        'spm-lock/not-exact',
+        'spm-lock/not-allowlisted',
+        'spm-lock/branch-pin',
+        'spm-lock/revision-pin',
+        'spm-lock/plugin',
+        'spm-lock/unsafe-flags',
+        'spm-lock/binary-target',
+        'spm-lock/unresolved',
+      ],
+    },
+    {
+      tool: 'periphery',
+      root: deadCode,
+      over: stack(),
+      found: ['periphery/unused'],
+    },
+  ])('$tool reports $found', async ({ tool, root, over, found }) => {
+    const violations = await analyze(tool, root(), ['Package.swift'], over);
+    expect(rulesOf(violations)).toStrictEqual(found);
+  });
+
+  const layered = packageOnDisk(LAYERED_PACKAGE);
+
+  it('swift-settings passes the target that carries the strict set', async () => {
+    const strict = await analyze(
+      'swift-settings',
+      manifestOnly(),
+      ['Package.swift'],
+      stack(),
+    );
+    expect(
+      strict.filter(({ message }) => message.startsWith('target App ')),
+    ).toStrictEqual([]);
+  });
+
+  it.each([
+    {
+      // The undeclared import, the forbidden module, the testable import of
+      // another target; the import in a comment is not one.
+      tool: 'swift-imports',
+      root: layered,
+      at: [
+        'swift-imports/no-undeclared-import Sources/Domain/Model.swift:4',
+        'swift-imports/domain-has-no-ui Sources/Domain/Model.swift:5',
+        'swift-imports/tests-testable-own Tests/DomainTests/ModelTests.swift:3',
+      ],
+    },
+    {
+      // The three unused internals, and none of the public API.
+      tool: 'periphery',
+      root: deadCode,
+      at: [
+        'periphery/unused Sources/Core/Core.swift:11',
+        'periphery/unused Sources/Core/Core.swift:15',
+        'periphery/unused Sources/Core/Core.swift:19',
+      ],
+    },
+  ])(
+    '$tool names each finding at its file and line',
+    async ({ tool, root, at }) => {
+      const violations = await analyze(
+        tool,
+        root(),
+        ['Package.swift'],
+        stack(),
+      );
+      expect(places(violations)).toStrictEqual(at);
+    },
+  );
+});
+
+describe('swift-app-build against the real XcodeGen and xcodebuild', () => {
+  const app = packageOnDisk(APP);
+  const build = (): Promise<Violation[]> =>
+    analyze(
+      'swift-app-build',
+      app(),
+      ['App/DemoApp.swift'],
+      stack({ app: { xcodegen: 'project.yml', scheme: 'DemoApp' } }),
+    );
+
+  it('generates and builds the app clean, and keeps what the build leaves out of git', async () => {
+    await expect(build()).resolves.toStrictEqual([]);
+    expect(existsSync(path.join(app(), 'Demo.xcodeproj'))).toBe(true);
+    expect(
+      readFileSync(
+        path.join(app(), '.build', 'guardrails-app-build', '.gitignore'),
+        'utf8',
+      ),
+    ).toBe('*\n');
+    expect(
+      existsSync(
+        path.join(app(), '.build', 'guardrails-app-build', 'DerivedData'),
+      ),
+    ).toBe(true);
+  });
+
+  // The project the test above generated is still on disk, and does not
+  // list this file: built as it stands, it is clean.
+  it('reports an error in a file added since the project was last generated', async () => {
+    writeFileSync(path.join(app(), 'App', 'Broken.swift'), APP_TYPE_ERROR);
+    expect(places(await build())).toStrictEqual([
+      'swift-app-build/swift-compiler-error App/Broken.swift:3',
+    ]);
+  });
+
+  it('says what xcodebuild said of a scheme the project does not have', async () => {
+    const violations = await analyze(
+      'swift-app-build',
+      app(),
+      ['App/DemoApp.swift'],
+      stack({ app: { xcodegen: 'project.yml', scheme: 'Nope' } }),
+    );
+    expect(places(violations)).toStrictEqual([
+      'guardrails/analyzer-failed package.json:undefined',
+    ]);
+    expect(violations[0]?.message).toContain(
+      'does not contain a scheme named "Nope"',
+    );
+  });
+});
+
+describe('the SwiftLint config `guardrails init` seeds, under the real SwiftLint', () => {
+  const seeded = packageOnDisk({
+    '.swiftlint.yml': SWIFTLINT_SEED,
+    'Sources/Demo/Lint.swift': LINTED,
+  });
+
+  it('is accepted as written, and makes every finding an error', async () => {
+    const violations = await analyze(
+      'swiftlint',
+      seeded(),
+      ['Sources/Demo/Lint.swift'],
+      stack(),
+    );
+    expect(
+      violations.map(({ ruleId, line, severity }) => [ruleId, line, severity]),
+    ).toStrictEqual([
+      ['swiftlint/force_cast', 2, 'error'],
+      ['swiftlint/force_unwrapping', 3, 'error'],
+    ]);
+  });
+});

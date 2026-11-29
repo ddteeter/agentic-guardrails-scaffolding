@@ -69,6 +69,18 @@ const BEHAVIOUR_CHANGING_FIX_RULE_NAMES = new Set([
   'no-null',
   'no-unnecessary-condition',
   'no-unnecessary-boolean-literal-compare',
+  // SwiftLint (GR-07). Each fires on code that says "this cannot fail", and
+  // the cheapest green edit decides what happens when it does: `x!` to
+  // `x ?? 0`, `try!` to `try?` (the error is swallowed), `as!` to `as?`
+  // with a default, `T!` to `T?` with a force at the use, `Bool?` to `Bool`
+  // (three states to two). Not measured in a fixer run yet; classed by the
+  // question above. Held to SwiftLint's own rule list by the live suite
+  // (`swiftlint rules <id>`, see `test/swift-tools/scenarios.ts`).
+  'force_unwrapping',
+  'force_try',
+  'force_cast',
+  'implicitly_unwrapped_optional',
+  'discouraged_optional_boolean',
 ]);
 
 /**
@@ -84,6 +96,25 @@ const LOOSE_PREFIXES = [
   // whether their behaviour must evolve together, which is judgment the fast
   // tier does not spend.
   'fallow/',
+  // The same judgment for Swift, where the detector is jscpd.
+  'jscpd/',
+  // Swift tests and the coverage floor (GR-09). The cheapest green fix of a
+  // failing test is to weaken it, and of an unrun region a test that runs
+  // the code and asserts nothing.
+  'swift-test/',
+  // The Swift supply-chain gate (GR-08). Its findings are about what the
+  // stack allows, and the cheapest green edit is to allow it: loosen a
+  // requirement, or add an allowlist entry that is the owner's to add.
+  'spm-lock/',
+  // Swift dead code (GR-08), as `knip/` is: deleting what is reached in a
+  // way the indexer cannot see is green and wrong.
+  'periphery/',
+  // Swift architecture (GR-08), as `dependency-cruiser/` is: where the
+  // code that needs a forbidden module should move is judgment.
+  'swift-imports/',
+  // Swift mutants (GR-15), as `stryker/` is: an assertion that passes
+  // against the mutant is green and proves nothing.
+  'swift-mutate/',
 ];
 
 /**

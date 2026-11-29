@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LOOSE_SWIFTLINT_RULES } from './swift-tools/scenarios.js';
 
 import { isBuiltinLoose, makeIsLoose } from '../src/loose-rules.js';
 
@@ -22,6 +23,7 @@ describe('isBuiltinLoose', () => {
     // both wrong; the right answer depends on whether the two sites should
     // evolve together, which is exactly the judgment the fast tier skips.
     expect(isBuiltinLoose('fallow/code-duplication')).toBe(true);
+    expect(isBuiltinLoose('jscpd/code-duplication')).toBe(true);
   });
 
   it('classifies the complexity ids as loose (where to split is judgment)', () => {
@@ -55,6 +57,45 @@ describe('isBuiltinLoose', () => {
     // Repos alias plugin namespaces (`ts` for `@typescript-eslint`), so the
     // class matches on the rule *name*, as the test-integrity names do.
     expect(isBuiltinLoose('ts/no-unnecessary-condition')).toBe(true);
+  });
+
+  it.each(LOOSE_SWIFTLINT_RULES)(
+    'classifies swiftlint/%s as loose: its obvious fix changes what the code does',
+    (rule) => {
+      // `x!` to `x ?? 0`, `try!` to `try?`, `as!` to `as?` with a default,
+      // `T!` to `T?`, `Bool?` to `Bool`: each is green, and each decides what
+      // happens to the value the code could not get.
+      expect(isBuiltinLoose(`swiftlint/${rule}`)).toBe(true);
+    },
+  );
+
+  it('classifies a failing Swift test and the coverage floor as loose', () => {
+    expect(isBuiltinLoose('swift-test/failed')).toBe(true);
+    expect(isBuiltinLoose('swift-test/uncovered-region')).toBe(true);
+    expect(isBuiltinLoose('swift-test/untested-target')).toBe(true);
+  });
+
+  it('classifies a surviving Swift mutant as loose, as a Stryker one is', () => {
+    expect(isBuiltinLoose('swift-mutate/survived')).toBe(true);
+    expect(isBuiltinLoose('swift-mutate/baseline-failed')).toBe(true);
+    // Its obvious green fix is a disable directive, which is the owner's.
+    expect(isBuiltinLoose('swift-mutate/build-timeout')).toBe(true);
+  });
+
+  it('classifies the Swift supply-chain gate as loose, and the settings gate not', () => {
+    expect(isBuiltinLoose('spm-lock/not-allowlisted')).toBe(true);
+    expect(isBuiltinLoose('spm-lock/branch-pin')).toBe(true);
+    expect(isBuiltinLoose('periphery/unused')).toBe(true);
+    expect(isBuiltinLoose('swift-imports/domain-has-no-ui')).toBe(true);
+    // A missing strict setting has one fix, and it is the right one.
+    expect(isBuiltinLoose('swift-settings/missing')).toBe(false);
+  });
+
+  it('leaves SwiftLint’s style rules and SwiftFormat to the fast tier', () => {
+    expect(isBuiltinLoose('swiftlint/trailing_comma')).toBe(false);
+    expect(isBuiltinLoose('swiftlint/line_length')).toBe(false);
+    expect(isBuiltinLoose('swiftformat/indent')).toBe(false);
+    expect(isBuiltinLoose('swift-build/error')).toBe(false);
   });
 
   it('leaves tight, well-pinned rules to the fast tier', () => {

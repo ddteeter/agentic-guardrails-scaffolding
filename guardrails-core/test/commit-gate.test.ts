@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Exec, ExecResult } from '../src/exec.js';
 import { runCommitGate } from '../src/gate.js';
 import type { GateConfig } from '../src/gate-decision.js';
+import type { StackConfig } from '../src/packs/pack.js';
+import { readViolations, stateDirectory } from '../src/state-store.js';
 
 /** Fixer names for the delegation pointer; these tests are about the auditor
  *  and the sanction budget, so the routing itself is exercised elsewhere. */
@@ -330,5 +332,191 @@ describe('the gate rung', () => {
     // `.husky/pre-commit` calls `gate --mode=commit`, and every existing caller
     // that passes no profile must keep the cadence it had.
     expect(await gateSpawns(undefined)).not.toContain('stryker');
+  });
+});
+
+/**
+An added suppression in `file`, as the branch diff the gate audits.
+*/
+function addedDisableIn(file: string): string {
+  return [
+    `diff --git a/${file} b/${file}`,
+    `--- a/${file}`,
+    `+++ b/${file}`,
+    '@@ -1,0 +1,1 @@',
+    '+// eslint-disable-next-line',
+  ].join('\n');
+}
+
+const NO_ANALYZERS = {
+  eslint: 'off',
+  tsc: 'off',
+  knip: 'off',
+  'npm-peers': 'off',
+  'dependency-cruiser': 'off',
+  stryker: 'off',
+} as const;
+
+function writeWorkspace(): void {
+  writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({ workspaces: ['packages/*'] }),
+  );
+  mkdirSync(path.join(root, 'packages', 'billing'), { recursive: true });
+  writeFileSync(path.join(root, 'packages', 'billing', 'package.json'), '{}');
+}
+
+describe('the manifest a blocked commit gate writes, across stacks', () => {
+  it('names the package that owns an added suppression’s file', async () => {
+    writeWorkspace();
+    await runCommitGate({
+      repoRoot: root,
+      config,
+      baseBranch: 'main',
+      exec: fakeExec(addedDisableIn('packages/billing/src/a.ts')),
+      analyzers: NO_ANALYZERS,
+    });
+    expect(
+      readViolations(stateDirectory(root), 'nosession-commit').map(
+        (violation) => [violation.file, violation.package],
+      ),
+    ).toEqual([['packages/billing/src/a.ts', 'packages/billing']]);
+  });
+
+  it('asks the Swift pack about a file a Swift stack owns: no package, no tests', async () => {
+    writeWorkspace();
+    const stacks: StackConfig[] = [
+      {
+        pack: 'typescript',
+        root: '.',
+        exclude: ['packages/billing/**'],
+        wholeProjectTrigger: 'always',
+        debugTargets: [],
+      },
+      {
+        pack: 'swift',
+        root: 'packages/billing',
+        exclude: [],
+        wholeProjectTrigger: 'stack-changes',
+        debugTargets: [],
+      },
+    ];
+    const result = await runCommitGate({
+      repoRoot: root,
+      config,
+      baseBranch: 'main',
+      exec: fakeExec(addedDisableIn('packages/billing/src/a.ts')),
+      analyzers: NO_ANALYZERS,
+      stacks,
+    });
+    expect(result.blocked).toBe(true);
+    const written = readViolations(stateDirectory(root), 'nosession-commit');
+    expect(written.map((violation) => violation.ruleId)).toEqual([
+      'guardrails/added-suppression',
+    ]);
+    // The file is owned by the Swift stack, so the TypeScript workspace it
+    // sits in is not asked: no Swift package holds it, and the Swift pack
+    // does not work out covering tests yet.
+    expect(written[0]).not.toHaveProperty('package');
+    expect(written[0]).not.toHaveProperty('relatedTests');
+  });
+});
+
+/**
+A hunk of `file` that adds `lines` starting at line `start`.
+*/
+function swiftHunk(
+  file: string,
+  start: number,
+  lines: readonly string[],
+): string {
+  return [
+    `diff --git a/${file} b/${file}`,
+    `--- a/${file}`,
+    `+++ b/${file}`,
+    `@@ -${String(start)},0 +${String(start)},${String(lines.length)} @@`,
+    ...lines.map((line) => `+${line}`),
+  ].join('\n');
+}
+
+describe('the commit gate audits Swift', () => {
+  const hooks = 'ios/Packages/Hooks/Sources/Hooks/Menu.swift';
+  const swiftStack: StackConfig = {
+    pack: 'swift',
+    root: 'ios',
+    exclude: [],
+    wholeProjectTrigger: 'stack-changes',
+    debugTargets: ['Hooks'],
+  };
+
+  async function kinds(
+    diff: string,
+    stacks?: readonly StackConfig[],
+  ): Promise<string[]> {
+    const result = await runCommitGate({
+      repoRoot: root,
+      config,
+      baseBranch: 'main',
+      exec: fakeExec(diff),
+      analyzers: NO_ANALYZERS,
+      stacks,
+    });
+    return result.findings.map((finding) => finding.kind);
+  }
+
+  it('reports a Swift escape added on the branch', async () => {
+    expect(
+      await kinds(
+        swiftHunk('ios/App/Model.swift', 1, ['let data = try! load()']),
+      ),
+    ).toEqual(['force-try']);
+  });
+
+  it('exempts #if DEBUG under a Swift stack’s debug target', async () => {
+    const diff = swiftHunk(hooks, 1, ['#if DEBUG']);
+    expect(await kinds(diff)).toEqual(['compile-escape']);
+    expect(await kinds(diff, [swiftStack])).toEqual([]);
+  });
+
+  it('holds a stack’s import rules under whatever path the stack names', async () => {
+    // Pointed at another file, the rules were held by no auditor rule: the
+    // rule for the import rules file went by its default name alone.
+    const diff = swiftHunk('Tools/boundaries.json', 3, ['    "Core"']);
+    expect(await kinds(diff, [swiftStack])).toEqual([]);
+    expect(
+      await kinds(diff, [
+        { ...swiftStack, importRules: 'Tools/boundaries.json' },
+      ]),
+    ).toEqual(['tool-config-escape']);
+  });
+
+  it('holds jscpd’s config where a Swift stack’s scan reads it, and nowhere else', async () => {
+    // jscpd reads its config from the directory it is run in, which is the
+    // stack root. A repository with no Swift stack runs no such scan: its
+    // own jscpd config is not this gate's to hold.
+    const atStackRoot = swiftHunk('ios/.jscpd.json', 1, ['{ "maxLines": 10 }']);
+    const elsewhere = swiftHunk('.jscpd.json', 1, ['{ "maxLines": 10 }']);
+    const inManifest = swiftHunk('ios/package.json', 1, [
+      '{ "jscpd": { "maxLines": 10 } }',
+    ]);
+    expect(await kinds(atStackRoot, [swiftStack])).toEqual([
+      'tool-config-escape',
+    ]);
+    expect(await kinds(inManifest, [swiftStack])).toEqual([
+      'tool-config-escape',
+    ]);
+    expect(await kinds(elsewhere, [swiftStack])).toEqual([]);
+    expect(await kinds(atStackRoot)).toEqual([]);
+    expect(await kinds(atStackRoot, [])).toEqual([]);
+  });
+
+  it('reads the file to learn that a hunk begins inside a comment', async () => {
+    const file = 'ios/App/Model.swift';
+    const diff = swiftHunk(file, 2, [' let data = try! load()']);
+    // Unreadable: the line is taken for code.
+    expect(await kinds(diff)).toEqual(['force-try']);
+    mkdirSync(path.join(root, 'ios', 'App'), { recursive: true });
+    writeFileSync(path.join(root, file), '/*\n let data = try! load()\n */\n');
+    expect(await kinds(diff)).toEqual([]);
   });
 });

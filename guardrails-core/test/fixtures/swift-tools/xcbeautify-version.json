@@ -1,0 +1,12 @@
+{
+  "scenario": "xcbeautify-version",
+  "recordedWith": {
+    "tool": "3.2.1",
+    "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+    "developerDir": "/Applications/Xcode.app/Contents/Developer"
+  },
+  "command": "xcbeautify --version",
+  "exitCode": 0,
+  "stdout": "3.2.1\n",
+  "stderr": ""
+}

@@ -80,6 +80,38 @@ describe('analyzerMode', () => {
     expect(analyzerMode({}, 'complexity', false)).toBe('off');
   });
 
+  it.each(['swiftlint', 'swiftformat', 'ast-grep', 'periphery'])(
+    'defaults %s to auto where the stack pins it, and off where it does not',
+    (tool) => {
+      expect(analyzerMode({}, tool, true)).toBe('auto');
+      expect(analyzerMode({}, tool, false)).toBe('off');
+      expect(analyzerMode({ [tool]: 'required' }, tool, false)).toBe(
+        'required',
+      );
+    },
+  );
+
+  it('defaults swift-app-build to on for a stack that declares it, and off otherwise', () => {
+    expect(analyzerMode({}, 'swift-app-build', true)).toBe('auto');
+    expect(analyzerMode({}, 'swift-app-build', false)).toBe('off');
+  });
+
+  it('defaults swift-mutate to off, whatever is declared, until the repository turns it on', () => {
+    expect(analyzerMode({}, 'swift-mutate', true)).toBe('off');
+    expect(analyzerMode({}, 'swift-mutate', false)).toBe('off');
+    expect(
+      analyzerMode({ 'swift-mutate': 'required' }, 'swift-mutate', false),
+    ).toBe('required');
+  });
+
+  it('defaults swift-dupes to off, whatever package.json names, until the repository turns it on', () => {
+    expect(analyzerMode({}, 'swift-dupes', true)).toBe('off');
+    expect(analyzerMode({}, 'swift-dupes', false)).toBe('off');
+    expect(analyzerMode({ 'swift-dupes': 'auto' }, 'swift-dupes', true)).toBe(
+      'auto',
+    );
+  });
+
   it('lets an explicit complexity setting win over both defaults', () => {
     for (const isDeclared of [true, false]) {
       expect(

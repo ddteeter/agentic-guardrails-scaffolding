@@ -261,7 +261,9 @@ export function runLogSize(lockPath: string | undefined): number {
 /**
  * The log's text from byte `offset` on -- or all of it, when it is shorter
  * than `offset`, as a log replaced since is. `undefined` when it cannot be
- * read. Rows are appended whole, so `offset` falls between two.
+ * read, whether it fails to open or opens and fails on the read (a directory
+ * in its place does): the caller degrades, it does not throw. Rows are
+ * appended whole, so `offset` falls between two.
  */
 export function readRunLogFrom(
   file: string,
@@ -279,9 +281,14 @@ export function readRunLogFrom(
     const buffer = Buffer.alloc(size - start);
     readSync(descriptor, buffer, 0, buffer.length, start);
     return buffer.toString('utf8');
+  } catch {
+    // A read that fails degrades as a failed open does, below. The catch
+    // holds no statement so that it is not a mutant no test can kill: an
+    // emptied `return undefined` here returns undefined all the same.
   } finally {
     closeSync(descriptor);
   }
+  return undefined;
 }
 
 /**
