@@ -136,6 +136,7 @@ import {
   hasErrors,
   isViolation,
   MUTATION_DEFERRED_RULE,
+  STAGED_DIFFERS_RULE,
   type Violation,
 } from './violation.js';
 import type { Rung } from './verify/analyzer-policy.js';
@@ -683,6 +684,13 @@ function commitPointer(
   const counts =
     `guardrails: ${blockingViolations(violations).length} violation(s), ` +
     `${findingCount} added suppression(s). `;
+  const index = indexRemedy(violations);
+  // Ahead of the wait, too: a fixer holding the file changes nothing about
+  // what is staged.
+  if (isIndexOnly(violations, findingCount)) {
+    return `${counts}${index}${HOOK_ORDER_NOTE}`;
+  }
+  const staged = index === '' ? '' : ` ${index}${HOOK_ORDER_NOTE}`;
   const deferred = deferredMutationNote(violations);
   const after = deferred === undefined ? '' : ` Also, ${deferred}`;
   if (delegation.waitFor !== undefined) {
@@ -699,7 +707,58 @@ function commitPointer(
   return (
     `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
     `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.${duplicationNote(violations)}${after}`
+    `commit again.${duplicationNote(violations)}${staged}${after}`
+  );
+}
+
+/**
+ * What to do about the staged files that differ on disk, or '' when there are
+ * none.
+ *
+ * Said by the commit pointers rather than left to the manifest, because it is
+ * the one blocking class that is about the index: a fixer edits files and
+ * cannot stage them, so "spawn the fixer" was a dead end for it. The way out
+ * is the agent's own `git add`, as a command of its own (see
+ * `HOOK_ORDER_NOTE`).
+ */
+function indexRemedy(violations: readonly Violation[]): string {
+  const files = violations
+    .filter((violation) => violation.ruleId === STAGED_DIFFERS_RULE)
+    .map((violation) => violation.file);
+  return files.length === 0
+    ? ''
+    : `Staged with unstaged changes on disk (${STAGED_DIFFERS_RULE}): ` +
+        `${files.join(', ')}. No fixer can resolve that: it is about the ` +
+        `index, which a fixer cannot touch. Stage the unstaged part with ` +
+        `\`git add ${files.join(' ')}\` as its own command, then commit; or ` +
+        `set it aside with \`git stash --keep-index\`, commit, then ` +
+        `\`git stash pop\`.`;
+}
+
+/**
+ * Why the PreToolUse rung refuses a commit the git hook would pass: it runs
+ * before the command, so the index it reads is the one from before the
+ * command's own `git add` or `-a`. Not said at the git hook, which runs after
+ * them.
+ */
+const HOOK_ORDER_NOTE =
+  ' This check runs before the command does, so a ' +
+  '`git add <file> && git commit` or a `git commit -a` of a partly staged ' +
+  'file is refused here, before its add runs.';
+
+/**
+ * Is everything that blocks a partly staged file? Then no fixer is named: the
+ * manifest holds nothing one could resolve.
+ */
+function isIndexOnly(
+  violations: readonly Violation[],
+  findingCount: number,
+): boolean {
+  return (
+    findingCount === 0 &&
+    blockingViolations(violations).every(
+      (violation) => violation.ruleId === STAGED_DIFFERS_RULE,
+    )
   );
 }
 
@@ -725,6 +784,45 @@ function deferredMutationNote(
         `mutation lock is busy, so this rung did not measure them: before ` +
         `you report done, run \`guardrails gate --mode=push\` in the ` +
         `background.`;
+}
+
+/**
+ * The git hook's pointer under the findings it printed: the fixer, unless all
+ * that blocks is a partly staged file, which no fixer can resolve; and what to
+ * do about such a file, when there is one.
+ */
+function printCommitHookPointer(
+  dependencies: CliDependencies,
+  repoRoot: string,
+  block: {
+    violations: readonly Violation[];
+    findingCount: number;
+    delegation: CommitDelegation;
+  },
+): void {
+  const { violations, delegation } = block;
+  if (!isIndexOnly(violations, block.findingCount)) {
+    dependencies.stderr(
+      `guardrails: the blocking findings above are also written to ` +
+        `${delegation.manifestPath} — an agent can spawn the ` +
+        `${delegation.fixerAgent} subagent against that path instead of ` +
+        `working through it inline.\n`,
+    );
+    // A git hook cannot tell which host ran the commit, so it speaks to the
+    // one whose agents can be missing.
+    const unbuilt = missingFixerNote({
+      repoRoot,
+      dialect: 'claude',
+      ...delegation,
+    });
+    if (unbuilt !== '') {
+      dependencies.stderr(`guardrails:${unbuilt}\n`);
+    }
+  }
+  const index = indexRemedy(violations);
+  if (index !== '') {
+    dependencies.stderr(`guardrails: ${index}\n`);
+  }
 }
 
 async function gateCommitCommand(
@@ -805,22 +903,11 @@ async function gateCommitCommand(
   // an agent committing through Bash has already been stopped at the
   // PreToolUse gate before reaching here. So this surface gains the pointer
   // rather than trading the detail for it (#49).
-  dependencies.stderr(
-    `guardrails: the blocking findings above are also written to ` +
-      `${delegation.manifestPath} — an agent can spawn the ` +
-      `${delegation.fixerAgent} subagent against that path instead of ` +
-      `working through it inline.\n`,
-  );
-  // A git hook cannot tell which host ran the commit, so it speaks to the one
-  // whose agents can be missing.
-  const unbuilt = missingFixerNote({
-    repoRoot,
-    dialect: 'claude',
-    ...delegation,
+  printCommitHookPointer(dependencies, repoRoot, {
+    violations,
+    findingCount: findings.length,
+    delegation,
   });
-  if (unbuilt !== '') {
-    dependencies.stderr(`guardrails:${unbuilt}\n`);
-  }
   // `enforcement` governs the commit and preToolUse gates only; the Claude Code
   // Stop loop is deliberately never softened (see RepoConfig.enforcement). Under
   // `warn` the findings are still printed in full above — a zero exit must never
@@ -1292,10 +1379,13 @@ async function gatePreToolUseCommand(
   // so the compiler already knows a block carries one. That is the point of the
   // union -- the guard it replaces was unreachable code the tests could never
   // reach and a mutant could therefore never be killed on.
+  // A pointer that names no fixer has no agent to be missing.
   const reason =
     commitPointer(violations, findings.length, delegation) +
     advisoryNote(advisoryViolations(violations)) +
-    missingFixerNote({ repoRoot, dialect, ...delegation });
+    (isIndexOnly(violations, findings.length)
+      ? ''
+      : missingFixerNote({ repoRoot, dialect, ...delegation }));
   // Under `warn` the gate reports and allows. stderr rather than a deny payload,
   // because both hook dialects treat a deny payload as the block itself — there
   // is no "allow, but say this" channel — and stderr still surfaces in the

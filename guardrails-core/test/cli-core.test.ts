@@ -6470,6 +6470,217 @@ describe('a blocked commit while the mutation lock is busy', () => {
 });
 
 /**
+ * `changedExec` over `changed`, where `git ls-files --modified` gives each of
+ * `modified` in turn (the commit rung asks before its analyzers run and again
+ * after), the branch diff is `diff`, and eslint reports `eslintJson`.
+ */
+function partlyStagedExec(
+  changed: string,
+  modified: readonly string[],
+  over: { diff?: string; eslintJson?: string } = {},
+): Exec {
+  const inner = changedExec(changed);
+  let asked = 0;
+  return (command, args, options) => {
+    const line = [command, ...args].join(' ');
+    if (line === 'git ls-files --modified') {
+      const answer = modified[asked] ?? '';
+      asked += 1;
+      return Promise.resolve(ok(answer));
+    }
+    if (line === 'git diff BASESHA') {
+      return Promise.resolve(ok(over.diff ?? ''));
+    }
+    if (line.includes('eslint')) {
+      return Promise.resolve(ok(over.eslintJson ?? '[]'));
+    }
+    return inner(command, args, options);
+  };
+}
+
+/**
+One eslint error on `src/feature.ts`, as eslint's JSON prints it.
+*/
+function featureConsoleError(): string {
+  return JSON.stringify([
+    {
+      filePath: path.join(root, 'src/feature.ts'),
+      messages: [
+        {
+          ruleId: 'no-console',
+          severity: 2,
+          message: 'Unexpected console.',
+          line: 1,
+        },
+      ],
+    },
+  ]);
+}
+
+/**
+The deny reason a Claude Code Bash `command` is given.
+*/
+async function deniedThroughBash(exec: Exec, command: string): Promise<string> {
+  const stdin = JSON.stringify({
+    cwd: root,
+    session_id: 'sid',
+    tool_name: 'Bash',
+    tool_input: { command },
+  });
+  await runCommand(
+    'gate',
+    ['--mode=pretooluse'],
+    dependencies({ exec, readStdin: () => Promise.resolve(stdin) }),
+  );
+  const printed = JSON.parse(out.join('')) as {
+    hookSpecificOutput: { permissionDecisionReason: string };
+  };
+  return printed.hookSpecificOutput.permissionDecisionReason;
+}
+
+const INDEX_REMEDY =
+  'Staged with unstaged changes on disk (guardrails/staged-differs): ' +
+  'src/feature.ts. No fixer can resolve that: it is about the index, ' +
+  'which a fixer cannot touch. Stage the unstaged part with ' +
+  '`git add src/feature.ts` as its own command, then commit; or set it ' +
+  'aside with `git stash --keep-index`, commit, then `git stash pop`.';
+
+const HOOK_ORDER_NOTE =
+  ' This check runs before the command does, so a ' +
+  '`git add <file> && git commit` or a `git commit -a` of a partly staged ' +
+  'file is refused here, before its add runs.';
+
+/**
+ * A partly staged file is about the index, which no fixer can touch, so a
+ * block for it alone sent the agent to a dead end: "spawn the guardrail-fixer"
+ * at both commit surfaces. And at the PreToolUse one the agent's own
+ * `git add <file> && git commit` meets it, because that hook judges the index
+ * before the command's add runs. The way out is a separate `git add`.
+ */
+describe('a commit refused for a partly staged file (guardrails/staged-differs)', () => {
+  beforeEach(() => {
+    vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));
+    configureBusyLockRepo({ stryker: 'off' });
+    // Fixer sources with no build, so a pointer that names a fixer would also
+    // say it is missing.
+    generatesFixerAgents();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('tells a denied commit to stage or stash, and names no fixer', async () => {
+    const reason = await deniedThroughBash(
+      partlyStagedExec('src/feature.ts', ['src/feature.ts\n']),
+      'git add src/feature.ts && git commit -m x',
+    );
+    expect(reason).toBe(
+      'guardrails: 1 violation(s), 0 added suppression(s). ' +
+        INDEX_REMEDY +
+        HOOK_ORDER_NOTE,
+    );
+  });
+
+  it('names every partly staged file, and stages them in one command', async () => {
+    const reason = await deniedThroughBash(
+      partlyStagedExec('src/feature.ts\nsrc/other.ts', [
+        'src/feature.ts\nsrc/other.ts\n',
+      ]),
+      'git commit -am x',
+    );
+    expect(reason).toContain(
+      '(guardrails/staged-differs): src/feature.ts, src/other.ts. ',
+    );
+    expect(reason).toContain('`git add src/feature.ts src/other.ts`');
+    expect(reason).not.toContain('subagent');
+  });
+
+  it('still names the fixer for the rest, and the index fix beside it', async () => {
+    // The second ask, after the analyzers: an edit made while they ran.
+    const reason = await deniedThroughBash(
+      partlyStagedExec('src/feature.ts', ['', 'src/feature.ts\n'], {
+        eslintJson: featureConsoleError(),
+      }),
+      'git commit -m x',
+    );
+    expect(reason).toContain(
+      'guardrails: 2 violation(s), 0 added suppression(s). Written to ' +
+        '.guardrails/state/sid-commit.last.json. Do NOT read it. Spawn the ' +
+        'guardrail-fixer subagent and give it that path to fix, then commit ' +
+        `again. ${INDEX_REMEDY}${HOOK_ORDER_NOTE}`,
+    );
+  });
+
+  it('still names the fixer when an added suppression blocks too', async () => {
+    const reason = await deniedThroughBash(
+      partlyStagedExec('src/feature.ts', ['src/feature.ts\n'], {
+        diff: [
+          '+++ b/src/feature.ts',
+          '@@ -1,0 +1,1 @@',
+          '+// eslint-disable-next-line',
+        ].join('\n'),
+      }),
+      'git commit -m x',
+    );
+    expect(reason).toContain('1 violation(s), 1 added suppression(s). ');
+    expect(reason).toContain('Spawn the guardrail-fixer');
+    expect(reason).toContain(` ${INDEX_REMEDY}${HOOK_ORDER_NOTE}`);
+  });
+
+  it('says nothing about the index on a deny with no partly staged file', async () => {
+    const reason = await deniedThroughBash(
+      partlyStagedExec('src/feature.ts', [], {
+        eslintJson: featureConsoleError(),
+      }),
+      'git commit -m x',
+    );
+    expect(reason).toContain('then commit again.');
+    expect(reason).not.toContain('staged-differs');
+    expect(reason).not.toContain('before its add runs');
+  });
+
+  it('tells the git hook the same, in place of the fixer line', async () => {
+    expect(
+      await runCommand(
+        'gate',
+        ['--mode=commit'],
+        dependencies({
+          exec: partlyStagedExec('src/feature.ts', ['src/feature.ts\n']),
+        }),
+      ),
+    ).toBe(1);
+    expect(errors).toEqual([
+      'src/feature.ts:? [guardrails/staged-differs] src/feature.ts is ' +
+        'staged, and the file on disk has changes that are not staged. The ' +
+        'gate reads files from disk, so it would be judging content this ' +
+        'commit does not hold. Stage the rest (`git add src/feature.ts`) or ' +
+        'set it aside (`git stash --keep-index`), then commit again. ' +
+        '(guardrails)\n',
+      `guardrails: ${INDEX_REMEDY}\n`,
+    ]);
+  });
+
+  it('keeps the fixer line at the git hook for the rest, and adds the index fix', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=commit'],
+      dependencies({
+        exec: partlyStagedExec('src/feature.ts', ['', 'src/feature.ts\n'], {
+          eslintJson: featureConsoleError(),
+        }),
+      }),
+    );
+    const said = errors.join('');
+    expect(said).toContain(
+      'an agent can spawn the guardrail-fixer subagent against that path',
+    );
+    expect(said).toContain('has no definition for guardrail-fixer');
+    expect(said.endsWith(`guardrails: ${INDEX_REMEDY}\n`)).toBe(true);
+  });
+});
+
+/**
  * A machine with `lockf`, whose lock is busy or free, and whose `ps` lists
  * lockf 400 holding the lock for stryker 500 with `waiting` others queued.
  */
