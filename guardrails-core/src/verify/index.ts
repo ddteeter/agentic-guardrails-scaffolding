@@ -87,7 +87,7 @@ import {
   importCountDrift,
   toImportCountViolations,
 } from '../swift-pack/import-counts.js';
-import type { Violation } from '../violation.js';
+import { STAGED_DIFFERS_RULE, type Violation } from '../violation.js';
 import { withPackages } from '../workspaces.js';
 import {
   type AnalyzerMode,
@@ -2734,7 +2734,7 @@ interface RunnableStack {
  */
 function stagedDiffersViolation(file: string): Violation {
   return {
-    ruleId: 'guardrails/staged-differs',
+    ruleId: STAGED_DIFFERS_RULE,
     file,
     message:
       `${file} is staged, and the file on disk has changes that are not ` +

@@ -16,6 +16,11 @@ version: unreleased
   Resolve it by staging the rest (`git add <file>`) or setting it aside
   (`git stash --keep-index`). The push and ci rungs are unchanged. No fixer
   can resolve this one: it is about the index, which a fixer cannot touch.
+  A block for it alone says so and names no fixer, at the git hook and at
+  the PreToolUse hook alike. The PreToolUse hook runs before the command, so a
+  combined `git add <file> && git commit` or a `git commit -a` of a partly
+  staged file is refused there before its add runs: run `git add` as its own
+  command, then commit.
 - **A file renamed and edited in one change is now checked.** With git's
   rename detection on (its default) such a file has the status `R`, and the
   changed-file lists asked only for added, copied and modified files, so no

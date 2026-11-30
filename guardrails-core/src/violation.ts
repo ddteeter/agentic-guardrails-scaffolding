@@ -108,6 +108,14 @@ export const MUTATION_DEFERRED_RULE = 'guardrails/mutation-deferred';
  */
 export const DUPLICATION_RULE = 'fallow/code-duplication';
 
+/**
+ * Rule id of a staged file whose content on disk is not what is staged.
+ * `verify` raises it at the commit rung and the commit pointers read it: it is
+ * about the index, which no fixer can touch, so a block for it alone must not
+ * send the agent to one.
+ */
+export const STAGED_DIFFERS_RULE = 'guardrails/staged-differs';
+
 const SEVERITIES = new Set<Severity>(['error', 'warn']);
 
 function isSeverity(value: unknown): value is Severity {
