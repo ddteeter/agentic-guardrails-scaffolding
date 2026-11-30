@@ -513,13 +513,20 @@ directories in one command. Unchanged, and still outside the matcher:
   warnings whose own text is "Nothing to do", and the pointer read
   "9 violation(s) … spawn the fixer". The fixer correctly left seven of nine
   alone. The count should be of what blocks.
-- **`guardrails/staged-differs` is handed to a fixer that cannot fix it
-  (2026-11-26, open; same lane).** `npm run build; git add …; git commit …`
-  as one command: the PreToolUse gate judged the index before `git add` ran
-  (the #151 finding below), found three staged files that differed on disk,
-  and pointed at `guardrail-fixer`. No fixer can touch the index; the upgrade
-  note already says so. The pointer for this rule should say "stage or stash,
-  then commit as a separate command" and name no agent.
+- **`guardrails/staged-differs` was handed to a fixer that cannot fix it
+  (2026-11-26, fixed 2026-11-29 in #260; same lane).**
+  `npm run build; git add …; git commit …` as one command: the PreToolUse
+  gate judged the index before `git add` ran (the #151 finding below), found
+  three staged files that differed on disk, and pointed at
+  `guardrail-fixer`. No fixer can touch the index; the upgrade note already
+  says so. Now, when it is all that blocks, the PreToolUse deny and the git
+  hook's pointer name no fixer and say what resolves it: `git add <file>` as
+  its own command, then commit; or `git stash --keep-index`, commit,
+  `git stash pop`. When other findings block too, the fixer is still named
+  and the index fix is said beside it. The PreToolUse deny also says why a
+  combined `git add <file> && git commit` or a `git commit -a` meets it:
+  that hook runs before the command's own add. That the hook refuses such a
+  command at all is #259.
 - **A fresh install has no `node_modules/.bin/guardrails-core`
   (2026-11-26, open; same lane).** The workspace's `bin` points at
   `dist/cli.mjs`, and `dist/` is built by `prepare`, after npm has linked
