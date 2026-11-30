@@ -29,18 +29,12 @@ import {
   savePreflightPass,
   stateDirectory,
 } from './state-store.js';
-import {
-  fingerprintAgainstBase,
-  withoutGitVariables,
-} from './tree-fingerprint.js';
+import { packageVersion } from './package-root.js';
+import { withoutGitVariables, workingTreeId } from './tree-fingerprint.js';
 
 export interface PreflightOptions {
   exec: Exec;
   repoRoot: string;
-  /**
-  The configured base branch; resolved as the push gate resolves it.
-  */
-  baseBranch: string;
   commands: readonly string[];
   /**
    * The environment the commands run in, less its `GIT_*` variables: a
@@ -66,26 +60,22 @@ export type PreflightRun =
   | { verdict: 'error'; command: string; result: ExecResult; why: string };
 
 /**
- * What the pass record is keyed by: the tree fingerprint against the
- * resolved base, that base, the command list, and the Node that runs it.
- * `undefined` when the tree could not be fingerprinted, which means "no
- * record": the commands run and nothing is written.
+ * What the pass record is keyed by: the working tree with the package
+ * version, the command list, and the Node that runs it. No base (#263): the
+ * commands build and test the working tree, so where the base branch points
+ * cannot change their verdict, and a key holding the merge-base re-ran the
+ * whole preflight whenever a shared local `main` fast-forwarded. `undefined`
+ * when the tree could not be read, which means "no record": the commands run
+ * and nothing is written.
  */
 export async function preflightKey(
-  options: Pick<
-    PreflightOptions,
-    'exec' | 'repoRoot' | 'baseBranch' | 'commands'
-  >,
+  options: Pick<PreflightOptions, 'exec' | 'repoRoot' | 'commands'>,
 ): Promise<PreflightPass | undefined> {
-  const tree = await fingerprintAgainstBase(
-    options.exec,
-    options.repoRoot,
-    options.baseBranch,
-  );
+  const tree = await workingTreeId(options.exec, options.repoRoot);
   return tree === undefined
     ? undefined
     : {
-        ...tree,
+        fingerprint: `${tree}|${packageVersion()}`,
         commands: createHash('sha256')
           .update(JSON.stringify(options.commands))
           .digest('hex'),
@@ -103,7 +93,6 @@ export function isRememberedPreflight(
   return (
     key !== undefined &&
     remembered?.fingerprint === key.fingerprint &&
-    remembered.base === key.base &&
     remembered.commands === key.commands &&
     remembered.node === key.node
   );

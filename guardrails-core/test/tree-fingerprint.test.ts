@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import { packageVersion } from '../src/package-root.js';
-import { treeFingerprint } from '../src/tree-fingerprint.js';
+import { treeFingerprint, workingTreeId } from '../src/tree-fingerprint.js';
 
 /**
  * A trap for any git call that INHERITS this worker's environment.
@@ -178,6 +178,53 @@ const HEALTHY: Partial<Record<string, ExecResult>> = {
   'write-tree': answered('abc\n'),
   'merge-base': answered('basesha\n'),
 };
+
+/**
+ * A branch cut from a commit local `main` had not reached yet, as a worktree
+ * cut from `origin/main` is: `main` at X, the branch forked at Y, one ahead.
+ */
+async function branchAheadOfLaggingMain(): Promise<{ fork: string }> {
+  const lagging = await git('rev-parse', 'HEAD');
+  writeFileSync(path.join(root, 'y.ts'), 'export const y = 1;\n');
+  await git('add', '-A');
+  await git('commit', '-q', '-m', 'Y');
+  const fork = await git('rev-parse', 'HEAD');
+  await git('checkout', '-q', '-b', 'feat');
+  writeFileSync(path.join(root, 'f.ts'), 'export const f = 1;\n');
+  await git('add', '-A');
+  await git('commit', '-q', '-m', 'F');
+  await git('update-ref', 'refs/heads/main', lagging);
+  return { fork };
+}
+
+describe('workingTreeId (#263)', () => {
+  it('stays the same when a lagging main fast-forwards past the fork point', async () => {
+    const { fork } = await branchAheadOfLaggingMain();
+    const idBefore = await workingTreeId(spawnExec, root);
+    const fingerprintBefore = await fingerprint();
+    await git('update-ref', 'refs/heads/main', fork);
+    expect(idBefore).toBeDefined();
+    expect(await workingTreeId(spawnExec, root)).toBe(idBefore);
+    // The merge-base half is what moved: the push gate's memo keeps it, since
+    // its scope is the diff against that merge-base.
+    expect(await fingerprint()).not.toBe(fingerprintBefore);
+  });
+
+  it('sees uncommitted and untracked changes, as the fingerprint does', async () => {
+    const before = await workingTreeId(spawnExec, root);
+    writeFileSync(path.join(root, 'b.ts'), 'export const b = 1;\n');
+    expect(await workingTreeId(spawnExec, root)).not.toBe(before);
+  });
+
+  it('is undefined outside a git repository', async () => {
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'guardrails-not-git-'));
+    try {
+      expect(await workingTreeId(spawnExec, elsewhere)).toBeUndefined();
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('treeFingerprint — the git conversation', () => {
   afterEach(() => {

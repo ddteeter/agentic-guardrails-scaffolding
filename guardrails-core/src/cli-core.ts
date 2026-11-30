@@ -2235,7 +2235,6 @@ async function shipCommand(
     ),
     preflight: {
       commands: config.ship.preflight,
-      baseBranch: config.baseBranch,
       warnings: config.ship.warnings,
     },
     lockPath: machineLock(config.mutationLock).path,
@@ -2309,7 +2308,6 @@ async function preflightCommand(
   const run = await runPreflight({
     exec: dependencies.exec,
     repoRoot,
-    baseBranch: config.baseBranch,
     commands: config.ship.preflight,
     env: dependencies.env ?? process.env,
     remember: rest.includes('--mode=hook'),

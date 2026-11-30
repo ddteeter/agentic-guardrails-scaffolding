@@ -131,13 +131,13 @@ export function savePushPass(directory: string, pass: PushPass): void {
 
 /**
  * The last tree `ship.preflight` passed on (#243), so the pre-push hook and a
- * retried ship skip commands that already passed on it. Keyed like
- * `PushPass`, plus a hash of the command list and the Node version that ran
- * it: a changed list, or a new Node, has not been checked.
+ * retried ship skip commands that already passed on it. Keyed by the working
+ * tree and the package version, with no base unlike `PushPass` (#263), plus a
+ * hash of the command list and the Node version that ran it: a changed list,
+ * or a new Node, has not been checked.
  */
 export interface PreflightPass {
   fingerprint: string;
-  base: string;
   commands: string;
   node: string;
 }
@@ -154,12 +154,10 @@ export function loadPreflightPass(
   const raw = readJson(preflightPassFile(directory));
   return isRecord(raw) &&
     typeof raw.fingerprint === 'string' &&
-    typeof raw.base === 'string' &&
     typeof raw.commands === 'string' &&
     typeof raw.node === 'string'
     ? {
         fingerprint: raw.fingerprint,
-        base: raw.base,
         commands: raw.commands,
         node: raw.node,
       }
