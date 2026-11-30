@@ -217,7 +217,10 @@ function verifySettingsOf(config: RepoConfig) {
     analyzerRungs: config.analyzerRungs,
     mutationCacheInvalidation: config.mutationCache.invalidation,
     mutationVerdictDependencies: config.mutationCache.verdictDependencies,
-    mutationCacheMaxTracedModules: config.mutationCache.maxTracedModules,
+    mutationCacheTracing: {
+      maxModules: config.mutationCache.maxTracedModules,
+      runtimeModules: config.mutationCache.runtimeModules,
+    },
     mutationTimeoutRetestLimit: config.mutationTimeouts.retestLimit,
     mutationScope: config.mutationScope,
     mutationCacheSeed: seedSettingsOf(config),
@@ -257,7 +260,7 @@ function commitGateOptionsFromConfig(
   | 'analyzerRungs'
   | 'mutationCacheInvalidation'
   | 'mutationVerdictDependencies'
-  | 'mutationCacheMaxTracedModules'
+  | 'mutationCacheTracing'
   | 'mutationTimeoutRetestLimit'
   | 'mutationScope'
   | 'mutationCacheSeed'

@@ -356,7 +356,16 @@ The whole cache is discarded when:
     `fs`);
   - the graph cannot be built: TypeScript is not installed, an import on the
     way resolves to nothing, a module cannot be read, or the trace passes
-    `mutationCache.maxTracedModules` modules (default 5000);
+    `mutationCache.maxTracedModules` modules (default 5000). The reason names
+    the file and the import, or which limit was hit. A relative import with a
+    bundler query (`./terms.md?raw`) counts as the file before the query. A
+    module the runtime provides with no file behind it, such as workerd's
+    `cloudflare:workers`, never resolves; list it by its exact name, and
+    the trace passes over it as it does over a built-in:
+
+    ```json
+    { "mutationCache": { "runtimeModules": ["cloudflare:workers"] } }
+    ```
 
   Under `any-test-change`, any changed test-support file discards the cache;
 

@@ -26,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createImportResolver,
   createImportTracer,
+  type ImportTracer,
 } from '../src/import-graph.js';
 import { withoutGlobalModules } from './without-global-modules.js';
 
@@ -660,8 +661,15 @@ describe('createImportResolver — without typescript', () => {
  * import there would keep a verdict nothing re-checked, so the tracer answers
  * `undefined` wherever the resolver answers less.
  */
-function traced(text: string): readonly string[] | undefined {
-  return createImportTracer(root, () => ts)?.('test/x.test.ts', text);
+function traced(
+  text: string,
+  runtimeModules: readonly string[] = [],
+): ReturnType<ImportTracer> | undefined {
+  return createImportTracer(
+    root,
+    () => ts,
+    runtimeModules,
+  )?.('test/x.test.ts', text);
 }
 
 describe('createImportTracer — fails closed', () => {
@@ -693,19 +701,76 @@ describe('createImportTracer — fails closed', () => {
     ).toEqual(['src/a.ts']);
   });
 
-  it('is undefined for a relative import that resolves to nothing', () => {
+  // #265: Vite's `?raw`, `?url` and the like ask for a file's text or URL;
+  // the file is the one before the query.
+  it('answers a query import by the file before its query (#265)', () => {
+    write('docs/terms.md', '# Terms\n');
+    expect(
+      traced(
+        `import terms from '../docs/terms.md?raw';\nimport { a } from '../src/a.js';`,
+      ),
+    ).toEqual(['docs/terms.md', 'src/a.ts']);
+  });
+
+  it('answers a query import of a file with no extension (#265)', () => {
+    write('hooks/pre-push', '#!/bin/sh\n');
+    expect(traced(`import hook from '../hooks/pre-push?raw';`)).toEqual([
+      'hooks/pre-push',
+    ]);
+  });
+
+  it('still names a query import whose file is missing (#265)', () => {
+    expect(traced(`import gone from './gone.md?raw';`)).toEqual({
+      untraced:
+        'test/x.test.ts imports "./gone.md?raw", which resolves to no file',
+    });
+  });
+
+  it('names a relative import that resolves to nothing (#265)', () => {
     expect(
       traced(
         `import { a } from '../src/a.js';\nimport { gone } from './gone.js';`,
       ),
-    ).toBeUndefined();
+    ).toEqual({
+      untraced: 'test/x.test.ts imports "./gone.js", which resolves to no file',
+    });
   });
 
-  it('is undefined for a package import that resolves to nothing', () => {
-    expect(traced(`import { thing } from 'not-installed';`)).toBeUndefined();
+  it('names a package import that resolves to nothing (#265)', () => {
+    expect(traced(`import { thing } from 'not-installed';`)).toEqual({
+      untraced:
+        'test/x.test.ts imports "not-installed", which resolves to no file',
+    });
   });
 
-  it('is undefined when typescript throws mid-call', () => {
+  // #265: `cloudflare:workers` is provided by the workerd runtime, with no
+  // file behind it, so TypeScript cannot resolve it. One module importing it
+  // made every trace through it fail, and every seed with it.
+  it('points a runtime-style import that resolves to nothing at runtimeModules (#265)', () => {
+    expect(traced(`import { env } from 'cloudflare:workers';`)).toEqual({
+      untraced:
+        'test/x.test.ts imports "cloudflare:workers", which resolves to no ' +
+        'file; if the runtime provides it, list it in ' +
+        'mutationCache.runtimeModules',
+    });
+  });
+
+  it('counts a listed runtime module as no in-repo file, like a built-in (#265)', () => {
+    expect(
+      traced(
+        `import { env } from 'cloudflare:workers';\nimport { a } from '../src/a.js';`,
+        ['cloudflare:workers'],
+      ),
+    ).toEqual(['src/a.ts']);
+  });
+
+  it('matches a runtime module by its exact name only (#265)', () => {
+    expect(
+      traced(`import { x } from 'cloudflare:sockets';`, ['cloudflare:workers']),
+    ).toHaveProperty('untraced');
+  });
+
+  it('names the file when typescript throws mid-call (#265)', () => {
     const throwing = {
       ...ts,
       preProcessFile: () => {
@@ -717,7 +782,7 @@ describe('createImportTracer — fails closed', () => {
         'test/x.test.ts',
         `import { a } from '../src/a.js';`,
       ),
-    ).toBeUndefined();
+    ).toEqual({ untraced: 'TypeScript could not read test/x.test.ts' });
   });
 
   it('is itself undefined when typescript cannot be loaded', () => {

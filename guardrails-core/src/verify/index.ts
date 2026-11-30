@@ -147,7 +147,12 @@ import {
   rescore,
   timeoutKeys,
 } from './timeout-retest.js';
-import { createImportersOf } from './importing-tests.js';
+import { createImportersOf, type TracingLimits } from './importing-tests.js';
+
+/**
+The tracing a run with no `mutationCacheTracing` gets.
+*/
+const DEFAULT_TRACING: TracingLimits = { maxModules: 5000, runtimeModules: [] };
 import {
   fetchSeedOutcome,
   nodeSeedSeams,
@@ -247,11 +252,13 @@ export interface VerifyOptions {
    */
   mutationVerdictDependencies?: readonly string[] | undefined;
   /**
-   * How many modules the mutation cache may trace to find the tests a
-   * changed test-support file reaches
-   * (`RepoConfig.mutationCache.maxTracedModules`, #197). Defaults to 5000.
+   * How the mutation cache traces the tests a changed test-support file
+   * reaches: the module cap (`RepoConfig.mutationCache.maxTracedModules`,
+   * #197) and the modules the runtime provides
+   * (`RepoConfig.mutationCache.runtimeModules`, #265). Defaults to 5000
+   * modules and none.
    */
-  mutationCacheMaxTracedModules?: number | undefined;
+  mutationCacheTracing?: TracingLimits | undefined;
   /**
    * How many timed-out mutants a stryker run re-tests alone before counting
    * them killed (`RepoConfig.mutationTimeouts.retestLimit`, #202); `0`
@@ -1973,7 +1980,7 @@ async function runStryker(
       ),
       importersOf: createImportersOf(
         repoRoot,
-        options.mutationCacheMaxTracedModules ?? 5000,
+        options.mutationCacheTracing ?? DEFAULT_TRACING,
       ),
       seed:
         seed &&

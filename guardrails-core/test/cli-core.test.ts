@@ -8157,6 +8157,68 @@ describe('mutationCache.maxTracedModules reaches stryker from the config', () =>
 });
 
 /**
+ * `mutationCache.runtimeModules` from `guardrails.config.json` reaches every
+ * command that runs stryker (#265). The fixture's bar test imports
+ * `cloudflare:workers`, which resolves to no file: unlisted, the helper
+ * change cannot be traced and the cache goes; listed, bar's kill is kept.
+ */
+describe.each<[string, string[], number]>([
+  ['unlisted, the cache goes', [], -1],
+  ['listed, the untouched kill stays', ['cloudflare:workers'], 1],
+])(
+  'mutationCache.runtimeModules reaches stryker from the config: %s',
+  (_label, runtimeModules, kills) => {
+    function configure(analyzers: Record<string, unknown>): void {
+      writeSupportFixture(root);
+      const barTest = path.join(root, 'test', 'bar.test.ts');
+      writeFileSync(
+        barTest,
+        "import { env } from 'cloudflare:workers';\nexport const b = env;\n",
+      );
+      utimesSync(barTest, new Date(1_000_000), new Date(1_000_000));
+      writeFileSync(
+        path.join(root, 'guardrails.config.json'),
+        JSON.stringify({ analyzers, mutationCache: { runtimeModules } }),
+      );
+    }
+
+    it.each([['commit'], ['push']])('through gate --mode=%s', async (mode) => {
+      configure({ stryker: 'required' });
+      await runCommand(
+        'gate',
+        [`--mode=${mode}`],
+        dependencies({ exec: supportFixtureExec }),
+      );
+      expect(keptKillsOf(root, 'src/bar.ts')).toBe(kills);
+    });
+
+    it('through verify', async () => {
+      configure({ stryker: 'required' });
+      await runCommand(
+        'verify',
+        [],
+        dependencies({ exec: supportFixtureExec }),
+      );
+      expect(keptKillsOf(root, 'src/bar.ts')).toBe(kills);
+    });
+
+    it('through gate --mode=stop', async () => {
+      configure({ stryker: { mode: 'required', rung: 'stop' } });
+      await runCommand(
+        'gate',
+        ['--mode=stop'],
+        dependencies({
+          exec: supportFixtureExec,
+          readStdin: () =>
+            Promise.resolve(JSON.stringify({ cwd: root, sessionId: 'sid' })),
+        }),
+      );
+      expect(keptKillsOf(root, 'src/bar.ts')).toBe(kills);
+    });
+  },
+);
+
+/**
  * `mutationTimeouts.retestLimit` from `guardrails.config.json` reaches every
  * command that runs stryker (#202). The fixture's run leaves one timeout no
  * test is named as killing: re-tested by default, a second stryker run; left

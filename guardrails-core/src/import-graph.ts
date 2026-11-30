@@ -118,38 +118,84 @@ function resolverFor(ts: Typescript, root: string): ImportResolver {
 }
 
 /**
- * The repo-relative POSIX paths of the in-repo files `text` imports, or
- * `undefined` when any one of its imports cannot be accounted for (#197).
+ * Why a file's imports could not be accounted for (#265): the file, and the
+ * import or the failure, in words a developer can act on.
+ */
+export interface Untraced {
+  readonly untraced: string;
+}
+
+/**
+ * The repo-relative POSIX paths of the in-repo files `text` imports, or why
+ * one of its imports cannot be accounted for (#197, #265).
  *
  * The resolver's answer with its losses turned into a refusal: where it drops
  * an import nothing resolves and answers "imports nothing" when TypeScript
- * throws, this answers `undefined`. A built-in module and an installed package
- * are accounted for — neither is the repo's own code.
+ * throws, this answers `Untraced`. A built-in module, an installed package
+ * and a module the runtime provides (`runtimeModules`) are accounted for —
+ * none is the repo's own code.
  */
 export type ImportTracer = (
   fromFile: string,
   text: string,
-) => readonly string[] | undefined;
+) => readonly string[] | Untraced;
 
 /**
  * Like `createImportResolver`, but failing closed: for the mutation cache,
  * which keeps a verdict only when it can name every test a changed helper
  * reaches, a lost import would keep one nothing re-checked.
+ *
+ * `runtimeModules` are specifiers the runtime provides with no file behind
+ * them -- workerd's `cloudflare:workers`, say -- which TypeScript knows only
+ * from an ambient declaration and cannot resolve. Each is matched by its
+ * exact name and passed over like a built-in (#265).
  */
 export function createImportTracer(
   repoRoot: string,
   load: () => unknown = () => loadFromRepo(repoRoot),
+  runtimeModules: readonly string[] = [],
 ): ImportTracer | undefined {
-  return withTypescript(repoRoot, load, tracerFor);
+  const runtime = new Set(runtimeModules);
+  return withTypescript(repoRoot, load, (ts, root) =>
+    tracerFor(ts, root, runtime),
+  );
 }
 
-function tracerFor(ts: Typescript, root: string): ImportTracer {
-  const imports = importsOf(ts, root);
+/**
+ * `scheme:name`, as a runtime names the modules it provides; a one-letter
+ * scheme would be a Windows drive.
+ */
+const RUNTIME_STYLE = /^[a-z][\d+.a-z-]+:/i;
+
+/**
+Why `specifier`, imported by `fromFile`, cannot be accounted for.
+*/
+function unresolvedImport(fromFile: string, specifier: string): Untraced {
+  const hint = RUNTIME_STYLE.test(specifier)
+    ? '; if the runtime provides it, list it in mutationCache.runtimeModules'
+    : '';
+  return {
+    untraced: `${fromFile} imports "${specifier}", which resolves to no file${hint}`,
+  };
+}
+
+function tracerFor(
+  ts: Typescript,
+  root: string,
+  runtime: ReadonlySet<string>,
+): ImportTracer {
+  const imports = importsOf(ts, root, runtime);
   return (fromFile, text) =>
-    guarded(() => {
-      const each = imports(fromFile, text);
-      return each.includes(undefined) ? undefined : inRepo(each);
-    }, undefined);
+    guarded(
+      () => {
+        const each = imports(fromFile, text);
+        const lost = each.find(({ files }) => files === undefined);
+        return lost === undefined
+          ? inRepo(each)
+          : unresolvedImport(fromFile, lost.specifier);
+      },
+      { untraced: `TypeScript could not read ${fromFile}` },
+    );
 }
 
 /**
@@ -164,32 +210,43 @@ function guarded<T>(attempt: () => T, fallback: T): T {
 }
 
 /**
-The files of the imports that resolved; an unresolved one names none.
-*/
-function inRepo(
-  each: readonly (readonly string[] | undefined)[],
-): readonly string[] {
-  return each.flatMap((files) => files ?? []);
+ * One import of a file: its specifier as written, and the in-repo files it
+ * names, as `resolvedInRepo` answers them.
+ */
+interface ResolvedImport {
+  readonly specifier: string;
+  readonly files: readonly string[] | undefined;
 }
 
 /**
- * Each import of `text`, as `resolvedInRepo` answers it.
- */
-type ImportsOf = (
-  fromFile: string,
-  text: string,
-) => readonly (readonly string[] | undefined)[];
+The files of the imports that resolved; an unresolved one names none.
+*/
+function inRepo(each: readonly ResolvedImport[]): readonly string[] {
+  return each.flatMap(({ files }) => files ?? []);
+}
 
-function importsOf(ts: Typescript, root: string): ImportsOf {
+/**
+ * Each import of `text`.
+ */
+type ImportsOf = (fromFile: string, text: string) => readonly ResolvedImport[];
+
+function importsOf(
+  ts: Typescript,
+  root: string,
+  runtime: ReadonlySet<string> = new Set(),
+): ImportsOf {
   const options = projectOptions(ts, root);
   return (fromFile, text) => {
     const containing = path.join(root, fromFile);
     const compilerOptions = options(containing);
     return ts
       .preProcessFile(text, true, true)
-      .importedFiles.map(({ fileName }) =>
-        resolvedInRepo(ts, root, fileName, containing, compilerOptions),
-      );
+      .importedFiles.map(({ fileName }) => ({
+        specifier: fileName,
+        files: runtime.has(fileName)
+          ? []
+          : resolvedInRepo(ts, root, fileName, containing, compilerOptions),
+      }));
   };
 }
 
@@ -254,16 +311,21 @@ function bundlerStyle(
  * A relative import TypeScript cannot resolve, taken by its literal name when
  * that names a file: a `.vue` or `.svelte` component is linted, so it can
  * carry a violation, and no shim makes TypeScript resolve one. Only a regular
- * file -- a directory named `lib.d` is #118 again.
+ * file -- a directory named `lib.d` is #118 again. A bundler's query
+ * (`./terms.md?raw`, `./pre-push?raw`) asks for the file before it in another
+ * form, by its exact name, so that file is the one imported, extension or
+ * not (#265).
  */
 function literalFile(
   specifier: string,
   containing: string,
 ): string | undefined {
-  if (!specifier.startsWith('.') || path.extname(specifier) === '') {
+  const query = specifier.indexOf('?');
+  const name = query === -1 ? specifier : specifier.slice(0, query);
+  if (!name.startsWith('.') || (query === -1 && path.extname(name) === '')) {
     return undefined;
   }
-  const candidate = path.resolve(path.dirname(containing), specifier);
+  const candidate = path.resolve(path.dirname(containing), name);
   return isRegularFile(candidate) ? candidate : undefined;
 }
 
