@@ -34,3 +34,13 @@ supersedes:
   (`rebase` when the base moved), and so does a red run no listed check
   explains. Anything that reads `diagnosis.advice` should expect `wait`.
   Without the key nothing changes.
+- **`ship --base` reaches the push gates (#262).** Ship runs the push gate
+  itself and then pushes, which runs the pre-push hook's gate. Both are
+  processes of their own, spawned with no flags, so a stacked branch's first
+  ship, before its pull request existed, gated against the configured base
+  and re-mutated its parent's files. Ship now hands a `--base` to both in
+  `GUARDRAILS_BASE`, which any `verify` or `gate` run without `--base` takes
+  as it would the flag (and says so: `verifying against <ref> (--base)`).
+  Once ship opens the pull request, it records the PR's base in
+  `.guardrails/state/base-refs.json`, so a "no PR" remembered earlier stops
+  scoping later gates to the configured base.

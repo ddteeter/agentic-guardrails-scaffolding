@@ -769,7 +769,10 @@ cap of 800 test files.
 Every diff-scoped analyzer sees `merge-base(<base>, HEAD)..HEAD`, and `<base>`
 is resolved per branch rather than per repo:
 
-1. `--base <ref>`, on `verify` and on any `gate --mode=`, when you say so;
+1. `--base <ref>`, on `verify`, on any `gate --mode=` and on `ship`, when you
+   say so. `GUARDRAILS_BASE` in the environment counts as the flag for a run
+   given none, which is how `ship --base` reaches its two push gates: its
+   own, and the pre-push hook's under `git push`. Neither takes flags;
 2. the branch's pull request base, read from `gh` when it can answer;
 3. the configured `baseBranch`.
 
@@ -793,7 +796,9 @@ is pushed and current, to nothing at all. Fast because it checks nothing.
 
 Cost is bounded by a per-branch memo in `.guardrails/state/base-refs.json`: one
 `gh` call per branch per hour, misses included, because the Stop rung runs on
-every turn.
+every turn. When `ship` opens a branch's pull request it records that PR's
+base there, so a "no PR" remembered before the PR existed does not outlive
+it.
 
 **Do not trim `fetch-depth` on the shipped CI workflow.**
 `.github/workflows/guardrails.yml` checks out with `fetch-depth: 0` on
