@@ -108,7 +108,12 @@ interface Diagnosis {
   The `gh run list` ids of the runs `--rerun-failed` would re-run.
   */
   rerunnable: number[];
-  advice: 'rebase' | 'rerun-failed' | 'fix';
+  /**
+  `wait` when every failed check is a human gate the config names
+  (`ship.labelGatedChecks`), which clearing re-runs, whether or not the base
+  moved (#264).
+  */
+  advice: 'wait' | 'rebase' | 'rerun-failed' | 'fix';
   /**
   The advice as one line, for the summary.
   */
@@ -170,6 +175,11 @@ export interface ShipOptions {
         warnings: readonly string[];
       }
     | undefined;
+  /**
+   * `ship.labelGatedChecks` (#264): the checks that are human gates. When
+   * every failed check is one of them, the diagnosis is `wait`.
+   */
+  labelGatedChecks?: readonly string[] | undefined;
   now?: () => Date;
   /**
   Waits between looks for checks that have not registered; a seam for tests.
@@ -1338,14 +1348,66 @@ const RERUN_ADVICE =
   'and ship again';
 
 /**
+ * The failed checks, by name, when every one is a human gate the config
+ * names; otherwise `undefined`. A red run counts only when a failed check
+ * of its workflow explains it: a run that failed to start, or one gh named
+ * no workflow for, is not known to be a gate.
+ */
+function gatedFailures(
+  options: ShipOptions,
+  evidence: Listing,
+): string[] | undefined {
+  const gated = new Set(options.labelGatedChecks);
+  const red = evidence.checks.filter((check) => RED_BUCKETS.has(check.outcome));
+  const explained = new Set(red.map((check) => check.workflow));
+  const isGated =
+    red.length > 0 &&
+    red.every((check) => gated.has(check.name)) &&
+    redRuns(evidence.runs).every(
+      (run) => run.name !== '' && explained.has(run.name),
+    );
+  return isGated ? [...new Set(red.map((check) => check.name))] : undefined;
+}
+
+/**
+The names as a list in prose: `a`, `a and b`, `a, b and c`.
+*/
+function listed(names: readonly string[]): string {
+  const head = names.slice(0, -1);
+  const last = String(names.at(-1));
+  return head.length > 0 ? `${head.join(', ')} and ${last}` : last;
+}
+
+/**
+The `wait` advice for the gated checks that failed (#264).
+*/
+function waitAdvice(
+  gates: readonly string[],
+): Pick<Diagnosis, 'advice' | 'next'> {
+  const clause =
+    gates.length > 1
+      ? 'are human gates; clearing each re-runs it'
+      : 'is a human gate; clearing it re-runs it';
+  return {
+    advice: 'wait',
+    next: `${listed(gates)} ${clause}, so there is nothing to rebase, re-run or fix`,
+  };
+}
+
+/**
 The advice, from the evidence, and the line that says it.
 */
 function adviceOf(
   options: ShipOptions,
   base: BaseAnswer,
+  evidence: Listing,
   rerunnable: readonly number[],
 ): Pick<Diagnosis, 'advice' | 'next'> {
   const origin = `origin/${options.baseBranch}`;
+  const gates = gatedFailures(options, evidence);
+  if (gates !== undefined) {
+    return waitAdvice(gates);
+  }
   if (base === 'moved') {
     return {
       advice: 'rebase',
@@ -1382,7 +1444,11 @@ async function diagnoseRed(
   const { base, warnings } = await baseSinceTested(options, sha);
   const rerunnable = rerunnableOf(evidence).map((run) => run.id);
   return {
-    diagnosis: { base, rerunnable, ...adviceOf(options, base, rerunnable) },
+    diagnosis: {
+      base,
+      rerunnable,
+      ...adviceOf(options, base, evidence, rerunnable),
+    },
     warnings,
   };
 }

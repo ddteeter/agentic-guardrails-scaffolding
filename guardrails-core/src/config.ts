@@ -174,6 +174,13 @@ interface ShipConfig {
    * skipped rather than failing the push: the gate after it still runs.
    */
   warnings: string[];
+  /**
+   * The names of checks that are human gates (#264): a check that fails
+   * until someone adds a label or an approval, and that re-runs when they
+   * do. When every failed check of a `ci-red` is one of these, ship
+   * advises `wait` rather than a rebase. Empty by default.
+   */
+  labelGatedChecks: string[];
 }
 
 /**
@@ -427,7 +434,7 @@ export function defaultConfig(): RepoConfig {
     mutationScope: { ...DEFAULT_MUTATION_SCOPE },
     denyForegroundWaits: true,
     foregroundSleepLimitSeconds: 120,
-    ship: { preflight: [], warnings: [] },
+    ship: { preflight: [], warnings: [], labelGatedChecks: [] },
     stacks: { configured: undefined, warnings: [] },
   };
 }
@@ -846,7 +853,8 @@ function pickNames(value: unknown): string[] {
 /**
  * `ship`, defensively: anything but an object with an array `preflight`
  * runs nothing. Each entry that is not a non-blank string is dropped, and
- * named by its 1-based position in a warning.
+ * named by its 1-based position in a warning. `labelGatedChecks` keeps the
+ * non-blank strings of its list, trimmed; anything else names none.
  */
 function pickShip(value: unknown): ShipConfig {
   const section = isRecord(value) ? value : {};
@@ -865,7 +873,11 @@ function pickShip(value: unknown): ShipConfig {
       preflight.push(command.trim());
     }
   }
-  return { preflight, warnings };
+  return {
+    preflight,
+    warnings,
+    labelGatedChecks: pickNames(section.labelGatedChecks),
+  };
 }
 
 const WHOLE_PROJECT_TRIGGERS: readonly WholeProjectTrigger[] = [

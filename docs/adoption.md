@@ -1066,9 +1066,31 @@ ship.log 2>&1 &`), finish the task, and let whoever started the agent read
   in the pushed commit, asked again after CI (`contains`, `moved`, or
   `unknown` with a warning); `rerunnable` is the `gh run list` ids of the red
   runs with failed jobs to re-run (never a check-run id from a link); and
-  `advice` is `rebase` when the base moved, else `rerun-failed` when there is
-  a run to re-run, else `fix`. The summary line prints it as `next: …`. Ship
-  never calls a failure flaky.
+  `advice` is `wait` when every failed check is a human gate named in
+  `ship.labelGatedChecks` (below), else `rebase` when the base moved, else
+  `rerun-failed` when there is a run to re-run, else `fix`. The summary line
+  prints it as `next: …`. Ship never calls a failure flaky.
+- **Checks that are human gates (`ship.labelGatedChecks`).** A check that
+  fails until someone adds a label or an approval, and re-runs when they do,
+  is not fixed by a rebase: following `rebase` advice for it costs a push
+  gate and a full CI run, and the check is still red. Name such checks in
+  `guardrails.config.json`:
+
+  ```json
+  { "ship": { "labelGatedChecks": ["Protected paths"] } }
+  ```
+
+  When every failed check on a `ci-red` is on the list, `advice` is `wait`,
+  whether or not the base moved, and `next` names each one: "Protected paths
+  is a human gate; clearing it re-runs it, so there is nothing to rebase,
+  re-run or fix". A red workflow run counts as gated only
+  when a failed check of its workflow is on the list, so a run that failed to
+  start, or a required check that never reported, keeps the usual advice. One
+  failed check off the list also keeps it: `rebase` when the base moved.
+  Names are matched exactly, as `gh pr checks` prints them; an entry that is
+  not a non-blank string is dropped. Missing or malformed, the key names no
+  check, and ship advises as before.
+
 - **`guardrails ship --rerun-failed`** pushes nothing. It re-derives the runs
   from a fresh `gh run list` for HEAD, runs `gh run rerun <id> --failed` on
   each (after `gh run watch <id>` for a run still going, which GitHub cannot
@@ -1321,6 +1343,7 @@ makes pushes take turns, so each lane ships itself:
   `guardrails ship` again, which re-queues. On `behind` or `conflicting` it
   rebases onto the base and ships again with `--force-with-lease` if the
   branch was already pushed. On `ci-red` it reads `diagnosis.advice`: on
+  `wait` it pushes nothing and leaves the gate to the human who clears it; on
   `rebase` it rebases and ships again; on `rerun-failed`, when it judges the
   failure not to be in its change, it backgrounds
   `guardrails ship --rerun-failed` instead of hand-rolling `gh run rerun` and

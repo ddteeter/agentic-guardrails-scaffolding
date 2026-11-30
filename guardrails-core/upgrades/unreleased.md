@@ -22,3 +22,15 @@ supersedes:
   version no longer matches, so the first push after the upgrade runs the
   preflight once more. The push gate's own pass memo keeps the merge-base,
   since its scope is the diff against it.
+- **`ship.labelGatedChecks` in `guardrails.config.json` (optional, #264).**
+  A list of check names that are human gates: checks that fail until
+  someone adds a label or an approval, and re-run when they do. On
+  `ci-red`, when every failed check is on the list, `diagnosis.advice` is
+  the new value `wait`, whether or not the base moved, and `next` says
+  "<check> is a human gate; clearing it re-runs it, so there is nothing to
+  rebase, re-run or fix". Before, a moved base made the advice `rebase`
+  even when a label was the only fix, which cost a push gate and a full CI
+  run for nothing. One failed check off the list keeps the advice it had
+  (`rebase` when the base moved), and so does a red run no listed check
+  explains. Anything that reads `diagnosis.advice` should expect `wait`.
+  Without the key nothing changes.

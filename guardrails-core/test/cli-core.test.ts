@@ -8494,6 +8494,26 @@ describe('runCommand — ship with ship.preflight (#243)', () => {
   });
 });
 
+describe('runCommand — ship with ship.labelGatedChecks (#264)', () => {
+  it('advises waiting on a red check the config names as a human gate', async () => {
+    writeShipConfig({ labelGatedChecks: ['build'] });
+    expect(
+      await runCommand('ship', [], dependencies({ exec: shipExec('fail') })),
+    ).toBe(1);
+    expect(out.join('')).toContain(
+      '; next: build is a human gate; clearing it re-runs it',
+    );
+  });
+
+  it('names the key in --help', async () => {
+    await runCommand('ship', ['--help'], dependencies());
+    expect(out.join('')).toContain(
+      'It says wait instead when every failed check is a human gate listed in\n' +
+        'ship.labelGatedChecks, which clearing re-runs.\n',
+    );
+  });
+});
+
 /**
  * A git and sh where the tree fingerprints as `tree1`, every command passes
  * unless `failing` names it, and every call is recorded.
