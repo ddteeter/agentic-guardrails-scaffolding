@@ -202,7 +202,7 @@ export function createImportersOf(
   const { maxModules, runtimeModules } = limits;
   const read = repoSourceReader(repoRoot);
   return (supportFiles, testFiles) => {
-    const trace = createImportTracer(repoRoot, load, runtimeModules);
+    const trace = createImportTracer(repoRoot, runtimeModules, load);
     return trace === undefined
       ? Promise.resolve({
           untraced: 'there is no TypeScript in the repo to trace imports with',

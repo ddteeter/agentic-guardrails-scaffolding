@@ -667,8 +667,8 @@ function traced(
 ): ReturnType<ImportTracer> | undefined {
   return createImportTracer(
     root,
-    () => ts,
     runtimeModules,
+    () => ts,
   )?.('test/x.test.ts', text);
 }
 
@@ -755,6 +755,21 @@ describe('createImportTracer — fails closed', () => {
     });
   });
 
+  it('hints at runtimeModules for a scheme containing a digit (#265)', () => {
+    expect(traced(`import { w } from 'web3:wallet';`)).toEqual({
+      untraced:
+        'test/x.test.ts imports "web3:wallet", which resolves to no ' +
+        'file; if the runtime provides it, list it in ' +
+        'mutationCache.runtimeModules',
+    });
+  });
+
+  it('gives no runtimeModules hint when the name: part is not at the start (#265)', () => {
+    expect(traced(`import { x } from './ab:x';`)).toEqual({
+      untraced: 'test/x.test.ts imports "./ab:x", which resolves to no file',
+    });
+  });
+
   it('counts a listed runtime module as no in-repo file, like a built-in (#265)', () => {
     expect(
       traced(
@@ -778,23 +793,24 @@ describe('createImportTracer — fails closed', () => {
       },
     };
     expect(
-      createImportTracer(root, () => throwing)?.(
-        'test/x.test.ts',
-        `import { a } from '../src/a.js';`,
-      ),
+      createImportTracer(
+        root,
+        [],
+        () => throwing,
+      )?.('test/x.test.ts', `import { a } from '../src/a.js';`),
     ).toEqual({ untraced: 'TypeScript could not read test/x.test.ts' });
   });
 
   it('is itself undefined when typescript cannot be loaded', () => {
     expect(
-      createImportTracer(root, () => {
+      createImportTracer(root, [], () => {
         throw new Error('Cannot find module typescript');
       }),
     ).toBeUndefined();
   });
 
   it('loads typescript from the repo by default, and has none to find', () => {
-    expect(createImportTracer(root)).toBeUndefined();
+    expect(createImportTracer(root, [])).toBeUndefined();
   });
 
   it('uses the typescript installed in the repo when none is injected', () => {
@@ -804,7 +820,7 @@ describe('createImportTracer — fails closed', () => {
     mkdirSync(path.join(root, 'node_modules'), { recursive: true });
     symlinkSync(installed, path.join(root, 'node_modules', 'typescript'));
     expect(
-      createImportTracer(root)?.(
+      createImportTracer(root, [])?.(
         'test/x.test.ts',
         `import { a } from '../src/a.js';`,
       ),

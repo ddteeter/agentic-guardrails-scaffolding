@@ -152,8 +152,8 @@ export type ImportTracer = (
  */
 export function createImportTracer(
   repoRoot: string,
+  runtimeModules: readonly string[],
   load: () => unknown = () => loadFromRepo(repoRoot),
-  runtimeModules: readonly string[] = [],
 ): ImportTracer | undefined {
   const runtime = new Set(runtimeModules);
   return withTypescript(repoRoot, load, (ts, root) =>

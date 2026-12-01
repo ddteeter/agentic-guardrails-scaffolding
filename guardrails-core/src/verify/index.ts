@@ -150,9 +150,13 @@ import {
 import { createImportersOf, type TracingLimits } from './importing-tests.js';
 
 /**
-The tracing a run with no `mutationCacheTracing` gets.
-*/
-const DEFAULT_TRACING: TracingLimits = { maxModules: 5000, runtimeModules: [] };
+ * The tracing a run with no `mutationCacheTracing` gets: the config's own
+ * defaults (`mutationCache.maxTracedModules` and `runtimeModules`).
+ */
+export const DEFAULT_TRACING: TracingLimits = {
+  maxModules: 5000,
+  runtimeModules: [],
+};
 import {
   fetchSeedOutcome,
   nodeSeedSeams,
