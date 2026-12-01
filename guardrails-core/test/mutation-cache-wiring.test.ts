@@ -24,6 +24,9 @@ import type { Exec } from '../src/exec.js';
 import { runCommitGate, runStopGate } from '../src/gate.js';
 import type { GateConfig } from '../src/gate-decision.js';
 import type { CacheInvalidation } from '../src/verify/incremental-cache.js';
+import { defaultConfig } from '../src/config.js';
+import type { TracingLimits } from '../src/verify/importing-tests.js';
+import { DEFAULT_TRACING } from '../src/verify/index.js';
 import { parseRuns } from '../src/run-log.js';
 import {
   computeFingerprint,
@@ -240,6 +243,25 @@ function supportKills(): [number, number] {
  * test that imports it, unless `mutationCache.maxTracedModules` is too small
  * to trace that far, which discards both.
  */
+// A run given no tracing (a library caller of `runVerify`) traces as a repo
+// with no `mutationCache` section does: the two defaults must not drift.
+it('traces by the config’s defaults when given no tracing (#265)', () => {
+  const { maxTracedModules, runtimeModules } = defaultConfig().mutationCache;
+  expect(DEFAULT_TRACING).toEqual({
+    maxModules: maxTracedModules,
+    runtimeModules,
+  });
+});
+
+/**
+The tracing a test-support run gets: the default, or `cap` modules.
+*/
+function tracing(cap: number | undefined): TracingLimits | undefined {
+  return cap === undefined
+    ? undefined
+    : { maxModules: cap, runtimeModules: [] };
+}
+
 describe.each<[string, number | undefined, [number, number]]>([
   ['traced, by default', undefined, [0, 1]],
   ['refused, past the module cap', 1, [-1, -1]],
@@ -258,7 +280,7 @@ describe.each<[string, number | undefined, [number, number]]>([
       resolveBin: (tool) => tool,
       analyzers: { stryker: 'required' },
       analyzerRungs: { stryker: 'stop' },
-      mutationCacheMaxTracedModules: cap,
+      mutationCacheTracing: tracing(cap),
     });
     expect(supportKills()).toEqual(expected);
   });
@@ -271,7 +293,7 @@ describe.each<[string, number | undefined, [number, number]]>([
       config,
       resolveBin: (tool) => tool,
       analyzers: { stryker: 'required' },
-      mutationCacheMaxTracedModules: cap,
+      mutationCacheTracing: tracing(cap),
     });
     expect(supportKills()).toEqual(expected);
   });

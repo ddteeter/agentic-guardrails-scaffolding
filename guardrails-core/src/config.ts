@@ -144,6 +144,15 @@ interface MutationCacheConfig {
    * positive integer; anything else keeps the default, 5000.
    */
   maxTracedModules: number;
+  /**
+   * Module specifiers the runtime provides with no file behind them, such as
+   * workerd's `cloudflare:workers` (#265). TypeScript cannot resolve one, so
+   * a test that reaches it could not be traced, and a changed test-support
+   * file discarded the whole cache. Each listed name, matched exactly, is
+   * passed over like a built-in. The non-blank strings of an array, trimmed;
+   * anything else is none.
+   */
+  runtimeModules: string[];
 }
 
 /**
@@ -331,7 +340,9 @@ export interface RepoConfig {
    * test-support file (#197) costs only the kills of the tests that import
    * it, traced through at most `maxTracedModules` modules (default 5000); a
    * setup file, config, mock, snapshot or data fixture, a helper no test
-   * imports, or a graph that cannot be traced still discards everything.
+   * imports, or a graph that cannot be traced still discards everything; a
+   * module the runtime provides with no file behind it goes in
+   * `runtimeModules` (#265), or every trace that reaches it fails.
    * `any-test-change` discards the whole cache once any test or test-support
    * file changed, which is the behaviour before #156. An unknown value keeps
    * the default. See
@@ -429,6 +440,7 @@ export function defaultConfig(): RepoConfig {
       seedTimeoutSeconds: 120,
       verdictDependencies: [],
       maxTracedModules: 5000,
+      runtimeModules: [],
     },
     mutationTimeouts: { retestLimit: 10 },
     mutationScope: { ...DEFAULT_MUTATION_SCOPE },
@@ -840,6 +852,7 @@ function pickMutationCache(
       section.maxTracedModules,
       defaults.maxTracedModules,
     ),
+    runtimeModules: pickNames(section.runtimeModules),
   };
 }
 

@@ -16,6 +16,7 @@ import {
   createImportersOf,
   importersOf,
   type ImportGraphSource,
+  isUntraced,
 } from '../../src/verify/importing-tests.js';
 
 /**
@@ -37,7 +38,9 @@ function source(
     },
     trace: (file) => {
       const imports = modules.get(file);
-      return imports === 'untraceable' ? undefined : imports;
+      return imports === 'untraceable'
+        ? { untraced: `${file} imports "odd", which resolves to no file` }
+        : (imports ?? []);
     },
   };
 }
@@ -46,17 +49,16 @@ function source(
 The answer as plain arrays, for `toEqual`.
 */
 function plain(
-  answer: ReadonlyMap<string, ReadonlySet<string>> | undefined,
-): Record<string, string[]> | undefined {
-  return (
-    answer &&
-    Object.fromEntries(
-      [...answer].map(([file, tests]) => [
-        file,
-        [...tests].toSorted((a, b) => a.localeCompare(b)),
-      ]),
-    )
-  );
+  answer: Awaited<ReturnType<typeof importersOf>>,
+): Record<string, string[]> | { untraced: string } {
+  return isUntraced(answer)
+    ? answer
+    : Object.fromEntries(
+        [...answer].map(([file, tests]) => [
+          file,
+          [...tests].toSorted((a, b) => a.localeCompare(b)),
+        ]),
+      );
 }
 
 describe('importersOf', () => {
@@ -163,44 +165,48 @@ describe('importersOf', () => {
     ).toEqual({ 'test/helper.ts': ['a.test.ts'] });
   });
 
-  it('is undefined when a module a test reaches cannot be read', async () => {
+  it('names a module a test reaches that cannot be read (#265)', async () => {
     const graph = source({
       'a.test.ts': ['test/missing.ts'],
       'test/helper.ts': [],
     });
-    expect(
-      await importersOf(graph, ['test/helper.ts'], ['a.test.ts']),
-    ).toBeUndefined();
+    expect(await importersOf(graph, ['test/helper.ts'], ['a.test.ts'])).toEqual(
+      { untraced: 'test/missing.ts could not be read' },
+    );
   });
 
-  it('is undefined when a changed support file no longer exists', async () => {
+  it('names a changed support file that no longer exists (#265)', async () => {
     const graph = source({ 'a.test.ts': [] });
     expect(
       await importersOf(graph, ['test/deleted.ts'], ['a.test.ts']),
-    ).toBeUndefined();
+    ).toEqual({ untraced: 'test/deleted.ts no longer exists' });
   });
 
-  it('is undefined when a module cannot be traced', async () => {
+  it('passes on why a module cannot be traced (#265)', async () => {
     const graph = source({
       'a.test.ts': ['test/odd.ts'],
       'test/odd.ts': 'untraceable',
       'test/helper.ts': [],
     });
-    expect(
-      await importersOf(graph, ['test/helper.ts'], ['a.test.ts']),
-    ).toBeUndefined();
+    expect(await importersOf(graph, ['test/helper.ts'], ['a.test.ts'])).toEqual(
+      {
+        untraced: 'test/odd.ts imports "odd", which resolves to no file',
+      },
+    );
   });
 
-  it('is undefined when a test’s own imports cannot be traced', async () => {
+  it('passes on why a test’s own imports cannot be traced (#265)', async () => {
     // Unlike an unreadable test, which runs nothing, this one runs — and
     // what it reaches is unknown.
     const graph = source({
       'a.test.ts': 'untraceable',
       'test/helper.ts': [],
     });
-    expect(
-      await importersOf(graph, ['test/helper.ts'], ['a.test.ts']),
-    ).toBeUndefined();
+    expect(await importersOf(graph, ['test/helper.ts'], ['a.test.ts'])).toEqual(
+      {
+        untraced: 'a.test.ts imports "odd", which resolves to no file',
+      },
+    );
   });
 
   it('counts a test as reaching itself', async () => {
@@ -212,7 +218,7 @@ describe('importersOf', () => {
     ).toEqual({ 'a.test.ts': ['a.test.ts'] });
   });
 
-  it('lets an unexpected failure through rather than answering undefined', async () => {
+  it('lets an unexpected failure through rather than answering untraced', async () => {
     const graph = {
       ...source({ 'a.test.ts': [], 'test/helper.ts': [] }),
       trace: () => {
@@ -224,7 +230,7 @@ describe('importersOf', () => {
     ).rejects.toThrow('tracer blew up');
   });
 
-  it('is undefined past the module cap, and answers at it', async () => {
+  it('says it passed the module cap, and answers at it (#265)', async () => {
     const graph = {
       'a.test.ts': ['test/x.ts'],
       'test/x.ts': ['test/helper.ts'],
@@ -238,9 +244,14 @@ describe('importersOf', () => {
     ).toEqual({ 'test/helper.ts': ['a.test.ts'] });
     expect(
       await importersOf(source(graph, 2), ['test/helper.ts'], ['a.test.ts']),
-    ).toBeUndefined();
+    ).toEqual({
+      untraced:
+        'the tests reach more than 2 modules (mutationCache.maxTracedModules)',
+    });
   });
 });
+
+const LIMITS = { maxModules: 100, runtimeModules: [] };
 
 describe('createImportersOf — a real repo, traced by TypeScript', () => {
   let root = '';
@@ -271,7 +282,7 @@ describe('createImportersOf — a real repo, traced by TypeScript', () => {
     write('test/harness.ts', `export { h } from '@test/helper';\n`);
     write('src/a.test.ts', `import { h } from '@test/harness';\n`);
     write('src/b.test.ts', `import { readFile } from 'node:fs';\n`);
-    const importers = createImportersOf(root, 100, () => ts);
+    const importers = createImportersOf(root, LIMITS, () => ts);
     expect(
       plain(
         await importers(['test/helper.ts'], ['src/a.test.ts', 'src/b.test.ts']),
@@ -279,18 +290,42 @@ describe('createImportersOf — a real repo, traced by TypeScript', () => {
     ).toEqual({ 'test/helper.ts': ['src/a.test.ts'] });
   });
 
-  it('is undefined when typescript cannot be loaded', async () => {
+  // #265: a module the runtime provides (workerd's `cloudflare:workers`) has
+  // no file to resolve to; listed, it is passed over like `node:fs`.
+  it('passes over the runtime modules it is given (#265)', async () => {
     root = mkdtempSync(path.join(tmpdir(), 'importing-tests-'));
     write('test/helper.ts', 'export const h = 1;\n');
-    const importers = createImportersOf(root, 100, () => {
+    write('src/env.ts', `export { env } from 'cloudflare:workers';\n`);
+    write('src/a.test.ts', `import '../test/helper.js';\nimport './env.js';\n`);
+    const asked = async (runtimeModules: string[]) =>
+      createImportersOf(
+        root,
+        { maxModules: 100, runtimeModules },
+        () => ts,
+      )(['test/helper.ts'], ['src/a.test.ts']);
+    expect(plain(await asked(['cloudflare:workers']))).toEqual({
+      'test/helper.ts': ['src/a.test.ts'],
+    });
+    expect(await asked([])).toHaveProperty(
+      'untraced',
+      expect.stringContaining('src/env.ts imports "cloudflare:workers"'),
+    );
+  });
+
+  it('says so when typescript cannot be loaded (#265)', async () => {
+    root = mkdtempSync(path.join(tmpdir(), 'importing-tests-'));
+    write('test/helper.ts', 'export const h = 1;\n');
+    const importers = createImportersOf(root, LIMITS, () => {
       throw new Error('Cannot find module typescript');
     });
-    expect(await importers(['test/helper.ts'], [])).toBeUndefined();
+    expect(await importers(['test/helper.ts'], [])).toEqual({
+      untraced: 'there is no TypeScript in the repo to trace imports with',
+    });
   });
 
   it('loads typescript only when it is asked', () => {
     let loads = 0;
-    createImportersOf('/nowhere', 100, () => {
+    createImportersOf('/nowhere', LIMITS, () => {
       loads += 1;
       return ts;
     });

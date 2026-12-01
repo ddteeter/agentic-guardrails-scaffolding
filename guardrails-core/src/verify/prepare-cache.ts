@@ -39,7 +39,7 @@ import {
   isTestSupportFile,
   isWiredToEveryTest,
 } from './git.js';
-import type { ImportersOf } from './importing-tests.js';
+import { type ImportersOf, isUntraced } from './importing-tests.js';
 import {
   cacheTestFiles,
   dropUnresolvedKills,
@@ -296,9 +296,9 @@ async function supportImpact(
     ]),
   ];
   const importers = await askImporters(importersOf, support, asked);
-  if (importers === undefined) {
+  if (isUntraced(importers)) {
     return {
-      why: `the tests that import ${support.join(', ')} could not be traced`,
+      why: `the tests that import ${support.join(', ')} could not be traced: ${importers.untraced}`,
     };
   }
   const unimported = support.find(
@@ -314,7 +314,7 @@ async function supportImpact(
 }
 
 /**
-The seam's answer, with a seam that throws as no answer.
+The seam's answer, with a seam that throws as a refusal saying so.
 */
 async function askImporters(
   importersOf: ImportersOf,
@@ -323,8 +323,11 @@ async function askImporters(
 ): Promise<Awaited<ReturnType<ImportersOf>>> {
   try {
     return await importersOf(supportFiles, testFiles);
-  } catch {
-    // A graph that fails is a graph that cannot vouch: no answer.
+  } catch (error) {
+    // A graph that fails is a graph that cannot vouch.
+    return {
+      untraced: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 

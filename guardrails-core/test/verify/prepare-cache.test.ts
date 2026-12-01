@@ -6,6 +6,7 @@ import {
   computeFingerprint,
   serializeFingerprint,
 } from '../../src/verify/cache-fingerprint.js';
+import type { ImportersOf } from '../../src/verify/importing-tests.js';
 import { parseIncrementalCache } from '../../src/verify/incremental-cache.js';
 import {
   prepareIncrementalCache,
@@ -1037,11 +1038,10 @@ describe('prepareIncrementalCache says what it did (#176)', () => {
 /**
  * An `importersOf` seam answering `answer`, recording what it was asked.
  */
-function importersSeam(answer: Record<string, string[]> | undefined | Error): {
-  importersOf: (
-    supportFiles: readonly string[],
-    testFiles: readonly string[],
-  ) => Promise<ReadonlyMap<string, ReadonlySet<string>> | undefined>;
+function importersSeam(
+  answer: Record<string, string[]> | Error | { untraced: string },
+): {
+  importersOf: ImportersOf;
   asked: { supportFiles: string[]; testFiles: string[] }[];
 } {
   const asked: { supportFiles: string[]; testFiles: string[] }[] = [];
@@ -1056,13 +1056,14 @@ function importersSeam(answer: Record<string, string[]> | undefined | Error): {
         return Promise.reject(answer);
       }
       return Promise.resolve(
-        answer &&
-          new Map(
-            Object.entries(answer).map(([file, tests]) => [
-              file,
-              new Set(tests),
-            ]),
-          ),
+        'untraced' in answer
+          ? { untraced: String(answer.untraced) }
+          : new Map(
+              Object.entries(answer).map(([file, tests]) => [
+                file,
+                new Set(tests),
+              ]),
+            ),
       );
     },
   };
@@ -1186,12 +1187,17 @@ describe('a changed test-support file under targeted invalidation (#197)', () =>
     });
   });
 
-  it.each<[string, Record<string, string[]> | undefined | Error]>([
-    ['cannot be traced', undefined],
-    ['fails', new Error('boom')],
+  // #265: the reason names what could not be traced, not only the helper.
+  it.each<[string, Error | { untraced: string }, string]>([
+    [
+      'cannot be traced',
+      { untraced: 'src/env.ts imports "x:y", which resolves to no file' },
+      'src/env.ts imports "x:y", which resolves to no file',
+    ],
+    ['fails', new Error('boom'), 'boom'],
   ])(
-    'discards the whole cache when the import graph %s',
-    async (_label, answer) => {
+    'discards the whole cache when the import graph %s, and says why',
+    async (_label, answer, reason) => {
       const { files, seams } = healthyRepo();
       const graph = importersSeam(answer);
       const outcome = await prepareIncrementalCache(
@@ -1203,7 +1209,7 @@ describe('a changed test-support file under targeted invalidation (#197)', () =>
         local: 'discarded',
         seed: 'off',
         seedWhy: SEED_NOT_SET,
-        why: 'the tests that import test/helpers.ts could not be traced',
+        why: `the tests that import test/helpers.ts could not be traced: ${reason}`,
       });
     },
   );
@@ -1277,7 +1283,9 @@ describe('a changed test-support file under targeted invalidation (#197)', () =>
 
     it('refuses a seed when the support file cannot be traced, and says why', async () => {
       const { files, seams } = freshWorktree(cacheJson());
-      const graph = importersSeam(undefined);
+      const graph = importersSeam({
+        untraced: 'src/env.ts imports "x:y", which resolves to no file',
+      });
       const outcome = await prepareIncrementalCache(
         { ...seams, importersOf: graph.importersOf },
         helperChanged,
@@ -1286,7 +1294,9 @@ describe('a changed test-support file under targeted invalidation (#197)', () =>
       expect(outcome).toEqual({
         local: 'none',
         seed: 'refused',
-        why: 'the tests that import test/helpers.ts could not be traced',
+        why:
+          'the tests that import test/helpers.ts could not be traced: ' +
+          'src/env.ts imports "x:y", which resolves to no file',
       });
     });
 

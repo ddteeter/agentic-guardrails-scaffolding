@@ -91,6 +91,7 @@ import {
   type Violation,
 } from './violation.js';
 import { parseFileList } from './verify/git.js';
+import type { TracingLimits } from './verify/importing-tests.js';
 import { runVerify, stackPacks } from './verify/index.js';
 import type { MutationLock } from './mutation-lock.js';
 import { withPackages } from './workspaces.js';
@@ -121,10 +122,10 @@ interface ForwardedVerifyOptions {
    */
   mutationVerdictDependencies?: readonly string[] | undefined;
   /**
-   * The module cap on tracing a test-support change — see
-   * `VerifyOptions.mutationCacheMaxTracedModules`.
+   * How a test-support change is traced — see
+   * `VerifyOptions.mutationCacheTracing`.
    */
-  mutationCacheMaxTracedModules?: number | undefined;
+  mutationCacheTracing?: TracingLimits | undefined;
   /**
    * The cap on timed-out mutants re-tested alone — see
    * `VerifyOptions.mutationTimeoutRetestLimit`.
@@ -166,7 +167,7 @@ function forwardedMutationSettings(options: ForwardedVerifyOptions) {
     analyzerRungs: options.analyzerRungs,
     mutationCacheInvalidation: options.mutationCacheInvalidation,
     mutationVerdictDependencies: options.mutationVerdictDependencies,
-    mutationCacheMaxTracedModules: options.mutationCacheMaxTracedModules,
+    mutationCacheTracing: options.mutationCacheTracing,
     mutationTimeoutRetestLimit: options.mutationTimeoutRetestLimit,
     mutationScope: options.mutationScope,
     mutationCacheSeed: options.mutationCacheSeed,

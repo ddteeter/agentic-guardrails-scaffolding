@@ -44,3 +44,32 @@ supersedes:
   Once ship opens the pull request, it records the PR's base in
   `.guardrails/state/base-refs.json`, so a "no PR" remembered earlier stops
   scoping later gates to the configured base.
+- **A seed refused for an untraceable helper now says what could not be
+  traced (#265).** When a changed test-support file's importers could not be
+  traced, the push gate refused the mutation seed with only "the tests that
+  import <helper> could not be traced", and stryker ran cold. The reason now
+  names the file and the import that resolved to nothing, the module that
+  could not be read, or the `mutationCache.maxTracedModules` cap.
+- **A bundler query import is traced (#265).** A relative import such as
+  `./terms.md?raw` or `./pre-push?raw` resolved to nothing, so every
+  test-support change in a repo with one refused the seed. It now counts as
+  the file before the query.
+
+## What to wire
+
+- **`mutationCache.runtimeModules` (#265), for a runtime that provides
+  modules with no file behind them**, such as workerd's `cloudflare:workers`
+  under `@cloudflare/vitest-pool-workers`. TypeScript cannot resolve one, so
+  every trace that reached it failed and every test-support change ran
+  stryker cold. If a seed refusal's reason says
+  `imports "<name>", which resolves to no file; if the runtime provides it,
+list it in mutationCache.runtimeModules`, add that exact name:
+
+  ```json
+  { "mutationCache": { "runtimeModules": ["cloudflare:workers"] } }
+  ```
+
+  List only modules the runtime itself provides. A name that a vitest or
+  Vite `resolve.alias` maps onto a file in the repo is not one: the trace
+  would pass over that file, and a test reaching it through the alias would
+  keep a kill nothing re-checked.

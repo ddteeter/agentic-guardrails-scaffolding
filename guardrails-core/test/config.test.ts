@@ -786,8 +786,35 @@ describe('mutationCache', () => {
       seedTimeoutSeconds: 120,
       verdictDependencies: [],
       maxTracedModules: 5000,
+      runtimeModules: [],
     });
   });
+
+  it('reads the modules the runtime provides, keeping only non-blank names (#265)', () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        mutationCache: {
+          runtimeModules: [' cloudflare:workers ', '', 7, 'cloudflare:sockets'],
+        },
+      }),
+    );
+    expect(loadConfig(root).mutationCache.runtimeModules).toEqual([
+      'cloudflare:workers',
+      'cloudflare:sockets',
+    ]);
+  });
+
+  it.each([['cloudflare:workers'], [{ name: 'x' }], [undefined]])(
+    'counts no runtime modules for %j (#265)',
+    (runtimeModules) => {
+      writeFileSync(
+        path.join(root, 'guardrails.config.json'),
+        JSON.stringify({ mutationCache: { runtimeModules } }),
+      );
+      expect(loadConfig(root).mutationCache.runtimeModules).toEqual([]);
+    },
+  );
 
   it('reads a cap on the modules traced for a test-support change (#197)', () => {
     writeFileSync(
