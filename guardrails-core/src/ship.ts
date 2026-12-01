@@ -34,6 +34,7 @@ import {
 import path from 'node:path';
 import process from 'node:process';
 
+import { BASE_ENVIRONMENT_VARIABLE } from './base-reference.js';
 import type { Exec, ExecResult } from './exec.js';
 import { isRecord } from './is-record.js';
 import { parseJsonText } from './json-file.js';
@@ -141,6 +142,18 @@ export interface ShipOptions {
   The branch a new pull request targets.
   */
   baseBranch: string;
+  /**
+   * Whether `baseBranch` was given (`--base`) rather than resolved. A given
+   * base is handed to both push gates in `GUARDRAILS_BASE`, which they would
+   * not otherwise know (#262); a resolved one they resolve alike.
+   */
+  baseFromFlag?: boolean | undefined;
+  /**
+   * Remember `base` as `branch`'s pull request base once ship opens one
+   * (#262), so a gate that remembered "no pull request" for the branch
+   * before it existed does not keep scoping to the configured base.
+   */
+  rememberBase?: ((branch: string, base: string) => void) | undefined;
   /**
   A pull request body to open with; otherwise `gh pr create --fill`.
   */
@@ -634,7 +647,17 @@ function gateEnvironment(options: ShipOptions): NodeJS.ProcessEnv {
   // The gate stamps this id on its run-log row, which is how this ship finds
   // its gate's time afterwards (#176). A label only: nothing reads it to
   // decide whether to gate.
-  return { ...process.env, GUARDRAILS_SHIP_ID: shipIdOf(options) };
+  const environment: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => key !== BASE_ENVIRONMENT_VARIABLE,
+    ),
+  );
+  environment.GUARDRAILS_SHIP_ID = shipIdOf(options);
+  // The base this ship resolved, not one an outer process exported (#262).
+  if (options.baseFromFlag === true) {
+    environment[BASE_ENVIRONMENT_VARIABLE] = options.baseBranch;
+  }
+  return environment;
 }
 
 /**
@@ -1014,6 +1037,7 @@ async function findOrOpenPullRequest(
   if (opened.pr === undefined) {
     return output(created.code === 0 ? opened.result : created);
   }
+  options.rememberBase?.(branch, options.baseBranch);
   return {
     pr: opened.pr,
     warnings: [

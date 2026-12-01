@@ -587,6 +587,39 @@ describe('ship: finding or creating the pull request', () => {
     );
   });
 
+  // #262: a gate that ran before the PR existed remembered "no PR" for this
+  // branch, and kept answering with the configured base for an hour after
+  // ship opened one against another.
+  it('remembers the base it opened the pull request against (#262)', async () => {
+    const remembered: [string, string][] = [];
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr view': [failed('no pull requests found'), ok(PR_JSON)],
+    });
+    await ship(
+      options(exec, {
+        baseBranch: 'feat/parent',
+        rememberBase: (branch, base) => {
+          remembered.push([branch, base]);
+        },
+      }),
+    );
+    expect(remembered).toEqual([['feat/x', 'feat/parent']]);
+  });
+
+  it('remembers nothing when the pull request already existed (#262)', async () => {
+    const remembered: [string, string][] = [];
+    const { exec } = fakeExec(HAPPY);
+    await ship(
+      options(exec, {
+        rememberBase: (branch, base) => {
+          remembered.push([branch, base]);
+        },
+      }),
+    );
+    expect(remembered).toEqual([]);
+  });
+
   it('creates one from a body file, titled by the last commit', async () => {
     const { exec, calls } = fakeExec({
       ...HAPPY,
@@ -2647,6 +2680,70 @@ describe('ship: its row in the run log (#176)', () => {
     };
     await ship(options(exec, { shipId: 'ship-42' }));
     expect(gates).toEqual(['ship-42']);
+  });
+
+  // #262: the push gate is its own process, spawned with no flags, and the
+  // pre-push hook's gate is another. Neither saw `ship --base`, so a stacked
+  // branch's first push, before its PR existed, gated against main and
+  // re-mutated its parent's files. The base travels in the environment both
+  // inherit.
+  it('hands a --base to its own gate and to the push hook’s (#262)', async () => {
+    const seen: { line: string; base: string | undefined }[] = [];
+    const { exec: base } = fakeExec(HAPPY);
+    const exec: Exec = (command, args, execOptions) => {
+      if (command === PUSH_GATE.command || args[0] === 'push') {
+        seen.push({
+          line: [command, ...args].join(' '),
+          base: execOptions?.env?.GUARDRAILS_BASE,
+        });
+      }
+      return base(command, args, execOptions);
+    };
+    await ship(
+      options(exec, { baseBranch: 'feat/parent', baseFromFlag: true }),
+    );
+    expect(seen).toEqual([
+      { line: GATE_LINE, base: 'feat/parent' },
+      { line: 'git push -u origin HEAD', base: 'feat/parent' },
+    ]);
+  });
+
+  // An inherited one is dropped too: ship's gate must gate against the base
+  // ship itself resolved, not whatever an outer process exported.
+  it('hands no base on when it resolved its own, inherited or not (#262)', async () => {
+    const bases: (string | undefined)[] = [];
+    const { exec: base } = fakeExec(HAPPY);
+    const exec: Exec = (command, args, execOptions) => {
+      if (command === PUSH_GATE.command || args[0] === 'push') {
+        bases.push(execOptions?.env?.GUARDRAILS_BASE);
+      }
+      return base(command, args, execOptions);
+    };
+    vi.stubEnv('GUARDRAILS_BASE', 'feat/elsewhere');
+    try {
+      await ship(options(exec));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(bases).toEqual([undefined, undefined]);
+  });
+
+  it('hands its gate and push hook every other inherited variable (#262)', async () => {
+    const seen: (string | undefined)[] = [];
+    const { exec: base } = fakeExec(HAPPY);
+    const exec: Exec = (command, args, execOptions) => {
+      if (command === PUSH_GATE.command || args[0] === 'push') {
+        seen.push(execOptions?.env?.GUARDRAILS_TEST_INHERITED);
+      }
+      return base(command, args, execOptions);
+    };
+    vi.stubEnv('GUARDRAILS_TEST_INHERITED', 'kept');
+    try {
+      await ship(options(exec));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(seen).toEqual(['kept', 'kept']);
   });
 
   it('records a blocked push with no CI time and no gate it can find', async () => {

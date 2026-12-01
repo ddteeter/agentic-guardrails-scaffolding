@@ -77,6 +77,15 @@ export interface BaseReferenceCache {
  */
 export const BASE_REFERENCE_TTL_MS = 60 * 60 * 1000;
 
+/**
+ * The environment variable `ship --base` hands its push gates the base in
+ * (#262). Both gates are processes of their own -- ship's, and the pre-push
+ * hook's under `git push` -- spawned with no flags, so a flag cannot reach
+ * them; the environment both inherit can. A gate run with no `--base` takes
+ * it as it would the flag.
+ */
+export const BASE_ENVIRONMENT_VARIABLE = 'GUARDRAILS_BASE';
+
 export interface EffectiveBaseOptions {
   exec: Exec;
   repoRoot: string;

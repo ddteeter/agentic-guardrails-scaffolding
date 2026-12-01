@@ -27,6 +27,7 @@ import {
 } from '../src/verify/cache-fingerprint.js';
 import {
   appendDecision,
+  baseReferenceCache,
   isAgentIdentityReported,
   leasesFile,
   loadLeases,
@@ -4661,6 +4662,126 @@ const ghAnswering =
 
 const ghAnswersParent = ghAnswering('feature/parent');
 const ghAnswersMain = ghAnswering('main');
+
+/**
+ * #262: `ship --base` reaches the push gates through `GUARDRAILS_BASE`, which
+ * a gate run with no flag takes as it would `--base`.
+ */
+function diffBase(calls: { command: string; args: string[] }[]): string[] {
+  return (
+    calls.find(
+      (call) => call.command === 'git' && call.args.includes('--name-only'),
+    )?.args ?? []
+  );
+}
+
+function recording(): {
+  exec: Exec;
+  calls: { command: string; args: string[] }[];
+} {
+  const calls: { command: string; args: string[] }[] = [];
+  const inner = ghAnswering('main');
+  return {
+    calls,
+    exec: (command, args, options) => {
+      calls.push({ command, args });
+      return inner(command, args, options);
+    },
+  };
+}
+
+describe('GUARDRAILS_BASE (#262)', () => {
+  it('scopes a run with no --base to it, and says so', async () => {
+    const { exec, calls } = recording();
+    await runCommand(
+      'verify',
+      [],
+      dependencies({ exec, env: { GUARDRAILS_BASE: 'feature/parent' } }),
+    );
+    expect(diffBase(calls)).toContain('feature/parent');
+    expect(errors.join('')).toContain(
+      'verifying against feature/parent (--base)',
+    );
+  });
+
+  it('gives way to a --base flag', async () => {
+    const { exec, calls } = recording();
+    await runCommand(
+      'verify',
+      ['--base=feature/flag'],
+      dependencies({ exec, env: { GUARDRAILS_BASE: 'feature/parent' } }),
+    );
+    expect(diffBase(calls)).toContain('feature/flag');
+    expect(diffBase(calls)).not.toContain('feature/parent');
+  });
+
+  it('is ignored when blank', async () => {
+    const { exec, calls } = recording();
+    await runCommand(
+      'verify',
+      [],
+      dependencies({ exec, env: { GUARDRAILS_BASE: '  ' } }),
+    );
+    expect(diffBase(calls)).toContain('main');
+  });
+
+  it('writes no remembered base, so no "no PR" outlives the PR', async () => {
+    const { exec } = recording();
+    await runCommand(
+      'verify',
+      [],
+      dependencies({ exec, env: { GUARDRAILS_BASE: 'feature/parent' } }),
+    );
+    expect(
+      existsSync(path.join(root, '.guardrails', 'state', 'base-refs.json')),
+    ).toBe(false);
+  });
+
+  it('is what ship --base hands its gate and its push', async () => {
+    const seen: { line: string; base: string | undefined }[] = [];
+    const inner = newPrShipExec([]);
+    const exec: Exec = (command, args, options) => {
+      const line = [command, ...args].join(' ');
+      if (line.includes('--mode=push') || line.startsWith('git push')) {
+        seen.push({
+          line: args.at(-1) ?? '',
+          base: options?.env?.GUARDRAILS_BASE,
+        });
+      }
+      return inner(command, args, options);
+    };
+    await runCommand('ship', ['--base=feature/parent'], dependencies({ exec }));
+    expect(seen).toEqual([
+      { line: '--mode=push', base: 'feature/parent' },
+      { line: 'HEAD', base: 'feature/parent' },
+    ]);
+  });
+
+  it('hands its gate and push no base when none came from a flag', async () => {
+    const bases: (string | undefined)[] = [];
+    const inner = newPrShipExec([]);
+    const exec: Exec = (command, args, options) => {
+      const line = [command, ...args].join(' ');
+      if (line.includes('--mode=push') || line.startsWith('git push')) {
+        bases.push(options?.env?.GUARDRAILS_BASE);
+      }
+      return inner(command, args, options);
+    };
+    await runCommand('ship', [], dependencies({ exec }));
+    expect(bases).toEqual([undefined, undefined]);
+  });
+
+  it('is remembered as the branch’s base once ship opens its PR', async () => {
+    await runCommand(
+      'ship',
+      ['--base=feature/parent'],
+      dependencies({ exec: newPrShipExec([]) }),
+    );
+    expect(baseReferenceCache(root).read()['feat/x']).toMatchObject({
+      base: 'feature/parent',
+    });
+  });
+});
 
 describe('verify --base', () => {
   it('scopes the diff to an explicit --base', async () => {

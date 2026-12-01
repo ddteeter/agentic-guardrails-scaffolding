@@ -12,7 +12,11 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { auditDiff, type AuditFinding } from './audit.js';
-import { type EffectiveBase, resolveEffectiveBase } from './base-reference.js';
+import {
+  BASE_ENVIRONMENT_VARIABLE,
+  type EffectiveBase,
+  resolveEffectiveBase,
+} from './base-reference.js';
 import { runAutofix } from './autofix.js';
 import { formatDecisionReport, summarizeDecisions } from './decision-log.js';
 import { addedSuppressions } from './edit-suppressions.js';
@@ -410,11 +414,13 @@ async function reportedBase(
   config: RepoConfig,
   rest: string[],
 ): Promise<EffectiveBase> {
+  // `ship --base` reaches its push gates through the environment (#262).
+  const environment = dependencies.env ?? process.env;
   const resolved = await resolveBase(
     dependencies,
     repoRoot,
     config,
-    flag(rest, 'base'),
+    flag(rest, 'base') ?? environment[BASE_ENVIRONMENT_VARIABLE],
   );
   if (resolved.base !== config.baseBranch) {
     const why =
@@ -2188,7 +2194,7 @@ const SHIP_HELP =
  * The push gate as the pre-push hook runs it: the repository's own
  * guardrails-core under this Node, from the repository root, with no
  * `--base` -- so the pass it records is the one the hook's gate looks up
- * (#204). A repository with no install of its own falls back to this CLI;
+ * (#204). A `ship --base` reaches both in `GUARDRAILS_BASE` instead (#262). A repository with no install of its own falls back to this CLI;
  * a mismatch costs only a miss, and the hook then gates in full.
  */
 function pushGateOf(dependencies: CliDependencies, repoRoot: string): PushGate {
@@ -2225,6 +2231,13 @@ async function shipCommand(
     repoRoot,
     pushGate: pushGateOf(dependencies, repoRoot),
     baseBranch: base.base,
+    baseFromFlag: base.source === 'flag',
+    rememberBase: (branch, pullRequestBase) => {
+      baseReferenceCache(repoRoot).write(branch, {
+        base: pullRequestBase,
+        at: Date.now(),
+      });
+    },
     bodyFile:
       bodyFile === undefined
         ? undefined
