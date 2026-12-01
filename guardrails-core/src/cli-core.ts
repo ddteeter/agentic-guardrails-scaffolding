@@ -2178,6 +2178,8 @@ const SHIP_HELP =
   'check that never reported, and is reported at the first failed check.\n' +
   'On ci-red, "diagnosis" says whether to rebase, re-run the failed jobs\n' +
   '(--rerun-failed), or fix them, and the summary line prints it as next:.\n' +
+  'It says wait instead when every failed check is a human gate listed in\n' +
+  'ship.labelGatedChecks, which clearing re-runs.\n' +
   'behind: the base moved -- before a push, or since the commit was\n' +
   'tested, for --rerun-failed. conflicting is decided before the push.\n' +
   'Either way: rebase, then ship.\n';
@@ -2237,6 +2239,7 @@ async function shipCommand(
       commands: config.ship.preflight,
       warnings: config.ship.warnings,
     },
+    labelGatedChecks: config.ship.labelGatedChecks,
     lockPath: machineLock(config.mutationLock).path,
   });
   writeShipStatus(statusPath, status);

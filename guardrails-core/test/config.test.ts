@@ -1035,13 +1035,18 @@ function shipOf(ship: unknown): ReturnType<typeof loadConfig>['ship'] {
 
 describe('ship.preflight (#243)', () => {
   it('runs nothing before the gate by default', () => {
-    expect(defaultConfig().ship).toEqual({ preflight: [], warnings: [] });
+    expect(defaultConfig().ship).toEqual({
+      preflight: [],
+      warnings: [],
+      labelGatedChecks: [],
+    });
   });
 
   it('keeps each command, trimmed, in order', () => {
     expect(shipOf({ preflight: ['  npm run build ', 'npm test'] })).toEqual({
       preflight: ['npm run build', 'npm test'],
       warnings: [],
+      labelGatedChecks: [],
     });
   });
 
@@ -1051,7 +1056,11 @@ describe('ship.preflight (#243)', () => {
     ['a preflight that is a string', { preflight: 'npm test' }],
     ['a preflight that is an object', { preflight: { 0: 'npm test' } }],
   ])('reads %s as no commands, with nothing to warn of', (_label, ship) => {
-    expect(shipOf(ship)).toEqual({ preflight: [], warnings: [] });
+    expect(shipOf(ship)).toEqual({
+      preflight: [],
+      warnings: [],
+      labelGatedChecks: [],
+    });
   });
 
   it('drops an entry that is not a command, and says which', () => {
@@ -1063,11 +1072,62 @@ describe('ship.preflight (#243)', () => {
         'ship.preflight entry 4 is not a command; ignored',
         'ship.preflight entry 5 is not a command; ignored',
       ],
+      labelGatedChecks: [],
     });
   });
 
   it('reads no config file as no commands', () => {
-    expect(loadConfig(root).ship).toEqual({ preflight: [], warnings: [] });
+    expect(loadConfig(root).ship).toEqual({
+      preflight: [],
+      warnings: [],
+      labelGatedChecks: [],
+    });
+  });
+});
+
+describe('ship.labelGatedChecks (#264)', () => {
+  it('names no check a human gate by default', () => {
+    expect(defaultConfig().ship.labelGatedChecks).toEqual([]);
+  });
+
+  it('keeps each check name, trimmed, in order', () => {
+    expect(
+      shipOf({ labelGatedChecks: ['  Protected paths ', 'Owner sign-off'] })
+        .labelGatedChecks,
+    ).toEqual(['Protected paths', 'Owner sign-off']);
+  });
+
+  it('drops an entry that is blank or not a string', () => {
+    expect(
+      shipOf({
+        labelGatedChecks: [1, '', 'Protected paths', ' '.repeat(3), null],
+      }).labelGatedChecks,
+    ).toEqual(['Protected paths']);
+  });
+
+  it.each([
+    ['a missing key', {}],
+    ['a ship that is not an object', 3],
+    ['a list that is a string', { labelGatedChecks: 'Protected paths' }],
+    [
+      'a list that is an object',
+      { labelGatedChecks: { 0: 'Protected paths' } },
+    ],
+  ])('reads %s as no gated checks', (_label, ship) => {
+    expect(shipOf(ship).labelGatedChecks).toEqual([]);
+  });
+
+  it('leaves preflight as it was', () => {
+    expect(
+      shipOf({
+        preflight: ['npm test'],
+        labelGatedChecks: ['Protected paths'],
+      }),
+    ).toEqual({
+      preflight: ['npm test'],
+      warnings: [],
+      labelGatedChecks: ['Protected paths'],
+    });
   });
 });
 

@@ -3019,6 +3019,203 @@ describe('ship: what to do about ci-red (#198)', () => {
 });
 
 /**
+ * A `gh pr checks` listing: `Protected paths` failed in its own workflow,
+ * plus whatever other rows a test adds.
+ */
+function protectedPathsFailed(...rows: unknown[]): ExecResult {
+  return ok(
+    JSON.stringify([
+      { name: 'Protected paths', bucket: 'fail', workflow: 'Protected paths' },
+      ...rows,
+    ]),
+  );
+}
+
+const GATED = ['Protected paths'];
+
+describe('ship: a red check that is a human gate (#264)', () => {
+  it('says wait, not rebase, when the base moved and only a gated check failed', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': protectedPathsFailed({
+        name: 'build',
+        bucket: 'pending',
+        workflow: 'CI',
+      }),
+      'gh run list': runs(
+        { workflowName: 'Protected paths', conclusion: 'failure' },
+        { workflowName: 'CI', conclusion: '' },
+      ),
+      'git merge-base --is-ancestor': baseMoved(),
+    });
+    const status = await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(status.state).toBe('ci-red');
+    expect(status.diagnosis).toEqual({
+      base: 'moved',
+      rerunnable: [1],
+      advice: 'wait',
+      next:
+        'Protected paths is a human gate; clearing it re-runs it, so there ' +
+        'is nothing to rebase, re-run or fix',
+    });
+  });
+
+  it('says wait when the base has not moved either', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': protectedPathsFailed(),
+      'gh run list': runs({
+        workflowName: 'Protected paths',
+        conclusion: 'failure',
+      }),
+    });
+    const status = await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(status.diagnosis).toMatchObject({
+      base: 'contains',
+      advice: 'wait',
+    });
+  });
+
+  it('names two gated checks that failed', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': protectedPathsFailed({
+        name: 'Owner sign-off',
+        bucket: 'fail',
+        workflow: 'Protected paths',
+      }),
+    });
+    const status = await ship(
+      options(exec, { labelGatedChecks: [...GATED, 'Owner sign-off'] }),
+    );
+    expect(status.diagnosis?.next).toBe(
+      'Protected paths and Owner sign-off are human gates; clearing each ' +
+        're-runs it, so there is nothing to rebase, re-run or fix',
+    );
+  });
+
+  it('names every gated check that failed, each once', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': protectedPathsFailed(
+        { name: 'Owner sign-off', bucket: 'fail', workflow: 'Protected paths' },
+        {
+          name: 'Security review',
+          bucket: 'fail',
+          workflow: 'Protected paths',
+        },
+        { name: 'Owner sign-off', bucket: 'fail', workflow: 'Protected paths' },
+      ),
+      'gh run list': runs({
+        workflowName: 'Protected paths',
+        conclusion: 'failure',
+      }),
+      'git merge-base --is-ancestor': baseMoved(),
+    });
+    const status = await ship(
+      options(exec, {
+        labelGatedChecks: [...GATED, 'Owner sign-off', 'Security review'],
+      }),
+    );
+    expect(status.diagnosis).toMatchObject({
+      advice: 'wait',
+      next:
+        'Protected paths, Owner sign-off and Security review are human ' +
+        'gates; clearing each re-runs it, so there is nothing to rebase, ' +
+        're-run or fix',
+    });
+  });
+
+  it('still says rebase when the base moved and a check off the list failed too', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': protectedPathsFailed({
+        name: 'build',
+        bucket: 'fail',
+        workflow: 'CI',
+      }),
+      'gh run list': runs(
+        { workflowName: 'Protected paths', conclusion: 'failure' },
+        { workflowName: 'CI', conclusion: 'failure' },
+      ),
+      'git merge-base --is-ancestor': baseMoved(),
+    });
+    const status = await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(status.diagnosis).toMatchObject({
+      base: 'moved',
+      advice: 'rebase',
+    });
+  });
+
+  it('still says rerun-failed for a check off the list when the base has not moved', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': protectedPathsFailed({
+        name: 'build',
+        bucket: 'fail',
+        workflow: 'CI',
+      }),
+      'gh run list': runs({ workflowName: 'CI', conclusion: 'failure' }),
+    });
+    const status = await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(status.diagnosis?.advice).toBe('rerun-failed');
+  });
+
+  it('does not say wait for a red run no gated check explains', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': protectedPathsFailed(),
+      'gh run list': runs(
+        { workflowName: 'Protected paths', conclusion: 'failure' },
+        { workflowName: 'Deploy', conclusion: 'startup_failure' },
+      ),
+      'git merge-base --is-ancestor': baseMoved(),
+    });
+    const status = await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(status.diagnosis?.advice).toBe('rebase');
+  });
+
+  it('does not take a red run with no name for one a gated check explains', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': ok(
+        JSON.stringify([
+          { name: 'Protected paths', bucket: 'fail', workflow: '' },
+        ]),
+      ),
+      'gh run list': runs({ workflowName: '', conclusion: 'failure' }),
+      'git merge-base --is-ancestor': baseMoved(),
+    });
+    const status = await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(status.diagnosis?.advice).toBe('rebase');
+  });
+
+  it('does not say wait for a required check that never reported', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh api repos/{owner}/{repo}/rules/branches/main':
+        ok('Protected paths\n'),
+      'gh pr checks 42 --json': ok('[]'),
+    });
+    const status = await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(status.state).toBe('ci-red');
+    expect(status.diagnosis?.advice).toBe('fix');
+  });
+
+  it('says rebase, as before, when no check is listed as a gate', async () => {
+    const { status } = await shipped({
+      'gh pr checks 42 --json': protectedPathsFailed(),
+      'gh run list': runs({
+        workflowName: 'Protected paths',
+        conclusion: 'failure',
+      }),
+      'git merge-base --is-ancestor': baseMoved(),
+    });
+    expect(status.diagnosis?.advice).toBe('rebase');
+  });
+});
+
+/**
  * A branch pushed as `abc123`, PR 42, whose CI run 7 failed and passes on its
  * second attempt: the listing before the re-run, the one that sees the new
  * attempt, and the one the watch reads.
