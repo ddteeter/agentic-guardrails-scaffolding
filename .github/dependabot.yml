@@ -1,39 +1,92 @@
-# https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+# Dependency updates, in the shape dialed.run's dependabot.yml uses.
 #
-# The 7-day `cooldown` on every ecosystem is supply-chain defense:
-# Dependabot waits 7 days after a new version is published before opening an
-# update PR. Most malicious releases (typosquats, compromised maintainer
-# accounts, "shai hulud"-style worms) are detected and yanked from the registry
-# within a few days, so the buffer keeps the project from pulling a poisoned
-# version in the window when it's most likely to be live. The cooldown does NOT
-# apply to security advisories — Dependabot bypasses it for `dependabot-security`
-# PRs, so CVE response time isn't traded off.
-
+# Weekly, and seven days behind every release (`cooldown`): most malicious
+# versions are found and pulled within days, and the cooldown keeps this repo
+# out of that window. Security updates skip the cooldown, so a fix for a
+# known vulnerability is not held back.
+#
+# Minor and patch updates go in one production and one development PR. A
+# family's major moves together, in its family's group; a major outside a
+# family gets a PR of its own, so one the tree can't take yet (TypeScript 7
+# against typescript-eslint 8's peer range, say) fails alone instead of
+# holding every safe update behind it. Dependabot puts a dependency in the
+# FIRST group it matches, so the families come before the catch-alls.
+#
+# `analyzers` is this repo's own: guardrails-core hardcodes rule ids and
+# suppression syntax from these tools (CLAUDE.md, "Upgrading leveraged
+# tools"), so even their minor and patch updates come in a PR of their own,
+# which does not merge itself: a person reviews loose-rules.ts and audit.ts
+# against it.
+#
+# Security updates ignore all of that unless a group says
+# `applies-to: security-updates`: without one, each vulnerable package gets
+# a PR. Their minor and patch fixes share one PR; a major fix is alone.
+#
+# What merges itself is decided in .github/workflows/dependabot-auto-merge.yml,
+# not here.
 version: 2
 updates:
-  - package-ecosystem: 'github-actions'
-    directory: '/'
+  - package-ecosystem: npm
+    directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: 'chore(deps)'
+      prefix-development: 'chore(deps-dev)'
+    ignore:
+      # Node is pinned to 24 (`engines`, and CI's setup-node); its types move
+      # with that pin, by hand.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     groups:
-      all-dependencies:
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+      vitest:
+        patterns: ['vitest', '@vitest/*']
+        update-types: [major]
+      stryker:
+        patterns: ['@stryker-mutator/*']
+        update-types: [major]
+      eslint:
+        patterns: ['eslint', '@eslint/js', 'typescript-eslint']
+        update-types: [major]
+      analyzers:
         patterns:
-          - '*'
-  - package-ecosystem: 'npm'
-    directory: '/'
+          - 'eslint'
+          - '@eslint/js'
+          - 'typescript-eslint'
+          - 'eslint-plugin-*'
+          - 'eslint-config-prettier'
+          - '@vitest/eslint-plugin'
+          - '@stryker-mutator/*'
+          - 'knip'
+          - 'fallow'
+          - 'jscpd'
+          - 'dependency-cruiser'
+        update-types: [minor, patch]
+      production:
+        dependency-type: production
+        patterns: ['*']
+        update-types: [minor, patch]
+      development:
+        dependency-type: development
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: 'ci(deps)'
     groups:
-      production-dependencies:
-        dependency-type: 'production'
-        patterns:
-          - '*'
-      development-dependencies:
-        dependency-type: 'development'
-        patterns:
-          - '*'
+      actions:
+        patterns: ['*']
+        update-types: [minor, patch]
