@@ -14,12 +14,15 @@ export default defineConfig({
     include: [
       'guardrails-core/test/**/*.test.ts',
       'guardrails-core/src/**/*.test.ts',
+      // The repo's own TypeScript scripts (scripts/*.ts) are tested like
+      // src: dependabot-classify is what decides an unattended merge.
+      'scripts/**/*.test.ts',
     ],
     coverage: {
       provider: 'istanbul',
       reporter: ['text-summary', 'json'],
       reportsDirectory: './coverage',
-      include: ['guardrails-core/src/**/*.ts'],
+      include: ['guardrails-core/src/**/*.ts', 'scripts/**/*.ts'],
     },
   },
 });

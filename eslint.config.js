@@ -19,7 +19,10 @@ export default tseslint.config(
       // the *.config.js/ts above, outside any tsconfig, so typed linting can't
       // parse it.
       '.dependency-cruiser.cjs',
-      'scripts/**',
+      // The one-shot .mjs tooling scripts are outside every tsconfig. The
+      // TypeScript scripts (scripts/*.ts) are linted like src/: the root
+      // tsconfig.json includes them.
+      'scripts/**/*.mjs',
       // Self-contained knip drift-probe fixture (guardrails-core/test/drift/
       // registry.test.ts) — its own standalone project, deliberately outside
       // guardrails-core's tsconfig, so ESLint's typed linting can't parse it.

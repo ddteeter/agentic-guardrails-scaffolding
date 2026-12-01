@@ -1,7 +1,12 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    // scripts/*.ts run under plain `node`, which strips types and does no
+    // other transform: only erasable syntax, and relative imports name the
+    // `.ts` file Node will load.
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["*.config.ts"]
+  "include": ["*.config.ts", "scripts/**/*.ts"]
 }

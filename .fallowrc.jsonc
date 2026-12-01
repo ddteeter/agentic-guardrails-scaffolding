@@ -81,8 +81,10 @@
     // "shapes rhyme" class rather than copy-paste.
     "ignore": ["guardrails-core/src/state-store.ts"],
   },
-  // Dev-only tooling (one-shot CLI scripts) is untested by design; gating
-  // change-risk (CRAP) on never-tested code isn't meaningful. Production src/
-  // IS gated.
-  "health": { "ignore": ["scripts/**"] },
+  // Dev-only tooling (the one-shot .mjs CLI scripts) is untested by design;
+  // gating change-risk (CRAP) on never-tested code isn't meaningful.
+  // Production src/ IS gated, and so are the TypeScript scripts, which are
+  // tested and mutated like src/ (scripts/dependabot-classify-core.ts decides
+  // an unattended merge).
+  "health": { "ignore": ["scripts/**/*.mjs"] },
 }
