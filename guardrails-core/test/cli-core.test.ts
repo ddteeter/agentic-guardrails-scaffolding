@@ -4757,6 +4757,20 @@ describe('GUARDRAILS_BASE (#262)', () => {
     ]);
   });
 
+  it('hands its gate and push no base when none came from a flag', async () => {
+    const bases: (string | undefined)[] = [];
+    const inner = newPrShipExec([]);
+    const exec: Exec = (command, args, options) => {
+      const line = [command, ...args].join(' ');
+      if (line.includes('--mode=push') || line.startsWith('git push')) {
+        bases.push(options?.env?.GUARDRAILS_BASE);
+      }
+      return inner(command, args, options);
+    };
+    await runCommand('ship', [], dependencies({ exec }));
+    expect(bases).toEqual([undefined, undefined]);
+  });
+
   it('is remembered as the branch’s base once ship opens its PR', async () => {
     await runCommand(
       'ship',

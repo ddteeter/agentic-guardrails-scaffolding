@@ -2728,6 +2728,24 @@ describe('ship: its row in the run log (#176)', () => {
     expect(bases).toEqual([undefined, undefined]);
   });
 
+  it('hands its gate and push hook every other inherited variable (#262)', async () => {
+    const seen: (string | undefined)[] = [];
+    const { exec: base } = fakeExec(HAPPY);
+    const exec: Exec = (command, args, execOptions) => {
+      if (command === PUSH_GATE.command || args[0] === 'push') {
+        seen.push(execOptions?.env?.GUARDRAILS_TEST_INHERITED);
+      }
+      return base(command, args, execOptions);
+    };
+    vi.stubEnv('GUARDRAILS_TEST_INHERITED', 'kept');
+    try {
+      await ship(options(exec));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(seen).toEqual(['kept', 'kept']);
+  });
+
   it('records a blocked push with no CI time and no gate it can find', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
