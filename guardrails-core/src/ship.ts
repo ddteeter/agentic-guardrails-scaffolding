@@ -161,14 +161,12 @@ export interface ShipOptions {
   attach?: readonly string[] | undefined;
   /**
    * `ship.preflight` (#243): commands run before the push gate, each from the
-   * repository root, stopping at the first to fail. `baseBranch` is the
-   * configured one, which the pre-push hook's `guardrails preflight` keys its
-   * pass record by too; `warnings` are the entries the config dropped.
+   * repository root, stopping at the first to fail; `warnings` are the
+   * entries the config dropped.
    */
   preflight?:
     | {
         commands: readonly string[];
-        baseBranch: string;
         warnings: readonly string[];
       }
     | undefined;
@@ -752,7 +750,6 @@ async function preflightStop(
   const run = await runPreflight({
     exec: options.exec,
     repoRoot: options.repoRoot,
-    baseBranch: preflight.baseBranch,
     commands: preflight.commands,
     env: gateEnvironment(options),
     remember: true,

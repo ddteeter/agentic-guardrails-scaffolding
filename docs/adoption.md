@@ -1110,9 +1110,11 @@ ship.log 2>&1 &`), finish the task, and let whoever started the agent read
   The scaffolded pre-push hook runs the same list with
   `guardrails preflight --mode=hook`, before its gate line, so a plain
   `git push` checks it too. A pass is recorded in
-  `.guardrails/state/preflight-pass.json`, keyed by the tree fingerprint
-  (tracked and untracked files, the merge-base, the guardrails-core version),
-  the base ref, a hash of the command list and the Node version. It is
+  `.guardrails/state/preflight-pass.json`, keyed by the working tree
+  (tracked and untracked files) with the guardrails-core version, a hash of
+  the command list and the Node version. The base branch is not in the key:
+  the commands build and test the tree, so a `main` that moves between
+  ship's preflight and its push leaves the record valid. It is
   written only when every command passed and the tree was the same after
   them as before. With `--mode=hook` a matching record skips the commands,
   which is what happens when ship's push fires the hook, and ship itself

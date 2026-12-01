@@ -21,6 +21,7 @@ import {
 } from '../src/preflight.js';
 import {
   loadPreflightPass,
+  type PreflightPass,
   savePreflightPass,
   stateDirectory,
 } from '../src/state-store.js';
@@ -92,10 +93,12 @@ function hashOf(commands: readonly string[]): string {
   return createHash('sha256').update(JSON.stringify(commands)).digest('hex');
 }
 
-function keyFor(tree: string, commands: readonly string[] = COMMANDS): object {
+function keyFor(
+  tree: string,
+  commands: readonly string[] = COMMANDS,
+): PreflightPass {
   return {
-    fingerprint: `${tree}|base1|${packageVersion()}`,
-    base: 'main',
+    fingerprint: `${tree}|${packageVersion()}`,
     commands: hashOf(commands),
     node: process.version,
   };
@@ -108,7 +111,6 @@ function options(
   return {
     exec,
     repoRoot: root,
-    baseBranch: 'main',
     commands: COMMANDS,
     env: {},
     remember: true,
@@ -126,27 +128,27 @@ function directory(): string {
   return stateDirectory(root);
 }
 
-describe('preflightKey (#243)', () => {
-  it('keys the tree, the resolved base, the command list and Node', async () => {
+describe('preflightKey (#243, #263)', () => {
+  it('keys the tree, the command list and Node', async () => {
     const { exec } = fakeExec(fingerprinted());
     expect(await preflightKey(options(exec))).toEqual(keyFor('tree1'));
   });
 
-  it('keys the origin ref when the base exists only there', async () => {
-    const { exec } = fakeExec({
-      'git rev-parse --verify --quiet main^{commit}': {
-        stdout: '',
-        stderr: '',
-        code: 1,
-      },
-      'git rev-parse --git-path index': ok('.git/index\n'),
-      'git write-tree': ok('tree1\n'),
-      'git merge-base origin/main HEAD': ok('base1\n'),
-    });
-    expect(await preflightKey(options(exec))).toMatchObject({
-      fingerprint: `tree1|base1|${packageVersion()}`,
-      base: 'origin/main',
-    });
+  // #263: the commands build and test the working tree, so where the base
+  // branch points has no bearing on their verdict. A key that held the
+  // merge-base changed whenever a lagging local `main` fast-forwarded past
+  // the branch's fork point, and the pre-push hook re-ran the whole preflight
+  // on a tree it had just passed.
+  it('never asks git about the base branch', async () => {
+    const { exec, calls } = fakeExec(fingerprinted());
+    await preflightKey(options(exec));
+    expect(
+      calls.filter(
+        (call) =>
+          call.line.startsWith('git merge-base') ||
+          call.line.startsWith('git rev-parse --verify'),
+      ),
+    ).toEqual([]);
   });
 
   it('is undefined when the tree cannot be fingerprinted', async () => {
@@ -158,7 +160,6 @@ describe('preflightKey (#243)', () => {
 describe('isRememberedPreflight (#243)', () => {
   const key = {
     fingerprint: 'F',
-    base: 'main',
     commands: 'C',
     node: 'v1',
   };
@@ -169,7 +170,6 @@ describe('isRememberedPreflight (#243)', () => {
 
   it.each([
     ['fingerprint', { ...key, fingerprint: 'G' }],
-    ['base', { ...key, base: 'origin/main' }],
     ['commands', { ...key, commands: 'D' }],
     ['node', { ...key, node: 'v2' }],
   ])('misses a record whose %s differs', (_field, remembered) => {
@@ -283,12 +283,7 @@ describe('runPreflight: the pass record (#243)', () => {
   });
 
   it('skips every command when the record matches', async () => {
-    savePreflightPass(directory(), {
-      fingerprint: `tree1|base1|${packageVersion()}`,
-      base: 'main',
-      commands: hashOf(COMMANDS),
-      node: process.version,
-    });
+    savePreflightPass(directory(), keyFor('tree1'));
     const { exec, calls } = fakeExec(fingerprinted());
     expect(await runPreflight(options(exec))).toEqual({
       verdict: 'remembered',
@@ -296,13 +291,25 @@ describe('runPreflight: the pass record (#243)', () => {
     expect(shLines(calls)).toEqual([]);
   });
 
-  it('runs the commands despite a match when not asked to remember', async () => {
-    savePreflightPass(directory(), {
-      fingerprint: `tree1|base1|${packageVersion()}`,
-      base: 'main',
-      commands: hashOf(COMMANDS),
-      node: process.version,
+  // #263: ship's own preflight wrote this record; then another session
+  // fast-forwarded the shared local `main`, which moved the merge-base. The
+  // pre-push hook must still find the pass: HEAD's tree is the same.
+  it('skips every command when only the merge-base moved since the pass', async () => {
+    const before = fakeExec(fingerprinted());
+    await runPreflight(options(before.exec));
+    const { exec, calls } = fakeExec({
+      ...fingerprinted(),
+      'git merge-base main HEAD': ok('base2\n'),
+      'git merge-base origin/main HEAD': ok('base2\n'),
     });
+    expect(await runPreflight(options(exec))).toEqual({
+      verdict: 'remembered',
+    });
+    expect(shLines(calls)).toEqual([]);
+  });
+
+  it('runs the commands despite a match when not asked to remember', async () => {
+    savePreflightPass(directory(), keyFor('tree1'));
     const { exec, calls } = fakeExec(fingerprinted());
     expect(await runPreflight(options(exec, { remember: false }))).toEqual({
       verdict: 'passed',
@@ -312,17 +319,15 @@ describe('runPreflight: the pass record (#243)', () => {
 
   it.each([
     ['a different list', { commands: hashOf(['npm test']) }],
-    ['a different tree', { fingerprint: `tree0|base1|${packageVersion()}` }],
-    ['a different base', { base: 'origin/main' }],
+    ['a different tree', { fingerprint: `tree0|${packageVersion()}` }],
     ['a different Node', { node: 'v0.0.1' }],
+    // A record written before #263 keyed the merge-base into the fingerprint.
+    [
+      'the old merge-base format',
+      { fingerprint: `tree1|base1|${packageVersion()}` },
+    ],
   ])('re-runs the commands for a record of %s', async (_label, over) => {
-    savePreflightPass(directory(), {
-      fingerprint: `tree1|base1|${packageVersion()}`,
-      base: 'main',
-      commands: hashOf(COMMANDS),
-      node: process.version,
-      ...over,
-    });
+    savePreflightPass(directory(), { ...keyFor('tree1'), ...over });
     const { exec, calls } = fakeExec(fingerprinted());
     expect(await runPreflight(options(exec))).toEqual({ verdict: 'passed' });
     expect(shLines(calls)).toHaveLength(2);

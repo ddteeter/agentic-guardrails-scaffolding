@@ -3362,7 +3362,7 @@ function withPreflight(
   over: Partial<ShipOptions> = {},
 ): ShipOptions {
   return options(exec, {
-    preflight: { commands, baseBranch: 'main', warnings: [] },
+    preflight: { commands, warnings: [] },
     ...over,
   });
 }
@@ -3543,7 +3543,6 @@ describe('ship: preflight commands (#243)', () => {
       options(exec, {
         preflight: {
           commands: ['npm test'],
-          baseBranch: 'main',
           warnings: dropped,
         },
       }),
@@ -3559,7 +3558,6 @@ describe('ship: preflight commands (#243)', () => {
       options(exec, {
         preflight: {
           commands: ['npm test'],
-          baseBranch: 'main',
           warnings: dropped,
         },
       }),

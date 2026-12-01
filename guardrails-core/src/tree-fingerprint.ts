@@ -57,10 +57,19 @@ function cleanEnvironment(): NodeJS.ProcessEnv {
   return withoutGitVariables(process.env);
 }
 
-export async function treeFingerprint(
+/**
+ * Build the tree git WOULD commit in a private copy of the index, then hand
+ * its id, and the environment that points git at that index, to `then`.
+ * `undefined` when the tree could not be built. The copy is removed after
+ * `then` settles.
+ */
+async function withWorkingTree(
   exec: Exec,
   repoRoot: string,
-  baseBranch: string,
+  then: (
+    treeId: string,
+    environment: NodeJS.ProcessEnv,
+  ) => Promise<string | undefined>,
 ): Promise<string | undefined> {
   const scratch = mkdtempSync(path.join(tmpdir(), 'guardrails-tree-'));
   try {
@@ -103,21 +112,49 @@ export async function treeFingerprint(
     if (treeId === '' || added.code !== 0 || tree.code !== 0) {
       return undefined;
     }
-    const base = await exec('git', ['merge-base', baseBranch, 'HEAD'], {
-      cwd: repoRoot,
-      env: environment,
-    });
-    return [treeId, base.stdout.trim(), packageVersion()].join('|');
+    return await then(treeId, environment);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
 /**
+ * The tree, the merge-base with `baseBranch`, and the package version: the
+ * key for a check whose scope is the diff against the base (see the header).
+ */
+export async function treeFingerprint(
+  exec: Exec,
+  repoRoot: string,
+  baseBranch: string,
+): Promise<string | undefined> {
+  return withWorkingTree(exec, repoRoot, async (treeId, environment) => {
+    const base = await exec('git', ['merge-base', baseBranch, 'HEAD'], {
+      cwd: repoRoot,
+      env: environment,
+    });
+    return [treeId, base.stdout.trim(), packageVersion()].join('|');
+  });
+}
+
+/**
+ * The id of the tree git WOULD commit, with no base in it (#263): the key for
+ * a check that reads the working tree alone, whose verdict cannot change when
+ * the base branch moves. A lagging local `main` that fast-forwards past the
+ * branch's fork point moves the merge-base, and so `treeFingerprint`, while
+ * this stays put.
+ */
+export async function workingTreeId(
+  exec: Exec,
+  repoRoot: string,
+): Promise<string | undefined> {
+  return withWorkingTree(exec, repoRoot, (treeId) => Promise.resolve(treeId));
+}
+
+/**
  * The tree fingerprint taken against the RESOLVED base ref (`origin/main` in a
  * checkout with no local `main`), with that ref. `undefined` when the tree
- * could not be fingerprinted, which means "no memo". Shared by the push gate's
- * pass memo and the preflight pass record.
+ * could not be fingerprinted, which means "no memo". The push gate's pass
+ * memo; the preflight record keys on `workingTreeId` instead (#263).
  */
 export async function fingerprintAgainstBase(
   exec: Exec,

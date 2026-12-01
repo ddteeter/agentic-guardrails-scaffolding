@@ -800,14 +800,13 @@ function preflightPassPath(): string {
 }
 
 const PREFLIGHT_PASS = {
-  fingerprint: 'TREE|BASE|1.0.0',
-  base: 'main',
+  fingerprint: 'TREE|1.0.0',
   commands: 'c0ffee',
   node: 'v24.0.0',
 };
 
 describe('preflight pass record (#243)', () => {
-  it('round-trips the fingerprint, base, commands and node', () => {
+  it('round-trips the fingerprint, commands and node', () => {
     savePreflightPass(directory, PREFLIGHT_PASS);
     expect(existsSync(preflightPassPath())).toBe(true);
     expect(loadPreflightPass(directory)).toEqual(PREFLIGHT_PASS);
@@ -819,7 +818,6 @@ describe('preflight pass record (#243)', () => {
 
   it.each([
     ['a missing fingerprint', { ...PREFLIGHT_PASS, fingerprint: undefined }],
-    ['a non-string base', { ...PREFLIGHT_PASS, base: 7 }],
     ['a missing commands hash', { ...PREFLIGHT_PASS, commands: undefined }],
     ['a non-string node', { ...PREFLIGHT_PASS, node: 24 }],
     ['an array', ['TREE', 'main']],
@@ -832,6 +830,16 @@ describe('preflight pass record (#243)', () => {
   it('is undefined for a file that is not JSON', () => {
     writeFileSync(preflightPassPath(), '{not json');
     expect(loadPreflightPass(directory)).toBeUndefined();
+  });
+
+  // #263: a record written before the base left the key still loads; its
+  // old fingerprint (which held the merge-base) just never matches again.
+  it('drops the base a record from before #263 carries', () => {
+    writeFileSync(
+      preflightPassPath(),
+      JSON.stringify({ ...PREFLIGHT_PASS, base: 'main' }),
+    );
+    expect(loadPreflightPass(directory)).toEqual(PREFLIGHT_PASS);
   });
 
   it('keeps only the fields it knows', () => {
