@@ -47,10 +47,10 @@ dialed.run's rules, plus one of this repo's own:
 - [ ] A GitHub App for automation, installed on this repo with
       `contents: write` and `pull-requests: write`. dialed.run's can be reused
       if you install it here. Its merges start workflows, which a
-      `GITHUB_TOKEN` merge does not; this repo has no deploy step, but the
-      release workflow runs on `main`.
+      `GITHUB_TOKEN` merge does not; this repo has no deploy step, but CI
+      runs on the push to `main`.
 - [ ] Environment `dependabot-merge`, deployable from `main` only, holding
-      repo variable `AUTOMATION_APP_ID` and secret
+      environment variable `AUTOMATION_APP_ID` and environment secret
       `AUTOMATION_APP_PRIVATE_KEY`.
 - [ ] Environment `dependabot-review`, deployable from `main` only, holding
       `ANTHROPIC_API_KEY`: a workspace key with a spend cap. dialed.run
@@ -61,7 +61,10 @@ dialed.run's rules, plus one of this repo's own:
 
 ## Steps
 
-Each step is one PR, through the usual gate.
+Each step was to be one PR, through the usual gate. Steps 1 to 4 landed
+together in one PR (branch `ci/dependabot-pipeline`): the workflow needs the
+classifier, and the review job replaces the old one, so no smaller cut left
+the pipeline whole.
 
 1. **`scripts/dependabot-classify.ts`, test-first.** Port dialed.run's
    classifier. It reads `updated-dependencies-json` plus the base and head
@@ -72,6 +75,15 @@ Each step is one PR, through the usual gate.
    - _Done:_ green under this repo's eslint, tsc and mutation gate. It runs
      under plain `node` (type stripping), so nothing gets installed in the
      workflow.
+   - [x] **Landed.** The rules are in `scripts/dependabot-classify-core.ts`;
+         `scripts/dependabot-classify.ts` only calls `main` with the real process,
+         so it has no mutants of its own. The rules' tests fake the registry and
+         the contents API through an `Io` seam; a second test runs the entry
+         under plain `node`. Rule 5 holds the group by name and any analyzer the
+         lockfile moves, whatever group it came in. `scripts/**/*.ts` is now in
+         the root `tsconfig.json` (`erasableSyntaxOnly`), eslint, vitest,
+         coverage and stryker's `mutate`; fallow's health ignore narrowed to the
+         untested `.mjs` scripts. Stryker: 274 mutants, all killed.
 2. **`dependabot-pr.yml` replaces `dependabot-auto-merge.yml`.** The jobs are
    `classify`, `auto-merge` (App token, `--match-head-commit`,
    `--squash` because this repo squash-merges), `disarm` and `post`.
@@ -83,6 +95,14 @@ Each step is one PR, through the usual gate.
    - _Done:_ the next weekly batch's `development` PR merges itself once
      `build-test` passes, and a major or analyzers PR is held with a comment
      saying why.
+   - [x] **Landed**, zizmor clean but for the reviewed `dangerous-triggers`
+         ignore. `classify` needs no `github.actor` clause here (it only existed
+         to skip dialed.run's open-source-list commit), so there is no
+         `bot-conditions` finding either: a push by anyone else onto a Dependabot
+         branch fails fetch-metadata's verification, and `disarm` turns
+         auto-merge off. actionlint was not run (not installed; the `actionlint`
+         npm package is an old wasm build with no binary). Still to prove on the
+         next real run: the _Done_ line above.
 3. **The fenced review job.** Port dialed.run's `review`: harden-runner
    egress `block` with its allow-list and the "fence is up" checks, Bun and
    Claude Code fetched and checked against SHA-256, no Bash, structured
@@ -91,9 +111,15 @@ Each step is one PR, through the usual gate.
    majors.
    - _Done:_ a held PR gets one impact-review comment, and the job log shows
      egress blocked.
+   - [x] **Landed**, on claude-code-action v1.0.286 with dialed.run's Bun
+         1.4.4 and Claude Code 2.1.330 sums (each re-checked against the release's
+         own checksum file). The prompt adds this repo's analyzer review
+         (`loose-rules.ts`, `audit.ts`). Still to prove on the next real run: the
+         _Done_ line above.
 4. **Docs.** Rewrite `.github/workflows/README.md` "Required repository
    settings" for the new pipeline, and add the security review dialed.run
    keeps in `docs/dependencies.md`.
+   - [x] **Landed** with steps 1 to 3.
 5. **Optional: CI lint for workflows.** Add actionlint and zizmor as CI
    checks, as dialed.run requires them.
 

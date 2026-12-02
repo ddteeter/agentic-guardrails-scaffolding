@@ -5,7 +5,9 @@
   "incremental": true,
   "mutate": [
     "guardrails-core/src/**/*.ts",
-    "!guardrails-core/src/**/*.test.ts"
+    "!guardrails-core/src/**/*.test.ts",
+    "scripts/**/*.ts",
+    "!scripts/**/*.test.ts"
   ],
   "mutator": {
     "excludedMutations": ["StringLiteral"]

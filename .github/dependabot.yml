@@ -22,8 +22,10 @@
 # `applies-to: security-updates`: without one, each vulnerable package gets
 # a PR. Their minor and patch fixes share one PR; a major fix is alone.
 #
-# What merges itself is decided in .github/workflows/dependabot-auto-merge.yml,
-# not here.
+# What merges itself is decided in .github/workflows/dependabot-pr.yml (by
+# scripts/dependabot-classify-core.ts), not here. Its ANALYZER_PATTERNS and
+# COOLDOWN_DAYS are held equal to the `analyzers` patterns and `default-days`
+# below by its tests: change them together.
 version: 2
 updates:
   - package-ecosystem: npm
