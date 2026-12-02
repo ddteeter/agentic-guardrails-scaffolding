@@ -274,6 +274,31 @@ describe('movedVersions', () => {
     expect(movedVersions(lock({}), head)).toStrictEqual([]);
   });
 
+  it('skips workspace links and the workspaces they point at', () => {
+    // What npm writes for a workspace: a versionless link in node_modules,
+    // and the workspace itself at its own path. Neither is a registry
+    // install -- both are this repo's own code.
+    const workspaces = (version: string) =>
+      lock({
+        'node_modules/w': { resolved: 'w', link: true },
+        w: { name: 'w', version },
+        'w/node_modules/q': entry('q', '1.0.0'),
+      });
+    expect(
+      movedVersions(workspaces('1.0.0'), workspaces('2.0.0')),
+    ).toStrictEqual([]);
+    expect(movedVersions(lock({}), workspaces('1.0.0'))).toStrictEqual([
+      moved('q', '1.0.0'),
+    ]);
+  });
+
+  it('keeps an entry whose link is anything but true', () => {
+    const head = lock({
+      'node_modules/q': { ...entry('q', '1.0.0'), link: 'yes' },
+    });
+    expect(movedVersions(lock({}), head)).toStrictEqual([moved('q', '1.0.0')]);
+  });
+
   it('keeps an entry whose inBundle is anything but true', () => {
     const head = lock({
       'node_modules/q': { ...entry('q', '1.0.0'), inBundle: 'yes' },
