@@ -176,9 +176,15 @@ function lockPackages(json: string): Map<string, Moved> | undefined {
   if (!isRecord(packages)) return undefined;
   const entries = new Map<string, Moved>();
   for (const [installPath, entry] of Object.entries(packages)) {
-    // The root is the repo itself; a bundled entry ships inside its
-    // parent's tarball, which is checked as that parent.
-    if (installPath === '' || (isRecord(entry) && entry.inBundle === true)) {
+    // Outside node_modules is the repo's own code: the root and each
+    // workspace. A link is the node_modules entry npm writes for a
+    // workspace, with no version, and points at one of those. A bundled
+    // entry ships inside its parent's tarball, which is checked as that
+    // parent.
+    if (
+      !installPath.includes(NODE_MODULES) ||
+      (isRecord(entry) && (entry.inBundle === true || entry.link === true))
+    ) {
       continue;
     }
     const version = stringField(entry, 'version');
