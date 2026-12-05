@@ -90,9 +90,11 @@ import {
 import { STAGED_DIFFERS_RULE, type Violation } from '../violation.js';
 import { withPackages } from '../workspaces.js';
 import {
+  type AnalyzerDecision,
   type AnalyzerMode,
   RUNG_ORDER,
   type Rung,
+  type SkipReason,
   analyzerMode,
   decideAnalyzer,
   declaredProviders,
@@ -162,7 +164,7 @@ import {
   nodeSeedSeams,
   type SeedSettings,
 } from './seed-cache.js';
-import { concurrencyOf } from '../run-log.js';
+import { type AnalyzerSkip, concurrencyOf } from '../run-log.js';
 import {
   type MutationRunRecord,
   type RetestCounts,
@@ -2598,13 +2600,41 @@ interface StackSelection extends AnalyzerSelection {
 }
 
 /**
- * Which of a stack's analyzers run this pass, and whether each one's absence
- * is an error. Pure: the opt-in policy, the cadence rung, and the two
- * triggers are all decisions, so they are made here and `runVerify` is left
- * with the I/O.
+ * Why `analyzer` does not run this pass, or `undefined` when it does: the
+ * first of the opt-in policy, the cadence rung and the trigger that says no.
  */
-function selectAnalyzers(selection: StackSelection): SelectedAnalyzer[] {
+function skipReason(
+  analyzer: Analyzer,
+  selection: StackSelection,
+  decision: AnalyzerDecision,
+): SkipReason | undefined {
+  if (!decision.run) {
+    return 'off';
+  }
+  // The consumer's override REPLACES the table's floor when present — see
+  // `VerifyOptions.analyzerRungs`.
+  const rung = selection.analyzerRungs[analyzer.tool] ?? analyzer.minRung;
+  if (RUNG_ORDER[selection.profile] < RUNG_ORDER[rung]) {
+    return 'rung';
+  }
+  if (analyzer.scope === 'changed-files') {
+    return selection.hasChangedFiles ? undefined : 'no-files';
+  }
+  return selection.runsWholeProject ? undefined : 'no-trigger';
+}
+
+/**
+ * Which of a stack's analyzers run this pass, and whether each one's absence
+ * is an error; and the ones that do not, each with why (#284). Pure: the
+ * opt-in policy, the cadence rung, and the two triggers are all decisions, so
+ * they are made here and `runVerify` is left with the I/O.
+ */
+export function selectAnalyzers(selection: StackSelection): {
+  selected: SelectedAnalyzer[];
+  skipped: AnalyzerSkip[];
+} {
   const selected: SelectedAnalyzer[] = [];
+  const skipped: AnalyzerSkip[] = [];
   for (const analyzer of selection.pack.analyzers) {
     const isDeclared = selection.pack.isProviderDeclared(
       selection.stack,
@@ -2615,31 +2645,21 @@ function selectAnalyzers(selection: StackSelection): SelectedAnalyzer[] {
       analyzerMode(selection.analyzers, analyzer.tool, isDeclared),
       isDeclared,
     );
-    if (!decision.run) {
-      continue;
+    const why = skipReason(analyzer, selection, decision);
+    if (why === undefined) {
+      // `analyzer.provider` is already `string | undefined`, so a
+      // provider-less analyzer lands on `undefined` here without a second
+      // guard -- and the call site's `!== undefined` check then skips it for
+      // free.
+      selected.push({
+        analyzer,
+        missingProvider: decision.reportMissing ? analyzer.provider : undefined,
+      });
+    } else {
+      skipped.push({ tool: analyzer.tool, provider: analyzer.provider, why });
     }
-    // The consumer's override REPLACES the table's floor when present — see
-    // `VerifyOptions.analyzerRungs`.
-    const rung = selection.analyzerRungs[analyzer.tool] ?? analyzer.minRung;
-    if (RUNG_ORDER[selection.profile] < RUNG_ORDER[rung]) {
-      continue;
-    }
-    const isTriggered =
-      analyzer.scope === 'changed-files'
-        ? selection.hasChangedFiles
-        : selection.runsWholeProject;
-    if (!isTriggered) {
-      continue;
-    }
-    // `analyzer.provider` is already `string | undefined`, so a provider-less
-    // analyzer lands on `undefined` here without a second guard -- and the call
-    // site's `!== undefined` check then skips it for free.
-    selected.push({
-      analyzer,
-      missingProvider: decision.reportMissing ? analyzer.provider : undefined,
-    });
   }
-  return selected;
+  return { selected, skipped };
 }
 
 /**
@@ -2657,7 +2677,7 @@ export function isAnalyzerSelected(
     pack: TYPESCRIPT_PACK,
     stack: implicitStack(),
     runsWholeProject: true,
-  }).some(({ analyzer }) => analyzer.tool === tool);
+  }).selected.some(({ analyzer }) => analyzer.tool === tool);
 }
 
 /**
@@ -2871,7 +2891,7 @@ async function runStack(
       pack.isConfigFile(file) ||
       pack.isBuildInput?.(file) === true,
   );
-  const selected = selectAnalyzers({
+  const { selected } = selectAnalyzers({
     pack,
     stack,
     analyzers: pass.analyzers,

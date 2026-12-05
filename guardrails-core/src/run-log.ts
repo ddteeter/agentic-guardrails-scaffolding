@@ -164,7 +164,7 @@ interface AnalyzerRun {
   ms: number;
 }
 
-interface AnalyzerSkip {
+export interface AnalyzerSkip {
   tool: string;
   provider: string;
   why: SkipReason;

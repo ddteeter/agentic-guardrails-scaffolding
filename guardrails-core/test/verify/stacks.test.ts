@@ -21,6 +21,7 @@ import {
   type Analyzer,
   isAnalyzerSelected,
   runVerify,
+  selectAnalyzers,
   stackPacks,
   type VerifyOptions,
 } from '../../src/verify/index.js';
@@ -719,5 +720,97 @@ describe('isAnalyzerSelected', () => {
 
   it('does not count a changed-files analyzer then', () => {
     expect(isAnalyzerSelected('eslint', selection)).toBe(false);
+  });
+});
+
+describe('selectAnalyzers: why each one it skips was skipped (#284)', () => {
+  const TOOLS: readonly ToolSpec[] = [
+    { tool: 'lint', scope: 'changed-files' },
+    { tool: 'graph', scope: 'whole-project', minRung: 'commit' },
+    { tool: 'mutate', scope: 'changed-files', minRung: 'push' },
+  ];
+  const PACK = recordingPack('typescript', '.ts', TOOLS, []);
+  const BASE: Parameters<typeof selectAnalyzers>[0] = {
+    pack: PACK,
+    stack: WEB,
+    analyzers: {},
+    analyzerRungs: {},
+    declared: new Set<string>(),
+    profile: 'push',
+    hasChangedFiles: true,
+    runsWholeProject: true,
+  };
+
+  function selectedTools(over: Partial<typeof BASE>): string[] {
+    return selectAnalyzers({ ...BASE, ...over }).selected.map(
+      ({ analyzer }) => analyzer.tool,
+    );
+  }
+
+  it('skips nothing when every analyzer runs, and keeps table order', () => {
+    expect(selectAnalyzers(BASE).skipped).toEqual([]);
+    expect(selectedTools({})).toEqual(['lint', 'graph', 'mutate']);
+  });
+
+  it('says off for an analyzer the repository turned off', () => {
+    expect(selectAnalyzers({ ...BASE, analyzers: { lint: 'off' } })).toEqual({
+      selected: [
+        expect.objectContaining({ analyzer: PACK.analyzers[1] }),
+        expect.objectContaining({ analyzer: PACK.analyzers[2] }),
+      ],
+      skipped: [{ tool: 'lint', provider: 'lint-provider', why: 'off' }],
+    });
+  });
+
+  it('says rung for an analyzer whose floor is above this rung', () => {
+    expect(selectAnalyzers({ ...BASE, profile: 'stop' }).skipped).toEqual([
+      { tool: 'graph', provider: 'graph-provider', why: 'rung' },
+      { tool: 'mutate', provider: 'mutate-provider', why: 'rung' },
+    ]);
+    expect(selectedTools({ profile: 'stop' })).toEqual(['lint']);
+  });
+
+  it('reads a rung override as the floor', () => {
+    expect(
+      selectAnalyzers({ ...BASE, analyzerRungs: { lint: 'ci' } }).skipped,
+    ).toEqual([{ tool: 'lint', provider: 'lint-provider', why: 'rung' }]);
+  });
+
+  it('says no-files for a changed-files analyzer with no file to read', () => {
+    expect(
+      selectAnalyzers({ ...BASE, hasChangedFiles: false }).skipped,
+    ).toEqual([
+      { tool: 'lint', provider: 'lint-provider', why: 'no-files' },
+      { tool: 'mutate', provider: 'mutate-provider', why: 'no-files' },
+    ]);
+    expect(selectedTools({ hasChangedFiles: false })).toEqual(['graph']);
+  });
+
+  it('says no-trigger for a whole-project analyzer nothing triggered', () => {
+    expect(
+      selectAnalyzers({ ...BASE, runsWholeProject: false }).skipped,
+    ).toEqual([
+      { tool: 'graph', provider: 'graph-provider', why: 'no-trigger' },
+    ]);
+    expect(selectedTools({ runsWholeProject: false })).toEqual([
+      'lint',
+      'mutate',
+    ]);
+  });
+
+  it('gives the first reason that holds: off, then rung, then the trigger', () => {
+    expect(
+      selectAnalyzers({
+        ...BASE,
+        analyzers: { graph: 'off' },
+        profile: 'stop',
+        hasChangedFiles: false,
+        runsWholeProject: false,
+      }).skipped,
+    ).toEqual([
+      { tool: 'lint', provider: 'lint-provider', why: 'no-files' },
+      { tool: 'graph', provider: 'graph-provider', why: 'off' },
+      { tool: 'mutate', provider: 'mutate-provider', why: 'rung' },
+    ]);
   });
 });
