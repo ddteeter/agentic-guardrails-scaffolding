@@ -197,6 +197,27 @@ describe('parseFallowDupesJson', () => {
     expect(first?.message).toContain('Duplicated code, also at src/b.ts:1');
   });
 
+  it('ends the message by saying a reshape is not a fix', () => {
+    // The gate's clone evidence check (clone-check.ts) re-blocks a group that
+    // stops matching while both copies remain, so the finding says so up
+    // front rather than leaving the fixer to learn it from a second block.
+    const [first] = parseFallowDupesJson(
+      report([
+        {
+          instances: [
+            { file: 'src/a.ts', start_line: 1 },
+            { file: 'src/b.ts', start_line: 1 },
+          ],
+        },
+      ]),
+      ['src/a.ts'],
+    );
+
+    expect(first?.message).toMatch(
+      /likely to diverge\. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed\.$/,
+    );
+  });
+
   it('caps how many sibling sites one message names', () => {
     // A generated file matching itself dozens of times must not become the
     // whole manifest.

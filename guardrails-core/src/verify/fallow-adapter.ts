@@ -65,6 +65,13 @@ import { DUPLICATION_RULE, type Violation } from '../violation.js';
  *  than silently routing findings nowhere. */
 const RULE_ID = DUPLICATION_RULE;
 
+/** Appended to every fallow clone message. Only this detector's groups go
+ *  through the gate's clone evidence check (`clone-check.ts`), so the
+ *  sentence lives here rather than in the shared `clone-message.ts`. */
+const RESHAPE_IS_NOT_A_FIX =
+  'Editing a copy until the match breaks is not a fix: the gate checks that ' +
+  'a copy was removed.';
+
 interface CloneInstance {
   file: string;
   start_line: number;
@@ -125,7 +132,12 @@ function toViolations(group: CloneGroup): Violation[] {
     line: instance.start_line,
     size,
   }));
-  return cloneViolations(sites, { ruleId: RULE_ID, tool: 'dupes' });
+  return cloneViolations(sites, { ruleId: RULE_ID, tool: 'dupes' }).map(
+    (violation) => ({
+      ...violation,
+      message: `${violation.message} ${RESHAPE_IS_NOT_A_FIX}`,
+    }),
+  );
 }
 
 /**

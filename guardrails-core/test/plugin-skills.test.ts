@@ -48,6 +48,30 @@ describe('guardrails-plugin skills', () => {
     expect(thorough).toContain('crushing-mutants');
   });
 
+  it('ships the duplication skill and tells both fixers a reshape is not a fix', () => {
+    // A clone finding routes to the thorough tier (loose class), and the gate
+    // re-blocks a copy edited until the detector stops matching, so both
+    // prompts have to say so before the fixer spends an attempt on it.
+    expect(skillNames()).toContain('removing-duplication');
+    const thorough = readFileSync(
+      path.join(pluginDirectory, 'agents', 'guardrail-fixer-thorough.md'),
+      'utf8',
+    );
+    expect(thorough).toContain('removing-duplication');
+    for (const agent of ['guardrail-fixer.md', 'guardrail-fixer-thorough.md']) {
+      const prompt = readFileSync(
+        path.join(pluginDirectory, 'agents', agent),
+        'utf8',
+      ).replaceAll(/\s+/g, ' ');
+      expect(prompt, agent).toContain(
+        'Editing a copy until the match breaks is not a fix',
+      );
+      expect(prompt, agent).toContain(
+        'the gate checks that a copy was removed',
+      );
+    }
+  });
+
   it('emits each skill as a committed doc for surfaces without skills', () => {
     // Copilot has no skill mechanism, and its cloud agent reads from the default
     // branch — so the same content ships as a generated, COMMITTED doc.

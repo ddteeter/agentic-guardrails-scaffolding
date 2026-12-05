@@ -22,13 +22,24 @@
  * tarball: `init` never copies it, because the reader has not run `init` yet.
  */
 
-import { type Violation, withDerived } from './violation.js';
+import {
+  CLONE_RESHAPED_RULE,
+  DUPLICATION_RULE,
+  type Violation,
+  withDerived,
+} from './violation.js';
+
+const DUPLICATION_GUIDANCE = 'docs/guardrails/removing-duplication.md';
 
 /**
-rule-id prefix → repo-relative guidance doc. Longest match wins.
+rule-id prefix → repo-relative guidance doc. First match wins. The clone rules
+are whole rule ids, so the rest of the `fallow/` family (complexity) does not
+pick up the duplication doc.
 */
 const GUIDANCE: readonly (readonly [string, string])[] = [
   ['stryker/', 'docs/guardrails/crushing-mutants.md'],
+  [DUPLICATION_RULE, DUPLICATION_GUIDANCE],
+  [CLONE_RESHAPED_RULE, DUPLICATION_GUIDANCE],
 ];
 
 function guidanceFor(ruleId: string): string | undefined {
