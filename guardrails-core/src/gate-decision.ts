@@ -623,6 +623,83 @@ function isNetDamage(delta: ViolationDelta | undefined): boolean {
   );
 }
 
+/**
+ * The release: the main agent received the escalation pointer on the
+ * preceding blocked Stop. If it still cannot resolve the violation, release
+ * this retry and leave the commit/CI gate as the hard backstop. Without this
+ * terminal state, resetting attempts after escalation restarts the fixer
+ * ladder forever.
+ */
+function releaseDecision(input: GateInput): GateDecision {
+  const { violations, session } = input;
+  return {
+    outcome: 'release',
+    block: false,
+    message: escalationPointer({
+      violations,
+      manifestPath: input.manifestPath,
+    }),
+    nextSession: session,
+    nextRecurrence: input.recurrence,
+    log: logEntry({
+      outcome: 'release',
+      violations,
+      attempt: session.attempts,
+    }),
+  };
+}
+
+/**
+ * A manifest holding `clone-reshaped` findings escalates at once (#287):
+ * they are the main agent's to resolve, never a fixer's (see
+ * `cloneReshapedPointer`), so no fixer is named and no attempt is charged.
+ * The session is marked escalated like any escalation, so the next retry is
+ * released. `undefined` when there are none.
+ *
+ * The caller writes only those findings to the manifest; the rest are
+ * counted here, so the pointer can say they exist.
+ */
+function cloneReshapedDecision(input: GateInput): GateDecision | undefined {
+  const { violations, session } = input;
+  const reshaped = violations.filter(
+    (violation) => violation.ruleId === CLONE_RESHAPED_RULE,
+  ).length;
+  if (reshaped === 0) {
+    return undefined;
+  }
+  const waiting = violations.length - reshaped;
+  const held =
+    waiting === 0
+      ? ''
+      : ` ${String(waiting)} other finding(s) are not in that manifest.`;
+  return {
+    outcome: 'escalate',
+    block: true,
+    message:
+      `${cloneReshapedPointer(reshaped, input.manifestPath)}${held} ` +
+      `Then try to stop again.`,
+    nextSession: { ...session, escalated: true },
+    nextRecurrence: input.recurrence,
+    log: logEntry({
+      outcome: 'escalate',
+      violations,
+      attempt: session.attempts,
+    }),
+  };
+}
+
+/**
+ * The decisions taken before the fixer ladder is consulted: the release of a
+ * retry after an escalation, then a manifest that goes straight to the main
+ * agent. `undefined` when neither applies.
+ */
+function beforeTheLadder(input: GateInput): GateDecision | undefined {
+  if (input.isRetry === true && input.session.escalated === true) {
+    return releaseDecision(input);
+  }
+  return cloneReshapedDecision(input);
+}
+
 export function decideGate(input: GateInput): GateDecision {
   const {
     violations,
@@ -645,23 +722,9 @@ export function decideGate(input: GateInput): GateDecision {
     };
   }
 
-  // The main agent received the escalation pointer on the preceding blocked
-  // Stop. If it still cannot resolve the violation, release this retry and
-  // leave the commit/CI gate as the hard backstop. Without this terminal state,
-  // resetting attempts after escalation restarts the fixer ladder forever.
-  if (isRetry && session.escalated) {
-    return {
-      outcome: 'release',
-      block: false,
-      message: escalationPointer({ violations, manifestPath }),
-      nextSession: session,
-      nextRecurrence: recurrence,
-      log: logEntry({
-        outcome: 'release',
-        violations,
-        attempt: session.attempts,
-      }),
-    };
+  const early = beforeTheLadder(input);
+  if (early !== undefined) {
+    return early;
   }
 
   // A later user turn gets a fresh bounded attempt rather than permanently

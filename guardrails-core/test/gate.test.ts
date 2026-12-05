@@ -14,6 +14,11 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import {
+  loadCloneRecord,
+  type RecordedGroup,
+  saveCloneRecord,
+} from '../src/clone-check.js';
 import type { Exec, ExecResult } from '../src/exec.js';
 import {
   runCommitGate,
@@ -2165,5 +2170,168 @@ describe('runCommitGate: the push rung remembers a tree it passed', () => {
       profile: 'ci',
     });
     expect(eslintRuns()).toBe(4);
+  });
+});
+
+/**
+ * A recorded group of `src/a.ts` and `src/b.ts`, lines 1 to 3, as the Stop
+ * gate keeps it under session `sid` (#287).
+ */
+const RECORDED_GROUP: RecordedGroup = {
+  lineCount: 3,
+  isReported: false,
+  instances: [
+    { file: 'src/a.ts', start: 1, end: 3, blob: 'OLD' },
+    { file: 'src/b.ts', start: 1, end: 3, blob: 'SAME' },
+  ],
+};
+
+/**
+ * A Stop gate that runs `dupes` (moved to this rung) over a repo whose
+ * changed file is `src/foo.ts`. Git answers `hashes` for `hash-object`, and
+ * reports `src/a.ts` edited inside its span from blob OLD to NEW; fallow
+ * reports `groups`; eslint reports one error when `isViolating`.
+ */
+function cloneStop(scenario: {
+  hashes: Record<string, string>;
+  groups: readonly object[];
+  isViolating?: boolean;
+}): StopGateOptions {
+  mkdirSync(path.join(root, 'src'), { recursive: true });
+  writeFileSync(path.join(root, 'src', 'a.ts'), 'one\nTWO\nthree\n');
+  writeFileSync(path.join(root, 'src', 'b.ts'), 'one\ntwo\nthree\n');
+  const answers: Record<string, string> = {
+    'git diff --no-color --no-ext-diff -U0 OLD NEW':
+      '@@ -2 +2 @@\n-two\n+TWO\n',
+    'git cat-file -p OLD': 'one\ntwo\nthree\n',
+    'fallow dupes --format json --quiet': JSON.stringify({
+      kind: 'dupes',
+      clone_groups: scenario.groups,
+    }),
+  };
+  for (const [file, blob] of Object.entries(scenario.hashes)) {
+    answers[`git hash-object -w -- ${file}`] = `${blob}\n`;
+  }
+  const exec = makeExec((line) => {
+    const answer = answers[line];
+    if (answer !== undefined) return ok(answer);
+    if (line.includes('--git-path')) return ok('.git/index');
+    if (line.includes('write-tree')) return ok('TREE1\n');
+    if (line.includes('merge-base')) return ok('BASESHA\n');
+    if (line.includes('--name-only')) return ok('src/foo.ts');
+    if (line.includes('eslint'))
+      return ok(scenario.isViolating === true ? eslintError() : '[]');
+    if (line.includes('--showConfig'))
+      return ok(JSON.stringify({ files: ['src/foo.ts'] }));
+    return ok('');
+  });
+  return {
+    ...options(exec),
+    resolveBin: (tool) => tool,
+    analyzers: { dupes: 'required' },
+    analyzerRungs: { dupes: 'stop' },
+  };
+}
+
+function seedCloneRecord(): void {
+  saveCloneRecord(stateDirectory(root), 'sid', [RECORDED_GROUP]);
+}
+
+describe('runStopGate: the clone record, where dupes runs at this rung (#287)', () => {
+  it('records the clone group it blocks on', async () => {
+    const result = await runStopGate(
+      cloneStop({
+        hashes: { 'src/foo.ts': 'FOO', 'src/b.ts': 'SAME' },
+        groups: [
+          {
+            line_count: 3,
+            instances: [
+              { file: 'src/foo.ts', start_line: 1, end_line: 3 },
+              { file: 'src/b.ts', start_line: 1, end_line: 3 },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(result.decision.outcome).toBe('delegate');
+    expect(loadCloneRecord(stateDirectory(root), 'sid')).toEqual([
+      {
+        lineCount: 3,
+        isReported: false,
+        instances: [
+          { file: 'src/foo.ts', start: 1, end: 3, blob: 'FOO' },
+          { file: 'src/b.ts', start: 1, end: 3, blob: 'SAME' },
+        ],
+      },
+    ]);
+  });
+
+  it('escalates a reshape to the main agent and writes only it to the manifest', async () => {
+    seedCloneRecord();
+
+    const { decision } = await runStopGate(
+      cloneStop({
+        hashes: { 'src/a.ts': 'NEW', 'src/b.ts': 'SAME' },
+        groups: [],
+        isViolating: true,
+      }),
+    );
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.fixerAgent).toBeUndefined();
+    expect(decision.message).toContain(
+      '1 other finding(s) are not in that manifest.',
+    );
+    expect(
+      readViolations(stateDirectory(root), 'sid').map(
+        (violation) => violation.ruleId,
+      ),
+    ).toEqual(['guardrails/clone-reshaped', 'guardrails/clone-reshaped']);
+    expect(
+      loadCloneRecord(stateDirectory(root), 'sid').map(
+        (group) => group.isReported,
+      ),
+    ).toEqual([true]);
+  });
+
+  it('deletes the record on a clean stop', async () => {
+    seedCloneRecord();
+
+    // The group is still reported, but outside the changed files: kept by
+    // the check, and nothing blocks.
+    const { decision } = await runStopGate(
+      cloneStop({
+        hashes: { 'src/a.ts': 'OLD', 'src/b.ts': 'SAME' },
+        groups: [
+          {
+            line_count: 3,
+            instances: [
+              { file: 'src/a.ts', start_line: 1, end_line: 3 },
+              { file: 'src/b.ts', start_line: 1, end_line: 3 },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(decision.outcome).toBe('clean');
+    expect(existsSync(path.join(stateDirectory(root), 'sid.clones.json'))).toBe(
+      false,
+    );
+  });
+
+  it('leaves the record alone on a cached clean tree, which runs no verify', async () => {
+    const stop = cloneStop({ hashes: {}, groups: [] });
+    await runStopGate(stop);
+    seedCloneRecord();
+
+    const { decision } = await runStopGate(stop);
+
+    expect(decision.outcome).toBe('clean');
+    expect(readDecisions(stateDirectory(root)).at(-1)?.cached).toBe(true);
+    expect(loadCloneRecord(stateDirectory(root), 'sid')).toEqual([
+      RECORDED_GROUP,
+    ]);
   });
 });

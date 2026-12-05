@@ -914,6 +914,25 @@ function reportReleases(
 }
 
 /**
+ * What a clean Stop leaves behind: the tree it verified, when the fingerprint
+ * could be taken, and no clone record, since the loop that record measured
+ * is over. A cached clean tree ran no verify and no clone check, so it
+ * leaves the record as it was.
+ */
+function settleCleanStop(
+  directory: string,
+  sessionId: string,
+  outcome: GateDecision['outcome'],
+  tree: { fingerprint: string | undefined; isUnchanged: boolean },
+): void {
+  if (outcome !== 'clean') return;
+  if (tree.fingerprint !== undefined) {
+    saveCleanTree(directory, tree.fingerprint);
+  }
+  if (!tree.isUnchanged) saveCloneRecord(directory, sessionId, []);
+}
+
+/**
  * The stop gate, with its row in the machine-wide run log (#176): every turn,
  * a cached one and one with nothing to mutate included (#284).
  */
@@ -1039,6 +1058,7 @@ async function stopGate(
     ? present.filter((finding) => !baseline.has(findingKey(finding)))
     : [];
 
+  let cloneReport: CloneGroup[] | undefined;
   const verifyOptions = {
     repoRoot,
     baseBranch,
@@ -1051,6 +1071,9 @@ async function stopGate(
     ...forwardedMutationSettings(options),
     mutationLock: options.mutationLock,
     onMutationRun: recorder.onMutationRun,
+    onCloneReport: (groups: CloneGroup[]) => {
+      cloneReport = groups;
+    },
   };
   // The branch's change set, for the row (#284): the untracked files were
   // listed and read for the audit above, so they are not listed or read twice.
@@ -1084,18 +1107,31 @@ async function stopGate(
   const found = verified?.violations ?? [];
   const violations = blockingViolations(found);
   const advisories = advisoryViolations(found);
+  const reshaped = await cloneEvidence({
+    exec,
+    repoRoot,
+    rung: 'stop',
+    session: sessionId,
+    id: sessionId,
+    groups: cloneReport,
+    violations,
+  });
   // Guidance rides on the violation so it reaches the fixer through the
   // manifest — the one channel every runtime reads. `runVerify`'s violations
   // are already attributed; `withPackages` is idempotent, so re-applying is a
   // no-op — this call is what attributes the audit-derived findings, which
   // carry files too.
   const combined = forTheFixer(
-    [...violations, ...auditFindings.map((finding) => toViolation(finding))],
+    [
+      ...violations,
+      ...reshaped,
+      ...auditFindings.map((finding) => toViolation(finding)),
+    ],
     repoRoot,
     options.stacks,
   );
 
-  writeViolations(directory, sessionId, combined);
+  writeViolations(directory, sessionId, manifestEntries(combined));
 
   // Resolved BEFORE the decision, because the overlap is one of its inputs: a
   // commit-rung fixer already editing these files is the one fact that turns
@@ -1132,9 +1168,10 @@ async function stopGate(
     ...decision.log,
     ...(isUnchanged && { cached: true }),
   });
-  if (fingerprint !== undefined && decision.outcome === 'clean') {
-    saveCleanTree(directory, fingerprint);
-  }
+  settleCleanStop(directory, sessionId, decision.outcome, {
+    fingerprint,
+    isUnchanged,
+  });
   // `fixerAgent` is set on exactly the outcomes that ask for a spawn, so it is
   // the whole condition: a decision that names nobody releases this rung's
   // claim, and one that names somebody takes or defers it.
@@ -1282,8 +1319,20 @@ function isRememberedPass(
   );
 }
 
-function isCloneReshaped(violation: Violation): boolean {
-  return violation.ruleId === CLONE_RESHAPED_RULE;
+function cloneReshapedOf(violations: readonly Violation[]): Violation[] {
+  return violations.filter(
+    (violation) => violation.ruleId === CLONE_RESHAPED_RULE,
+  );
+}
+
+/**
+ * What a block's manifest holds, at either rung: its `clone-reshaped`
+ * findings when it has any, which go to the main agent while the rest wait
+ * for the next attempt (#287); otherwise everything.
+ */
+function manifestEntries(combined: readonly Violation[]): readonly Violation[] {
+  const reshaped = cloneReshapedOf(combined);
+  return reshaped.length === 0 ? combined : reshaped;
 }
 
 /**
@@ -1302,7 +1351,7 @@ function directBlock(
   },
   combined: readonly Violation[],
 ): CommitDirect | undefined {
-  const reshaped = combined.filter((violation) => isCloneReshaped(violation));
+  const reshaped = cloneReshapedOf(combined);
   if (reshaped.length === 0) return undefined;
   const { directory, manifestId, manifestPath, owner } = manifest;
   writeViolations(directory, manifestId, reshaped);

@@ -973,3 +973,81 @@ describe('leaseWaitNote', () => {
     expect(note).not.toContain('e.ts');
   });
 });
+
+describe('decideGate — clone-reshaped goes to the main agent (#287)', () => {
+  const reshaped = v({
+    ruleId: 'guardrails/clone-reshaped',
+    file: 'src/a.ts',
+    tool: 'dupes',
+  });
+
+  it('escalates on the first attempt, naming no fixer', () => {
+    const decision = decideGate(
+      input({ violations: [reshaped, { ...reshaped, file: 'src/b.ts' }] }),
+    );
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.block).toBe(true);
+    expect(decision.fixerAgent).toBeUndefined();
+    expect(decision.log.fixer).toBeUndefined();
+    expect(decision.message).toBe(
+      `2 guardrails/clone-reshaped finding(s) written to ${manifestPath}: ` +
+        'these blocks were edited until the duplication detector stopped ' +
+        'matching, and the copies are still there. Read that manifest and ' +
+        'resolve them yourself; do NOT spawn a fixer. Extract the shared ' +
+        'code and call it from every copy, make one site call the other, or ' +
+        'delete a copy. If the similarity is accidental, restore the ' +
+        'original and ask the developer for a sanction. Then try to stop ' +
+        'again.',
+    );
+  });
+
+  it('charges no attempt, and marks the session escalated', () => {
+    const session = { ...createSession(), attempts: 2 };
+
+    const decision = decideGate(input({ violations: [reshaped], session }));
+
+    expect(decision.nextSession).toEqual({ ...session, escalated: true });
+    expect(decision.log).toEqual({
+      outcome: 'escalate',
+      fixer: undefined,
+      attempt: 2,
+      violations: 1,
+      rules: { 'guardrails/clone-reshaped': 1 },
+      introduced: 0,
+      resolved: 0,
+      stalled: false,
+    });
+  });
+
+  it('counts the findings it leaves out of the manifest', () => {
+    const decision = decideGate(
+      input({ violations: [reshaped, v({ ruleId: 'no-console' })] }),
+    );
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message).toContain(
+      'ask the developer for a sanction. 1 other finding(s) are not in that ' +
+        'manifest. Then try to stop again.',
+    );
+    expect(decision.log.rules).toEqual({
+      'guardrails/clone-reshaped': 1,
+      'no-console': 1,
+    });
+  });
+
+  it('is released on the next retry, as any escalation is', () => {
+    const first = decideGate(input({ violations: [reshaped] }));
+
+    const retry = decideGate(
+      input({
+        violations: [v({ ruleId: 'no-console' })],
+        session: first.nextSession,
+        isRetry: true,
+      }),
+    );
+
+    expect(retry.outcome).toBe('release');
+    expect(retry.block).toBe(false);
+  });
+});
