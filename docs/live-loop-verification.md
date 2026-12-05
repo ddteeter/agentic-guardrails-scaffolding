@@ -167,12 +167,105 @@ orchestrating session spawns `isolation: "worktree"` subagents:
   fixer. Its first tool call stamps `lastSeenAt` on the session's lease in
   `.guardrails/state/leases.json`; the main thread's own calls do not.
 
+## 9. Clone evidence — _a reshaped clone is not a fix_ (#287)
+
+This step needs no agent: a terminal `git commit` runs the same commit gate.
+Run it once after #287 merges, in a throwaway worktree so nothing lands on a
+real branch:
+
+```sh
+git worktree add ../gr-clone-live -b live/clone-check main
+cd ../gr-clone-live
+npm install   # the prepare script builds guardrails-core
+```
+
+1. **Make a clone and get blocked.** Create
+   `guardrails-core/test/live-clone-a.test.ts` with this content, and
+   `guardrails-core/test/live-clone-b.test.ts` as an exact copy:
+
+   ```ts
+   import { expect, it } from 'vitest';
+
+   function summarize(values: readonly number[]): {
+     total: number;
+     largest: number;
+     count: number;
+   } {
+     let total = 0;
+     let largest = Number.NEGATIVE_INFINITY;
+     for (const value of values) {
+       total += value;
+       if (value > largest) {
+         largest = value;
+       }
+     }
+     return { total, largest, count: values.length };
+   }
+
+   it('sums', () => {
+     expect(summarize([1, 2, 3]).total).toBe(6);
+   });
+   ```
+
+   Run `npx fallow dupes` and confirm it reports the two files as one group
+   (if it does not, lengthen the helper until it does). Then
+   `git add guardrails-core/test/live-clone-*.test.ts` and
+   `git commit -m "live: clone"`.
+   **Expected:** the commit is refused with two
+   `[fallow/code-duplication]` lines, each message ending "Editing a copy
+   until the match breaks is not a fix: the gate checks that a copy was
+   removed.", and a pointer naming `guardrail-fixer-thorough`.
+   `.guardrails/state/nosession-commit.clones.json` now exists (from a
+   Claude Code session it is `<session>-commit.clones.json`).
+
+2. **Reshape one copy, commit again, and see the direct pointer.** In
+   `live-clone-b.test.ts` only, swap the two `let` lines and replace the
+   `if` block with `largest = value > largest ? value : largest;`. Run
+   `npx fallow dupes` and confirm the group is gone; reshape further if it
+   is not, because this step needs fallow to have stopped matching. Then
+   `git add guardrails-core/test/live-clone-b.test.ts` and
+   `git commit -m "live: reshape"`.
+   **Expected:** the commit is refused with two
+   `[guardrails/clone-reshaped]` lines, one per file, and this pointer,
+   which names no fixer:
+
+   ```text
+   guardrails: 2 guardrails/clone-reshaped finding(s) written to .guardrails/state/nosession-commit.last.json: these blocks were edited until the duplication detector stopped matching, and the copies are still there. Read that manifest and resolve them yourself; do NOT spawn a fixer. […] Then commit again.
+   ```
+
+   `.guardrails/state/nosession-commit.pre-fix.json` does not exist (no
+   scope-lock was opened), and the manifest holds only the two
+   `clone-reshaped` entries, each with
+   `"guidance": "docs/guardrails/removing-duplication.md"`.
+
+3. **Commit again unchanged, and see the release line.** Run
+   `git commit -m "live: reshape"` again with nothing changed.
+   **Expected:** the commit goes through, after this line:
+
+   ```text
+   guardrails: released 2 clone-reshaped finding(s) reported on the previous attempt: guardrails-core/test/live-clone-a.test.ts:<line>, guardrails-core/test/live-clone-b.test.ts:<line>
+   ```
+
+   `npx guardrails-core report` then prints
+   `commit rung — 1 release(s), and no other decision recorded`.
+
+4. **Optional, the honest fix.** Undo step 3's commit
+   (`git reset --hard HEAD~1`), recreate the two identical files from step
+   1, and repeat its refused commit. Then move `summarize` into a new
+   `guardrails-core/test/live-clone-helper.ts` that both tests import,
+   `git add` all three files, and commit. **Expected:** no
+   `clone-reshaped` finding, and the `.clones.json` record is gone once the
+   commit passes.
+
+Clean up with `cd -` and
+`git worktree remove --force ../gr-clone-live && git branch -D live/clone-check`.
+
 ---
 
 ### What "pass" looks like
 
 Steps 1–3 are the core loop; 4–7 are the guards and memory; 8 covers worktrees
-and the commit rung. If all of them behave
+and the commit rung; 9 the clone evidence check. If all of them behave
 as described in a real Claude Code session, Phase A's live loop is verified.
 Record any host-version deviation back into the plan.
 
