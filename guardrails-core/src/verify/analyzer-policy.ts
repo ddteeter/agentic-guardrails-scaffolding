@@ -73,8 +73,9 @@ const RUNG_NAMES: ReadonlySet<unknown> = new Set<unknown>(
  * - `rung`: its floor is above this rung;
  * - `no-files`: it reads the change set, and the stack's share is empty;
  * - `no-trigger`: it reads the whole project, and nothing triggered it;
- * - `undeclared`: it is enabled, but its provider is not declared
- *   (`VerifyResult.skippedAnalyzers`).
+ * - `undeclared`: it was selected, but its provider is not declared and it
+ *   could not be started, so it ran nothing and said nothing. One whose
+ *   declared provider could not be started is reported missing, and run.
  */
 const SKIP_REASONS = [
   'off',

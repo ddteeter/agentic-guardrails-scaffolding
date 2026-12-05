@@ -893,3 +893,50 @@ describe('runVerify: what each analyzer took, and what it skipped (#284)', () =>
     expect(lint?.ms).toBeLessThan(60_000);
   });
 });
+
+describe('runVerify: an analyzer that could not be started (#284)', () => {
+  const TOOLS: readonly ToolSpec[] = [
+    { tool: 'lint', scope: 'changed-files', spawns: 'lint-bin' },
+  ];
+
+  async function checked(declared: readonly string[], failing: string[]) {
+    return runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec: gitExec(['a.ts'], failing),
+      changedScope: 'staged',
+      profile: 'stop',
+      readSource: nothing,
+      declaredProviders: new Set(declared),
+      packs: [recordingPack('typescript', '.ts', TOOLS, [])],
+      now: ticking(0, 4),
+    });
+  }
+
+  it('is skipped as undeclared, and not ran, when nobody asked for it', async () => {
+    const result = await checked([], ['lint-bin']);
+    expect(result.analyzers).toEqual({
+      ran: [],
+      skipped: [{ tool: 'lint', provider: 'lint-provider', why: 'undeclared' }],
+    });
+  });
+
+  it('ran, when its undeclared provider could be started', async () => {
+    const result = await checked([], []);
+    expect(result.analyzers).toEqual({
+      ran: [{ tool: 'lint', provider: 'lint-provider', ms: 4 }],
+      skipped: [],
+    });
+  });
+
+  it('ran, and is reported missing, when its provider was declared', async () => {
+    const result = await checked(['lint-provider'], ['lint-bin']);
+    expect(result.analyzers).toEqual({
+      ran: [{ tool: 'lint', provider: 'lint-provider', ms: 4 }],
+      skipped: [],
+    });
+    expect(result.violations.map(({ ruleId }) => ruleId)).toContain(
+      'guardrails/analyzer-missing',
+    );
+  });
+});

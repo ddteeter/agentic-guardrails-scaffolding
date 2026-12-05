@@ -44,6 +44,14 @@ analyzers?: {
 type SkipReason = "off" | "rung" | "no-files" | "no-trigger" | "undeclared";
 ```
 
+`off`, `rung`, `no-files` and `no-trigger` come from `selectAnalyzers`.
+`undeclared` comes from `runStack` (owner, 2026-12-04): an analyzer that was
+selected, whose provider is not declared, and that could not be started ran
+nothing and said nothing, so it is skipped, not ran. One whose undeclared
+provider resolved is in `ran`; one whose declared provider could not be
+started is in `ran` too, beside its `analyzer-missing` violation. Each tool
+appears once.
+
 Each rung measures its own change set:
 
 | rung     | diff measured                                             |
@@ -74,8 +82,9 @@ is one commit.
 2. **Skip reasons out of `selectAnalyzers`** (`verify/index.ts`,
    `analyzer-policy.ts`). It returns the skipped analyzers with a
    `SkipReason` beside the selected ones. `isAnalyzerSelected` and the
-   existing `skippedAnalyzers` keep their meaning: the undeclared skips are
-   a subset of the new list. _Test:_ one case per reason. _Done:_ every
+   existing `skippedAnalyzers` keep their meaning. (`undeclared` is decided
+   in `runStack`, at step 3's level: see the note on `SkipReason`.) _Test:_
+   one case per reason. _Done:_ every
    existing verify test passes unchanged.
 3. **Timed analyzer runs** (`runStack`, `runVerify`). `VerifyOptions` takes
    an injectable `now()`, defaulting to `performance.now`, and `runStack`

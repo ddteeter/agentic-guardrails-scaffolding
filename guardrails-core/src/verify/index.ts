@@ -2928,16 +2928,21 @@ async function runStack(
     violations.push(
       ...(await analyzer.run(pass.options, pass.resolveBin, files, stack)),
     );
-    ran.push({
-      tool: analyzer.tool,
-      provider: analyzer.provider,
-      ms: Math.round(pass.now() - started),
-    });
-    if (missingProvider !== undefined && pass.failures.length > before) {
+    const name = { tool: analyzer.tool, provider: analyzer.provider };
+    const isUnstarted = pass.failures.length > before;
+    if (isUnstarted) {
+      if (missingProvider === undefined) {
+        // Not asked for, and not there: it ran nothing and said nothing, so
+        // the row says it was skipped (#284).
+        skipped.push({ ...name, why: 'undeclared' });
+        continue;
+      }
+      // Asked for: reported missing, and counted as run.
       violations.push(
         missingToolViolation(analyzer.tool, pack.installHint(missingProvider)),
       );
     }
+    ran.push({ ...name, ms: Math.round(pass.now() - started) });
   }
   return { violations, ran, skipped };
 }

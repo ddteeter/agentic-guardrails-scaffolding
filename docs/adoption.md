@@ -1290,8 +1290,9 @@ far` rather than `another checkout holds it`. The command runs with
   (the stop rung's clean-tree fingerprint, the push rung's memo).
   `analyzers.ran` lists each analyzer that ran, in run order, as
   `{tool, provider, ms}`, and `analyzers.skipped` each one it skipped, as
-  `{tool, provider, why}`, where `why` is `off`, `rung`, `no-files` or
-  `no-trigger`; a cached row has no `analyzers`. `head` is the commit it
+  `{tool, provider, why}`, where `why` is `off`, `rung`, `no-files`,
+  `no-trigger` or `undeclared` (its provider is not declared and it could
+  not be started); a cached row has no `analyzers`. `head` is the commit it
   ran on, `null` on a branch with no commit yet. `diff` is the size of the
   rung's own change set, `{files, tsFiles, added, removed}`: the staged
   files at the commit rung, and the working tree against the merge base,
