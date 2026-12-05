@@ -814,3 +814,82 @@ describe('selectAnalyzers: why each one it skips was skipped (#284)', () => {
     ]);
   });
 });
+
+/**
+A clock that answers `ticks` in turn, then NaN.
+*/
+function ticking(...ticks: number[]): () => number {
+  let index = 0;
+  return () => ticks[index++] ?? NaN;
+}
+
+describe('runVerify: what each analyzer took, and what it skipped (#284)', () => {
+  it('times each analyzer it ran, in run order, on the clock it is given', async () => {
+    const runs: Run[] = [];
+    const result = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec: gitExec(['web/a.ts', 'ios/b.swift']),
+      changedScope: 'staged',
+      profile: 'commit',
+      readSource: nothing,
+      declaredProviders: new Set<string>(),
+      stacks: [WEB, IOS],
+      packs: [
+        recordingPack('typescript', '.ts', WEB_TOOLS, runs),
+        recordingPack('swift', '.swift', IOS_TOOLS, runs),
+      ],
+      now: ticking(100, 130.4, 200, 260, 300, 301, 400, 1400),
+    });
+    expect(result.analyzers.ran).toEqual([
+      { tool: 'web-lint', provider: 'web-lint-provider', ms: 30 },
+      { tool: 'web-graph', provider: 'web-graph-provider', ms: 60 },
+      { tool: 'ios-lint', provider: 'ios-lint-provider', ms: 1 },
+      { tool: 'ios-graph', provider: 'ios-graph-provider', ms: 1000 },
+    ]);
+    expect(result.analyzers.skipped).toEqual([]);
+  });
+
+  it('lists what every stack skipped, with why', async () => {
+    const result = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec: gitExec(['web/a.ts']),
+      changedScope: 'staged',
+      profile: 'stop',
+      readSource: nothing,
+      declaredProviders: new Set<string>(),
+      stacks: [WEB, IOS],
+      packs: [
+        recordingPack('typescript', '.ts', WEB_TOOLS, []),
+        recordingPack('swift', '.swift', IOS_TOOLS, []),
+      ],
+      now: ticking(0, 5),
+    });
+    expect(result.analyzers).toEqual({
+      ran: [{ tool: 'web-lint', provider: 'web-lint-provider', ms: 5 }],
+      skipped: [
+        { tool: 'web-graph', provider: 'web-graph-provider', why: 'rung' },
+        { tool: 'ios-lint', provider: 'ios-lint-provider', why: 'no-files' },
+        { tool: 'ios-graph', provider: 'ios-graph-provider', why: 'rung' },
+      ],
+    });
+  });
+
+  it('times on the real clock when given none', async () => {
+    const result = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec: gitExec(['a.ts']),
+      changedScope: 'staged',
+      profile: 'stop',
+      readSource: nothing,
+      declaredProviders: new Set<string>(),
+      packs: [recordingPack('typescript', '.ts', WEB_TOOLS, [])],
+    });
+    const [lint] = result.analyzers.ran;
+    expect(lint?.tool).toBe('web-lint');
+    expect(lint?.ms).toBeGreaterThanOrEqual(0);
+    expect(lint?.ms).toBeLessThan(60_000);
+  });
+});

@@ -158,22 +158,26 @@ interface DiffPart {
   removed: number;
 }
 
-interface AnalyzerRun {
+/**
+An analyzer as the log names it: its tool, and the package that provides it.
+*/
+interface AnalyzerName {
   tool: string;
   provider: string;
+}
+
+export interface AnalyzerRun extends AnalyzerName {
   ms: number;
 }
 
-export interface AnalyzerSkip {
-  tool: string;
-  provider: string;
+export interface AnalyzerSkip extends AnalyzerName {
   why: SkipReason;
 }
 
 /**
 The analyzers a gate ran, in run order, and the ones it skipped (#284).
 */
-interface AnalyzersPart {
+export interface AnalyzersPart {
   ran: AnalyzerRun[];
   skipped: AnalyzerSkip[];
 }

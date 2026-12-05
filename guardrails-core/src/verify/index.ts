@@ -164,7 +164,12 @@ import {
   nodeSeedSeams,
   type SeedSettings,
 } from './seed-cache.js';
-import { type AnalyzerSkip, concurrencyOf } from '../run-log.js';
+import {
+  type AnalyzerRun,
+  type AnalyzerSkip,
+  type AnalyzersPart,
+  concurrencyOf,
+} from '../run-log.js';
 import {
   type MutationRunRecord,
   type RetestCounts,
@@ -339,6 +344,11 @@ export interface VerifyOptions {
    * missing. The sanction-integrity check runs either way.
    */
   stack?: string | undefined;
+  /**
+   * The clock each analyzer's run is timed on, in milliseconds (#284).
+   * Defaults to `performance.now`; injected in tests.
+   */
+  now?: (() => number) | undefined;
 }
 
 export interface VerifyResult {
@@ -360,6 +370,11 @@ export interface VerifyResult {
    * nothing was in mutation scope.
    */
   mutationRun?: MutationRunRecord;
+  /**
+   * The analyzers that ran, in run order, each with how long it took, and the
+   * ones skipped, each with why, across every stack (#284).
+   */
+  analyzers: AnalyzersPart;
 }
 
 /** `true` when a git invocation did not answer: it exited non-zero, or it was
@@ -2870,6 +2885,7 @@ interface StackPass {
   analyzers: Readonly<Record<string, AnalyzerMode>>;
   declared: ReadonlySet<string>;
   profile: Rung;
+  now: () => number;
 }
 
 /**
@@ -2881,7 +2897,7 @@ interface StackPass {
 async function runStack(
   { stack, pack }: RunnableStack,
   pass: StackPass,
-): Promise<Violation[]> {
+): Promise<{ violations: Violation[] } & AnalyzersPart> {
   const owned = pass.changed.filter(
     (file) => stackOf(file, pass.stacks) === stack,
   );
@@ -2891,7 +2907,7 @@ async function runStack(
       pack.isConfigFile(file) ||
       pack.isBuildInput?.(file) === true,
   );
-  const { selected } = selectAnalyzers({
+  const { selected, skipped } = selectAnalyzers({
     pack,
     stack,
     analyzers: pass.analyzers,
@@ -2905,18 +2921,25 @@ async function runStack(
       owned.length > 0,
   });
   const violations: Violation[] = [];
+  const ran: AnalyzerRun[] = [];
   for (const { analyzer, missingProvider } of selected) {
     const before = pass.failures.length;
+    const started = pass.now();
     violations.push(
       ...(await analyzer.run(pass.options, pass.resolveBin, files, stack)),
     );
+    ran.push({
+      tool: analyzer.tool,
+      provider: analyzer.provider,
+      ms: Math.round(pass.now() - started),
+    });
     if (missingProvider !== undefined && pass.failures.length > before) {
       violations.push(
         missingToolViolation(analyzer.tool, pack.installHint(missingProvider)),
       );
     }
   }
-  return violations;
+  return { violations, ran, skipped };
 }
 
 /**
@@ -3006,16 +3029,20 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
     analyzers,
     declared,
     profile,
+    now: options.now ?? (() => performance.now()),
   };
+  const checked: AnalyzersPart = { ran: [], skipped: [] };
   violations.push(
     ...(await withStagedGuard(options, changed, async () => {
       const found: Violation[] = [];
       for (const entry of selection.runnable) {
         const fromStack = await runStack(entry, pass);
+        checked.ran.push(...fromStack.ran);
+        checked.skipped.push(...fromStack.skipped);
         found.push(
           ...(options.stacks === undefined
-            ? fromStack
-            : stampedWith(fromStack, entry.stack)),
+            ? fromStack.violations
+            : stampedWith(fromStack.violations, entry.stack)),
         );
       }
       return found;
@@ -3052,5 +3079,6 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
       silentlySkippedIn(pack, stack, analyzers, declared),
     ),
     ...(mutationRun !== undefined && { mutationRun }),
+    analyzers: checked,
   };
 }
