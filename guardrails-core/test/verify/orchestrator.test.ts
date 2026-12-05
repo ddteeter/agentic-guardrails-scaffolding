@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import type { CloneGroup } from '../../src/clone-evidence.js';
 import type { Exec, ExecResult } from '../../src/exec.js';
 import { isRecord } from '../../src/is-record.js';
 import type { Rung } from '../../src/verify/analyzer-policy.js';
@@ -4808,6 +4809,80 @@ describe('runVerify: the dupes analyzer', () => {
 
   it('lists dupes among the known analyzer tools', () => {
     expect(ANALYZER_TOOLS).toContain('dupes');
+  });
+
+  it('hands the whole report’s clone groups to onCloneReport, once', async () => {
+    const { exec } = fakeExec();
+    const reports: CloneGroup[][] = [];
+    await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+      profile: 'commit',
+      analyzers: { dupes: 'required' },
+      readFile: () => Promise.resolve(emptyStrykerReport),
+      removeFile: () => Promise.resolve(),
+      onCloneReport: (groups) => {
+        reports.push(groups);
+      },
+    });
+
+    expect(reports).toEqual([
+      [
+        {
+          lineCount: 7,
+          instances: [
+            { file: 'src/new.ts', start: 3, end: 9 },
+            { file: 'src/other.ts', start: 18, end: 24 },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('does not call onCloneReport when fallow printed no report', async () => {
+    // "No report" is not "every group is gone": a crashed fallow must not
+    // read to the clone record as a tree where every clone was resolved.
+    const { exec } = fakeExec({
+      'fallow dupes --format json --quiet': {
+        stdout: 'thread panicked',
+        stderr: '',
+        code: 101,
+      },
+    });
+    const reports: CloneGroup[][] = [];
+    await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+      profile: 'commit',
+      analyzers: { dupes: 'required' },
+      readFile: () => Promise.resolve(emptyStrykerReport),
+      removeFile: () => Promise.resolve(),
+      onCloneReport: (groups) => {
+        reports.push(groups);
+      },
+    });
+
+    expect(reports).toEqual([]);
+  });
+
+  it('does not call onCloneReport when dupes is off', async () => {
+    const { exec } = fakeExec();
+    const reports: CloneGroup[][] = [];
+    await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+      profile: 'commit',
+      readFile: () => Promise.resolve(emptyStrykerReport),
+      removeFile: () => Promise.resolve(),
+      onCloneReport: (groups) => {
+        reports.push(groups);
+      },
+    });
+
+    expect(reports).toEqual([]);
   });
 });
 

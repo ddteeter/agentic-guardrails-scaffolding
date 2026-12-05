@@ -50,6 +50,10 @@
  * already, so no `path.relative` is applied.
  */
 
+import type {
+  CloneGroup as EvidenceGroup,
+  CloneSpan,
+} from '../clone-evidence.js';
 import { parseJsonText } from '../json-file.js';
 import { cloneViolations } from './clone-message.js';
 import { isRecord } from './report-shape.js';
@@ -64,6 +68,7 @@ const RULE_ID = DUPLICATION_RULE;
 interface CloneInstance {
   file: string;
   start_line: number;
+  end_line?: unknown;
 }
 
 interface CloneGroup {
@@ -98,6 +103,15 @@ function isDupesReport(value: unknown): value is { clone_groups: unknown[] } {
 }
 
 /**
+Every usable group of a dupes report; `undefined` when stdout is not one.
+*/
+function usableGroups(stdout: string): CloneGroup[] | undefined {
+  const { parsed } = parseJsonText(stdout);
+  if (!isDupesReport(parsed)) return undefined;
+  return parsed.clone_groups.filter((group) => isCloneGroup(group));
+}
+
+/**
  * One violation per instance, each naming the OTHER sites in its group, in
  * the words every clone detector's findings share (`clone-message.ts`).
  */
@@ -125,17 +139,55 @@ export function parseFallowDupesJson(
   stdout: string,
   changedFiles: readonly string[],
 ): Violation[] {
-  const { parsed } = parseJsonText(stdout);
-  if (!isDupesReport(parsed)) {
-    return [];
-  }
   const changed = new Set(changedFiles);
-  return parsed.clone_groups
-    .filter((group) => isCloneGroup(group))
+  return (usableGroups(stdout) ?? [])
     .filter((group) =>
       group.instances.some((instance) => changed.has(instance.file)),
     )
     .flatMap((group) => toViolations(group));
+}
+
+/**
+ * An instance's 1-based, inclusive span: to `end_line`, else across the
+ * group's `line_count`, else its start line alone.
+ */
+function spanOf(
+  instance: CloneInstance,
+  lineCount: number | undefined,
+): CloneSpan {
+  const start = instance.start_line;
+  if (typeof instance.end_line === 'number') {
+    return { file: instance.file, start, end: instance.end_line };
+  }
+  const end = lineCount === undefined ? start : start + lineCount - 1;
+  return { file: instance.file, start, end };
+}
+
+function toEvidenceGroup(group: CloneGroup): EvidenceGroup {
+  const lineCount =
+    typeof group.line_count === 'number' ? group.line_count : undefined;
+  const instances = group.instances.map((instance) =>
+    spanOf(instance, lineCount),
+  );
+  return {
+    lineCount:
+      lineCount ??
+      Math.max(...instances.map((span) => span.end - span.start + 1)),
+    instances,
+  };
+}
+
+/**
+ * Every usable clone group of a `fallow dupes --format json` report, with
+ * each instance's span, for the clone record (#287). Not diff-scoped: a
+ * group that only left the changed-file set has not gone away. `undefined`
+ * when stdout is not a dupes report, because "no report" is not "every group
+ * is gone".
+ */
+export function parseFallowCloneGroups(
+  stdout: string,
+): EvidenceGroup[] | undefined {
+  return usableGroups(stdout)?.map((group) => toEvidenceGroup(group));
 }
 
 /*

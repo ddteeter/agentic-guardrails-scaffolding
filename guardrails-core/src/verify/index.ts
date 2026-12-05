@@ -52,6 +52,7 @@ import {
 import path from 'node:path';
 import process from 'node:process';
 
+import type { CloneGroup } from '../clone-evidence.js';
 import { CONFIG_FILE_NAME } from '../config.js';
 import {
   type MutationLock,
@@ -108,6 +109,7 @@ import {
 import { parseDepcruiseJson } from './depcruise-adapter.js';
 import { parseEslintJson } from './eslint-adapter.js';
 import {
+  parseFallowCloneGroups,
   parseFallowDupesJson,
   parseFallowHealthJson,
 } from './fallow-adapter.js';
@@ -320,6 +322,12 @@ export interface VerifyOptions {
   Told what the stryker run amounted to, once it has run or been put off.
   */
   onMutationRun?: ((record: MutationRunRecord) => void) | undefined;
+  /**
+   * Handed every clone group of the whole-tree dupes report, before diff
+   * scoping, once per run that produced a report. Not called when `dupes`
+   * did not run or printed no report: "no report" is not "every group gone".
+   */
+  onCloneReport?: ((groups: CloneGroup[]) => void) | undefined;
   /**
    * The repository's stacks (`RepoConfig.stacks`). Absent means the
    * repository configured none: one TypeScript stack at the root, which is
@@ -655,6 +663,8 @@ async function runDupes(
     'json',
     '--quiet',
   ]);
+  const groups = parseFallowCloneGroups(result.stdout);
+  if (groups !== undefined) options.onCloneReport?.(groups);
   return parseFallowDupesJson(result.stdout, files);
 }
 
