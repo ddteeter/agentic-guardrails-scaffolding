@@ -202,6 +202,32 @@ replaced the half-shrink rule with the one in step 1; the numbers and the
 limits are in the spec, "Why this rule: the replay". Nothing for the
 implementer to do here.
 
+### Notes from steps 1 to 4 (done, commits ac7b948 to 6b98d78)
+
+- The rule as built, replayed over the labelled history, gives the spec's
+  numbers: 51 of 58 reshapes flagged, 1 of 24 honest extractions, 4 of 7
+  one-sided reuse fixes.
+- `gainedImportFrom` is named `hasGainedImportFrom` (the boolean-name lint
+  rule).
+- `checkCloneRecord` returns `{ violations, remaining, matched, released }`.
+  `released` is a list of spans, one per finding that would have been raised.
+  Call `recordCloneGroups` with `record: check.remaining` and
+  `matched: check.matched`.
+- A two-copy reshape yields two violations, so step 6's `count` is 2 for one
+  group. (Step 4's "one violation" was this plan's mistake.)
+- The `clone-reshaped` message already carries the exits and "editing a copy
+  until the match breaks is not a fix". Step 8 changes only the fallow clone
+  message and the fixer prompts.
+- Under the commit hook the gate's `exec` inherits `GIT_DIR` and
+  `GIT_INDEX_FILE`. `hash-object`, `diff` and `cat-file` should still target
+  the same repository; step 5 must confirm it with a test or a live commit.
+- Mutation testing was deferred at every commit so far (the machine lock was
+  held). Two places may hold survivors: `quoted[1] ?? ''` in
+  `hasGainedImportFrom`, and the `Math.max` fallback in `toEvidenceGroup`.
+- For step 10's roadmap note: every deferral message ends "run `guardrails
+gate --mode=push` in the background", which an agent will do even while
+  another session is scheduling the lock.
+
 ### 5. Commit gate: record, check, clean up — `gate.ts`
 
 - Compute `manifestId` before `runVerify`. Pass an `onCloneReport` that keeps
