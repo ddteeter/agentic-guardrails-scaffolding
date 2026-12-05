@@ -777,6 +777,7 @@ async function loggedGateRun<Result>(
     start,
     mutationRun,
     isBlocked: isBlocked(result),
+    checked: {},
     environment: process.env,
     warn: writeWarning,
   });

@@ -67,17 +67,38 @@ const START = {
   machine: { load1: 6, freeMb: 2100 },
 };
 
+const HEAD_SHA = '0123456789abcdef0123456789abcdef01234567';
+
 /**
-On `feat/x`, in a lane worktree of the `app-clone` clone.
+What `onBranch` answers, by the question git is asked.
+*/
+function onBranchAnswer(args: readonly string[]): string {
+  if (args.includes('--git-common-dir')) {
+    return '/work/app-clone/.git\n';
+  }
+  return args.includes('--verify') ? `${HEAD_SHA}\n` : 'feat/x\n';
+}
+
+/**
+On `feat/x` at `HEAD_SHA`, in a lane worktree of the `app-clone` clone.
 */
 const onBranch: Exec = (_command, args) =>
-  Promise.resolve({
-    stdout: args.includes('--git-common-dir')
-      ? '/work/app-clone/.git\n'
-      : 'feat/x\n',
-    stderr: '',
-    code: 0,
-  });
+  Promise.resolve({ stdout: onBranchAnswer(args), stderr: '', code: 0 });
+
+/**
+`onBranch`, on a branch with no commit yet.
+*/
+const unborn: Exec = (command, args) =>
+  args.includes('--verify')
+    ? Promise.resolve({ stdout: '', stderr: '', code: 1 })
+    : onBranch(command, args);
+
+const DIFF = { files: 3, tsFiles: 2, added: 40, removed: 5 };
+
+const ANALYZERS = {
+  ran: [{ tool: 'eslint', provider: 'eslint', ms: 900 }],
+  skipped: [{ tool: 'knip', provider: 'knip', why: 'rung' as const }],
+};
 
 const RAN: MutationRunRecord = {
   didRun: true,
@@ -122,6 +143,7 @@ function input(over: Partial<GateRunInput> = {}): GateRunInput {
     start: START,
     mutationRun: RAN,
     isBlocked: false,
+    checked: { cached: false, analyzers: ANALYZERS, diff: DIFF },
     environment: {},
     warn: ignoreWarning,
     clock: CLOCK,
@@ -151,6 +173,10 @@ describe('logGateRun', () => {
         outcome: 'pass',
         lock: RAN.lock,
         stryker: RAN.stryker,
+        cached: false,
+        head: HEAD_SHA,
+        diff: DIFF,
+        analyzers: ANALYZERS,
         machine: {
           cores: 10,
           concurrency: '3',
@@ -191,9 +217,48 @@ describe('logGateRun', () => {
     expect(row?.machine?.concurrency).toBe('default');
   });
 
-  it('writes no row for a stop turn with nothing to mutate', async () => {
+  it('writes a stop turn with nothing to mutate (#284)', async () => {
     await logGateRun(input({ mutationRun: undefined, rung: 'stop' }));
-    expect(rows()).toEqual([]);
+    const [row] = rows();
+    expect(rows()).toHaveLength(1);
+    expect(row).toMatchObject({
+      rung: 'stop',
+      outcome: 'pass',
+      cached: false,
+      head: HEAD_SHA,
+      diff: DIFF,
+      analyzers: ANALYZERS,
+    });
+    expect(row).not.toHaveProperty('stryker');
+  });
+
+  it('writes a cached stop turn: its head and diff, and no analyzers (#284)', async () => {
+    await logGateRun(
+      input({
+        mutationRun: undefined,
+        rung: 'stop',
+        checked: { cached: true, diff: DIFF },
+      }),
+    );
+    const [row] = rows();
+    expect(row).toMatchObject({ cached: true, head: HEAD_SHA, diff: DIFF });
+    expect(row).not.toHaveProperty('analyzers');
+  });
+
+  it('writes a row whose change set could not be read, without its diff', async () => {
+    await logGateRun(input({ rung: 'stop', checked: {} }));
+    const [row] = rows();
+    expect(row).toMatchObject({ rung: 'stop', head: HEAD_SHA });
+    for (const part of ['cached', 'diff', 'analyzers']) {
+      expect(row).not.toHaveProperty(part);
+    }
+  });
+
+  it('writes a null head on an unborn branch', async () => {
+    await logGateRun(input({ exec: unborn }));
+    expect(rows()[0]?.kind === 'gate' && rows()[0]).toMatchObject({
+      head: null,
+    });
   });
 
   it('writes a stop turn’s row when stryker had something in scope', async () => {
@@ -236,6 +301,7 @@ describe('logGateRun', () => {
     async (_label, exec) => {
       await logGateRun(input({ exec }));
       expect(rows()[0]).not.toHaveProperty('branch');
+      expect(rows()[0]).not.toHaveProperty('head');
       expect(rows()[0]).toMatchObject({
         repo: 'dialed.run',
         project: 'dialed.run',
@@ -243,7 +309,7 @@ describe('logGateRun', () => {
     },
   );
 
-  it('asks git for the branch and the clone in the repository it gates', async () => {
+  it('asks git for the branch, the clone and HEAD in the repository it gates', async () => {
     const asked: (string | undefined)[] = [];
     const exec: Exec = (command, args, options) => {
       asked.push([command, ...args, options?.cwd].join(' '));
@@ -257,6 +323,7 @@ describe('logGateRun', () => {
     ).toEqual([
       'git rev-parse --abbrev-ref HEAD /work/dialed.run',
       'git rev-parse --git-common-dir /work/dialed.run',
+      'git rev-parse --verify --quiet HEAD /work/dialed.run',
     ]);
   });
 

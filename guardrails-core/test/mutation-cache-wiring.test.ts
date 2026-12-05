@@ -365,7 +365,7 @@ describe('the gates’ rows in the run log', () => {
     expect(logged()).toMatchObject([{ kind: 'gate', rung: 'stop' }]);
   });
 
-  it('is not written by a stop gate with nothing to mutate', async () => {
+  it('is written by a stop gate with nothing to mutate (#284)', async () => {
     await runStopGate({
       repoRoot: root,
       sessionId: 'sid',
@@ -376,7 +376,9 @@ describe('the gates’ rows in the run log', () => {
       analyzers: { stryker: 'off' },
       mutationLock: { path: path.join(root, 'gate.lock'), config: lockConfig },
     });
-    expect(logged()).toEqual([]);
+    expect(logged()).toHaveLength(1);
+    expect(logged()[0]).toMatchObject({ kind: 'gate', rung: 'stop' });
+    expect(logged()[0]).not.toHaveProperty('stryker');
   });
 
   /**
