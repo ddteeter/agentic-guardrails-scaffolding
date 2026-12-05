@@ -284,6 +284,28 @@ Tests: `test/gate-decision.test.ts` (escalates on attempt 1; attempts
 unchanged; no `fixerAgent`; the next retry releases as any escalation does)
 and `test/gate.test.ts` (record written and deleted; cached path untouched).
 
+### Notes from steps 5 to 7 (done, commits 19b3cb0 to 39703e3)
+
+- The commit result's new arm is `direct: { manifestPath, count, waiting }`.
+  `directPointer` (cli-core.ts) and `cloneReshapedPointer`
+  (gate-decision.ts) hold the wording; step 10's live-loop step should expect
+  that text.
+- `manifestId` moved only to just after the unreadable-diff return, which
+  keeps the #284 rebase conflict small.
+- At the Stop rung a `clone-reshaped` escalation marks the session escalated,
+  so findings held back behind it are released on the next Stop retry and
+  fall to the commit gate. Kept as built: it is how every Stop escalation
+  already behaves, and the commit gate is the backstop.
+- A release appends its own decision-log row, so a Stop firing that releases
+  writes two rows. The report formatter prints a rung with only release rows
+  as one line.
+- The `clone-reshaped` message and both pointers already name the exits.
+  Step 8 adds the guidance doc and its mappings, and changes only the fallow
+  clone message and the two fixer prompts.
+- Mutation testing is still deferred for every file this PR touches.
+- Not yet exercised: a live `clone-reshaped` block through the real hooks
+  with real fallow in this repository. Step 10's live-loop step is that test.
+
 ### 8. Guidance and wording
 
 - `guardrails-plugin/skills/removing-duplication/SKILL.md`. Frontmatter
