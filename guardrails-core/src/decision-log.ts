@@ -250,6 +250,15 @@ function percent(share: number | undefined): string {
 }
 
 function rungLines(rung: RungSummary): string[] {
+  // A rung that records nothing but releases (the commit rung's clone-reshaped
+  // releases, #287) has no ladder to report: its blocks are not recorded, so
+  // "blocking 0" and "clean 0" would read as measurements.
+  if (rung.release === rung.total) {
+    return [
+      `${rung.rung} rung — ${rung.release} release(s), and no other ` +
+        `decision recorded`,
+    ];
+  }
   return [
     `${rung.rung} rung — ${rung.total} decision(s)`,
     `  blocking            ${rung.blocking}  ` +
@@ -267,19 +276,26 @@ function rungLines(rung: RungSummary): string[] {
 /**
  * What this report does NOT measure.
  *
- * Only `runStopGate` appends a row today (#53): the commit rung writes a
- * manifest and blocks, but records no decision, and the push and ci rungs run
- * through the same commit path. A table headed by one rung, with nothing saying
- * the others never write, invites the opposite reading of the same output --
- * "the commit gate decided nothing" rather than "the commit gate is not
- * measured". The share above is therefore a share of STOP-rung decisions, not
- * of all gate firings.
+ * Only `runStopGate` appends a row for every decision (#53): the commit rung
+ * writes a manifest and blocks, but records no decision, and the push and ci
+ * rungs run through the same commit path. A table headed by one rung, with
+ * nothing saying the others never write, invites the opposite reading of the
+ * same output -- "the commit gate decided nothing" rather than "the commit
+ * gate is not measured". The share above is therefore a share of STOP-rung
+ * decisions, not of all gate firings.
  *
- * Delete this line the day another rung starts writing, and not before.
+ * The one row the other rungs do write is a release of a `clone-reshaped`
+ * finding not raised a second time (#287), and the note says so: a commit
+ * rung appearing in the table must not read as the commit rung being
+ * measured.
+ *
+ * Delete this line the day another rung records every decision, and not
+ * before.
  */
 const COVERAGE_CAVEAT =
-  'note: only the stop rung records decisions today (#53), so the share above ' +
-  'covers stop-rung firings only — not commit, push or ci.';
+  'note: only the stop rung records every decision (#53), so the share above ' +
+  'covers stop-rung firings only — the commit, push and ci rungs record only ' +
+  'the clone-reshaped findings they release (#287).';
 
 /**
 Render the summary for `guardrails report`.

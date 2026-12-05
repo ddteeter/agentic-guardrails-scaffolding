@@ -223,7 +223,34 @@ describe('formatDecisionReport', () => {
     // from the same output.
     const text = formatDecisionReport(summarizeDecisions([record()]));
     expect(text).toContain('stop');
-    expect(text).toContain('only the stop rung records decisions');
+    expect(text).toContain('only the stop rung records every decision');
+    // The commit, push and ci rungs write one kind of row (#287), and the
+    // note says which, so a commit rung in the table is not read as measured.
+    expect(text).toContain(
+      'the commit, push and ci rungs record only the clone-reshaped findings ' +
+        'they release',
+    );
+  });
+
+  it('prints a rung that only released findings as one line, not an empty ladder', () => {
+    // The commit rung's one kind of row (#287). Its ladder lines would print
+    // "blocking 0", "delegation share n/a" and "clean 0" for a rung whose
+    // blocks are not recorded at all.
+    const release = record({
+      rung: 'commit',
+      outcome: 'release',
+      attempt: 0,
+      violations: 2,
+      rules: { 'guardrails/clone-reshaped': 2 },
+    });
+    const text = formatDecisionReport(
+      summarizeDecisions([record(), release, release]),
+    );
+    expect(text).toContain(
+      'commit rung — 2 release(s), and no other decision recorded',
+    );
+    expect(text).not.toContain('commit rung — 2 decision(s)');
+    expect(text).toContain('stop rung — 1 decision(s)');
   });
 
   it('prints the share as a percentage alongside the raw counts', () => {

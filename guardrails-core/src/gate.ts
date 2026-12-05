@@ -33,6 +33,13 @@ import path from 'node:path';
 import process from 'node:process';
 
 import { auditDiff, findingKey, type AuditFinding } from './audit.js';
+import {
+  checkCloneRecord,
+  loadCloneRecord,
+  recordCloneGroups,
+  saveCloneRecord,
+} from './clone-check.js';
+import type { CloneGroup, CloneSpan } from './clone-evidence.js';
 import type { SanctionedFile, SanctionedSuppression } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
 import { withRelatedTests } from './covering-tests.js';
@@ -87,6 +94,7 @@ import {
 import {
   ADDED_SUPPRESSION_RULE,
   advisoryViolations,
+  CLONE_RESHAPED_RULE,
   blockingViolations,
   type Violation,
 } from './violation.js';
@@ -766,6 +774,98 @@ function forTheFixer(
 }
 
 /**
+ * One firing's clone evidence check (#287): what the check needs, and where
+ * its record and its log row go.
+ */
+interface CloneEvidenceInput {
+  exec: Exec;
+  repoRoot: string;
+  /**
+  The rung firing, for the decision-log row a release writes.
+  */
+  rung: string;
+  /**
+  The session that row is filed under.
+  */
+  session: string;
+  /**
+  The manifest id the record is kept beside.
+  */
+  id: string;
+  /**
+   * Every clone group of this firing's whole-tree dupes report, or
+   * `undefined` when no report arrived. "No report" is not "every group is
+   * gone", so it leaves the record as it was.
+   */
+  groups: readonly CloneGroup[] | undefined;
+  /**
+  What blocks this firing; the duplication groups it names are recorded.
+  */
+  violations: readonly Violation[];
+}
+
+/**
+ * Check the clone record against this firing's report, record the groups it
+ * blocks on, and return the `clone-reshaped` findings to add to verify's.
+ *
+ * One helper for both gates, so the record is kept the same way at each, and
+ * so the gate functions only collect the report and pass it here.
+ */
+async function cloneEvidence(input: CloneEvidenceInput): Promise<Violation[]> {
+  if (input.groups === undefined) return [];
+  const directory = stateDirectory(input.repoRoot);
+  const git = {
+    exec: input.exec,
+    repoRoot: input.repoRoot,
+    current: input.groups,
+  };
+  const check = await checkCloneRecord({
+    ...git,
+    record: loadCloneRecord(directory, input.id),
+  });
+  const next = await recordCloneGroups({
+    ...git,
+    record: check.remaining,
+    matched: check.matched,
+    violations: input.violations,
+  });
+  saveCloneRecord(directory, input.id, next);
+  reportReleases(directory, input, check.released);
+  return check.violations;
+}
+
+/**
+ * Block once, then release (#287): say which `clone-reshaped` findings were
+ * not raised a second time, and log the release. A false finding has no
+ * honest exit, so it costs one round; an agent that ignored a true one gets
+ * through visibly, here and in `guardrails report`.
+ */
+function reportReleases(
+  directory: string,
+  firing: { rung: string; session: string },
+  released: readonly CloneSpan[],
+): void {
+  if (released.length === 0) return;
+  const places = released.map((span) => `${span.file}:${String(span.start)}`);
+  writeWarning(
+    `guardrails: released ${String(released.length)} clone-reshaped ` +
+      `finding(s) reported on the previous attempt: ${places.join(', ')}`,
+  );
+  appendDecision(directory, {
+    at: new Date().toISOString(),
+    rung: firing.rung,
+    session: firing.session,
+    outcome: 'release',
+    attempt: 0,
+    violations: released.length,
+    rules: { [CLONE_RESHAPED_RULE]: released.length },
+    introduced: 0,
+    resolved: 0,
+    stalled: false,
+  });
+}
+
+/**
  * The stop gate, with its row in the machine-wide run log (#176): every turn,
  * a cached one and one with nothing to mutate included (#284).
  */
@@ -1135,6 +1235,27 @@ function isRememberedPass(
 }
 
 /**
+ * The clone evidence check at the commit, push or ci rung. Its release rows
+ * are filed under the caller's session, or the git hook's fixed id.
+ */
+async function commitCloneEvidence(
+  options: CommitGateOptions,
+  manifestId: string,
+  groups: readonly CloneGroup[] | undefined,
+  violations: readonly Violation[],
+): Promise<Violation[]> {
+  return cloneEvidence({
+    exec: options.exec,
+    repoRoot: options.repoRoot,
+    rung: options.profile ?? 'commit',
+    session: options.sessionId ?? 'nosession',
+    id: manifestId,
+    groups,
+    violations,
+  });
+}
+
+/**
  * The commit or push gate, with its row in the machine-wide run log (#176).
  */
 export async function runCommitGate(
@@ -1174,6 +1295,7 @@ async function commitGate(
       cached: true,
     };
   }
+  let cloneReport: CloneGroup[] | undefined;
   const { violations, skippedAnalyzers, analyzers } = await runVerify({
     repoRoot: options.repoRoot,
     baseBranch: options.baseBranch,
@@ -1185,6 +1307,9 @@ async function commitGate(
     ...(options.changedScope && { changedScope: options.changedScope }),
     mutationLock: options.mutationLock,
     onMutationRun: recorder.onMutationRun,
+    onCloneReport: (groups) => {
+      cloneReport = groups;
+    },
   });
   recorder.onChecked({ cached: false, analyzers, diff: changeSet });
   // The commit gate audits the branch's CUMULATIVE diff and has no per-loop
@@ -1217,20 +1342,27 @@ async function commitGate(
     budget,
     options.sanctionedFiles,
   );
-  const guided = withGuidance(violations);
+  // Delegation for the commit rung (#49). The manifest carries the same shape
+  // the stop rung writes -- violations plus the audit findings, guidance
+  // attached -- so `guardrail-fixer` needs no second format to understand.
+  // Taken before the clone check, whose record is kept beside the manifest.
+  const manifestId = commitManifestId(
+    options.sessionId,
+    options.profile ?? 'commit',
+  );
+  const reshaped = await commitCloneEvidence(
+    options,
+    manifestId,
+    cloneReport,
+    blockingViolations(violations),
+  );
+  const guided = withGuidance([...violations, ...reshaped]);
   // What blocks is what a fixer is handed and what the pointer counts. With
   // the mutation lock busy, a commit with two errors went out as "9
   // violation(s)" and a nine-entry manifest, seven of them
   // `guardrails/mutation-deferred` warnings that say "Nothing to do".
   const blocking = blockingViolations(guided);
   const isBlocked = blocking.length > 0 || findings.length > 0;
-  // Delegation for the commit rung (#49). The manifest carries the same shape
-  // the stop rung writes -- violations plus the audit findings, guidance
-  // attached -- so `guardrail-fixer` needs no second format to understand.
-  const manifestId = commitManifestId(
-    options.sessionId,
-    options.profile ?? 'commit',
-  );
   const manifestPath = path.relative(
     options.repoRoot,
     manifestFile(directory, manifestId),
@@ -1246,8 +1378,10 @@ async function commitGate(
       openLeaseCycle(directory, owner, manifestPath, guided),
       undefined,
     );
-    // And the scope-lock loop it opened, for the same reason.
+    // And the scope-lock loop it opened, for the same reason, and the clone
+    // record its blocks kept: a pass ends the loop that record measures.
     rmSync(snapshotFile(directory, manifestId), { force: true });
+    saveCloneRecord(directory, manifestId, []);
     rememberPushPass(directory, pass, skippedAnalyzers);
     return { violations: guided, findings, blocked: false, skippedAnalyzers };
   }
