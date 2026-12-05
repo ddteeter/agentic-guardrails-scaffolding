@@ -48,6 +48,13 @@ export function manifestFile(directory: string, sessionId: string): string {
 const AGENT_IDENTITY_SUFFIX = '.identity.json';
 
 /**
+ * The clone record a gate keeps beside a manifest (`<manifestId>.clones.json`,
+ * see `clone-check.ts`). Not a session, so a sweep removes a stale one
+ * without reporting it as a swept session.
+ */
+export const CLONE_RECORD_SUFFIX = '.clones.json';
+
+/**
  * Whether this session's host has been seen reporting agent identity on a tool
  * call -- see `isFixerCaller` in `cli-core.ts`, which is the only reader.
  *
@@ -574,7 +581,8 @@ export function sweepStale(
       removeFile(file, { force: true });
       if (
         !name.endsWith('.last.json') &&
-        !name.endsWith(AGENT_IDENTITY_SUFFIX)
+        !name.endsWith(AGENT_IDENTITY_SUFFIX) &&
+        !name.endsWith(CLONE_RECORD_SUFFIX)
       ) {
         deleted.push(name);
       }

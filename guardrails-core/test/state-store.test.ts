@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createSession, type FixerLease } from '../src/state.js';
 import {
+  CLONE_RECORD_SUFFIX,
   appendDecision,
   baseReferenceCache,
   decisionsFile,
@@ -419,6 +420,21 @@ describe('sweepStale', () => {
     utimesSync(manifest, oldTime, oldTime);
     expect(sweepStale(directory, dayMs, now)).toEqual([]);
     expect(readViolations(directory, 'old')).toEqual([]);
+  });
+
+  it('removes a stale clone record without reporting it as a deleted session', () => {
+    const now = 1_000_000_000_000;
+    const dayMs = 86_400_000;
+    const record = path.join(directory, `old${CLONE_RECORD_SUFFIX}`);
+    writeFileSync(record, '[]\n');
+    const oldTime = new Date(now - 2 * dayMs);
+    utimesSync(record, oldTime, oldTime);
+    expect(sweepStale(directory, dayMs, now)).toEqual([]);
+    expect(existsSync(record)).toBe(false);
+  });
+
+  it('names the clone record by its own suffix', () => {
+    expect(CLONE_RECORD_SUFFIX).toBe('.clones.json');
   });
 
   it('keeps a session exactly on the TTL boundary', () => {

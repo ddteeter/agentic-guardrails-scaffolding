@@ -93,6 +93,14 @@ export interface Violation extends StackStamp {
 export const ADDED_SUPPRESSION_RULE = 'guardrails/added-suppression';
 
 /**
+ * Rule id the gate raises when a clone group it blocked on stopped being
+ * reported while every copy is still there (#287): one copy was edited until
+ * the match broke. Named here because the gate raises it and routes on it,
+ * and the guidance index maps it, so the spellings must not drift apart.
+ */
+export const CLONE_RESHAPED_RULE = 'guardrails/clone-reshaped';
+
+/**
  * Rule id of the advisory a rung raises for a changed file it did NOT mutate
  * because the machine-wide mutation lock was busy. `verify` emits it and the
  * commit gate counts it to say what was left unmeasured (#229), so it is named
