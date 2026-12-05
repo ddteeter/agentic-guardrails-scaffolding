@@ -1254,9 +1254,11 @@ far` rather than `another checkout holds it`. The command runs with
   alive `mutationLock.stopGraceSeconds` (30) after the SIGINT is SIGKILLed,
   so a hung one cannot hold the lock.
 - **Every gate and ship is logged, machine-wide.** Each commit and push gate,
-  each stop turn that mutated something, and each `guardrails ship` appends
-  one JSON line to `<lock>.runs.jsonl`, beside the gate lock (so
-  `$HOME/.guardrails-gate.lock.runs.jsonl` by default, shared by every repo).
+  each stop turn (a cached one, and one with nothing to mutate, included),
+  and each `guardrails ship` appends one JSON line to `<lock>.runs.jsonl`,
+  beside the gate lock (so `$HOME/.guardrails-gate.lock.runs.jsonl` by
+  default, shared by every repo). A lane worktree's stop rows outlive the
+  worktree there, as its own `.guardrails/state/decisions.jsonl` does not.
   A gate's row has its outcome (`pass`, `block`, `defer`, `lock-timeout`),
   how long it queued for the lock and held it, who held it and how many
   waited when it arrived, whether stryker started warm (a kept local cache
@@ -1283,12 +1285,30 @@ far` rather than `another checkout holds it`. The command runs with
   the cause, such as no per-test coverage, no import graph, or
   `mutationCache.seedFrom` not set, and never a file. Rows written before
   these fields lack them, and the log stays at version 1.
+- **A gate's row says what it checked**, at every rung (#284). `cached` is
+  `true` when the gate ran nothing because it had already passed this tree
+  (the stop rung's clean-tree fingerprint, the push rung's memo).
+  `analyzers.ran` lists each analyzer that ran, in run order, as
+  `{tool, provider, ms}`, and `analyzers.skipped` each one it skipped, as
+  `{tool, provider, why}`, where `why` is `off`, `rung`, `no-files` or
+  `no-trigger`; a cached row has no `analyzers`. `head` is the commit it
+  ran on, `null` on a branch with no commit yet. `diff` is the size of the
+  rung's own change set, `{files, tsFiles, added, removed}`: the staged
+  files at the commit rung, and the working tree against the merge base,
+  untracked files included, at the others. An untracked file's lines count
+  as added, and a binary file counts as a file with no lines. A field git
+  could not answer for is left out, so a stop turn that could not read its
+  diff still writes its row, without `cached`, `analyzers` or `diff`.
 - **`guardrails stats`** summarizes the log for the last week
   (`--since=24h`, `--since=90m`), for every project or one
   (`--project=<name>`, every lane of a clone), or for one checkout
   (`--repo=<folder>`). It prints:
   - a `projects:` line counting each project's runs, and how many rows
     predate project identity (those are counted under their folder name);
+  - per rung, the share of its runs that were cached and the share whose
+    change set was empty, each out of the rows that say (the rest are
+    counted as runs that did not say), and each analyzer's median and p90
+    time;
   - per rung, the queue and hold times, the dry-run and mutating times
     (median and p90), how many runs started warm and why the rest went cold,
     and, for the cold runs whose seed was never tried, a
