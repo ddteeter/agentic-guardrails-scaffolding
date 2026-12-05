@@ -25,9 +25,11 @@ import {
   runStopGate,
   stopHookReason,
   type StopGateOptions,
+  type StopGateResult,
 } from '../src/gate.js';
 import type { GateConfig, GateDecision } from '../src/gate-decision.js';
 import { packageVersion } from '../src/package-root.js';
+import { parseRuns, runLogPath } from '../src/run-log.js';
 import { collectManifestScope } from '../src/scope.js';
 import { createSession, type FixerLease } from '../src/state.js';
 import type { Violation } from '../src/violation.js';
@@ -2333,5 +2335,104 @@ describe('runStopGate: the clone record, where dupes runs at this rung (#287)', 
     expect(loadCloneRecord(stateDirectory(root), 'sid')).toEqual([
       RECORDED_GROUP,
     ]);
+  });
+});
+
+/**
+`stop`, with a gate lock to write its run-log row beside.
+*/
+function loggedStop(stop: StopGateOptions): Promise<StopGateResult> {
+  return runStopGate({
+    ...stop,
+    mutationLock: {
+      path: path.join(root, 'gate.lock'),
+      config: {
+        commitWaitSeconds: 60,
+        pushWaitSeconds: 60,
+        stopGraceSeconds: 1,
+      },
+    },
+  });
+}
+
+/**
+The one row the stop turn wrote to the run log beside its gate lock.
+*/
+function onlyRow(): ReturnType<typeof parseRuns>[number] | undefined {
+  const rows = parseRuns(
+    readFileSync(runLogPath(path.join(root, 'gate.lock')), 'utf8'),
+  );
+  expect(rows).toHaveLength(1);
+  return rows[0];
+}
+
+/**
+The analyzers a run-log row says ran, in order.
+*/
+function ranTools(
+  row: ReturnType<typeof parseRuns>[number] | undefined,
+): string[] | undefined {
+  return row?.kind === 'gate'
+    ? row.analyzers?.ran.map(({ tool }) => tool)
+    : undefined;
+}
+
+/**
+ * The Stop rung's clone-evidence paths still write the run-log row #284 gave
+ * every turn, saying what it checked: the reshape escalation and the clean
+ * turn that clears the record return through arms #284 never saw (#287).
+ */
+describe('runStopGate: the run-log row on the clone-evidence paths (#287)', () => {
+  it('writes the reshape escalation as a block that ran its analyzers', async () => {
+    seedCloneRecord();
+
+    const { decision } = await loggedStop(
+      cloneStop({
+        hashes: { 'src/a.ts': 'NEW', 'src/b.ts': 'SAME' },
+        groups: [],
+        isViolating: true,
+      }),
+    );
+
+    expect(decision.outcome).toBe('escalate');
+    const row = onlyRow();
+    expect(row).toMatchObject({
+      kind: 'gate',
+      rung: 'stop',
+      outcome: 'block',
+      cached: false,
+    });
+    expect(row).toHaveProperty('diff');
+    expect(ranTools(row)).toContain('dupes');
+  });
+
+  it('writes the clean turn that clears the record as a pass that ran its analyzers', async () => {
+    seedCloneRecord();
+
+    const { decision } = await loggedStop(
+      cloneStop({
+        hashes: { 'src/a.ts': 'OLD', 'src/b.ts': 'SAME' },
+        groups: [
+          {
+            line_count: 3,
+            instances: [
+              { file: 'src/a.ts', start_line: 1, end_line: 3 },
+              { file: 'src/b.ts', start_line: 1, end_line: 3 },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(decision.outcome).toBe('clean');
+    const row = onlyRow();
+    expect(row).toMatchObject({
+      kind: 'gate',
+      rung: 'stop',
+      outcome: 'pass',
+      cached: false,
+    });
+    expect(row).toHaveProperty('diff');
+    expect(ranTools(row)).toContain('dupes');
   });
 });

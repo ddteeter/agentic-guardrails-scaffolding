@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -26,6 +27,7 @@ import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import { runCommitGate } from '../src/gate.js';
 import type { GateConfig } from '../src/gate-decision.js';
 import type { StackConfig } from '../src/packs/pack.js';
+import { parseRuns, runLogPath } from '../src/run-log.js';
 import {
   loadLeases,
   manifestFile,
@@ -649,6 +651,7 @@ function cloneExec(
 async function cloneGate(
   output: FallowOutput,
   checkout?: { repoRoot: string; environment: NodeJS.ProcessEnv },
+  lockPath?: string,
 ): ReturnType<typeof runCommitGate> {
   return runCommitGate({
     repoRoot: checkout?.repoRoot ?? root,
@@ -658,8 +661,20 @@ async function cloneGate(
     resolveBin: (tool) => tool,
     sessionId: SESSION_ID,
     analyzers: { ...NO_ANALYZERS, dupes: 'required' },
+    ...(lockPath !== undefined && {
+      mutationLock: { path: lockPath, config: LOCK_CONFIG },
+    }),
   });
 }
+
+/**
+A gate lock's settings; with stryker off it is never taken, only logged beside.
+*/
+const LOCK_CONFIG = {
+  commitWaitSeconds: 60,
+  pushWaitSeconds: 60,
+  stopGraceSeconds: 1,
+};
 
 function cloneRecord(repoRoot = root): ReturnType<typeof loadCloneRecord> {
   return loadCloneRecord(stateDirectory(repoRoot), CLONE_MANIFEST_ID);
@@ -981,5 +996,85 @@ describe('the commit gate hands clone-reshaped to the main agent (#287)', () => 
     expect(
       readDecisions(directory()).map((row) => [row.rung, row.session]),
     ).toEqual([['commit', 'nosession']]);
+  });
+});
+
+/**
+The analyzers a run-log row says ran, in order.
+*/
+function ranTools(
+  row: ReturnType<typeof parseRuns>[number] | undefined,
+): string[] | undefined {
+  return row?.kind === 'gate'
+    ? row.analyzers?.ran.map(({ tool }) => tool)
+    : undefined;
+}
+
+/**
+ * Every clone-evidence path still writes the run-log row #284 gave each
+ * gate, saying what it checked: the hand-off and the release return through
+ * arms #284 never saw (#287).
+ */
+describe('the commit gate’s run-log row on the clone-evidence paths (#287)', () => {
+  let lockDirectory: string;
+  let lockPath: string;
+
+  beforeEach(() => {
+    seedCloneRepo();
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    // Outside the repository, so the log is not an untracked change.
+    lockDirectory = mkdtempSync(path.join(tmpdir(), 'guardrails-clone-lock-'));
+    lockPath = path.join(lockDirectory, 'gate.lock');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(lockDirectory, { recursive: true, force: true });
+  });
+
+  function rows(): ReturnType<typeof parseRuns> {
+    return parseRuns(readFileSync(runLogPath(lockPath), 'utf8'));
+  }
+
+  it('writes the hand-off to the main agent as a block that ran its analyzers', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output, undefined, lockPath);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+
+    const result = await cloneGate(output, undefined, lockPath);
+
+    expect(result.direct?.count).toBe(2);
+    expect(rows()).toHaveLength(2);
+    const [, row] = rows();
+    expect(row).toMatchObject({
+      kind: 'gate',
+      rung: 'commit',
+      outcome: 'block',
+      cached: false,
+    });
+    expect(row).toHaveProperty('diff');
+    expect(ranTools(row)).toEqual(['dupes']);
+  });
+
+  it('writes the release as a pass that ran its analyzers', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output, undefined, lockPath);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+    await cloneGate(output, undefined, lockPath);
+
+    const result = await cloneGate(output, undefined, lockPath);
+
+    expect(result.blocked).toBe(false);
+    expect(rows().map((row) => row.kind === 'gate' && row.outcome)).toEqual([
+      'block',
+      'block',
+      'pass',
+    ]);
+    const row = rows().at(-1);
+    expect(row).toMatchObject({ rung: 'commit', cached: false });
+    expect(row).toHaveProperty('diff');
+    expect(ranTools(row)).toEqual(['dupes']);
   });
 });
