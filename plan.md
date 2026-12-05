@@ -377,6 +377,8 @@ What changed:
 **Not done here.** The push rung's memo is reported on stderr, not in the
 decision log: only the stop rung writes `decisions.jsonl` (#53), and a push row
 written only on a cache hit would make the report's push numbers mean nothing.
+(Since #284 a remembered push is logged in the machine-wide run log instead,
+as a row with `cached: true`, beside every push that ran.)
 The memo is keyed on the tracked-and-untracked tree, so an analyzer upgraded in
 `node_modules` without a lockfile change does not invalidate it.
 

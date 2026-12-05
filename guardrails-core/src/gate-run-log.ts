@@ -3,19 +3,24 @@
  *
  * A gate records when it started and how loaded the machine was, collects
  * the stryker run's record from `runVerify`, and appends one row when it
- * finishes. Commit and push gates always write one; a stop gate only when
- * stryker had something in scope, since a stop turn with nothing to mutate
- * is noise and there are hundreds. Nothing here can fail a gate: a log that
- * cannot be written is one line on stderr.
+ * finishes: every rung, every run, a stop turn with nothing to mutate and a
+ * cached one included (#284). Most stop turns are those, and a log without
+ * them could not say what share of turns checked anything. Each row says
+ * what the gate checked: whether it was cached, the analyzers it ran and
+ * skipped, the commit it ran on and the size of its change set. Nothing here
+ * can fail a gate: a log that cannot be written is one line on stderr.
  */
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
+import { headOf } from './diff-stat.js';
 import type { Exec } from './exec.js';
 import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 
 import {
+  type AnalyzersPart,
   appendRun,
+  type DiffPart,
   type GateRow,
   type LockRow,
   parseRuns,
@@ -47,6 +52,22 @@ export function startRun(clock: RunClock = SYSTEM_CLOCK): RunStart {
   return { startedAt: clock.now().toISOString(), machine: clock.sample() };
 }
 
+/**
+What a gate checked (#284), for its row: each part absent when the gate
+could not say.
+*/
+export interface GateChecked {
+  /**
+  The gate answered from a remembered pass and ran nothing.
+  */
+  cached?: boolean | undefined;
+  /**
+  Absent on a cached run, which ran none.
+  */
+  analyzers?: AnalyzersPart | undefined;
+  diff?: DiffPart | undefined;
+}
+
 export interface GateRunInput {
   /**
   The gate lock's path; no lock, no machine-wide log to write to.
@@ -58,6 +79,7 @@ export interface GateRunInput {
   start: RunStart;
   mutationRun: MutationRunRecord | undefined;
   isBlocked: boolean;
+  checked: GateChecked;
   /**
   `GUARDRAILS_SHIP_ID` and the like.
   */
@@ -125,13 +147,11 @@ export async function projectName(
 }
 
 /**
-Append this gate's row, when it should have one.
+Append this gate's row: every gate has one, when there is a lock to log beside.
 */
 export async function logGateRun(input: GateRunInput): Promise<void> {
-  const { lockPath, mutationRun } = input;
-  const isStopWithoutStryker =
-    input.rung === 'stop' && mutationRun === undefined;
-  if (lockPath === undefined || isStopWithoutStryker) {
+  const { lockPath, mutationRun, checked } = input;
+  if (lockPath === undefined) {
     return;
   }
   const clock = input.clock ?? SYSTEM_CLOCK;
@@ -149,6 +169,11 @@ export async function logGateRun(input: GateRunInput): Promise<void> {
     outcome: outcomeOf(mutationRun, input.isBlocked),
     ...(mutationRun?.lock !== undefined && { lock: mutationRun.lock }),
     ...(mutationRun !== undefined && { stryker: mutationRun.stryker }),
+    // Each left undefined is left out of the line by `JSON.stringify`.
+    cached: checked.cached,
+    head: await headOf(input.exec, input.repoRoot),
+    diff: checked.diff,
+    analyzers: checked.analyzers,
     machine: {
       cores: clock.cores(),
       concurrency: mutationRun?.concurrency ?? 'default',

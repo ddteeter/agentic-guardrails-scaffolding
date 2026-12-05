@@ -25,6 +25,7 @@
 
 import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
+import { parseList } from '../parse-list.js';
 
 /**
  * How a changed test invalidates cached verdicts (`mutationCache.invalidation`).
@@ -148,23 +149,6 @@ function parseMutant(value: unknown): CachedMutant | undefined {
     coveredBy,
     raw: value,
   };
-}
-
-/**
- * `parse` applied to every element of `list`, or `undefined` if it is not an
- * array or any one element does not parse — a list is valid whole or not at
- * all.
- */
-function parseList<T>(
-  list: unknown,
-  parse: (element: unknown) => T | undefined,
-): T[] | undefined {
-  if (!Array.isArray(list)) {
-    return undefined;
-  }
-  const parsed = list.map((element) => parse(element));
-  const valid = parsed.filter((element) => element !== undefined);
-  return valid.length === parsed.length ? valid : undefined;
 }
 
 function parseFile(value: unknown): CachedFile | undefined {

@@ -90,9 +90,11 @@ import {
 import { STAGED_DIFFERS_RULE, type Violation } from '../violation.js';
 import { withPackages } from '../workspaces.js';
 import {
+  type AnalyzerDecision,
   type AnalyzerMode,
   RUNG_ORDER,
   type Rung,
+  type SkipReason,
   analyzerMode,
   decideAnalyzer,
   declaredProviders,
@@ -162,7 +164,12 @@ import {
   nodeSeedSeams,
   type SeedSettings,
 } from './seed-cache.js';
-import { concurrencyOf } from '../run-log.js';
+import {
+  type AnalyzerRun,
+  type AnalyzerSkip,
+  type AnalyzersPart,
+  concurrencyOf,
+} from '../run-log.js';
 import {
   type MutationRunRecord,
   type RetestCounts,
@@ -337,6 +344,11 @@ export interface VerifyOptions {
    * missing. The sanction-integrity check runs either way.
    */
   stack?: string | undefined;
+  /**
+   * The clock each analyzer's run is timed on, in milliseconds (#284).
+   * Defaults to `performance.now`; injected in tests.
+   */
+  now?: (() => number) | undefined;
 }
 
 export interface VerifyResult {
@@ -358,6 +370,11 @@ export interface VerifyResult {
    * nothing was in mutation scope.
    */
   mutationRun?: MutationRunRecord;
+  /**
+   * The analyzers that ran, in run order, each with how long it took, and the
+   * ones skipped, each with why, across every stack (#284).
+   */
+  analyzers: AnalyzersPart;
 }
 
 /** `true` when a git invocation did not answer: it exited non-zero, or it was
@@ -2598,13 +2615,41 @@ interface StackSelection extends AnalyzerSelection {
 }
 
 /**
- * Which of a stack's analyzers run this pass, and whether each one's absence
- * is an error. Pure: the opt-in policy, the cadence rung, and the two
- * triggers are all decisions, so they are made here and `runVerify` is left
- * with the I/O.
+ * Why `analyzer` does not run this pass, or `undefined` when it does: the
+ * first of the opt-in policy, the cadence rung and the trigger that says no.
  */
-function selectAnalyzers(selection: StackSelection): SelectedAnalyzer[] {
+function skipReason(
+  analyzer: Analyzer,
+  selection: StackSelection,
+  decision: AnalyzerDecision,
+): SkipReason | undefined {
+  if (!decision.run) {
+    return 'off';
+  }
+  // The consumer's override REPLACES the table's floor when present — see
+  // `VerifyOptions.analyzerRungs`.
+  const rung = selection.analyzerRungs[analyzer.tool] ?? analyzer.minRung;
+  if (RUNG_ORDER[selection.profile] < RUNG_ORDER[rung]) {
+    return 'rung';
+  }
+  if (analyzer.scope === 'changed-files') {
+    return selection.hasChangedFiles ? undefined : 'no-files';
+  }
+  return selection.runsWholeProject ? undefined : 'no-trigger';
+}
+
+/**
+ * Which of a stack's analyzers run this pass, and whether each one's absence
+ * is an error; and the ones that do not, each with why (#284). Pure: the
+ * opt-in policy, the cadence rung, and the two triggers are all decisions, so
+ * they are made here and `runVerify` is left with the I/O.
+ */
+export function selectAnalyzers(selection: StackSelection): {
+  selected: SelectedAnalyzer[];
+  skipped: AnalyzerSkip[];
+} {
   const selected: SelectedAnalyzer[] = [];
+  const skipped: AnalyzerSkip[] = [];
   for (const analyzer of selection.pack.analyzers) {
     const isDeclared = selection.pack.isProviderDeclared(
       selection.stack,
@@ -2615,31 +2660,21 @@ function selectAnalyzers(selection: StackSelection): SelectedAnalyzer[] {
       analyzerMode(selection.analyzers, analyzer.tool, isDeclared),
       isDeclared,
     );
-    if (!decision.run) {
-      continue;
+    const why = skipReason(analyzer, selection, decision);
+    if (why === undefined) {
+      // `analyzer.provider` is already `string | undefined`, so a
+      // provider-less analyzer lands on `undefined` here without a second
+      // guard -- and the call site's `!== undefined` check then skips it for
+      // free.
+      selected.push({
+        analyzer,
+        missingProvider: decision.reportMissing ? analyzer.provider : undefined,
+      });
+    } else {
+      skipped.push({ tool: analyzer.tool, provider: analyzer.provider, why });
     }
-    // The consumer's override REPLACES the table's floor when present — see
-    // `VerifyOptions.analyzerRungs`.
-    const rung = selection.analyzerRungs[analyzer.tool] ?? analyzer.minRung;
-    if (RUNG_ORDER[selection.profile] < RUNG_ORDER[rung]) {
-      continue;
-    }
-    const isTriggered =
-      analyzer.scope === 'changed-files'
-        ? selection.hasChangedFiles
-        : selection.runsWholeProject;
-    if (!isTriggered) {
-      continue;
-    }
-    // `analyzer.provider` is already `string | undefined`, so a provider-less
-    // analyzer lands on `undefined` here without a second guard -- and the call
-    // site's `!== undefined` check then skips it for free.
-    selected.push({
-      analyzer,
-      missingProvider: decision.reportMissing ? analyzer.provider : undefined,
-    });
   }
-  return selected;
+  return { selected, skipped };
 }
 
 /**
@@ -2657,7 +2692,7 @@ export function isAnalyzerSelected(
     pack: TYPESCRIPT_PACK,
     stack: implicitStack(),
     runsWholeProject: true,
-  }).some(({ analyzer }) => analyzer.tool === tool);
+  }).selected.some(({ analyzer }) => analyzer.tool === tool);
 }
 
 /**
@@ -2850,6 +2885,7 @@ interface StackPass {
   analyzers: Readonly<Record<string, AnalyzerMode>>;
   declared: ReadonlySet<string>;
   profile: Rung;
+  now: () => number;
 }
 
 /**
@@ -2861,7 +2897,7 @@ interface StackPass {
 async function runStack(
   { stack, pack }: RunnableStack,
   pass: StackPass,
-): Promise<Violation[]> {
+): Promise<{ violations: Violation[] } & AnalyzersPart> {
   const owned = pass.changed.filter(
     (file) => stackOf(file, pass.stacks) === stack,
   );
@@ -2871,7 +2907,7 @@ async function runStack(
       pack.isConfigFile(file) ||
       pack.isBuildInput?.(file) === true,
   );
-  const selected = selectAnalyzers({
+  const { selected, skipped } = selectAnalyzers({
     pack,
     stack,
     analyzers: pass.analyzers,
@@ -2885,18 +2921,30 @@ async function runStack(
       owned.length > 0,
   });
   const violations: Violation[] = [];
+  const ran: AnalyzerRun[] = [];
   for (const { analyzer, missingProvider } of selected) {
     const before = pass.failures.length;
+    const started = pass.now();
     violations.push(
       ...(await analyzer.run(pass.options, pass.resolveBin, files, stack)),
     );
-    if (missingProvider !== undefined && pass.failures.length > before) {
+    const name = { tool: analyzer.tool, provider: analyzer.provider };
+    const isUnstarted = pass.failures.length > before;
+    if (isUnstarted) {
+      if (missingProvider === undefined) {
+        // Not asked for, and not there: it ran nothing and said nothing, so
+        // the row says it was skipped (#284).
+        skipped.push({ ...name, why: 'undeclared' });
+        continue;
+      }
+      // Asked for: reported missing, and counted as run.
       violations.push(
         missingToolViolation(analyzer.tool, pack.installHint(missingProvider)),
       );
     }
+    ran.push({ ...name, ms: Math.round(pass.now() - started) });
   }
-  return violations;
+  return { violations, ran, skipped };
 }
 
 /**
@@ -2986,16 +3034,20 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
     analyzers,
     declared,
     profile,
+    now: options.now ?? (() => performance.now()),
   };
+  const checked: AnalyzersPart = { ran: [], skipped: [] };
   violations.push(
     ...(await withStagedGuard(options, changed, async () => {
       const found: Violation[] = [];
       for (const entry of selection.runnable) {
         const fromStack = await runStack(entry, pass);
+        checked.ran.push(...fromStack.ran);
+        checked.skipped.push(...fromStack.skipped);
         found.push(
           ...(options.stacks === undefined
-            ? fromStack
-            : stampedWith(fromStack, entry.stack)),
+            ? fromStack.violations
+            : stampedWith(fromStack.violations, entry.stack)),
         );
       }
       return found;
@@ -3032,5 +3084,6 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
       silentlySkippedIn(pack, stack, analyzers, declared),
     ),
     ...(mutationRun !== undefined && { mutationRun }),
+    analyzers: checked,
   };
 }

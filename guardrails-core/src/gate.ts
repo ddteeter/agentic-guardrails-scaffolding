@@ -95,7 +95,8 @@ import type { TracingLimits } from './verify/importing-tests.js';
 import { runVerify, stackPacks } from './verify/index.js';
 import type { MutationLock } from './mutation-lock.js';
 import { withPackages } from './workspaces.js';
-import { logGateRun, startRun } from './gate-run-log.js';
+import { diffStat } from './diff-stat.js';
+import { type GateChecked, logGateRun, startRun } from './gate-run-log.js';
 import type { MutationRunRecord } from './verify/mutation-run.js';
 import { resolveBaseReference } from './verify/git.js';
 
@@ -457,6 +458,26 @@ type WorkingDiff =
   | { diff: string; unreadable?: undefined }
   | { diff?: undefined; unreadable: UnreadableDiff };
 
+/**
+The stop rung's working diff, which also keeps what it read of the untracked
+files for its row's change set (#284).
+*/
+type StopWorkingDiff =
+  | {
+      diff: string;
+      /**
+      The untracked files the audit read.
+      */
+      untracked: readonly string[];
+      /**
+      Their text as the audit read it, by path, so the row's change set
+      reads none of them a second time.
+      */
+      untrackedText: ReadonlyMap<string, string>;
+      unreadable?: undefined;
+    }
+  | { diff?: undefined; unreadable: UnreadableDiff };
+
 /** The unreadable outcome for a git call that was killed, or `undefined` when
  *  it answered. Every git call feeding the auditor is checked through this:
  *  a kill anywhere in the three narrows the audit surface silently. */
@@ -473,7 +494,7 @@ const DIFF_HEAD = ['diff', 'HEAD'];
 const DIFF_CACHED = ['diff', '--cached'];
 const UNTRACKED = ['ls-files', '--others', '--exclude-standard'];
 
-async function workingDiff(options: StopGateOptions): Promise<WorkingDiff> {
+async function workingDiff(options: StopGateOptions): Promise<StopWorkingDiff> {
   // Deliberately `git diff HEAD` (uncommitted working-tree changes), NOT the
   // baseBranch range that `verify` uses. The fixer's edits are uncommitted, so
   // this is exactly the surface the auditor must inspect. A suppression that was
@@ -508,10 +529,16 @@ async function workingDiff(options: StopGateOptions): Promise<WorkingDiff> {
   if (unreadable !== undefined) {
     return { unreadable };
   }
-  const addedFiles = parseFileList(untracked.stdout)
-    .map((file) => untrackedFileDiff(options.repoRoot, file))
+  const untrackedFiles = parseFileList(untracked.stdout);
+  const untrackedText = new Map<string, string>();
+  const addedFiles = untrackedFiles
+    .map((file) => untrackedFileDiff(options.repoRoot, file, untrackedText))
     .join('\n');
-  return { diff: `${result.stdout}\n${addedFiles}` };
+  return {
+    diff: `${result.stdout}\n${addedFiles}`,
+    untracked: untrackedFiles,
+    untrackedText,
+  };
 }
 
 /**
@@ -538,13 +565,19 @@ export function unreadableDiffMessage(unreadable: UnreadableDiff): string {
  * synthetic all-additions diff so the auditor applies its normal lexer and
  * signatures to new files too. A read failure narrows the audit input; verify's
  * independent untracked-file path still reports analyzer failures. */
-function untrackedFileDiff(repoRoot: string, file: string): string {
+function untrackedFileDiff(
+  repoRoot: string,
+  file: string,
+  read: Map<string, string>,
+): string {
+  const fullPath = path.join(repoRoot, file);
   let content: string;
   try {
-    content = readFileSync(path.join(repoRoot, file), 'utf8');
+    content = readFileSync(fullPath, 'utf8');
   } catch {
     return '';
   }
+  read.set(fullPath, content);
   const lines = content.split('\n');
   return [
     `diff --git a/${file} b/${file}`,
@@ -733,8 +766,8 @@ function forTheFixer(
 }
 
 /**
- * The stop gate, with its row in the machine-wide run log (#176) when stryker
- * had something in scope.
+ * The stop gate, with its row in the machine-wide run log (#176): every turn,
+ * a cached one and one with nothing to mutate included (#284).
  */
 export async function runStopGate(
   options: StopGateOptions,
@@ -742,7 +775,7 @@ export async function runStopGate(
   return loggedGateRun(
     options,
     'stop',
-    (onMutationRun) => stopGate(options, onMutationRun),
+    (recorder) => stopGate(options, recorder),
     // `release` lets the turn end too: the gate has given up on this loop.
     (result) =>
       result.decision.outcome === 'delegate' ||
@@ -751,8 +784,19 @@ export async function runStopGate(
 }
 
 /**
- * Run a gate, capturing the stryker record it reports, then append its row to
- * the machine-wide run log.
+What a gate tells its row while it runs: the stryker record, and what it
+checked (#284).
+*/
+interface GateRecorder {
+  onMutationRun: (record: MutationRunRecord) => void;
+  onChecked: (checked: GateChecked) => void;
+}
+
+/**
+ * Run a gate, capturing the stryker record and what it checked as it reports
+ * them, then append its row to the machine-wide run log. A gate that reports
+ * nothing it checked -- a stop turn that could not read its diff -- still has
+ * its row.
  */
 async function loggedGateRun<Result>(
   options: {
@@ -761,13 +805,19 @@ async function loggedGateRun<Result>(
     exec: Exec;
   },
   rung: string,
-  run: (onMutationRun: (record: MutationRunRecord) => void) => Promise<Result>,
+  run: (recorder: GateRecorder) => Promise<Result>,
   isBlocked: (result: Result) => boolean,
 ): Promise<Result> {
   const start = startRun();
   let mutationRun: MutationRunRecord | undefined;
-  const result = await run((record) => {
-    mutationRun = record;
+  let checked: GateChecked = {};
+  const result = await run({
+    onMutationRun: (record) => {
+      mutationRun = record;
+    },
+    onChecked: (reported) => {
+      checked = reported;
+    },
   });
   await logGateRun({
     lockPath: options.mutationLock?.path,
@@ -777,6 +827,7 @@ async function loggedGateRun<Result>(
     start,
     mutationRun,
     isBlocked: isBlocked(result),
+    checked,
     environment: process.env,
     warn: writeWarning,
   });
@@ -789,7 +840,7 @@ function writeWarning(line: string): void {
 
 async function stopGate(
   options: StopGateOptions,
-  onMutationRun: (record: MutationRunRecord) => void,
+  recorder: GateRecorder,
 ): Promise<StopGateResult> {
   const { repoRoot, sessionId, baseBranch, exec, config } = options;
   const directory = stateDirectory(repoRoot);
@@ -851,8 +902,19 @@ async function stopGate(
     // not only raise one off the commit rung.
     ...forwardedMutationSettings(options),
     mutationLock: options.mutationLock,
-    onMutationRun,
+    onMutationRun: recorder.onMutationRun,
   };
+  // The branch's change set, for the row (#284): the untracked files were
+  // listed and read for the audit above, so they are not listed or read twice.
+  const { untrackedText } = diff;
+  const changeSet = await diffStat({
+    exec,
+    repoRoot,
+    baseBranch,
+    scope: 'branch',
+    untracked: diff.untracked,
+    readFile: (file) => untrackedText.get(file),
+  });
   // No open loop is the precondition: a fixer mid-flight has to have its
   // progress measured, never assumed from an earlier clean turn.
   const fingerprint = isHadSnapshot
@@ -865,9 +927,13 @@ async function stopGate(
   // fixer reads, claimed as a file somebody is editing, allowed to pick the
   // fixer's tier, and tallied as a rule that keeps failing -- so a deferral
   // seen on three blocked turns was reported as a recurring mistake.
-  const { violations: found } = isUnchanged
-    ? { violations: [] }
-    : await runVerify(verifyOptions);
+  const verified = isUnchanged ? undefined : await runVerify(verifyOptions);
+  recorder.onChecked({
+    cached: isUnchanged,
+    analyzers: verified?.analyzers,
+    diff: changeSet,
+  });
+  const found = verified?.violations ?? [];
   const violations = blockingViolations(found);
   const advisories = advisoryViolations(found);
   // Guidance rides on the violation so it reaches the fixer through the
@@ -1077,20 +1143,29 @@ export async function runCommitGate(
   return loggedGateRun(
     options,
     options.profile ?? 'commit',
-    (onMutationRun) => commitGate(options, onMutationRun),
+    (recorder) => commitGate(options, recorder),
     (result) => result.blocked,
   );
 }
 
 async function commitGate(
   options: CommitGateOptions,
-  onMutationRun: (record: MutationRunRecord) => void,
+  recorder: GateRecorder,
 ): Promise<CommitGateResult> {
   const directory = stateDirectory(options.repoRoot);
   // Taken BEFORE the analyzers run: what is remembered must be the tree that
   // was checked, not whatever an agent left behind while the gate ran.
   const pass = await pushPassKey(options);
+  // The rung's own change set, for the row (#284): the scope the analyzers
+  // are handed.
+  const changeSet = await diffStat({
+    exec: options.exec,
+    repoRoot: options.repoRoot,
+    baseBranch: options.baseBranch,
+    scope: options.changedScope ?? 'branch',
+  });
   if (isRememberedPass(pass, loadPushPass(directory))) {
+    recorder.onChecked({ cached: true, diff: changeSet });
     return {
       violations: [],
       findings: [],
@@ -1099,7 +1174,7 @@ async function commitGate(
       cached: true,
     };
   }
-  const { violations, skippedAnalyzers } = await runVerify({
+  const { violations, skippedAnalyzers, analyzers } = await runVerify({
     repoRoot: options.repoRoot,
     baseBranch: options.baseBranch,
     exec: options.exec,
@@ -1109,8 +1184,9 @@ async function commitGate(
     ...forwardedMutationSettings(options),
     ...(options.changedScope && { changedScope: options.changedScope }),
     mutationLock: options.mutationLock,
-    onMutationRun,
+    onMutationRun: recorder.onMutationRun,
   });
+  recorder.onChecked({ cached: false, analyzers, diff: changeSet });
   // The commit gate audits the branch's CUMULATIVE diff and has no per-loop
   // snapshot baseline (unlike runStopGate), so a deliberately-sanctioned
   // suppression introduced on this branch would re-flag on every subsequent

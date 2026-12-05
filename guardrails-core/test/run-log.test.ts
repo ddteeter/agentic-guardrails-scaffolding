@@ -322,6 +322,156 @@ describe('project identity (#236)', () => {
   });
 });
 
+const CHECKED: GateRow = {
+  ...GATE,
+  rung: 'stop',
+  cached: false,
+  head: '0123456789abcdef0123456789abcdef01234567',
+  diff: { files: 4, tsFiles: 3, added: 120, removed: 7 },
+  analyzers: {
+    ran: [
+      { tool: 'eslint', provider: 'eslint', ms: 812 },
+      { tool: 'tsc', provider: 'typescript', ms: 2400 },
+    ],
+    skipped: [
+      { tool: 'knip', provider: 'knip', why: 'rung' },
+      { tool: 'dupes', provider: 'fallow', why: 'off' },
+      { tool: 'stryker', provider: '@stryker-mutator/core', why: 'no-files' },
+      { tool: 'complexity', provider: 'fallow', why: 'no-trigger' },
+      { tool: 'swiftlint', provider: 'swiftlint', why: 'undeclared' },
+    ],
+  },
+};
+
+describe('what a gate row checked (#284)', () => {
+  it('round-trips a row with every part, at version 1', () => {
+    const file = path.join(directory, 'runs.jsonl');
+    expect(appendRun(file, CHECKED)).toBeUndefined();
+    const text = readFileSync(file, 'utf8');
+    expect(JSON.parse(text)).toMatchObject({ v: 1, cached: false });
+    expect(parseRuns(text)).toEqual([CHECKED]);
+  });
+
+  it('keeps a cached row, and an unborn branch’s null head', () => {
+    const cached: GateRow = {
+      ...GATE,
+      cached: true,
+      head: null,
+      diff: { files: 0, tsFiles: 0, added: 0, removed: 0 },
+    };
+    const [parsed] = parseRuns(JSON.stringify(cached));
+    expect(parsed).toStrictEqual(cached);
+  });
+
+  it('reads an old row with none of the parts unchanged', () => {
+    const [parsed] = parseRuns(JSON.stringify(GATE));
+    expect(parsed).toStrictEqual(GATE);
+    for (const part of ['cached', 'head', 'diff', 'analyzers']) {
+      expect(parsed).not.toHaveProperty(part);
+    }
+  });
+
+  it.each<[string, string, unknown]>([
+    ['a cached flag that is not a boolean', 'cached', 'yes'],
+    ['a head that is not text', 'head', 7],
+    ['a diff that is not an object', 'diff', 'big'],
+    [
+      'a diff without a file count',
+      'diff',
+      { tsFiles: 1, added: 1, removed: 1 },
+    ],
+    [
+      'a diff without a TypeScript count',
+      'diff',
+      { files: 1, added: 1, removed: 1 },
+    ],
+    [
+      'a diff without added lines',
+      'diff',
+      { files: 1, tsFiles: 1, removed: 1 },
+    ],
+    [
+      'a diff with removed lines as text',
+      'diff',
+      { files: 1, tsFiles: 1, added: 1, removed: '1' },
+    ],
+    ['a diff that is null', 'diff', null],
+    ['analyzers that are null', 'analyzers', null],
+    ['analyzers that are not an object', 'analyzers', []],
+    [
+      'analyzers whose ran is not a list',
+      'analyzers',
+      { ran: {}, skipped: [] },
+    ],
+    [
+      'analyzers whose skipped is not a list',
+      'analyzers',
+      { ran: [], skipped: 'none' },
+    ],
+    ['analyzers without a skipped list', 'analyzers', { ran: [] }],
+    [
+      'a run without a time',
+      'analyzers',
+      { ran: [{ tool: 'tsc', provider: 'typescript' }], skipped: [] },
+    ],
+    [
+      'a run without a tool',
+      'analyzers',
+      { ran: [{ provider: 'typescript', ms: 1 }], skipped: [] },
+    ],
+    [
+      'a run without a provider',
+      'analyzers',
+      { ran: [{ tool: 'tsc', ms: 1 }], skipped: [] },
+    ],
+    ['a run that is not an object', 'analyzers', { ran: ['tsc'], skipped: [] }],
+    [
+      'a good run beside a bad one',
+      'analyzers',
+      {
+        ran: [{ tool: 'tsc', provider: 'typescript', ms: 1 }, { tool: 'knip' }],
+        skipped: [],
+      },
+    ],
+    [
+      'a skip of no known reason',
+      'analyzers',
+      { ran: [], skipped: [{ tool: 'knip', provider: 'knip', why: 'bored' }] },
+    ],
+    [
+      'a skip without a reason',
+      'analyzers',
+      { ran: [], skipped: [{ tool: 'knip', provider: 'knip' }] },
+    ],
+    [
+      'a skip without a tool',
+      'analyzers',
+      { ran: [], skipped: [{ provider: 'knip', why: 'off' }] },
+    ],
+    [
+      'a skip without a provider',
+      'analyzers',
+      { ran: [], skipped: [{ tool: 'knip', why: 'off' }] },
+    ],
+  ])('drops %s, and keeps the rest of the row', (_label, key, value) => {
+    const [parsed] = parseRuns(JSON.stringify({ ...CHECKED, [key]: value }));
+    expect(parsed).toStrictEqual(
+      Object.fromEntries(
+        Object.entries(CHECKED).filter(([field]) => field !== key),
+      ),
+    );
+  });
+
+  it('keeps one good run beside an empty skip list', () => {
+    const analyzers = {
+      ran: [{ tool: 'tsc', provider: 'typescript', ms: 0 }],
+      skipped: [],
+    };
+    const [parsed] = parseRuns(JSON.stringify({ ...GATE, analyzers }));
+    expect(parsed).toStrictEqual({ ...GATE, analyzers });
+  });
+});
+
 const LOCK: LockRow = {
   v: 1,
   kind: 'lock',

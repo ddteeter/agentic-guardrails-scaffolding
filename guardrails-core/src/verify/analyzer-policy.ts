@@ -66,6 +66,37 @@ const RUNG_NAMES: ReadonlySet<unknown> = new Set<unknown>(
   Object.keys(RUNG_ORDER),
 );
 
+/**
+ * Why an analyzer did not run on a pass (#284), as the run log records it:
+ *
+ * - `off`: the repository turned it off, or its default is off there;
+ * - `rung`: its floor is above this rung;
+ * - `no-files`: it reads the change set, and the stack's share is empty;
+ * - `no-trigger`: it reads the whole project, and nothing triggered it;
+ * - `undeclared`: it was selected, but its provider is not declared and it
+ *   could not be started, so it ran nothing and said nothing. One whose
+ *   declared provider could not be started is reported missing, and run.
+ */
+const SKIP_REASONS = [
+  'off',
+  'rung',
+  'no-files',
+  'no-trigger',
+  'undeclared',
+] as const;
+
+export type SkipReason = (typeof SKIP_REASONS)[number];
+
+/**
+ * Typed `ReadonlySet<unknown>` for the reason `RUNG_NAMES` is: `isSkipReason`
+ * can hand it an `unknown` without a redundant `typeof` guard.
+ */
+const SKIP_REASON_NAMES: ReadonlySet<unknown> = new Set<unknown>(SKIP_REASONS);
+
+export function isSkipReason(value: unknown): value is SkipReason {
+  return SKIP_REASON_NAMES.has(value);
+}
+
 export interface AnalyzerDecision {
   /**
   Spawn the analyzer at all.

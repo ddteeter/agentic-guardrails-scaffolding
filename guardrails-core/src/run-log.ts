@@ -13,6 +13,7 @@ import { freemem, loadavg } from 'node:os';
 
 import { isRecord } from './is-record.js';
 import { parseJsonText } from './json-file.js';
+import { parseList } from './parse-list.js';
 import {
   type TimeoutCosts,
   timeoutCostsOf,
@@ -25,6 +26,7 @@ import {
   type MutantRuns,
   mutantRunsOf,
 } from './mutant-work.js';
+import { isSkipReason, type SkipReason } from './verify/analyzer-policy.js';
 
 export interface MachineSample {
   load1: number;
@@ -143,12 +145,63 @@ interface RowBase {
   machine?: MachinePart | undefined;
 }
 
+/**
+The size of a rung's own change set (#284).
+*/
+export interface DiffPart {
+  files: number;
+  /**
+  Of `files`, the TypeScript ones (`isTypeScriptFile`).
+  */
+  tsFiles: number;
+  added: number;
+  removed: number;
+}
+
+/**
+An analyzer as the log names it: its tool, and the package that provides it.
+*/
+interface AnalyzerName {
+  tool: string;
+  provider: string;
+}
+
+export interface AnalyzerRun extends AnalyzerName {
+  ms: number;
+}
+
+export interface AnalyzerSkip extends AnalyzerName {
+  why: SkipReason;
+}
+
+/**
+The analyzers a gate ran, in run order, and the ones it skipped (#284).
+*/
+export interface AnalyzersPart {
+  ran: AnalyzerRun[];
+  skipped: AnalyzerSkip[];
+}
+
 export interface GateRow extends RowBase {
   kind: 'gate';
   rung: string;
   outcome: string;
   lock?: LockPart | undefined;
   stryker?: StrykerPart | undefined;
+  /**
+  Whether the gate answered from a remembered pass, and ran nothing: the
+  stop rung's clean-tree fingerprint, the push rung's memo (#284).
+  */
+  cached?: boolean | undefined;
+  /**
+  The commit the gate ran on; `null` on an unborn branch.
+  */
+  head?: string | null | undefined;
+  diff?: DiffPart | undefined;
+  /**
+  Absent on a cached row: nothing ran.
+  */
+  analyzers?: AnalyzersPart | undefined;
 }
 
 export interface ShipRow extends RowBase {
@@ -418,9 +471,42 @@ function baseOf(fields: Fields): RowBase | undefined {
   };
 }
 
+function diffOf(value: unknown): DiffPart | undefined {
+  return required(value, {
+    files: 'number',
+    tsFiles: 'number',
+    added: 'number',
+    removed: 'number',
+  });
+}
+
+function runOf(value: unknown): AnalyzerRun | undefined {
+  return required(value, { tool: 'string', provider: 'string', ms: 'number' });
+}
+
+function skipOf(value: unknown): AnalyzerSkip | undefined {
+  const fields = required(value, { tool: 'string', provider: 'string' });
+  const why = optionalString(value, 'why');
+  return fields && isSkipReason(why) ? { ...fields, why } : undefined;
+}
+
+function analyzersOf(value: unknown): AnalyzersPart | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const ran = parseList(value.ran, runOf);
+  const skipped = parseList(value.skipped, skipOf);
+  return ran && skipped && { ran, skipped };
+}
+
+function headOf(value: unknown): string | null | undefined {
+  return typeof value === 'string' || value === null ? value : undefined;
+}
+
 function gateOf(fields: Fields, base: RowBase): GateRow | undefined {
   const rung = stringOf(fields, 'rung');
   const outcome = stringOf(fields, 'outcome');
+  const { cached } = fields;
   return rung === undefined || outcome === undefined
     ? undefined
     : {
@@ -430,6 +516,10 @@ function gateOf(fields: Fields, base: RowBase): GateRow | undefined {
         outcome,
         lock: lockOf(fields.lock),
         stryker: strykerOf(fields.stryker),
+        cached: typeof cached === 'boolean' ? cached : undefined,
+        head: headOf(fields.head),
+        diff: diffOf(fields.diff),
+        analyzers: analyzersOf(fields.analyzers),
       };
 }
 

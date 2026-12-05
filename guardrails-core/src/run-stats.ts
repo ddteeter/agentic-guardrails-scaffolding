@@ -9,12 +9,18 @@
  * whether dry runs slow down as more runs queue or the machine loads up.
  */
 import {
+  type CheckedSummary,
+  checkedLines,
+  summarizeChecked,
+} from './checked-stats.js';
+import {
   type GateRow,
   type LockRow,
   projectOf,
   type RunRow,
   type ShipRow,
 } from './run-log.js';
+import { type Spread, spreadOf } from './spread.js';
 import {
   summarizeTimeouts,
   type TimeoutSummary,
@@ -23,11 +29,6 @@ import {
 import { summarizeWork, type WorkSummary, workLines } from './work-stats.js';
 
 type StrykerPart = NonNullable<GateRow['stryker']>;
-
-export interface Spread {
-  median: number;
-  p90: number;
-}
 
 interface RungSummary {
   runs: number;
@@ -57,6 +58,10 @@ interface RungSummary {
   What the dry runs and mutant runs did, when any run says (#200).
   */
   work?: WorkSummary | undefined;
+  /**
+  What the runs checked, when any run says (#284).
+  */
+  checked?: CheckedSummary | undefined;
 }
 
 interface SeedNotTried {
@@ -140,22 +145,6 @@ export interface StatsWindow {
   A clone, every lane of it (#236): `projectOf` each row.
   */
   project?: string | undefined;
-}
-
-/**
-The value at `share` of the way through `sorted` (nearest rank).
-*/
-function rank(sorted: readonly number[], share: number): number {
-  const index = Math.ceil(share * sorted.length) - 1;
-  return sorted[Math.max(0, index)] ?? 0;
-}
-
-export function spreadOf(values: readonly number[]): Spread | undefined {
-  if (values.length === 0) {
-    return undefined;
-  }
-  const sorted = values.toSorted((left, right) => left - right);
-  return { median: rank(sorted, 0.5), p90: rank(sorted, 0.9) };
 }
 
 function present<T>(values: readonly (T | undefined)[]): T[] {
@@ -243,6 +232,7 @@ function rungSummary(rows: readonly GateRow[]): RungSummary {
     seedNotTried: seedNotTried(cold),
     timeouts: summarizeTimeouts(mutated),
     work: summarizeWork(rows),
+    checked: summarizeChecked(rows),
   };
 }
 
@@ -405,6 +395,7 @@ function countsText(counts: Record<string, number>): string {
 function rungText(rung: string, summary: RungSummary): string[] {
   return [
     `${rung}: ${String(summary.runs)} run(s) (${countsText(summary.outcomes)})`,
+    ...checkedLines(summary.checked, duration),
     ...spreadText('queued for the lock', summary.queuedMs),
     ...spreadText('held the lock', summary.heldMs),
     ...spreadText('dry run', summary.dryRunMs),

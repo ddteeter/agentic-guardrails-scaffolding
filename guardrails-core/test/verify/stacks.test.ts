@@ -21,6 +21,7 @@ import {
   type Analyzer,
   isAnalyzerSelected,
   runVerify,
+  selectAnalyzers,
   stackPacks,
   type VerifyOptions,
 } from '../../src/verify/index.js';
@@ -719,5 +720,223 @@ describe('isAnalyzerSelected', () => {
 
   it('does not count a changed-files analyzer then', () => {
     expect(isAnalyzerSelected('eslint', selection)).toBe(false);
+  });
+});
+
+describe('selectAnalyzers: why each one it skips was skipped (#284)', () => {
+  const TOOLS: readonly ToolSpec[] = [
+    { tool: 'lint', scope: 'changed-files' },
+    { tool: 'graph', scope: 'whole-project', minRung: 'commit' },
+    { tool: 'mutate', scope: 'changed-files', minRung: 'push' },
+  ];
+  const PACK = recordingPack('typescript', '.ts', TOOLS, []);
+  const BASE: Parameters<typeof selectAnalyzers>[0] = {
+    pack: PACK,
+    stack: WEB,
+    analyzers: {},
+    analyzerRungs: {},
+    declared: new Set<string>(),
+    profile: 'push',
+    hasChangedFiles: true,
+    runsWholeProject: true,
+  };
+
+  function selectedTools(over: Partial<typeof BASE>): string[] {
+    return selectAnalyzers({ ...BASE, ...over }).selected.map(
+      ({ analyzer }) => analyzer.tool,
+    );
+  }
+
+  it('skips nothing when every analyzer runs, and keeps table order', () => {
+    expect(selectAnalyzers(BASE).skipped).toEqual([]);
+    expect(selectedTools({})).toEqual(['lint', 'graph', 'mutate']);
+  });
+
+  it('says off for an analyzer the repository turned off', () => {
+    expect(selectAnalyzers({ ...BASE, analyzers: { lint: 'off' } })).toEqual({
+      selected: [
+        expect.objectContaining({ analyzer: PACK.analyzers[1] }),
+        expect.objectContaining({ analyzer: PACK.analyzers[2] }),
+      ],
+      skipped: [{ tool: 'lint', provider: 'lint-provider', why: 'off' }],
+    });
+  });
+
+  it('says rung for an analyzer whose floor is above this rung', () => {
+    expect(selectAnalyzers({ ...BASE, profile: 'stop' }).skipped).toEqual([
+      { tool: 'graph', provider: 'graph-provider', why: 'rung' },
+      { tool: 'mutate', provider: 'mutate-provider', why: 'rung' },
+    ]);
+    expect(selectedTools({ profile: 'stop' })).toEqual(['lint']);
+  });
+
+  it('reads a rung override as the floor', () => {
+    expect(
+      selectAnalyzers({ ...BASE, analyzerRungs: { lint: 'ci' } }).skipped,
+    ).toEqual([{ tool: 'lint', provider: 'lint-provider', why: 'rung' }]);
+  });
+
+  it('says no-files for a changed-files analyzer with no file to read', () => {
+    expect(
+      selectAnalyzers({ ...BASE, hasChangedFiles: false }).skipped,
+    ).toEqual([
+      { tool: 'lint', provider: 'lint-provider', why: 'no-files' },
+      { tool: 'mutate', provider: 'mutate-provider', why: 'no-files' },
+    ]);
+    expect(selectedTools({ hasChangedFiles: false })).toEqual(['graph']);
+  });
+
+  it('says no-trigger for a whole-project analyzer nothing triggered', () => {
+    expect(
+      selectAnalyzers({ ...BASE, runsWholeProject: false }).skipped,
+    ).toEqual([
+      { tool: 'graph', provider: 'graph-provider', why: 'no-trigger' },
+    ]);
+    expect(selectedTools({ runsWholeProject: false })).toEqual([
+      'lint',
+      'mutate',
+    ]);
+  });
+
+  it('gives the first reason that holds: off, then rung, then the trigger', () => {
+    expect(
+      selectAnalyzers({
+        ...BASE,
+        analyzers: { graph: 'off' },
+        profile: 'stop',
+        hasChangedFiles: false,
+        runsWholeProject: false,
+      }).skipped,
+    ).toEqual([
+      { tool: 'lint', provider: 'lint-provider', why: 'no-files' },
+      { tool: 'graph', provider: 'graph-provider', why: 'off' },
+      { tool: 'mutate', provider: 'mutate-provider', why: 'rung' },
+    ]);
+  });
+});
+
+/**
+A clock that answers `ticks` in turn, then NaN.
+*/
+function ticking(...ticks: number[]): () => number {
+  let index = 0;
+  return () => ticks[index++] ?? NaN;
+}
+
+describe('runVerify: what each analyzer took, and what it skipped (#284)', () => {
+  it('times each analyzer it ran, in run order, on the clock it is given', async () => {
+    const runs: Run[] = [];
+    const result = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec: gitExec(['web/a.ts', 'ios/b.swift']),
+      changedScope: 'staged',
+      profile: 'commit',
+      readSource: nothing,
+      declaredProviders: new Set<string>(),
+      stacks: [WEB, IOS],
+      packs: [
+        recordingPack('typescript', '.ts', WEB_TOOLS, runs),
+        recordingPack('swift', '.swift', IOS_TOOLS, runs),
+      ],
+      now: ticking(100, 130.4, 200, 260, 300, 301, 400, 1400),
+    });
+    expect(result.analyzers.ran).toEqual([
+      { tool: 'web-lint', provider: 'web-lint-provider', ms: 30 },
+      { tool: 'web-graph', provider: 'web-graph-provider', ms: 60 },
+      { tool: 'ios-lint', provider: 'ios-lint-provider', ms: 1 },
+      { tool: 'ios-graph', provider: 'ios-graph-provider', ms: 1000 },
+    ]);
+    expect(result.analyzers.skipped).toEqual([]);
+  });
+
+  it('lists what every stack skipped, with why', async () => {
+    const result = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec: gitExec(['web/a.ts']),
+      changedScope: 'staged',
+      profile: 'stop',
+      readSource: nothing,
+      declaredProviders: new Set<string>(),
+      stacks: [WEB, IOS],
+      packs: [
+        recordingPack('typescript', '.ts', WEB_TOOLS, []),
+        recordingPack('swift', '.swift', IOS_TOOLS, []),
+      ],
+      now: ticking(0, 5),
+    });
+    expect(result.analyzers).toEqual({
+      ran: [{ tool: 'web-lint', provider: 'web-lint-provider', ms: 5 }],
+      skipped: [
+        { tool: 'web-graph', provider: 'web-graph-provider', why: 'rung' },
+        { tool: 'ios-lint', provider: 'ios-lint-provider', why: 'no-files' },
+        { tool: 'ios-graph', provider: 'ios-graph-provider', why: 'rung' },
+      ],
+    });
+  });
+
+  it('times on the real clock when given none', async () => {
+    const result = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec: gitExec(['a.ts']),
+      changedScope: 'staged',
+      profile: 'stop',
+      readSource: nothing,
+      declaredProviders: new Set<string>(),
+      packs: [recordingPack('typescript', '.ts', WEB_TOOLS, [])],
+    });
+    const [lint] = result.analyzers.ran;
+    expect(lint?.tool).toBe('web-lint');
+    expect(lint?.ms).toBeGreaterThanOrEqual(0);
+    expect(lint?.ms).toBeLessThan(60_000);
+  });
+});
+
+describe('runVerify: an analyzer that could not be started (#284)', () => {
+  const TOOLS: readonly ToolSpec[] = [
+    { tool: 'lint', scope: 'changed-files', spawns: 'lint-bin' },
+  ];
+
+  async function checked(declared: readonly string[], failing: string[]) {
+    return runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec: gitExec(['a.ts'], failing),
+      changedScope: 'staged',
+      profile: 'stop',
+      readSource: nothing,
+      declaredProviders: new Set(declared),
+      packs: [recordingPack('typescript', '.ts', TOOLS, [])],
+      now: ticking(0, 4),
+    });
+  }
+
+  it('is skipped as undeclared, and not ran, when nobody asked for it', async () => {
+    const result = await checked([], ['lint-bin']);
+    expect(result.analyzers).toEqual({
+      ran: [],
+      skipped: [{ tool: 'lint', provider: 'lint-provider', why: 'undeclared' }],
+    });
+  });
+
+  it('ran, when its undeclared provider could be started', async () => {
+    const result = await checked([], []);
+    expect(result.analyzers).toEqual({
+      ran: [{ tool: 'lint', provider: 'lint-provider', ms: 4 }],
+      skipped: [],
+    });
+  });
+
+  it('ran, and is reported missing, when its provider was declared', async () => {
+    const result = await checked(['lint-provider'], ['lint-bin']);
+    expect(result.analyzers).toEqual({
+      ran: [{ tool: 'lint', provider: 'lint-provider', ms: 4 }],
+      skipped: [],
+    });
+    expect(result.violations.map(({ ruleId }) => ruleId)).toContain(
+      'guardrails/analyzer-missing',
+    );
   });
 });
