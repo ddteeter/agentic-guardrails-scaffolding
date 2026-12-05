@@ -19,6 +19,7 @@
  * against, and what could still be read of it is not a verdict.
  */
 
+import { isOverlapping } from '../clone-evidence.js';
 import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
 import { cloneViolations } from '../verify/clone-message.js';
@@ -80,14 +81,6 @@ function pairOf(entry: unknown, roots: readonly string[]): Group | undefined {
   return first === undefined || second === undefined
     ? undefined
     : { members: [first, second], isExact: entry.kind === 'exact' };
-}
-
-function isOverlapping(left: Fragment, right: Fragment): boolean {
-  return (
-    left.file === right.file &&
-    left.start <= right.end &&
-    right.start <= left.end
-  );
 }
 
 function byPlace(left: Fragment, right: Fragment): number {

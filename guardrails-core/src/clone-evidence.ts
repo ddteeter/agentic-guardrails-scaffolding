@@ -1,0 +1,394 @@
+/**
+ * The evidence rule for a clone group that stopped being reported (#287).
+ *
+ * Re-verify passes a `fallow/code-duplication` finding as soon as fallow
+ * stops matching the group, and swapping two lines does that. This module
+ * answers the question the match cannot: was a copy actually removed? It
+ * maps each recorded instance's span through the diff between its pre-image
+ * and the current file, and calls the group resolved when two or more copies
+ * were edited or deleted, when the one copy touched was deleted, or when the
+ * one copy edited now depends on an unchanged copy (imports its file, or
+ * calls the declaration enclosing it). A single copy edited until the match
+ * broke, with the other left as it was, is a reshape.
+ *
+ * Pure on purpose, and with no runtime imports and only erasable syntax:
+ * the replay eval imports this file by path under Node's type stripping, to
+ * score the rule against labelled past handoffs without the rest of the
+ * package. `clone-check.ts` does the git work and feeds it `InstanceChange`s.
+ */
+
+/**
+One instance of a clone group: a 1-based, inclusive line range.
+*/
+export interface CloneSpan {
+  file: string;
+  start: number;
+  end: number;
+}
+
+export interface CloneGroup {
+  lineCount: number;
+  instances: CloneSpan[];
+}
+
+// Accidental similarity, not a copy: fallow's semantic mode blinds field names
+// and types, so the two field lists below match `TimeoutFile`/`TimeoutCosts`
+// in lock-holder.ts. Nothing is shared and there is nothing to extract (#266).
+// fallow-ignore-next-line code-duplication
+/**
+One `@@ -oldStart,oldCount +newStart,newCount @@` header of a diff.
+*/
+export interface HunkPair {
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+}
+
+/**
+ * What happened to one recorded instance's file. `isFileChanged` means the
+ * file still exists and differs from its pre-image; a deleted file has
+ * `isFileDeleted` instead. `hunks` come from `git diff -U0 <pre> <now>`.
+ */
+export interface InstanceChange {
+  span: CloneSpan;
+  isFileDeleted: boolean;
+  isFileChanged: boolean;
+  hunks: HunkPair[];
+  before: string;
+  after: string;
+}
+
+/**
+Where a span's replacement sits in the new file, and how long it is.
+*/
+interface SpanPlacement {
+  start: number;
+  lineCount: number;
+}
+
+type CloneVerdict =
+  | { outcome: 'present'; group: CloneGroup }
+  | { outcome: 'untouched' }
+  | { outcome: 'resolved' }
+  | { outcome: 'reshaped'; kept: CloneSpan[] };
+
+const HUNK_PAIR_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+function countOrOne(count: string | undefined): number {
+  return count === undefined ? 1 : Number(count);
+}
+
+/**
+Every hunk header of a diff, old side and new side.
+*/
+export function parseHunkPairs(diff: string): HunkPair[] {
+  return diff.split('\n').flatMap((line) => {
+    const match = HUNK_PAIR_HEADER.exec(line);
+    if (match === null) return [];
+    return [
+      {
+        oldStart: Number(match[1]),
+        oldCount: countOrOne(match[2]),
+        newStart: Number(match[3]),
+        newCount: countOrOne(match[4]),
+      },
+    ];
+  });
+}
+
+function spanLength(span: CloneSpan): number {
+  return span.end - span.start + 1;
+}
+
+/**
+A hunk's effect on one span: lines it moves the span by, covers, adds.
+*/
+interface SpanEffect {
+  shift: number;
+  covered: number;
+  added: number;
+}
+
+const NO_EFFECT: SpanEffect = { shift: 0, covered: 0, added: 0 };
+
+/**
+ * A pure insertion goes after old line `oldStart`: before the span it moves
+ * the span down; between two of the span's lines it grows the span.
+ */
+function insertionEffect(span: CloneSpan, hunk: HunkPair): SpanEffect {
+  if (hunk.oldStart < span.start) {
+    return { shift: hunk.newCount, covered: 0, added: 0 };
+  }
+  if (hunk.oldStart < span.end) {
+    return { shift: 0, covered: 0, added: hunk.newCount };
+  }
+  return NO_EFFECT;
+}
+
+/**
+ * A hunk replacing old lines moves a span it ends before, and otherwise
+ * contributes a share of its new lines in proportion to how much of its old
+ * range lies inside the span.
+ */
+function replacementEffect(span: CloneSpan, hunk: HunkPair): SpanEffect {
+  const oldEnd = hunk.oldStart + hunk.oldCount - 1;
+  if (oldEnd < span.start) {
+    return { shift: hunk.newCount - hunk.oldCount, covered: 0, added: 0 };
+  }
+  if (hunk.oldStart > span.end) return NO_EFFECT;
+  const overlap =
+    Math.min(oldEnd, span.end) - Math.max(hunk.oldStart, span.start) + 1;
+  return {
+    shift: 0,
+    covered: overlap,
+    added: Math.ceil((hunk.newCount * overlap) / hunk.oldCount),
+  };
+}
+
+/**
+ * Where `span`'s replacement sits in the new file, and how many lines it has:
+ * the span's lines no hunk covers, plus each overlapping hunk's share.
+ */
+export function mapSpan(
+  span: CloneSpan,
+  hunks: readonly HunkPair[],
+): SpanPlacement {
+  let shift = 0;
+  let covered = 0;
+  let added = 0;
+  for (const hunk of hunks) {
+    const effect =
+      hunk.oldCount === 0
+        ? insertionEffect(span, hunk)
+        : replacementEffect(span, hunk);
+    shift += effect.shift;
+    covered += effect.covered;
+    added += effect.added;
+  }
+  return {
+    start: span.start + shift,
+    lineCount: spanLength(span) - covered + added,
+  };
+}
+
+// An import's bindings hold no quotes, so the statement runs from `import`
+// to the end of its first quoted specifier, across lines when it wraps.
+const IMPORT_STATEMENT = /^import(?![\w$.(])[^'"]*['"][^'"]*['"]/gm;
+const REQUIRE_CALL = /\brequire\s*\(\s*['"]/;
+
+function normalise(statement: string): string {
+  return statement.replaceAll(/\s+/g, ' ').trim();
+}
+
+/**
+The file's import and `require` statements, whitespace-normalised.
+*/
+export function importStatements(text: string): Set<string> {
+  const statements = new Set<string>();
+  for (const match of text.matchAll(IMPORT_STATEMENT)) {
+    statements.add(normalise(match[0]));
+  }
+  for (const line of text.split('\n')) {
+    if (REQUIRE_CALL.test(line)) statements.add(normalise(line));
+  }
+  return statements;
+}
+
+const QUOTED = /['"]([^'"]*)['"]/g;
+
+/**
+A path's last segment without its last extension.
+*/
+function stem(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]*$/, '');
+}
+
+/**
+ * Whether `after` holds an import or `require` statement `before` lacks
+ * whose module specifier names `file`: its last path segment, without the
+ * extension, is `file`'s basename without the extension. So `'./x.js'`
+ * names `src/x.ts`.
+ */
+export function hasGainedImportFrom(
+  before: string,
+  after: string,
+  file: string,
+): boolean {
+  const previous = importStatements(before);
+  const target = stem(file);
+  return importStatements(after)
+    .values()
+    .filter((statement) => !previous.has(statement))
+    .some((statement) =>
+      statement
+        .matchAll(QUOTED)
+        .some((quoted) => stem(quoted[1] ?? '') === target),
+    );
+}
+
+const TOP_LEVEL_DECLARATION =
+  /^(?:export )?(?:async )?(?:function|const|let|class) ([\w$]+)/;
+
+/**
+ * The name declared by the nearest line at or above 1-based `line` that has
+ * no indentation and declares a function, `const`, `let` or class.
+ */
+export function enclosingDeclaration(
+  text: string,
+  line: number,
+): string | undefined {
+  const lines = text.split('\n').slice(0, line).toReversed();
+  for (const candidate of lines) {
+    const match = TOP_LEVEL_DECLARATION.exec(candidate);
+    if (match !== null) return match[1];
+  }
+  return undefined;
+}
+
+type SpanFate = 'deleted' | 'edited' | 'unchanged';
+
+/**
+ * Whether a hunk changes or inserts lines inside `span`. A pure insertion
+ * goes after old line `oldStart`, so it is inside only between two of the
+ * span's lines.
+ */
+function isHunkInside(span: CloneSpan, hunk: HunkPair): boolean {
+  if (hunk.oldCount === 0) {
+    return span.start <= hunk.oldStart && hunk.oldStart < span.end;
+  }
+  const oldEnd = hunk.oldStart + hunk.oldCount - 1;
+  return hunk.oldStart <= span.end && span.start <= oldEnd;
+}
+
+/**
+What the diff did to one instance's span.
+*/
+export function spanFate(change: InstanceChange): SpanFate {
+  if (
+    change.isFileDeleted ||
+    mapSpan(change.span, change.hunks).lineCount === 0
+  ) {
+    return 'deleted';
+  }
+  return change.hunks.some((hunk) => isHunkInside(change.span, hunk))
+    ? 'edited'
+    : 'unchanged';
+}
+
+interface JudgedInstance {
+  change: InstanceChange;
+  fate: SpanFate;
+  /**
+  The span mapped into the current file.
+  */
+  span: CloneSpan;
+}
+
+function judge(change: InstanceChange): JudgedInstance {
+  const placement = mapSpan(change.span, change.hunks);
+  return {
+    change,
+    fate: spanFate(change),
+    span: {
+      file: change.span.file,
+      start: placement.start,
+      end: placement.start + placement.lineCount - 1,
+    },
+  };
+}
+
+/**
+Whether two line ranges share a line of one file.
+*/
+export function isOverlapping(first: CloneSpan, second: CloneSpan): boolean {
+  return (
+    first.file === second.file &&
+    first.start <= second.end &&
+    second.start <= first.end
+  );
+}
+
+/**
+Two of the group's instances each overlap a different one of `spans`.
+*/
+function isGroupPresent(group: CloneGroup, spans: CloneSpan[]): boolean {
+  const reaches = group.instances
+    .map((instance) => spans.filter((span) => isOverlapping(instance, span)))
+    .filter((reach) => reach.length > 0);
+  return reaches.some((first, index) =>
+    reaches
+      .slice(index + 1)
+      .some((second) => new Set([...first, ...second]).size > 1),
+  );
+}
+
+function linesOf(text: string, start: number, count: number): string {
+  return text
+    .split('\n')
+    .slice(start - 1, start - 1 + count)
+    .join('\n');
+}
+
+/**
+ * Whether the edited instance's new text newly names the declaration that
+ * encloses `copy`, a span of the same file.
+ */
+function isCallingEnclosing(edited: InstanceChange, copy: CloneSpan): boolean {
+  const name = enclosingDeclaration(edited.before, copy.start);
+  if (name === undefined) return false;
+  const escaped = name.replaceAll('$', String.raw`\$`);
+  const mention = new RegExp(String.raw`(?<![\w$])${escaped}(?![\w$])`);
+  const placement = mapSpan(edited.span, edited.hunks);
+  const original = edited.span;
+  return (
+    mention.test(linesOf(edited.after, placement.start, placement.lineCount)) &&
+    !mention.test(linesOf(edited.before, original.start, spanLength(original)))
+  );
+}
+
+/**
+Whether the one edited instance now depends on the unchanged `copy`.
+*/
+function isDependingOn(edited: InstanceChange, copy: CloneSpan): boolean {
+  if (copy.file === edited.span.file) return isCallingEnclosing(edited, copy);
+  return hasGainedImportFrom(edited.before, edited.after, copy.file);
+}
+
+/**
+ * With exactly one instance touched: it was deleted, or it was edited and
+ * now depends on an unchanged copy.
+ */
+function isOneSidedResolved(
+  only: JudgedInstance,
+  judged: readonly JudgedInstance[],
+): boolean {
+  if (only.fate === 'deleted') return true;
+  return judged
+    .filter((instance) => instance.fate === 'unchanged')
+    .some((instance) => isDependingOn(only.change, instance.change.span));
+}
+
+/**
+ * The verdict on one recorded group, given what happened to each instance's
+ * file and every group the current whole-tree report holds.
+ */
+export function judgeCloneGroup(
+  changes: readonly InstanceChange[],
+  current: readonly CloneGroup[],
+): CloneVerdict {
+  const judged = changes.map((change) => judge(change));
+  const live = judged
+    .filter((instance) => instance.fate !== 'deleted')
+    .map((instance) => instance.span);
+  const group = current.find((candidate) => isGroupPresent(candidate, live));
+  if (group !== undefined) return { outcome: 'present', group };
+  const [only, ...others] = judged.filter(
+    (instance) => instance.fate !== 'unchanged',
+  );
+  if (only === undefined) return { outcome: 'untouched' };
+  if (others.length > 0 || isOneSidedResolved(only, judged)) {
+    return { outcome: 'resolved' };
+  }
+  return { outcome: 'reshaped', kept: live };
+}
