@@ -99,11 +99,14 @@ function linesOf(text: string | undefined): number {
   return text === '' || text.endsWith('\n') ? newlines : newlines + 1;
 }
 
-function readFromDisk(file: string): string | undefined {
+/**
+An untracked file's lines, read from disk; none when it cannot be read.
+*/
+function linesOnDisk(file: string): number {
   try {
-    return readFileSync(file, 'utf8');
+    return linesOf(readFileSync(file, 'utf8'));
   } catch {
-    return undefined;
+    return 0;
   }
 }
 
@@ -147,12 +150,16 @@ async function untrackedStat(
     }
     names = parseFileList(listed.stdout);
   }
-  const read = input.readFile ?? readFromDisk;
+  const { readFile } = input;
+  const linesIn =
+    readFile === undefined
+      ? linesOnDisk
+      : (file: string): number => linesOf(readFile(file));
   return names
     .filter((file) => !isDependencyPath(file))
     .map((file) => ({
       file,
-      added: linesOf(read(path.join(input.repoRoot, file))),
+      added: linesIn(path.join(input.repoRoot, file)),
       removed: 0,
     }));
 }
