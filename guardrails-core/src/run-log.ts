@@ -148,7 +148,7 @@ interface RowBase {
 /**
 The size of a rung's own change set (#284).
 */
-interface DiffPart {
+export interface DiffPart {
   files: number;
   /**
   Of `files`, the TypeScript ones (`isTypeScriptFile`).
