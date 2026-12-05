@@ -397,6 +397,180 @@ describe('the gates’ rows in the run log', () => {
     return exec(command, args);
   };
 
+  const HEAD_SHA = '0123456789abcdef0123456789abcdef01234567';
+
+  /**
+   * `passing`, answering the questions a row asks (#284) as a checkout does:
+   * HEAD names a commit, the branch changed one file and the index another,
+   * and the working tree has a fingerprint.
+   */
+  const checkout: Exec = (command, args) => {
+    const line = args.join(' ');
+    const answers: Record<string, string> = {
+      'rev-parse --verify --quiet HEAD': `${HEAD_SHA}\n`,
+      'diff --numstat -z main': '3\t1\tsrc/foo.ts\0',
+      'diff --cached --numstat -z': '2\t0\tsrc/foo.ts\0README.md\0',
+      'rev-parse --git-path index': '.git/index\n',
+      'write-tree': 'TREE1\n',
+    };
+    const answer = answers[line];
+    return answer === undefined
+      ? passing(command, args)
+      : Promise.resolve({ stdout: answer, stderr: '', code: 0 });
+  };
+
+  const NOTHING_ON = { ...ONLY_STRYKER, stryker: 'off' } as const;
+
+  function stopTurn(
+    analyzers: Record<string, 'off' | 'required'>,
+    git: Exec = checkout,
+  ) {
+    return runStopGate({
+      repoRoot: root,
+      sessionId: 'sid',
+      baseBranch: 'main',
+      exec: git,
+      config,
+      resolveBin: (tool) => tool,
+      analyzers,
+      mutationLock: { path: path.join(root, 'gate.lock'), config: lockConfig },
+    });
+  }
+
+  it('says what a stop turn checked: its analyzers, head and change set (#284)', async () => {
+    await stopTurn({ stryker: 'off' });
+    const [row] = logged();
+    expect(row).toMatchObject({
+      rung: 'stop',
+      cached: false,
+      head: HEAD_SHA,
+      diff: { files: 1, tsFiles: 1, added: 3, removed: 1 },
+    });
+    const analyzers = row?.kind === 'gate' ? row.analyzers : undefined;
+    expect(analyzers?.ran.map(({ tool }) => tool)).toEqual(['eslint', 'tsc']);
+    expect(analyzers?.skipped).toContainEqual({
+      tool: 'stryker',
+      provider: '@stryker-mutator/core',
+      why: 'off',
+    });
+    expect(analyzers?.skipped).toContainEqual({
+      tool: 'knip',
+      provider: 'knip',
+      why: 'rung',
+    });
+  });
+
+  it('lists the untracked files once for the audit and the row, not twice', async () => {
+    const listed: string[] = [];
+    await stopTurn(NOTHING_ON, (command, args) => {
+      if (args.includes('--others')) {
+        listed.push(args.join(' '));
+      }
+      return checkout(command, args);
+    });
+    // One for the audit and the row, one for verify's change set.
+    expect(listed).toHaveLength(2);
+  });
+
+  it('writes a stop turn that could not read its diff, without its change set (#284)', async () => {
+    await stopTurn(NOTHING_ON, (command, args) =>
+      args.join(' ') === 'diff HEAD'
+        ? Promise.resolve({
+            stdout: '',
+            stderr: '',
+            code: 0,
+            signal: 'SIGTERM',
+          })
+        : checkout(command, args),
+    );
+    const [row] = logged();
+    expect(row).toMatchObject({
+      rung: 'stop',
+      outcome: 'block',
+      head: HEAD_SHA,
+    });
+    for (const part of ['cached', 'diff', 'analyzers']) {
+      expect(row).not.toHaveProperty(part);
+    }
+  });
+
+  it('writes a cached stop turn, with no analyzers (#284)', async () => {
+    await stopTurn(NOTHING_ON);
+    await stopTurn(NOTHING_ON);
+    const [first, second] = logged();
+    expect(first).toMatchObject({ cached: false });
+    expect(first).toHaveProperty('analyzers');
+    expect(second).toMatchObject({
+      rung: 'stop',
+      outcome: 'pass',
+      cached: true,
+      head: HEAD_SHA,
+      diff: { files: 1, tsFiles: 1, added: 3, removed: 1 },
+    });
+    expect(second).not.toHaveProperty('analyzers');
+  });
+
+  it('says what a commit checked: its analyzers and its staged change set (#284)', async () => {
+    await runCommitGate({
+      repoRoot: root,
+      baseBranch: 'main',
+      exec: checkout,
+      config,
+      resolveBin: (tool) => tool,
+      analyzers: ONLY_STRYKER,
+      changedScope: 'staged',
+      mutationLock: { path: path.join(root, 'gate.lock'), config: lockConfig },
+    });
+    const [row] = logged();
+    expect(row).toMatchObject({
+      rung: 'commit',
+      cached: false,
+      head: HEAD_SHA,
+      diff: { files: 2, tsFiles: 1, added: 2, removed: 0 },
+      analyzers: {
+        ran: [
+          {
+            tool: 'stryker',
+            provider: '@stryker-mutator/core',
+            ms: expect.any(Number),
+          },
+        ],
+      },
+    });
+    expect(
+      row?.kind === 'gate' && row.analyzers?.skipped.map(({ why }) => why),
+    ).toEqual(Array.from({ length: 7 }, () => 'off'));
+  });
+
+  function pushTurn() {
+    return runCommitGate({
+      repoRoot: root,
+      baseBranch: 'main',
+      exec: checkout,
+      config,
+      resolveBin: (tool) => tool,
+      analyzers: ONLY_STRYKER,
+      profile: 'push',
+      changedScope: 'branch',
+      mutationLock: { path: path.join(root, 'gate.lock'), config: lockConfig },
+    });
+  }
+
+  it('writes a remembered push as cached, with no analyzers (#284)', async () => {
+    await pushTurn();
+    const second = await pushTurn();
+    expect(second.cached).toBe(true);
+    const [, row] = logged();
+    expect(row).toMatchObject({
+      rung: 'push',
+      outcome: 'pass',
+      cached: true,
+      head: HEAD_SHA,
+      diff: { files: 1, tsFiles: 1, added: 3, removed: 1 },
+    });
+    expect(row).not.toHaveProperty('analyzers');
+  });
+
   it.each<[string, Exec, Partial<GateConfig>, string]>([
     ['a delegation', exec, {}, 'block'],
     ['an escalation', exec, { maxAttempts: 0 }, 'block'],

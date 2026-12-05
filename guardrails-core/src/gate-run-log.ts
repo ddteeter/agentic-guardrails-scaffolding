@@ -56,7 +56,7 @@ export function startRun(clock: RunClock = SYSTEM_CLOCK): RunStart {
 What a gate checked (#284), for its row: each part absent when the gate
 could not say.
 */
-interface GateChecked {
+export interface GateChecked {
   /**
   The gate answered from a remembered pass and ran nothing.
   */
