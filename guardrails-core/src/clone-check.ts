@@ -15,7 +15,13 @@
  * dropped and returned as released, for the gate to print and log.
  */
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -160,14 +166,13 @@ async function hashFile(
 }
 
 /**
-A file's current text, or `undefined` when it cannot be read: it is gone.
+A file's current text, or `undefined` when no file is at that path any more:
+it was deleted, or a directory took its place.
 */
 function currentText(repoRoot: string, file: string): string | undefined {
-  try {
-    return readFileSync(path.join(repoRoot, file), 'utf8');
-  } catch {
-    return undefined;
-  }
+  const filePath = path.join(repoRoot, file);
+  const isFile = statSync(filePath, { throwIfNoEntry: false })?.isFile();
+  return isFile === true ? readFileSync(filePath, 'utf8') : undefined;
 }
 
 /**
@@ -187,7 +192,6 @@ async function instanceChange(
   const unchanged = {
     span,
     isFileDeleted: false,
-    isFileChanged: false,
     hunks: [],
   };
   if (after === undefined) {
@@ -211,7 +215,6 @@ async function instanceChange(
   return {
     span,
     isFileDeleted: false,
-    isFileChanged: true,
     hunks: parseHunkPairs(diff),
     before,
     after,

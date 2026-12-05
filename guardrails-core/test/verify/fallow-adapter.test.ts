@@ -383,6 +383,24 @@ describe('parseFallowCloneGroups', () => {
     ]);
   });
 
+  it('takes the size from the instances when line_count is not a number', () => {
+    const groups = parseFallowCloneGroups(
+      JSON.stringify({
+        clone_groups: [
+          {
+            line_count: 'seven',
+            instances: [
+              { file: 'src/a.ts', start_line: 3, end_line: 9 },
+              { file: 'src/b.ts', start_line: 20, end_line: 26 },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(groups?.[0]?.lineCount).toBe(7);
+  });
+
   it('skips a group whose instances do not all parse', () => {
     const groups = parseFallowCloneGroups(
       JSON.stringify({

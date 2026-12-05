@@ -31,10 +31,6 @@ export interface CloneGroup {
   instances: CloneSpan[];
 }
 
-// Accidental similarity, not a copy: fallow's semantic mode blinds field names
-// and types, so the two field lists below match `TimeoutFile`/`TimeoutCosts`
-// in lock-holder.ts. Nothing is shared and there is nothing to extract (#266).
-// fallow-ignore-next-line code-duplication
 /**
 One `@@ -oldStart,oldCount +newStart,newCount @@` header of a diff.
 */
@@ -46,14 +42,13 @@ export interface HunkPair {
 }
 
 /**
- * What happened to one recorded instance's file. `isFileChanged` means the
- * file still exists and differs from its pre-image; a deleted file has
- * `isFileDeleted` instead. `hunks` come from `git diff -U0 <pre> <now>`.
+ * What happened to one recorded instance's file. A file that still exists and
+ * differs from its pre-image has `hunks`, from `git diff -U0 <pre> <now>`; a
+ * deleted file has `isFileDeleted` and none.
  */
 export interface InstanceChange {
   span: CloneSpan;
   isFileDeleted: boolean;
-  isFileChanged: boolean;
   hunks: HunkPair[];
   before: string;
   after: string;

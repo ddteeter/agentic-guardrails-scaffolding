@@ -81,14 +81,16 @@ tests as they are (`swift-pack/jscpd-adapter.ts` imports `isOverlapping`).
 Remove `SHRINK_THRESHOLD`, `isSpanRemoved` and `hasGainedImport`, and rewrite
 `judgeCloneGroup` and its tests. The staged `guardrails.config.json` entry
 and the `fallow-ignore` comment above `HunkPair` are a developer-approved
-sanction: leave both exactly as they are.
+sanction: leave both exactly as they are. (Both were removed before the first
+push: mutation testing showed `InstanceChange.isFileChanged` was never read,
+and without that field the accidental match falls under fallow's minimum.)
 
 No runtime imports (type-only imports are fine), and only erasable TypeScript
 syntax: the replay scripts import this file directly under Node.
 
 Types: `CloneSpan { file; start; end }`, `CloneGroup { lineCount; instances:
 CloneSpan[] }`, `HunkPair { oldStart; oldCount; newStart; newCount }`,
-`InstanceChange { span; isFileDeleted; isFileChanged; hunks; before; after }`.
+`InstanceChange { span; isFileDeleted; hunks; before; after }`.
 
 Functions, each with its own `describe` in `test/clone-evidence.test.ts`:
 

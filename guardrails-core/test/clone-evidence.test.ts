@@ -34,7 +34,6 @@ function change(
   return {
     span: instance,
     isFileDeleted: false,
-    isFileChanged: false,
     hunks: [],
     before: '',
     after: '',
@@ -43,7 +42,7 @@ function change(
 }
 
 function edited(instance: CloneSpan, hunks: HunkPair[]): InstanceChange {
-  return change(instance, { isFileChanged: true, hunks });
+  return change(instance, { hunks });
 }
 
 function deleted(instance: CloneSpan): InstanceChange {
@@ -339,6 +338,16 @@ describe('hasGainedImportFrom', () => {
     expect(hasGainedImportFrom(before, after, 'zz.ts')).toBe(false);
   });
 
+  it('names a file by a bare specifier', () => {
+    const after = `import z from 'z';\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+  });
+
+  it('is true when one of several quoted strings on a line names the file', () => {
+    const after = `${before}const z = require('./z.js'); log('done');\n`;
+    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+  });
+
   it('reads a new require call', () => {
     const after = `${before}const { z } = require('./z.js');\n`;
     expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
@@ -544,7 +553,6 @@ describe('judgeCloneGroup', () => {
 
     it('when the only one edited gained an import of the other copy’s file', () => {
       const caller = change(second, {
-        isFileChanged: true,
         hunks: [hunk(0, 0, 1, 1), hunk(30, 11, 31, 1)],
         after: "import { shared } from './a.js';\n",
       });
@@ -555,7 +563,6 @@ describe('judgeCloneGroup', () => {
 
     it('when the import is of any one of several unchanged copies', () => {
       const caller = change(second, {
-        isFileChanged: true,
         hunks: [hunk(0, 0, 1, 1), hunk(30, 11, 31, 1)],
         after: "import { shared } from './c.js';\n",
       });
@@ -569,7 +576,6 @@ describe('judgeCloneGroup', () => {
       const before = ['export function alpha() {', '  one();', '}'];
       const sibling = span('a.ts', 2, 2);
       const caller = change(span('a.ts', 4, 4), {
-        isFileChanged: true,
         hunks: [hunk(4, 1, 4, 1)],
         before: [...before, '  two();'].join('\n'),
         after: [...before, '  alpha();'].join('\n'),
@@ -577,6 +583,21 @@ describe('judgeCloneGroup', () => {
       expect(judgeCloneGroup([change(sibling), caller], [])).toEqual({
         outcome: 'resolved',
       });
+    });
+  });
+
+  describe('resolved by a call, judged on the edited lines only', () => {
+    it('when the name sits just after the original span before the edit', () => {
+      const before = ['export function alpha() {', '  one();', '}'];
+      const sibling = span('a.ts', 2, 2);
+      const caller = change(span('a.ts', 4, 4), {
+        hunks: [hunk(4, 1, 4, 1)],
+        before: [...before, '  two();', '  alpha();'].join('\n'),
+        after: [...before, '  alpha();', '  alpha();'].join('\n'),
+      });
+      expect(judgeCloneGroup([change(sibling), caller], []).outcome).toBe(
+        'resolved',
+      );
     });
   });
 
@@ -591,7 +612,6 @@ describe('judgeCloneGroup', () => {
 
     it('when the only one edited gained an import of a different file', () => {
       const importing = change(second, {
-        isFileChanged: true,
         hunks: [hunk(0, 0, 1, 1), hunk(32, 2, 33, 2)],
         after: "import { other } from './other.js';\n",
       });
@@ -605,7 +625,6 @@ describe('judgeCloneGroup', () => {
       const before = ['export function alpha() {', '  one();', '}'];
       const sibling = span('a.ts', 2, 2);
       const caller = change(span('a.ts', 4, 4), {
-        isFileChanged: true,
         hunks: [hunk(4, 1, 4, 1)],
         before: [...before, '  alpha(1);'].join('\n'),
         after: [...before, '  alpha(2);'].join('\n'),
@@ -615,11 +634,35 @@ describe('judgeCloneGroup', () => {
       );
     });
 
+    it('when the enclosing name appears only just after the edited span', () => {
+      const before = ['export function alpha() {', '  one();', '}'];
+      const sibling = span('a.ts', 2, 2);
+      const caller = change(span('a.ts', 4, 4), {
+        hunks: [hunk(4, 1, 4, 1)],
+        before: [...before, '  two();', '  three();'].join('\n'),
+        after: [...before, '  two2();', '  alpha();'].join('\n'),
+      });
+      expect(judgeCloneGroup([change(sibling), caller], []).outcome).toBe(
+        'reshaped',
+      );
+    });
+
+    it('when the only one edited now calls the declaration enclosing itself', () => {
+      const before = ['export function alpha() {', '  one();', '}'];
+      const caller = change(span('a.ts', 4, 4), {
+        hunks: [hunk(4, 1, 4, 1)],
+        before: [...before, '  two();'].join('\n'),
+        after: [...before, '  alpha();'].join('\n'),
+      });
+      expect(
+        judgeCloneGroup([caller, change(span('b.ts', 1, 1))], []).outcome,
+      ).toBe('reshaped');
+    });
+
     it('when the enclosing name appears only inside a longer word', () => {
       const before = ['export function alpha() {', '  one();', '}'];
       const sibling = span('a.ts', 2, 2);
       const caller = change(span('a.ts', 4, 4), {
-        isFileChanged: true,
         hunks: [hunk(4, 1, 4, 1)],
         before: [...before, '  two();'].join('\n'),
         after: [...before, '  alphabet($alpha);'].join('\n'),
@@ -632,7 +675,6 @@ describe('judgeCloneGroup', () => {
     it('when the other copy has no enclosing declaration', () => {
       const before = ['  one();', '  two();'];
       const caller = change(span('a.ts', 2, 2), {
-        isFileChanged: true,
         hunks: [hunk(2, 1, 2, 1)],
         before: before.join('\n'),
         after: ['  one();', '  undefined();'].join('\n'),
@@ -684,7 +726,6 @@ function callerOf(
   module: string,
 ): InstanceChange {
   return change(instance, {
-    isFileChanged: true,
     hunks: [hunk(1, 0, 2, 1), hunk(4, 6, 5, 1)],
     before: file(name, BODY),
     after: file(
@@ -705,7 +746,6 @@ describe('judgeCloneGroup on the shapes #287 names', () => {
 
   function rewrite(hunks: HunkPair[], after: string): InstanceChange {
     return change(right, {
-      isFileChanged: true,
       hunks,
       before: file('subtotal', BODY),
       after,
@@ -803,7 +843,6 @@ describe('judgeCloneGroup on the shapes #287 names', () => {
       );
       const sibling = change(span('same.ts', 4, 9), { before, after: before });
       const caller = change(span('same.ts', 13, 18), {
-        isFileChanged: true,
         hunks: [hunk(13, 6, 13, 1)],
         before,
         after,

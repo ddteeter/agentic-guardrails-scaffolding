@@ -1,4 +1,10 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -150,6 +156,73 @@ describe('checkCloneRecord', () => {
     expect(check.violations).toEqual([]);
     expect(check.remaining).toEqual([]);
     expect(git.calls).toEqual([hash('a.ts')]);
+  });
+
+  it('reads a copy whose path is now a directory as deleted', async () => {
+    write('a.ts', SOURCE);
+    mkdirSync(path.join(repoRoot, 'b.ts'));
+    const git = fakeGit({ [hash('a.ts')]: 'aaa\n' });
+    const check = await checkCloneRecord({
+      exec: git.exec,
+      repoRoot,
+      record: [recorded()],
+      current: [],
+    });
+    expect(check.violations).toEqual([]);
+    expect(check.remaining).toEqual([]);
+    expect(git.calls).toEqual([hash('a.ts')]);
+  });
+
+  it('reads a deleted copy as deleted, so an edit beside it is resolved', async () => {
+    write('a.ts', RESHAPED);
+    const git = fakeGit({
+      [hash('a.ts')]: 'aaa2\n',
+      [diff('aaa', 'aaa2')]: '@@ -5,2 +5,2 @@\n-x\n-y\n+x\n+y\n',
+      [catFile('aaa')]: SOURCE,
+    });
+    const check = await checkCloneRecord({
+      exec: git.exec,
+      repoRoot,
+      record: [recorded()],
+      current: [],
+    });
+    expect(check.violations).toEqual([]);
+    expect(check.remaining).toEqual([]);
+  });
+
+  it('asks git nothing more about a file it cannot hash', async () => {
+    const responses = oneSidedReshape();
+    responses[hash('b.ts')] = { stdout: '', stderr: 'fatal', code: 128 };
+    const git = fakeGit(responses);
+    await checkCloneRecord({
+      exec: git.exec,
+      repoRoot,
+      record: [recorded()],
+      current: [],
+    });
+    expect(git.calls).toEqual([hash('a.ts'), hash('b.ts')]);
+  });
+
+  it('drops the whole group when only one copy could be read', async () => {
+    write('a.ts', RESHAPED);
+    write('b.ts', SOURCE);
+    const git = fakeGit({
+      [hash('a.ts')]: 'aaa2\n',
+      [diff('aaa', 'aaa2')]: '@@ -5,2 +5,2 @@\n-x\n-y\n+x\n+y\n',
+      [catFile('aaa')]: SOURCE,
+    });
+    const check = await checkCloneRecord({
+      exec: git.exec,
+      repoRoot,
+      record: [recorded()],
+      current: [],
+    });
+    expect(check).toEqual({
+      violations: [],
+      remaining: [],
+      matched: [],
+      released: [],
+    });
   });
 
   it('raises clone-reshaped for a one-sided edit and keeps the original blobs', async () => {
@@ -539,6 +612,13 @@ describe('the clone record on disk', () => {
   ])('reads a file that is %s as an empty record', (_, text) => {
     writeFileSync(recordFile(), text);
     expect(loadCloneRecord(repoRoot, 'manifest-1')).toEqual([]);
+  });
+
+  it('drops a group with one malformed instance beside a good one', () => {
+    const [good] = recorded().instances;
+    const mixed = { ...recorded(), instances: [good, { file: 'b.ts' }] };
+    writeFileSync(recordFile(), JSON.stringify([mixed, recorded()]));
+    expect(loadCloneRecord(repoRoot, 'manifest-1')).toEqual([recorded()]);
   });
 
   it.each(MALFORMED)('drops %s and keeps the rest', (_, malformed) => {

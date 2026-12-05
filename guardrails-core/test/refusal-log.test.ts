@@ -104,6 +104,7 @@ describe('isRefusalRecord', () => {
     ['agentType', 1],
     ['rules', 'no-console'],
     ['rules', [1]],
+    ['rules', ['no-console', 1]],
   ])('rejects a row whose %s is %j', (field, value) => {
     expect(isRefusalRecord({ ...record(), [field]: value })).toBe(false);
   });
