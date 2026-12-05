@@ -5,9 +5,9 @@ import {
   duration,
   formatStats,
   parseSince,
-  spreadOf,
   summarizeRuns,
 } from '../src/run-stats.js';
+import { spreadOf } from '../src/spread.js';
 import { summarizeTimeouts, timeoutLines } from '../src/timeout-stats.js';
 
 const NOW = new Date('2026-11-19T12:00:00.000Z');
@@ -614,6 +614,184 @@ describe('formatStats', () => {
         '',
       ].join('\n'),
     );
+  });
+});
+
+/**
+A stop turn with no lock, no stryker and no machine: what most turns are.
+*/
+function stopTurn(over: Partial<GateRow> = {}): GateRow {
+  return gate({
+    rung: 'stop',
+    lock: undefined,
+    stryker: undefined,
+    machine: undefined,
+    ...over,
+  });
+}
+
+function ran(eslintMs: number, tscMs: number): GateRow['analyzers'] {
+  return {
+    ran: [
+      { tool: 'eslint', provider: 'eslint', ms: eslintMs },
+      { tool: 'tsc', provider: 'typescript', ms: tscMs },
+    ],
+    skipped: [{ tool: 'knip', provider: 'knip', why: 'rung' }],
+  };
+}
+
+const EMPTY = { files: 0, tsFiles: 0, added: 0, removed: 0 };
+const TWO_FILES = { files: 2, tsFiles: 1, added: 30, removed: 4 };
+
+describe('what the gates checked (#284)', () => {
+  const rows: RunRow[] = [
+    stopTurn({ cached: true, head: 'abc', diff: EMPTY }),
+    stopTurn({ cached: false, diff: TWO_FILES, analyzers: ran(800, 3000) }),
+    stopTurn({ cached: false, diff: EMPTY, analyzers: ran(1200, 2000) }),
+    stopTurn(),
+  ];
+  const stats = (): ReturnType<typeof summarizeRuns> =>
+    summarizeRuns(rows, { now: NOW, sinceMs: WEEK });
+
+  it('counts the cached share and the empty share over the rows that say, and the rest as unknown', () => {
+    expect(stats().rungs.stop?.checked).toEqual({
+      cached: { count: 1, of: 3, unknown: 1 },
+      emptyDiff: { count: 2, of: 3, unknown: 1 },
+      analyzers: [
+        { tool: 'tsc', runs: 2, ms: { median: 2000, p90: 3000 } },
+        { tool: 'eslint', runs: 2, ms: { median: 800, p90: 1200 } },
+      ],
+    });
+  });
+
+  it('says nothing of what was checked when no row says', () => {
+    expect(
+      summarizeRuns([stopTurn()], { now: NOW, sinceMs: WEEK }).rungs.stop
+        ?.checked,
+    ).toBeUndefined();
+  });
+
+  it('leaves out a share no row knows, and keeps the others', () => {
+    const checked = summarizeRuns(
+      [stopTurn({ analyzers: ran(5, 5) }), stopTurn({ cached: false })],
+      { now: NOW, sinceMs: WEEK },
+    ).rungs.stop?.checked;
+    expect(checked).toEqual({
+      cached: { count: 0, of: 1, unknown: 1 },
+      analyzers: [
+        { tool: 'eslint', runs: 1, ms: { median: 5, p90: 5 } },
+        { tool: 'tsc', runs: 1, ms: { median: 5, p90: 5 } },
+      ],
+    });
+    expect(checked?.emptyDiff).toBeUndefined();
+  });
+
+  it.each<[string, Partial<GateRow>]>([
+    ['whether it was cached', { cached: false }],
+    ['its change set', { diff: EMPTY }],
+    ['the analyzers it ran', { analyzers: ran(1, 1) }],
+  ])('summarizes a rung whose one row says only %s', (_label, over) => {
+    expect(
+      summarizeRuns([stopTurn(over)], { now: NOW, sinceMs: WEEK }).rungs.stop
+        ?.checked,
+    ).toBeDefined();
+  });
+
+  it('prints no line for a share no row knows', () => {
+    expect(
+      formatStats(
+        summarizeRuns([stopTurn({ diff: EMPTY })], { now: NOW, sinceMs: WEEK }),
+      ),
+    ).toBe(
+      [
+        'guardrails stats: 1 run(s) from 2026-11-12T12:00:00.000Z to 2026-11-19T12:00:00.000Z',
+        'projects: app 1 (1 row(s) predate project identity)',
+        'stop: 1 run(s) (pass 1)',
+        '  empty change set: 1 of 1 (100%)',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('orders analyzers slowest first, then by name', () => {
+    const checked = summarizeRuns(
+      [
+        stopTurn({
+          analyzers: {
+            ran: [
+              { tool: 'b', provider: 'b', ms: 10 },
+              { tool: 'a', provider: 'a', ms: 10 },
+              { tool: 'c', provider: 'c', ms: 20 },
+            ],
+            skipped: [],
+          },
+        }),
+      ],
+      { now: NOW, sinceMs: WEEK },
+    ).rungs.stop?.checked;
+    expect(checked?.analyzers.map(({ tool }) => tool)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('prints the shares and each analyzer’s time under the rung', () => {
+    expect(formatStats(stats())).toBe(
+      [
+        'guardrails stats: 4 run(s) from 2026-11-12T12:00:00.000Z to 2026-11-19T12:00:00.000Z',
+        'projects: app 4 (4 row(s) predate project identity)',
+        'stop: 4 run(s) (pass 4)',
+        '  cached: 1 of 3 (33%); 1 run(s) did not say',
+        '  empty change set: 2 of 3 (67%); 1 run(s) did not say',
+        '  analyzer tsc: 2 run(s), median 2.0s, p90 3.0s',
+        '  analyzer eslint: 2 run(s), median 800ms, p90 1.2s',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('prints a share every row knows without an unknown count, and a long run in minutes', () => {
+    const text = formatStats(
+      summarizeRuns(
+        [
+          stopTurn({
+            cached: false,
+            diff: TWO_FILES,
+            analyzers: {
+              ran: [{ tool: 'stryker', provider: 's', ms: 125_000 }],
+              skipped: [],
+            },
+          }),
+        ],
+        { now: NOW, sinceMs: WEEK },
+      ),
+    );
+    expect(text).toContain('\n  cached: 0 of 1 (0%)\n');
+    expect(text).toContain('\n  empty change set: 0 of 1 (0%)\n');
+    expect(text).toContain(
+      '\n  analyzer stryker: 1 run(s), median 2m05s, p90 2m05s\n',
+    );
+  });
+
+  it('prints a time of exactly a second in seconds, and one just under in ms', () => {
+    const text = formatStats(
+      summarizeRuns([stopTurn({ analyzers: ran(999, 1000) })], {
+        now: NOW,
+        sinceMs: WEEK,
+      }),
+    );
+    expect(text).toContain('analyzer tsc: 1 run(s), median 1.0s, p90 1.0s');
+    expect(text).toContain(
+      'analyzer eslint: 1 run(s), median 999ms, p90 999ms',
+    );
+  });
+
+  it('prints a time of ten seconds or more as whole seconds', () => {
+    const text = formatStats(
+      summarizeRuns([stopTurn({ analyzers: ran(9949, 10_000) })], {
+        now: NOW,
+        sinceMs: WEEK,
+      }),
+    );
+    expect(text).toContain('analyzer tsc: 1 run(s), median 10s, p90 10s');
+    expect(text).toContain('analyzer eslint: 1 run(s), median 9.9s, p90 9.9s');
   });
 });
 

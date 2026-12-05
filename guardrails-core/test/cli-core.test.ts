@@ -8578,6 +8578,53 @@ describe('stats: the run log, summarized', () => {
     expect(stats.rows).toBe(2);
   });
 
+  it('prints and carries what stop turns checked (#284)', async () => {
+    const stop = (over: Record<string, unknown>): string =>
+      JSON.stringify({ ...JSON.parse(logRow('app')), rung: 'stop', ...over });
+    writeFileSync(
+      path.join(root, 'gate.lock.runs.jsonl'),
+      [
+        stop({
+          cached: true,
+          diff: { files: 0, tsFiles: 0, added: 0, removed: 0 },
+        }),
+        stop({
+          cached: false,
+          diff: { files: 2, tsFiles: 2, added: 9, removed: 1 },
+          analyzers: {
+            ran: [{ tool: 'tsc', provider: 'typescript', ms: 2400 }],
+            skipped: [{ tool: 'knip', provider: 'knip', why: 'rung' }],
+          },
+        }),
+        '',
+      ].join('\n'),
+    );
+    await runCommand('stats', [], dependencies({ env: lockEnvironment() }));
+    expect(out.join('')).toContain(
+      [
+        'stop: 2 run(s) (pass 2)',
+        '  cached: 1 of 2 (50%)',
+        '  empty change set: 1 of 2 (50%)',
+        '  analyzer tsc: 1 run(s), median 2.4s, p90 2.4s',
+        '',
+      ].join('\n'),
+    );
+    out.length = 0;
+    await runCommand(
+      'stats',
+      ['--json'],
+      dependencies({ env: lockEnvironment() }),
+    );
+    const stats = JSON.parse(out.join('')) as {
+      rungs: { stop: { checked: unknown } };
+    };
+    expect(stats.rungs.stop.checked).toEqual({
+      cached: { count: 1, of: 2, unknown: 0 },
+      emptyDiff: { count: 1, of: 2, unknown: 0 },
+      analyzers: [{ tool: 'tsc', runs: 1, ms: { median: 2400, p90: 2400 } }],
+    });
+  });
+
   it('lists --project in the usage', async () => {
     await runCommand('no-such-command', [], dependencies());
     expect(errors.join('')).toContain(
