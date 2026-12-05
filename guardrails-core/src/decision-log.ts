@@ -23,6 +23,7 @@
 
 import type { GateLogEntry, GateOutcome } from './gate-decision.js';
 import { isRecord } from './is-record.js';
+import { sortedTotals } from './tally.js';
 
 // Typed `ReadonlySet<unknown>` rather than `ReadonlySet<GateOutcome>`: the
 // membership check below (`Set.has`, SameValueZero, never coerces) already
@@ -197,10 +198,7 @@ function ruleTotals(records: readonly DecisionRecord[]): [string, number][] {
       totals.set(ruleId, (totals.get(ruleId) ?? 0) + count);
     }
   }
-  return [...totals].toSorted((left, right) => {
-    const byCount = right[1] - left[1];
-    return byCount === 0 ? left[0].localeCompare(right[0]) : byCount;
-  });
+  return sortedTotals(totals);
 }
 
 /**

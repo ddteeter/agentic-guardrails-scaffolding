@@ -24,6 +24,7 @@ import type {
   BaseReferenceEntry,
 } from './base-reference.js';
 import { type DecisionRecord, isDecisionRecord } from './decision-log.js';
+import { type RefusalRecord, isRefusalRecord } from './refusal-log.js';
 import {
   createSession,
   type FixerLease,
@@ -473,13 +474,20 @@ export function decisionsFile(directory: string): string {
   return path.join(directory, 'decisions.jsonl');
 }
 
-export function appendDecision(directory: string, entry: DecisionRecord): void {
+/**
+Append one row to a `.jsonl` log in `directory`, creating the directory.
+*/
+function appendJsonLine(directory: string, file: string, row: unknown): void {
   mkdirSync(directory, { recursive: true });
-  appendFileSync(decisionsFile(directory), `${JSON.stringify(entry)}\n`);
+  appendFileSync(file, `${JSON.stringify(row)}\n`);
+}
+
+export function appendDecision(directory: string, entry: DecisionRecord): void {
+  appendJsonLine(directory, decisionsFile(directory), entry);
 }
 
 /**
- * Every well-formed row, oldest first.
+ * Every well-formed row of a `.jsonl` log, oldest first.
  *
  * Defensive line by line rather than for the file as a whole: one row is
  * written by a process that may be killed mid-write, and losing the entire
@@ -493,14 +501,17 @@ export function appendDecision(directory: string, entry: DecisionRecord): void {
  * early-continue would be a second path to the one answer, untestable by
  * construction (the pattern `verify/npm-peers-adapter.ts` also uses).
  */
-export function readDecisions(directory: string): DecisionRecord[] {
+function readJsonLines<Row>(
+  file: string,
+  isRow: (value: unknown) => value is Row,
+): Row[] {
   let text: string;
   try {
-    text = readFileSync(decisionsFile(directory), 'utf8');
+    text = readFileSync(file, 'utf8');
   } catch {
     return [];
   }
-  const rows: DecisionRecord[] = [];
+  const rows: Row[] = [];
   for (const line of text.split('\n')) {
     let parsed: unknown;
     try {
@@ -509,11 +520,33 @@ export function readDecisions(directory: string): DecisionRecord[] {
       // Deliberately empty: leaving `parsed` undefined lets the guard below
       // reject it, so a blank line and malformed JSON share ONE exit.
     }
-    if (isDecisionRecord(parsed)) {
+    if (isRow(parsed)) {
       rows.push(parsed);
     }
   }
   return rows;
+}
+
+export function readDecisions(directory: string): DecisionRecord[] {
+  return readJsonLines(decisionsFile(directory), isDecisionRecord);
+}
+
+/**
+ * The scope-check hook's refusal log (#287): one row per denied fixer call.
+ * `.jsonl` for the decision log's reasons -- appends are atomic enough, and
+ * the extension keeps it out of `sweepStale`, since the log exists to outlive
+ * the sessions it describes.
+ */
+export function refusalsFile(directory: string): string {
+  return path.join(directory, 'refusals.jsonl');
+}
+
+export function appendRefusal(directory: string, row: RefusalRecord): void {
+  appendJsonLine(directory, refusalsFile(directory), row);
+}
+
+export function readRefusals(directory: string): RefusalRecord[] {
+  return readJsonLines(refusalsFile(directory), isRefusalRecord);
 }
 
 /**

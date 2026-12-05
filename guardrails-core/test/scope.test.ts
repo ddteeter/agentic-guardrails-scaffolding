@@ -411,3 +411,79 @@ describe('collectManifestScope — tests the manifest names', () => {
     ]);
   });
 });
+
+describe('the rule ids of the open manifests (#287)', () => {
+  it('collects every rule id the session’s open manifests hold', () => {
+    // The refusal log records which findings a fixer was handed when it was
+    // refused, so the report can say which rule ids push fixers out of scope.
+    writeActiveViolations('s1', [
+      v('src/a.ts', 'fallow/code-duplication'),
+      v('src/b.ts', 'no-console'),
+    ]);
+    writeActiveViolations('s1-commit', [v('src/c.ts', 'stryker/survived')]);
+    expect(
+      [...collectManifestScope(directory, 's1').ruleIds].toSorted((a, b) =>
+        a.localeCompare(b),
+      ),
+    ).toEqual(['fallow/code-duplication', 'no-console', 'stryker/survived']);
+  });
+
+  it('keeps the rule id of a violation filed against a denied file', () => {
+    // The file is not editable, but the finding was still handed over.
+    writeActiveViolations('s1', [v('package.json', 'npm-peers/missing')]);
+    expect([...collectManifestScope(directory, 's1').ruleIds]).toEqual([
+      'npm-peers/missing',
+    ]);
+  });
+
+  it('has no rule ids when no manifest is open', () => {
+    writeViolations(directory, 's1', [v('src/a.ts', 'no-console')]);
+    expect([...collectManifestScope(directory, 's1').ruleIds]).toEqual([]);
+  });
+
+  it('has no rule ids when several manifests are ambiguous', () => {
+    writeActiveViolations('s1', [v('src/a.ts', 'no-console')]);
+    writeActiveViolations('s2', [v('src/b.ts', 'no-console')]);
+    expect([...collectManifestScope(directory).ruleIds]).toEqual([]);
+  });
+
+  it('has no rule ids when the state directory does not exist', () => {
+    expect([
+      ...collectManifestScope(path.join(root, 'missing'), 's1').ruleIds,
+    ]).toEqual([]);
+  });
+
+  it('unions and sorts the rule ids across checkouts, once each', () => {
+    const nested = path.join(root, '.claude', 'worktrees', 'agent-1');
+    mkdirSync(stateDirectory(nested), { recursive: true });
+    writeActiveViolations('s1', [
+      v('src/a.ts', 'stryker/survived'),
+      v('src/b.ts', 'no-console'),
+    ]);
+    writeViolations(stateDirectory(nested), 's1-commit', [
+      v('src/c.ts', 'no-console'),
+      v('src/d.ts', 'fallow/code-duplication'),
+    ]);
+    writeFileSync(
+      path.join(stateDirectory(nested), 's1-commit.pre-fix.json'),
+      '[]',
+    );
+    const scope = collectSessionScope([root, nested], 's1', Date.now());
+    expect(scope.ruleIds).toEqual([
+      'fallow/code-duplication',
+      'no-console',
+      'stryker/survived',
+    ]);
+  });
+
+  it('leaves out the rule ids of a checkout with no open loop', () => {
+    const nested = path.join(root, '.claude', 'worktrees', 'agent-1');
+    mkdirSync(stateDirectory(nested), { recursive: true });
+    writeActiveViolations('s1', [v('src/a.ts', 'no-console')]);
+    writeViolations(stateDirectory(nested), 's1', [
+      v('src/b.ts', 'stryker/survived'),
+    ]);
+    const scope = collectSessionScope([root, nested], 's1', Date.now());
+    expect(scope.ruleIds).toEqual(['no-console']);
+  });
+});

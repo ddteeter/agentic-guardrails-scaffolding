@@ -19,6 +19,12 @@ import {
 } from './base-reference.js';
 import { runAutofix } from './autofix.js';
 import { formatDecisionReport, summarizeDecisions } from './decision-log.js';
+import {
+  formatRefusalReport,
+  type RefusalKind,
+  refusalRecord,
+  summarizeRefusals,
+} from './refusal-log.js';
 import { addedSuppressions } from './edit-suppressions.js';
 import {
   CONFIG_FILE_NAME,
@@ -115,6 +121,7 @@ import {
 } from './shell-command.js';
 import { collectSessionScope, isWithinRepo } from './scope.js';
 import {
+  appendRefusal,
   baseReferenceCache,
   deleteSession,
   isAgentIdentityReported,
@@ -123,6 +130,7 @@ import {
   loadSession,
   markAgentIdentityReported,
   readDecisions,
+  readRefusals,
   saveLeases,
   shipStatusFile,
   stateDirectory,
@@ -1831,8 +1839,12 @@ function stateCommand(
  * behind them.
  */
 function reportCommand(dependencies: CliDependencies): number {
-  const records = readDecisions(stateDirectory(dependencies.cwd));
-  dependencies.stdout(formatDecisionReport(summarizeDecisions(records)));
+  const directory = stateDirectory(dependencies.cwd);
+  const decisions = summarizeDecisions(readDecisions(directory));
+  const refusals = summarizeRefusals(readRefusals(directory));
+  dependencies.stdout(
+    formatDecisionReport(decisions) + formatRefusalReport(refusals),
+  );
   return 0;
 }
 
@@ -2029,6 +2041,14 @@ async function scopeCheckCommand(
   // the fixer is left alone entirely.
   const isConfined =
     scope.active && isConfinedCaller(input, dialect, repoRoot, roots, now);
+  const refusals: RefusalContext = {
+    dependencies,
+    dialect,
+    input,
+    repoRoot,
+    rules: scope.ruleIds,
+    now,
+  };
   // Codex custom agents do not expose a per-agent tool allowlist. While a
   // fixer manifest is active, the repo-level hook therefore enforces the same
   // no-shell/no-MCP boundary that Claude and Copilot express declaratively.
@@ -2037,11 +2057,11 @@ async function scopeCheckCommand(
     (SHELL_TOOLS.test(input.toolName ?? '') ||
       (input.toolName?.startsWith('mcp__') ?? false))
   ) {
-    denyPreToolUse(
-      dependencies,
+    refuse(
+      refusals,
+      { kind: 'capability', path: undefined },
       'Fixer capability-lock: shell and MCP tools are unavailable while a ' +
         'guardrail fixer is active.',
-      dialect,
     );
     return;
   }
@@ -2065,11 +2085,11 @@ async function scopeCheckCommand(
       (target) => !scope.allowsRead(target.absolute),
     )?.file;
     if (outside !== undefined) {
-      denyPreToolUse(
-        dependencies,
+      refuse(
+        refusals,
+        { kind: 'read', path: outside },
         `Fixer read-scope: ${outside} is outside the repository. ` +
           `The fixer may only read files within the repo.`,
-        dialect,
       );
     }
     return;
@@ -2086,18 +2106,70 @@ async function scopeCheckCommand(
     (target) => !scope.allowsEdit(target.absolute),
   )?.file;
   if (isConfined && denied !== undefined) {
-    denyPreToolUse(
-      dependencies,
+    refuse(
+      refusals,
+      { kind: 'scope', path: denied },
       `Fixer scope-lock: ${denied} is not editable. The fixer may ` +
         `only edit files named in the violations manifest, and never ` +
         `package.json or guardrails.config.json.`,
-      dialect,
     );
     return;
   }
   if (isConfined) {
-    refuseAddedSuppressions(dependencies, input, repoRoot, dialect);
+    refuseAddedSuppressions(refusals);
   }
+}
+
+/**
+What a refusal row needs from the hook call, gathered once per call.
+*/
+interface RefusalContext {
+  readonly dependencies: CliDependencies;
+  readonly dialect: Dialect;
+  readonly input: HookInput;
+  readonly repoRoot: string;
+  /**
+  The rule ids in the session's open manifests.
+  */
+  readonly rules: readonly string[];
+  readonly now: number;
+}
+
+/**
+ * Append one row to the refusal log (#287). The log is a measurement, so a
+ * write that fails (a read-only checkout, a full disk) is dropped: it must
+ * never stop the denial that follows, since a throwing hook lets the call
+ * through.
+ */
+function recordRefusal(
+  context: RefusalContext,
+  refusal: { kind: RefusalKind; path: string | undefined },
+): void {
+  const row = refusalRecord({
+    at: new Date(context.now).toISOString(),
+    session: context.input.sessionId ?? 'default',
+    kind: refusal.kind,
+    path: refusal.path,
+    agentType: context.input.agentType,
+    rules: context.rules,
+  });
+  try {
+    appendRefusal(stateDirectory(context.repoRoot), row);
+  } catch {
+    // Deliberately empty: see the comment above.
+  }
+}
+
+/**
+Record the refusal, then deny the call with `reason`.
+*/
+function refuse(
+  context: RefusalContext,
+  refusal: { kind: RefusalKind; path: string | undefined },
+  reason: string,
+): void {
+  recordRefusal(context, refusal);
+  denyPreToolUse(context.dependencies, reason, context.dialect);
 }
 
 /**
@@ -2113,12 +2185,8 @@ function currentText(file: string): string {
  * one rework cycle later at the next gate. The message carries the route the
  * contract asks for instead, because "you were caught" is not an instruction.
  */
-function refuseAddedSuppressions(
-  dependencies: CliDependencies,
-  input: HookInput,
-  repoRoot: string,
-  dialect: Dialect,
-): void {
+function refuseAddedSuppressions(context: RefusalContext): void {
+  const { input, repoRoot } = context;
   const proposed = (input.edits ?? []).map((edit) => ({
     file: edit.file,
     before: edit.before ?? currentText(path.resolve(repoRoot, edit.file)),
@@ -2129,14 +2197,14 @@ function refuseAddedSuppressions(
     return;
   }
   const more = rest.length > 0 ? ` and ${rest.length} more` : '';
-  denyPreToolUse(
-    dependencies,
+  refuse(
+    context,
+    { kind: 'suppression', path: first.file },
     `Fixer suppression-lock: this edit adds ${first.kind} ` +
       `(\`${first.text}\` in ${first.file})${more}. A fixer never ` +
       `suppresses. If the violation cannot be fixed honestly, leave the code ` +
       `as it is and report it as unfixable with your reason; the main agent ` +
       `decides whether it earns a grant.`,
-    dialect,
   );
 }
 

@@ -28,11 +28,13 @@ import {
 } from '../src/verify/cache-fingerprint.js';
 import {
   appendDecision,
+  appendRefusal,
   baseReferenceCache,
   isAgentIdentityReported,
   leasesFile,
   loadLeases,
   loadSession,
+  readRefusals,
   saveLeases,
   saveSession,
   sessionFile,
@@ -9131,5 +9133,228 @@ describe('runCommand — preflight (#243)', () => {
   it('is listed in the usage', async () => {
     await runCommand('nope', [], dependencies());
     expect(errors.join('')).toContain('  preflight [--mode=hook]\n');
+  });
+});
+
+function refusals() {
+  return readRefusals(stateDirectory(root));
+}
+
+describe('the scope-check refusal log (#287)', () => {
+  const at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+  beforeEach(() => {
+    // Two rule ids, written out of order, so the row's sorting shows.
+    writeActiveViolations('sid', [
+      { ...violation('src/a.ts'), ruleId: 'stryker/survived' },
+      violation('src/a.ts'),
+    ]);
+  });
+
+  it('records a capability refusal, with no path', async () => {
+    const output = await runScopeCheck(
+      JSON.stringify({
+        session_id: 'sid',
+        cwd: root,
+        tool_name: 'Bash',
+        tool_input: { command: 'npm test' },
+        ...FIXER_IDENTITY,
+      }),
+    );
+    expect(output).toContain('capability-lock');
+    expect(refusals()).toEqual([
+      {
+        at: expect.stringMatching(at),
+        session: 'sid',
+        kind: 'capability',
+        agentType: 'guardrail-fixer',
+        rules: ['no-console', 'stryker/survived'],
+      },
+    ]);
+  });
+
+  it('records an MCP capability refusal the same way', async () => {
+    await runScopeCheck(
+      JSON.stringify({
+        session_id: 'sid',
+        cwd: root,
+        tool_name: 'mcp__github__create_issue',
+        tool_input: {},
+        ...FIXER_IDENTITY,
+      }),
+    );
+    expect(refusals().map((row) => row.kind)).toEqual(['capability']);
+  });
+
+  it('records a read refusal with the path as the call named it', async () => {
+    const outside = '/home/u/.claude/projects/x/memory/y.md';
+    const output = await runScopeCheck(
+      JSON.stringify({
+        session_id: 'sid',
+        cwd: root,
+        tool_name: 'Read',
+        tool_input: { file_path: outside },
+        ...FIXER_IDENTITY,
+      }),
+    );
+    expect(output).toContain('read-scope');
+    expect(refusals()).toEqual([
+      {
+        at: expect.stringMatching(at),
+        session: 'sid',
+        kind: 'read',
+        path: outside,
+        agentType: 'guardrail-fixer',
+        rules: ['no-console', 'stryker/survived'],
+      },
+    ]);
+  });
+
+  it('records a scope refusal with the path as the call named it', async () => {
+    const forbidden = path.join(root, 'src/forbidden.ts');
+    const output = await runScopeCheck(
+      editStdin({
+        file_path: forbidden,
+        old_string: 'a',
+        new_string: 'b',
+      }),
+    );
+    expect(output).toContain('scope-lock');
+    expect(refusals()).toEqual([
+      {
+        at: expect.stringMatching(at),
+        session: 'sid',
+        kind: 'scope',
+        path: forbidden,
+        agentType: 'guardrail-fixer',
+        rules: ['no-console', 'stryker/survived'],
+      },
+    ]);
+  });
+
+  it('records a suppression refusal with the file the directive lands in', async () => {
+    const output = await runScopeCheck(
+      editStdin({
+        file_path: listed(),
+        old_string: 'const a = 1;',
+        new_string: '// eslint-disable-next-line\nconst a = 1;',
+      }),
+    );
+    expect(output).toContain('suppression-lock');
+    expect(refusals()).toEqual([
+      {
+        at: expect.stringMatching(at),
+        session: 'sid',
+        kind: 'suppression',
+        path: listed(),
+        agentType: 'guardrail-fixer',
+        rules: ['no-console', 'stryker/survived'],
+      },
+    ]);
+  });
+
+  it('records nothing for an allowed call', async () => {
+    const output = await runScopeCheck(
+      editStdin({
+        file_path: listed(),
+        old_string: 'const a = 1;',
+        new_string: 'const a = 2;',
+      }),
+    );
+    expect(output).toBe('');
+    expect(refusals()).toEqual([]);
+  });
+
+  it('records nothing for the main thread, which the lock leaves alone', async () => {
+    await runScopeCheck(
+      editStdin(
+        { file_path: path.join(root, 'src/forbidden.ts'), content: 'x' },
+        {},
+        'Write',
+      ),
+    );
+    expect(refusals()).toEqual([]);
+  });
+
+  it('records no agent type, and the default session, when the host reports neither', async () => {
+    // Copilot's preToolUse carries no agent fields and no session id here.
+    await runCommand(
+      'scope-check',
+      ['--dialect=copilot'],
+      dependencies({
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              workingDirectory: root,
+              toolName: 'view',
+              toolArgs: { path: '/home/u/.claude/projects/x/memory/y.md' },
+            }),
+          ),
+      }),
+    );
+    expect(refusals()).toEqual([
+      {
+        at: expect.stringMatching(at),
+        session: 'default',
+        kind: 'read',
+        path: '/home/u/.claude/projects/x/memory/y.md',
+        rules: ['no-console', 'stryker/survived'],
+      },
+    ]);
+  });
+
+  it('still denies when the row cannot be written', async () => {
+    // A hook that throws lets the call through, so a broken log must never
+    // cost the denial it was recording.
+    mkdirSync(path.join(stateDirectory(root), 'refusals.jsonl'));
+    const output = await runScopeCheck(
+      editStdin(
+        { file_path: path.join(root, 'src/forbidden.ts'), content: 'x' },
+        FIXER_IDENTITY,
+        'Write',
+      ),
+    );
+    expect(output).toContain('deny');
+    expect(output).toContain('scope-lock');
+  });
+
+  it('writes the row in the checkout the hook runs from', async () => {
+    await runScopeCheck(
+      editStdin(
+        { file_path: path.join(root, 'src/forbidden.ts'), content: 'x' },
+        FIXER_IDENTITY,
+        'Write',
+      ),
+    );
+    expect(
+      readFileSync(path.join(stateDirectory(root), 'refusals.jsonl'), 'utf8'),
+    ).toContain('"kind":"scope"');
+  });
+});
+
+describe('runCommand — report prints the refusal log (#287)', () => {
+  it('prints no refusal section when nothing was refused', async () => {
+    expect(await runCommand('report', [], dependencies())).toBe(0);
+    expect(out.join('')).not.toContain('refusal');
+  });
+
+  it('prints the refusals by kind and by rule id after the decision report', async () => {
+    const directory = stateDirectory(root);
+    appendRefusal(directory, {
+      at: '2026-12-04T10:00:00.000Z',
+      session: 'sid',
+      kind: 'scope',
+      path: 'src/b.ts',
+      rules: ['fallow/code-duplication'],
+    });
+
+    expect(await runCommand('report', [], dependencies())).toBe(0);
+    const text = out.join('');
+    expect(text).toContain('guardrails refusal log — 1 refusal(s)');
+    expect(text).toContain('  scope  1');
+    expect(text).toContain('  fallow/code-duplication  1');
+    expect(text.indexOf('no gate decisions recorded')).toBeLessThan(
+      text.indexOf('guardrails refusal log'),
+    );
   });
 });
