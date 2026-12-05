@@ -29,7 +29,12 @@ import {
   violationKey,
   violationKeys,
 } from './state.js';
-import { DUPLICATION_RULE, hasErrors, type Violation } from './violation.js';
+import {
+  CLONE_RESHAPED_RULE,
+  DUPLICATION_RULE,
+  hasErrors,
+  type Violation,
+} from './violation.js';
 
 export interface GateConfig {
   maxAttempts: number;
@@ -365,6 +370,31 @@ export function duplicationNote(violations: readonly Violation[]): string {
     `is yours to do, not the fixer's. It may edit only the files the ` +
     `manifest names, so it would put the shared code inside one of them, a ` +
     `dependency pointing the wrong way.`
+  );
+}
+
+/**
+ * What every pointer says about a manifest of `clone-reshaped` findings
+ * (#287), at either rung; the caller adds that rung's next move.
+ *
+ * Addressed to the MAIN agent and never to a fixer: the honest exits
+ * (extracting a shared module, or making one site call the other) reach
+ * outside the files a scope-locked fixer may edit, and a false finding has
+ * no exit a fixer could take at all. So it names the manifest and says to
+ * read it, which every other pointer forbids.
+ */
+export function cloneReshapedPointer(
+  count: number,
+  manifestPath: string,
+): string {
+  return (
+    `${String(count)} ${CLONE_RESHAPED_RULE} finding(s) written to ` +
+    `${manifestPath}: these blocks were edited until the duplication ` +
+    `detector stopped matching, and the copies are still there. Read that ` +
+    `manifest and resolve them yourself; do NOT spawn a fixer. Extract the ` +
+    `shared code and call it from every copy, make one site call the other, ` +
+    `or delete a copy. If the similarity is accidental, restore the original ` +
+    `and ask the developer for a sanction.`
   );
 }
 

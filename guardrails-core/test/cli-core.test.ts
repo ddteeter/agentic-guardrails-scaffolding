@@ -17,6 +17,7 @@ import process from 'node:process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type CliDependencies, runCommand } from '../src/cli-core.js';
+import { saveCloneRecord } from '../src/clone-check.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
@@ -3892,6 +3893,169 @@ describe('gate --mode=pretooluse enforcement', () => {
     expect(reason).toContain('src/foo.ts');
     expect(reason).toContain('commit again');
     expect(reason).not.toContain('Spawn the');
+  });
+});
+
+/**
+ * A repo whose commit gate raises `guardrails/clone-reshaped` (#287), plus a
+ * no-console error that waits: a recorded group of `src/a.ts` and `src/b.ts`
+ * whose `src/a.ts` copy git reports edited inside its span, and a dupes
+ * report that no longer holds the group.
+ */
+function reshapedCommitDependencies(
+  enforcement: 'warn' | 'block',
+  eslintMessages: readonly object[] = [
+    {
+      ruleId: 'no-console',
+      severity: 2,
+      message: 'Unexpected console.',
+      line: 1,
+    },
+  ],
+): CliDependencies {
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({
+      baseBranch: 'main',
+      enforcement,
+      analyzers: {
+        dupes: 'required',
+        tsc: 'off',
+        stryker: 'off',
+        knip: 'off',
+        'dependency-cruiser': 'off',
+      },
+    }),
+  );
+  mkdirSync(path.join(root, 'src'), { recursive: true });
+  writeFileSync(path.join(root, 'src', 'a.ts'), 'one\nTWO\nthree\n');
+  writeFileSync(path.join(root, 'src', 'b.ts'), 'one\ntwo\nthree\n');
+  saveCloneRecord(stateDirectory(root), 'nosession-commit', [
+    {
+      lineCount: 3,
+      isReported: false,
+      instances: [
+        { file: 'src/a.ts', start: 1, end: 3, blob: 'OLD' },
+        { file: 'src/b.ts', start: 1, end: 3, blob: 'SAME' },
+      ],
+    },
+  ]);
+  const eslintJson = JSON.stringify([
+    { filePath: path.join(root, 'src/a.ts'), messages: eslintMessages },
+  ]);
+  const answers: Record<string, string> = {
+    'git hash-object -w -- src/a.ts': 'NEW\n',
+    'git hash-object -w -- src/b.ts': 'SAME\n',
+    'git diff --no-color --no-ext-diff -U0 OLD NEW':
+      '@@ -2 +2 @@\n-two\n+TWO\n',
+    'git cat-file -p OLD': 'one\ntwo\nthree\n',
+  };
+  const exec: Exec = (command, args) => {
+    const line = [command, ...args].join(' ');
+    const answer = answers[line];
+    if (answer !== undefined) return Promise.resolve(ok(answer));
+    if (line.includes('--name-only')) return Promise.resolve(ok('src/a.ts'));
+    if (line.includes('eslint')) return Promise.resolve(ok(eslintJson));
+    if (line.includes('fallow dupes')) {
+      return Promise.resolve(
+        ok(JSON.stringify({ kind: 'dupes', clone_groups: [] })),
+      );
+    }
+    return Promise.resolve(ok(''));
+  };
+  return dependencies({ exec });
+}
+
+/**
+The pointer both commit surfaces give for that block.
+*/
+const RESHAPED_POINTER =
+  'guardrails: 2 guardrails/clone-reshaped finding(s) written to ' +
+  '.guardrails/state/nosession-commit.last.json: these blocks were edited ' +
+  'until the duplication detector stopped matching, and the copies are ' +
+  'still there. Read that manifest and resolve them yourself; do NOT spawn ' +
+  'a fixer. Extract the shared code and call it from every copy, make one ' +
+  'site call the other, or delete a copy. If the similarity is accidental, ' +
+  'restore the original and ask the developer for a sanction. 1 other ' +
+  'finding(s) will be reported on the next commit attempt. Then commit again.';
+
+describe('a commit block holding clone-reshaped goes to the main agent (#287)', () => {
+  it('gate --mode=commit prints the direct pointer and names no fixer', async () => {
+    const code = await runCommand(
+      'gate',
+      ['--mode=commit'],
+      reshapedCommitDependencies('block'),
+    );
+
+    expect(code).toBe(1);
+    const output = errors.join('');
+    expect(output).toContain(`${RESHAPED_POINTER}\n`);
+    expect(output).not.toContain('guardrail-fixer');
+    // Every finding is still printed for the developer.
+    expect(output).toContain('[no-console]');
+    expect(output).toContain('[guardrails/clone-reshaped]');
+  });
+
+  it('names no findings held back when there are none', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=commit'],
+      reshapedCommitDependencies('block', []),
+    );
+
+    expect(errors.join('')).toContain(
+      'ask the developer for a sanction. Then commit again.\n',
+    );
+    expect(errors.join('')).not.toContain('other finding(s)');
+  });
+
+  it('gate --mode=commit still exits 0 under enforcement: warn', async () => {
+    const code = await runCommand(
+      'gate',
+      ['--mode=commit'],
+      reshapedCommitDependencies('warn'),
+    );
+
+    expect(code).toBe(0);
+    expect(errors.join('')).toContain(RESHAPED_POINTER);
+    expect(errors.join('')).toContain('not blocking (enforcement: warn)');
+  });
+
+  it('gate --mode=pretooluse denies with the direct pointer and names no fixer', async () => {
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...reshapedCommitDependencies('block'),
+      readStdin: () =>
+        Promise.resolve(
+          JSON.stringify({
+            cwd: root,
+            tool_name: 'bash',
+            tool_input: { command: 'git commit -m x' },
+          }),
+        ),
+    });
+
+    const payload = out.join('');
+    expect(payload).toContain('deny');
+    expect(payload).toContain(JSON.stringify(RESHAPED_POINTER).slice(1, -1));
+    expect(payload).not.toContain('guardrail-fixer');
+  });
+
+  it('gate --mode=pretooluse allows under enforcement: warn, saying the pointer on stderr', async () => {
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...reshapedCommitDependencies('warn'),
+      readStdin: () =>
+        Promise.resolve(
+          JSON.stringify({
+            cwd: root,
+            tool_name: 'bash',
+            tool_input: { command: 'git commit -m x' },
+          }),
+        ),
+    });
+
+    expect(out.join('')).toBe('');
+    expect(errors.join('')).toContain(RESHAPED_POINTER);
+    expect(errors.join('')).toContain('not blocking (enforcement: warn)');
   });
 });
 

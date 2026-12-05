@@ -297,8 +297,18 @@ export interface CommitGateOptions extends ForwardedVerifyOptions {
  */
 export type CommitGateResult = CommitGateCommon &
   (
-    | { blocked: false; delegation?: undefined; unreadable?: undefined }
-    | { blocked: true; delegation: CommitDelegation; unreadable?: undefined }
+    | {
+        blocked: false;
+        delegation?: undefined;
+        unreadable?: undefined;
+        direct?: undefined;
+      }
+    | {
+        blocked: true;
+        delegation: CommitDelegation;
+        unreadable?: undefined;
+        direct?: undefined;
+      }
     /**
      * Blocked because the branch diff could not be READ, not because anything
      * in it was wrong (#92). No fixer is named: no edit to this repository can
@@ -306,8 +316,46 @@ export type CommitGateResult = CommitGateCommon &
      * and why `enforcement: warn` must not soften it — `warn` softens findings,
      * and this is the absence of a verdict rather than a finding.
      */
-    | { blocked: true; delegation?: undefined; unreadable: UnreadableDiff }
+    | {
+        blocked: true;
+        delegation?: undefined;
+        unreadable: UnreadableDiff;
+        direct?: undefined;
+      }
+    /**
+     * Blocked on `clone-reshaped` findings, handed to the main agent (#287).
+     * No fixer is named: see `CommitDirect`. Unlike `unreadable` this is a
+     * finding, so `enforcement: warn` softens it like any other.
+     */
+    | {
+        blocked: true;
+        delegation?: undefined;
+        unreadable?: undefined;
+        direct: CommitDirect;
+      }
   );
+
+/**
+ * A block for the MAIN agent to resolve itself (#287): its manifest holds
+ * only `clone-reshaped` findings.
+ *
+ * Never a fixer's: the honest exits reach past the files a scope-locked
+ * fixer may edit, and a false finding has no exit a fixer could take. So no
+ * scope-lock marker is open and no file claim is held while it is resolved,
+ * and the other findings wait for the next attempt: one actor at a time, and
+ * a restructure changes which line-level findings exist.
+ */
+export interface CommitDirect {
+  manifestPath: string;
+  /**
+  How many `clone-reshaped` findings the manifest holds.
+  */
+  count: number;
+  /**
+  How many other blocking findings were held back for the next attempt.
+  */
+  waiting: number;
+}
 
 /**
  * Where a block's violations were written and who to spawn against them.
@@ -1234,6 +1282,42 @@ function isRememberedPass(
   );
 }
 
+function isCloneReshaped(violation: Violation): boolean {
+  return violation.ruleId === CLONE_RESHAPED_RULE;
+}
+
+/**
+ * Hand a commit-rung block holding `clone-reshaped` findings to the main
+ * agent (#287): write only those to the manifest, close the scope-lock loop
+ * so the agent can create the shared module, and release this rung's file
+ * claim, since no fixer will be editing. `undefined` when there are none,
+ * and the block is delegated as usual.
+ */
+function directBlock(
+  manifest: {
+    directory: string;
+    manifestId: string;
+    manifestPath: string;
+    owner: string;
+  },
+  combined: readonly Violation[],
+): CommitDirect | undefined {
+  const reshaped = combined.filter((violation) => isCloneReshaped(violation));
+  if (reshaped.length === 0) return undefined;
+  const { directory, manifestId, manifestPath, owner } = manifest;
+  writeViolations(directory, manifestId, reshaped);
+  rmSync(snapshotFile(directory, manifestId), { force: true });
+  settleLeaseCycle(
+    openLeaseCycle(directory, owner, manifestPath, reshaped),
+    undefined,
+  );
+  return {
+    manifestPath,
+    count: reshaped.length,
+    waiting: combined.length - reshaped.length,
+  };
+}
+
 /**
  * The clone evidence check at the commit, push or ci rung. Its release rows
  * are filed under the caller's session, or the git hook's fixed id.
@@ -1391,6 +1475,19 @@ async function commitGate(
     options.repoRoot,
     options.stacks,
   );
+  const direct = directBlock(
+    { directory, manifestId, manifestPath, owner },
+    combined,
+  );
+  if (direct !== undefined) {
+    return {
+      violations: guided,
+      findings,
+      blocked: true,
+      skippedAnalyzers,
+      direct,
+    };
+  }
   writeViolations(directory, manifestId, combined);
   // Open a scope-lock loop for the fixer this block is about to name. Without
   // the marker the lock never engaged at this rung, and a commit-rung fixer

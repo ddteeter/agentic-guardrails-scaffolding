@@ -27,6 +27,8 @@ import { runCommitGate } from '../src/gate.js';
 import type { GateConfig } from '../src/gate-decision.js';
 import type { StackConfig } from '../src/packs/pack.js';
 import {
+  loadLeases,
+  manifestFile,
   readDecisions,
   readViolations,
   stateDirectory,
@@ -865,5 +867,119 @@ describe('the commit gate’s clone record (#287)', () => {
     } finally {
       rmSync(worktree, { recursive: true, force: true });
     }
+  });
+});
+
+function directory(): string {
+  return stateDirectory(root);
+}
+
+function marker(): string {
+  return path.join(directory(), `${CLONE_MANIFEST_ID}.pre-fix.json`);
+}
+
+/**
+ * Block on the clone, then reshape one copy while an added suppression
+ * waits: the second firing raises clone-reshaped beside one other finding.
+ */
+async function reshapedBesideASuppression(): ReturnType<typeof runCommitGate> {
+  const output = { stdout: dupesReport(CLONE_FILES) };
+  await cloneGate(output);
+  reshapeFirstCopy();
+  writeRepoFile(
+    'src/c.ts',
+    '// eslint-disable-next-line\nexport const c = 1;\n',
+  );
+  output.stdout = dupesReport([]);
+  return cloneGate(output);
+}
+
+describe('the commit gate hands clone-reshaped to the main agent (#287)', () => {
+  beforeEach(() => {
+    seedCloneRepo();
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('writes only the reshaped findings to the manifest and counts the rest as waiting', async () => {
+    const result = await reshapedBesideASuppression();
+
+    expect(result.blocked).toBe(true);
+    expect(result.delegation).toBeUndefined();
+    expect(result.direct).toEqual({
+      manifestPath: path.relative(
+        root,
+        manifestFile(directory(), CLONE_MANIFEST_ID),
+      ),
+      count: 2,
+      waiting: 1,
+    });
+    expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
+      'guardrails/clone-reshaped',
+      'guardrails/clone-reshaped',
+    ]);
+    // The developer's terminal still gets every finding.
+    expect(ruleIds(result.violations)).toEqual([
+      'guardrails/clone-reshaped',
+      'guardrails/clone-reshaped',
+    ]);
+    expect(result.findings).toHaveLength(1);
+  });
+
+  it('leaves no scope-lock marker, removing the one the first block opened', async () => {
+    await cloneGate({ stdout: dupesReport(CLONE_FILES) });
+    expect(existsSync(marker())).toBe(true);
+    reshapeFirstCopy();
+
+    const result = await cloneGate({ stdout: dupesReport([]) });
+
+    expect(result.direct?.count).toBe(2);
+    expect(existsSync(marker())).toBe(false);
+  });
+
+  it('releases the file claim the first block took', async () => {
+    await cloneGate({ stdout: dupesReport(CLONE_FILES) });
+    const owner = `commit:${CLONE_MANIFEST_ID}`;
+    expect(loadLeases(directory()).map((lease) => lease.owner)).toEqual([
+      owner,
+    ]);
+    reshapeFirstCopy();
+
+    await cloneGate({ stdout: dupesReport([]) });
+
+    expect(loadLeases(directory())).toEqual([]);
+  });
+
+  it('delegates as before when nothing was reshaped', async () => {
+    const result = await cloneGate({ stdout: dupesReport(CLONE_FILES) });
+
+    expect(result.direct).toBeUndefined();
+    expect(result.delegation?.fixerAgent).toBe('guardrail-fixer');
+  });
+
+  it('files a release under the git hook’s fixed id when there is no session', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    const hookGate = (): ReturnType<typeof runCommitGate> =>
+      runCommitGate({
+        repoRoot: root,
+        config,
+        baseBranch: 'main',
+        exec: cloneExec(output),
+        resolveBin: (tool) => tool,
+        analyzers: { ...NO_ANALYZERS, dupes: 'required' },
+      });
+    await hookGate();
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+    await hookGate();
+
+    await hookGate();
+
+    expect(
+      readDecisions(directory()).map((row) => [row.rung, row.session]),
+    ).toEqual([['commit', 'nosession']]);
   });
 });

@@ -37,9 +37,11 @@ import {
   runStopGate,
   unreadableDiffMessage,
   type CommitDelegation,
+  type CommitDirect,
   type CommitGateOptions,
 } from './gate.js';
 import {
+  cloneReshapedPointer,
   duplicationNote,
   leaseWaitNote,
   ruleBreakdown,
@@ -721,6 +723,23 @@ function commitPointer(
 }
 
 /**
+ * The commit rung's pointer for a block handed to the main agent (#287): its
+ * manifest holds only `clone-reshaped` findings, and no fixer is named. The
+ * findings held back are counted, so the next block is not a surprise.
+ */
+function directPointer(direct: CommitDirect): string {
+  const waiting =
+    direct.waiting === 0
+      ? ''
+      : ` ${String(direct.waiting)} other finding(s) will be reported on the ` +
+        `next commit attempt.`;
+  return (
+    `guardrails: ${cloneReshapedPointer(direct.count, direct.manifestPath)}` +
+    `${waiting} Then commit again.`
+  );
+}
+
+/**
  * What to do about the staged files that differ on disk, or '' when there are
  * none.
  *
@@ -852,6 +871,7 @@ async function gateCommitCommand(
     skippedAnalyzers,
     delegation,
     unreadable,
+    direct,
     cached,
   } = await runCommitGate({
     ...commitGateOptionsFromConfig(
@@ -912,11 +932,15 @@ async function gateCommitCommand(
   // an agent committing through Bash has already been stopped at the
   // PreToolUse gate before reaching here. So this surface gains the pointer
   // rather than trading the detail for it (#49).
-  printCommitHookPointer(dependencies, repoRoot, {
-    violations,
-    findingCount: findings.length,
-    delegation,
-  });
+  if (direct === undefined) {
+    printCommitHookPointer(dependencies, repoRoot, {
+      violations,
+      findingCount: findings.length,
+      delegation,
+    });
+  } else {
+    dependencies.stderr(`${directPointer(direct)}\n`);
+  }
   // `enforcement` governs the commit and preToolUse gates only; the Claude Code
   // Stop loop is deliberately never softened (see RepoConfig.enforcement). Under
   // `warn` the findings are still printed in full above — a zero exit must never
@@ -926,6 +950,32 @@ async function gateCommitCommand(
     return 0;
   }
   return 1;
+}
+
+/**
+ * The PreToolUse deny reason for a block delegated to a fixer: the pointer,
+ * any warnings, and the note for a fixer this checkout has no definition for.
+ * A pointer that names no fixer has no agent to be missing.
+ */
+function delegatedCommitReason(block: {
+  violations: readonly Violation[];
+  findingCount: number;
+  delegation: CommitDelegation;
+  repoRoot: string;
+  dialect: Dialect;
+}): string {
+  const { violations, findingCount, delegation } = block;
+  return (
+    commitPointer(violations, findingCount, delegation) +
+    advisoryNote(advisoryViolations(violations)) +
+    (isIndexOnly(violations, findingCount)
+      ? ''
+      : missingFixerNote({
+          repoRoot: block.repoRoot,
+          dialect: block.dialect,
+          ...delegation,
+        }))
+  );
 }
 
 const SHELL_TOOLS = /^(?:bash|shell|powershell)$/i;
@@ -1360,7 +1410,7 @@ async function gatePreToolUseCommand(
   const config = loadConfig(repoRoot);
   // Quiet: this rung answers a hook with a JSON decision.
   const base = await resolveBase(dependencies, repoRoot, config);
-  const { violations, findings, blocked, delegation, unreadable } =
+  const { violations, findings, blocked, delegation, unreadable, direct } =
     await runCommitGate({
       ...commitGateOptionsFromConfig(
         repoRoot,
@@ -1385,16 +1435,20 @@ async function gatePreToolUseCommand(
     return;
   }
   // No `delegation === undefined` branch: `blocked` narrows the result union,
-  // so the compiler already knows a block carries one. That is the point of the
-  // union -- the guard it replaces was unreachable code the tests could never
-  // reach and a mutant could therefore never be killed on.
-  // A pointer that names no fixer has no agent to be missing.
+  // so the compiler already knows a block with no `direct` carries one. That
+  // is the point of the union -- the guard it replaces was unreachable code
+  // the tests could never reach and a mutant could therefore never be killed
+  // on.
   const reason =
-    commitPointer(violations, findings.length, delegation) +
-    advisoryNote(advisoryViolations(violations)) +
-    (isIndexOnly(violations, findings.length)
-      ? ''
-      : missingFixerNote({ repoRoot, dialect, ...delegation }));
+    direct === undefined
+      ? delegatedCommitReason({
+          violations,
+          findingCount: findings.length,
+          delegation,
+          repoRoot,
+          dialect,
+        })
+      : directPointer(direct) + advisoryNote(advisoryViolations(violations));
   // Under `warn` the gate reports and allows. stderr rather than a deny payload,
   // because both hook dialects treat a deny payload as the block itself — there
   // is no "allow, but say this" channel — and stderr still surfaces in the
