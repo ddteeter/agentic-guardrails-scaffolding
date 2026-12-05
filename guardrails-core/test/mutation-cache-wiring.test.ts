@@ -472,6 +472,20 @@ describe('the gates’ rows in the run log', () => {
     expect(listed).toHaveLength(2);
   });
 
+  it("counts an untracked file's lines in the stop row, from the audit's read (#284)", async () => {
+    writeFileSync(path.join(root, 'notes.ts'), 'one\ntwo\n');
+    await stopTurn(NOTHING_ON, (command, args) =>
+      args.includes('--others')
+        ? Promise.resolve({ stdout: 'notes.ts\n', stderr: '', code: 0 })
+        : checkout(command, args),
+    );
+    const [row] = logged();
+    expect(row).toMatchObject({
+      rung: 'stop',
+      diff: { files: 2, tsFiles: 2, added: 5, removed: 1 },
+    });
+  });
+
   it('writes a stop turn that could not read its diff, without its change set (#284)', async () => {
     await stopTurn(NOTHING_ON, (command, args) =>
       args.join(' ') === 'diff HEAD'

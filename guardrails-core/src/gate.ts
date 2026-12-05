@@ -455,12 +455,25 @@ interface UnreadableDiff {
  * discriminate is what makes that state impossible to read past.
  */
 type WorkingDiff =
+  | { diff: string; unreadable?: undefined }
+  | { diff?: undefined; unreadable: UnreadableDiff };
+
+/**
+The stop rung's working diff, which also keeps what it read of the untracked
+files for its row's change set (#284).
+*/
+type StopWorkingDiff =
   | {
       diff: string;
       /**
-      The untracked files the stop rung read, for its row's change set.
+      The untracked files the audit read.
       */
-      untracked?: readonly string[];
+      untracked: readonly string[];
+      /**
+      Their text as the audit read it, by path, so the row's change set
+      reads none of them a second time.
+      */
+      untrackedText: ReadonlyMap<string, string>;
       unreadable?: undefined;
     }
   | { diff?: undefined; unreadable: UnreadableDiff };
@@ -481,7 +494,7 @@ const DIFF_HEAD = ['diff', 'HEAD'];
 const DIFF_CACHED = ['diff', '--cached'];
 const UNTRACKED = ['ls-files', '--others', '--exclude-standard'];
 
-async function workingDiff(options: StopGateOptions): Promise<WorkingDiff> {
+async function workingDiff(options: StopGateOptions): Promise<StopWorkingDiff> {
   // Deliberately `git diff HEAD` (uncommitted working-tree changes), NOT the
   // baseBranch range that `verify` uses. The fixer's edits are uncommitted, so
   // this is exactly the surface the auditor must inspect. A suppression that was
@@ -517,10 +530,15 @@ async function workingDiff(options: StopGateOptions): Promise<WorkingDiff> {
     return { unreadable };
   }
   const untrackedFiles = parseFileList(untracked.stdout);
+  const untrackedText = new Map<string, string>();
   const addedFiles = untrackedFiles
-    .map((file) => untrackedFileDiff(options.repoRoot, file))
+    .map((file) => untrackedFileDiff(options.repoRoot, file, untrackedText))
     .join('\n');
-  return { diff: `${result.stdout}\n${addedFiles}`, untracked: untrackedFiles };
+  return {
+    diff: `${result.stdout}\n${addedFiles}`,
+    untracked: untrackedFiles,
+    untrackedText,
+  };
 }
 
 /**
@@ -547,13 +565,19 @@ export function unreadableDiffMessage(unreadable: UnreadableDiff): string {
  * synthetic all-additions diff so the auditor applies its normal lexer and
  * signatures to new files too. A read failure narrows the audit input; verify's
  * independent untracked-file path still reports analyzer failures. */
-function untrackedFileDiff(repoRoot: string, file: string): string {
+function untrackedFileDiff(
+  repoRoot: string,
+  file: string,
+  read: Map<string, string>,
+): string {
+  const fullPath = path.join(repoRoot, file);
   let content: string;
   try {
-    content = readFileSync(path.join(repoRoot, file), 'utf8');
+    content = readFileSync(fullPath, 'utf8');
   } catch {
     return '';
   }
+  read.set(fullPath, content);
   const lines = content.split('\n');
   return [
     `diff --git a/${file} b/${file}`,
@@ -881,13 +905,15 @@ async function stopGate(
     onMutationRun: recorder.onMutationRun,
   };
   // The branch's change set, for the row (#284): the untracked files were
-  // listed for the audit above, so they are not listed twice.
+  // listed and read for the audit above, so they are not listed or read twice.
+  const { untrackedText } = diff;
   const changeSet = await diffStat({
     exec,
     repoRoot,
     baseBranch,
     scope: 'branch',
     untracked: diff.untracked,
+    readFile: (file) => untrackedText.get(file),
   });
   // No open loop is the precondition: a fixer mid-flight has to have its
   // progress measured, never assumed from an earlier clean turn.
