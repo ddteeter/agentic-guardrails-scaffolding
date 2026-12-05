@@ -1,14 +1,40 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import process from 'node:process';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type MockInstance,
+  vi,
+} from 'vitest';
 
-import type { Exec, ExecResult } from '../src/exec.js';
+import { loadCloneRecord } from '../src/clone-check.js';
+
+import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import { runCommitGate } from '../src/gate.js';
 import type { GateConfig } from '../src/gate-decision.js';
 import type { StackConfig } from '../src/packs/pack.js';
-import { readViolations, stateDirectory } from '../src/state-store.js';
+import { parseRuns, runLogPath } from '../src/run-log.js';
+import {
+  loadLeases,
+  manifestFile,
+  readDecisions,
+  readViolations,
+  stateDirectory,
+} from '../src/state-store.js';
 
 /** Fixer names for the delegation pointer; these tests are about the auditor
  *  and the sanction budget, so the routing itself is exercised elsewhere. */
@@ -518,5 +544,537 @@ describe('the commit gate audits Swift', () => {
     mkdirSync(path.join(root, 'ios', 'App'), { recursive: true });
     writeFileSync(path.join(root, file), '/*\n let data = try! load()\n */\n');
     expect(await kinds(diff)).toEqual([]);
+  });
+});
+
+/**
+ * Inherited GIT_* variables are stripped: under a git hook they point at the
+ * REAL repository, and these tests' git calls would write blobs into it.
+ */
+function cleanEnvironment(): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+  );
+}
+
+function gitIn(directory: string, args: readonly string[]): string {
+  return execFileSync('git', args, {
+    cwd: directory,
+    env: cleanEnvironment(),
+    encoding: 'utf8',
+  });
+}
+
+const SESSION_ID = 'clone-session';
+const CLONE_MANIFEST_ID = `${SESSION_ID}-commit`;
+
+/**
+An eight-line block both clone files start with.
+*/
+const CLONE_BODY = [
+  'export function total(items: number[]): number {',
+  '  let sum = 0;',
+  '  for (const item of items) {',
+  '    sum += item;',
+  '  }',
+  '  const doubled = sum * 2;',
+  '  return doubled + 1;',
+  '}',
+];
+
+/**
+ * What the fake `fallow dupes` prints next: a report with one eight-line group
+ * across `files`, a report with no group, or output that is not a report.
+ */
+interface FallowOutput {
+  stdout: string;
+}
+
+function dupesReport(files: readonly string[]): string {
+  const groups =
+    files.length === 0
+      ? []
+      : [
+          {
+            line_count: 8,
+            instances: files.map((file) => ({
+              file,
+              start_line: 1,
+              end_line: 8,
+            })),
+          },
+        ];
+  return JSON.stringify({
+    kind: 'dupes',
+    schema_version: 7,
+    clone_groups: groups,
+  });
+}
+
+const CLONE_FILES = ['src/a.ts', 'src/b.ts'];
+
+/**
+ * A real repository at `root`: one commit on `main` holding a tracked
+ * `src/c.ts`, and the two clone files untracked, so they are changed files.
+ */
+function seedCloneRepo(): void {
+  gitIn(root, ['init', '-q', '-b', 'main']);
+  gitIn(root, ['config', 'user.email', 'test@example.com']);
+  gitIn(root, ['config', 'user.name', 'test']);
+  mkdirSync(path.join(root, 'src'), { recursive: true });
+  writeFileSync(path.join(root, '.gitignore'), '.guardrails/\n');
+  writeFileSync(path.join(root, 'src', 'c.ts'), 'export const c = 1;\n');
+  gitIn(root, ['add', '.']);
+  gitIn(root, ['commit', '-q', '-m', 'init']);
+  for (const file of CLONE_FILES) {
+    writeFileSync(path.join(root, file), `${CLONE_BODY.join('\n')}\n`);
+  }
+}
+
+function writeRepoFile(file: string, text: string): void {
+  writeFileSync(path.join(root, file), text);
+}
+
+/**
+Real git for every git call; `fallow` answers with `output`.
+*/
+function cloneExec(
+  output: FallowOutput,
+  environment: NodeJS.ProcessEnv = cleanEnvironment(),
+): Exec {
+  return (command, args, options) =>
+    command === 'fallow'
+      ? Promise.resolve(execResult(output.stdout))
+      : spawnExec(command, args, { ...options, env: environment });
+}
+
+async function cloneGate(
+  output: FallowOutput,
+  checkout?: { repoRoot: string; environment: NodeJS.ProcessEnv },
+  lockPath?: string,
+): ReturnType<typeof runCommitGate> {
+  return runCommitGate({
+    repoRoot: checkout?.repoRoot ?? root,
+    config,
+    baseBranch: 'main',
+    exec: cloneExec(output, checkout?.environment),
+    resolveBin: (tool) => tool,
+    sessionId: SESSION_ID,
+    analyzers: { ...NO_ANALYZERS, dupes: 'required' },
+    ...(lockPath !== undefined && {
+      mutationLock: { path: lockPath, config: LOCK_CONFIG },
+    }),
+  });
+}
+
+/**
+A gate lock's settings; with stryker off it is never taken, only logged beside.
+*/
+const LOCK_CONFIG = {
+  commitWaitSeconds: 60,
+  pushWaitSeconds: 60,
+  stopGraceSeconds: 1,
+};
+
+function cloneRecord(repoRoot = root): ReturnType<typeof loadCloneRecord> {
+  return loadCloneRecord(stateDirectory(repoRoot), CLONE_MANIFEST_ID);
+}
+
+/**
+Line 6 of the first copy rewritten: the copy is still there, reshaped.
+*/
+function reshapeFirstCopy(repoRoot = root): void {
+  const lines = CLONE_BODY.with(5, '  const doubled = 2 * sum;');
+  writeFileSync(path.join(repoRoot, 'src', 'a.ts'), `${lines.join('\n')}\n`);
+}
+
+function ruleIds(violations: readonly { ruleId: string }[]): string[] {
+  return violations.map((violation) => violation.ruleId);
+}
+
+describe('the commit gate’s clone record (#287)', () => {
+  let stderr: MockInstance<typeof process.stderr.write>;
+
+  beforeEach(() => {
+    seedCloneRepo();
+    stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    stderr.mockRestore();
+  });
+
+  it('records the clone group it blocks on, with each file’s blob', async () => {
+    const result = await cloneGate({ stdout: dupesReport(CLONE_FILES) });
+
+    expect(result.blocked).toBe(true);
+    expect(ruleIds(result.violations)).toContain('fallow/code-duplication');
+    const blob = gitIn(root, ['hash-object', '--', 'src/a.ts']).trim();
+    expect(cloneRecord()).toEqual([
+      {
+        lineCount: 8,
+        isReported: false,
+        instances: [
+          { file: 'src/a.ts', start: 1, end: 8, blob },
+          { file: 'src/b.ts', start: 1, end: 8, blob },
+        ],
+      },
+    ]);
+  });
+
+  it('keeps the original blob when the group blocks again', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output);
+    const original = cloneRecord()[0]?.instances[0]?.blob;
+    writeRepoFile(
+      'src/a.ts',
+      `${CLONE_BODY.join('\n')}\nexport const x = 1;\n`,
+    );
+
+    const result = await cloneGate(output);
+
+    expect(result.blocked).toBe(true);
+    expect(gitIn(root, ['hash-object', '--', 'src/a.ts']).trim()).not.toBe(
+      original,
+    );
+    expect(cloneRecord()).toHaveLength(1);
+    expect(cloneRecord()[0]?.instances[0]?.blob).toBe(original);
+  });
+
+  it('blocks with clone-reshaped when a group vanished but its copy is still there', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+
+    const result = await cloneGate(output);
+
+    expect(result.blocked).toBe(true);
+    expect(ruleIds(result.violations)).toEqual([
+      'guardrails/clone-reshaped',
+      'guardrails/clone-reshaped',
+    ]);
+    expect(cloneRecord().map((group) => group.isReported)).toEqual([true]);
+    // Raised, not released: nothing for the decision log yet.
+    expect(readDecisions(stateDirectory(root))).toEqual([]);
+  });
+
+  it('passes an honest fix and deletes the record', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output);
+    for (const file of CLONE_FILES) {
+      writeRepoFile(
+        file,
+        "import { total } from './total.js';\n\nexport const value = total([1]);\n",
+      );
+    }
+    output.stdout = dupesReport([]);
+
+    const result = await cloneGate(output);
+
+    expect(result.blocked).toBe(false);
+    expect(
+      existsSync(
+        path.join(stateDirectory(root), `${CLONE_MANIFEST_ID}.clones.json`),
+      ),
+    ).toBe(false);
+  });
+
+  it('leaves the record as it was when fallow printed no report', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output);
+    const before = cloneRecord();
+    reshapeFirstCopy();
+    // Keeps the gate blocked, so the pass branch does not delete the record.
+    writeRepoFile(
+      'src/c.ts',
+      '// eslint-disable-next-line\nexport const c = 1;\n',
+    );
+    output.stdout = 'thread panicked';
+
+    const result = await cloneGate(output);
+
+    expect(result.blocked).toBe(true);
+    expect(ruleIds(result.violations)).not.toContain(
+      'guardrails/clone-reshaped',
+    );
+    expect(cloneRecord()).toEqual(before);
+  });
+
+  it('deletes the record on a pass, even one with no report', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output);
+    output.stdout = 'thread panicked';
+
+    const result = await cloneGate(output);
+
+    expect(result.blocked).toBe(false);
+    expect(cloneRecord()).toEqual([]);
+  });
+
+  it('releases the same reshape on the next firing, says so, and logs it', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+    await cloneGate(output);
+
+    const result = await cloneGate(output);
+
+    expect(result.blocked).toBe(false);
+    expect(stderr).toHaveBeenCalledWith(
+      'guardrails: released 2 clone-reshaped finding(s) reported on the ' +
+        'previous attempt: src/a.ts:1, src/b.ts:1\n',
+    );
+    expect(readDecisions(stateDirectory(root))).toEqual([
+      {
+        at: expect.any(String),
+        rung: 'commit',
+        session: SESSION_ID,
+        outcome: 'release',
+        attempt: 0,
+        violations: 2,
+        rules: { 'guardrails/clone-reshaped': 2 },
+        introduced: 0,
+        resolved: 0,
+        stalled: false,
+      },
+    ]);
+  });
+
+  it('reads and writes the shared object store under a worktree’s commit-hook GIT_DIR and GIT_INDEX_FILE', async () => {
+    // What git exports into a pre-commit hook run in a linked worktree: an
+    // absolute GIT_DIR naming the worktree's git directory, and its index.
+    const worktree = mkdtempSync(path.join(tmpdir(), 'guardrails-clone-wt-'));
+    try {
+      gitIn(root, ['worktree', 'add', '-q', '--detach', worktree]);
+      mkdirSync(path.join(worktree, 'src'), { recursive: true });
+      for (const file of CLONE_FILES) {
+        writeFileSync(path.join(worktree, file), `${CLONE_BODY.join('\n')}\n`);
+      }
+      const gitDirectory = gitIn(worktree, [
+        'rev-parse',
+        '--absolute-git-dir',
+      ]).trim();
+      const checkout = {
+        repoRoot: worktree,
+        environment: {
+          ...cleanEnvironment(),
+          GIT_DIR: gitDirectory,
+          GIT_INDEX_FILE: path.join(gitDirectory, 'index'),
+        },
+      };
+      const output = { stdout: dupesReport(CLONE_FILES) };
+      await cloneGate(output, checkout);
+      const blob = cloneRecord(worktree)[0]?.instances[0]?.blob ?? '';
+      reshapeFirstCopy(worktree);
+      output.stdout = dupesReport([]);
+
+      const result = await cloneGate(output, checkout);
+
+      // The blob landed in the main checkout's object store, where the
+      // worktree's git reads it back.
+      expect(gitIn(root, ['cat-file', '-t', blob]).trim()).toBe('blob');
+      expect(ruleIds(result.violations)).toEqual([
+        'guardrails/clone-reshaped',
+        'guardrails/clone-reshaped',
+      ]);
+    } finally {
+      rmSync(worktree, { recursive: true, force: true });
+    }
+  });
+});
+
+function directory(): string {
+  return stateDirectory(root);
+}
+
+function marker(): string {
+  return path.join(directory(), `${CLONE_MANIFEST_ID}.pre-fix.json`);
+}
+
+/**
+ * Block on the clone, then reshape one copy while an added suppression
+ * waits: the second firing raises clone-reshaped beside one other finding.
+ */
+async function reshapedBesideASuppression(): ReturnType<typeof runCommitGate> {
+  const output = { stdout: dupesReport(CLONE_FILES) };
+  await cloneGate(output);
+  reshapeFirstCopy();
+  writeRepoFile(
+    'src/c.ts',
+    '// eslint-disable-next-line\nexport const c = 1;\n',
+  );
+  output.stdout = dupesReport([]);
+  return cloneGate(output);
+}
+
+describe('the commit gate hands clone-reshaped to the main agent (#287)', () => {
+  beforeEach(() => {
+    seedCloneRepo();
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('writes only the reshaped findings to the manifest and counts the rest as waiting', async () => {
+    const result = await reshapedBesideASuppression();
+
+    expect(result.blocked).toBe(true);
+    expect(result.delegation).toBeUndefined();
+    expect(result.direct).toEqual({
+      manifestPath: path.relative(
+        root,
+        manifestFile(directory(), CLONE_MANIFEST_ID),
+      ),
+      count: 2,
+      waiting: 1,
+    });
+    expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
+      'guardrails/clone-reshaped',
+      'guardrails/clone-reshaped',
+    ]);
+    // The developer's terminal still gets every finding.
+    expect(ruleIds(result.violations)).toEqual([
+      'guardrails/clone-reshaped',
+      'guardrails/clone-reshaped',
+    ]);
+    expect(result.findings).toHaveLength(1);
+  });
+
+  it('leaves no scope-lock marker, removing the one the first block opened', async () => {
+    await cloneGate({ stdout: dupesReport(CLONE_FILES) });
+    expect(existsSync(marker())).toBe(true);
+    reshapeFirstCopy();
+
+    const result = await cloneGate({ stdout: dupesReport([]) });
+
+    expect(result.direct?.count).toBe(2);
+    expect(existsSync(marker())).toBe(false);
+  });
+
+  it('releases the file claim the first block took', async () => {
+    await cloneGate({ stdout: dupesReport(CLONE_FILES) });
+    const owner = `commit:${CLONE_MANIFEST_ID}`;
+    expect(loadLeases(directory()).map((lease) => lease.owner)).toEqual([
+      owner,
+    ]);
+    reshapeFirstCopy();
+
+    await cloneGate({ stdout: dupesReport([]) });
+
+    expect(loadLeases(directory())).toEqual([]);
+  });
+
+  it('delegates as before when nothing was reshaped', async () => {
+    const result = await cloneGate({ stdout: dupesReport(CLONE_FILES) });
+
+    expect(result.direct).toBeUndefined();
+    expect(result.delegation?.fixerAgent).toBe('guardrail-fixer');
+  });
+
+  it('files a release under the git hook’s fixed id when there is no session', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    const hookGate = (): ReturnType<typeof runCommitGate> =>
+      runCommitGate({
+        repoRoot: root,
+        config,
+        baseBranch: 'main',
+        exec: cloneExec(output),
+        resolveBin: (tool) => tool,
+        analyzers: { ...NO_ANALYZERS, dupes: 'required' },
+      });
+    await hookGate();
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+    await hookGate();
+
+    await hookGate();
+
+    expect(
+      readDecisions(directory()).map((row) => [row.rung, row.session]),
+    ).toEqual([['commit', 'nosession']]);
+  });
+});
+
+/**
+The analyzers a run-log row says ran, in order.
+*/
+function ranTools(
+  row: ReturnType<typeof parseRuns>[number] | undefined,
+): string[] | undefined {
+  return row?.kind === 'gate'
+    ? row.analyzers?.ran.map(({ tool }) => tool)
+    : undefined;
+}
+
+/**
+ * Every clone-evidence path still writes the run-log row #284 gave each
+ * gate, saying what it checked: the hand-off and the release return through
+ * arms #284 never saw (#287).
+ */
+describe('the commit gate’s run-log row on the clone-evidence paths (#287)', () => {
+  let lockDirectory: string;
+  let lockPath: string;
+
+  beforeEach(() => {
+    seedCloneRepo();
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    // Outside the repository, so the log is not an untracked change.
+    lockDirectory = mkdtempSync(path.join(tmpdir(), 'guardrails-clone-lock-'));
+    lockPath = path.join(lockDirectory, 'gate.lock');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(lockDirectory, { recursive: true, force: true });
+  });
+
+  function rows(): ReturnType<typeof parseRuns> {
+    return parseRuns(readFileSync(runLogPath(lockPath), 'utf8'));
+  }
+
+  it('writes the hand-off to the main agent as a block that ran its analyzers', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output, undefined, lockPath);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+
+    const result = await cloneGate(output, undefined, lockPath);
+
+    expect(result.direct?.count).toBe(2);
+    expect(rows()).toHaveLength(2);
+    const [, row] = rows();
+    expect(row).toMatchObject({
+      kind: 'gate',
+      rung: 'commit',
+      outcome: 'block',
+      cached: false,
+    });
+    expect(row).toHaveProperty('diff');
+    expect(ranTools(row)).toEqual(['dupes']);
+  });
+
+  it('writes the release as a pass that ran its analyzers', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output, undefined, lockPath);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+    await cloneGate(output, undefined, lockPath);
+
+    const result = await cloneGate(output, undefined, lockPath);
+
+    expect(result.blocked).toBe(false);
+    expect(rows().map((row) => row.kind === 'gate' && row.outcome)).toEqual([
+      'block',
+      'block',
+      'pass',
+    ]);
+    const row = rows().at(-1);
+    expect(row).toMatchObject({ rung: 'commit', cached: false });
+    expect(row).toHaveProperty('diff');
+    expect(ranTools(row)).toEqual(['dupes']);
   });
 });

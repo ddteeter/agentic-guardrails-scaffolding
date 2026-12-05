@@ -49,6 +49,28 @@ describe('withGuidance', () => {
     expect(result[0]).toEqual(input[0]);
   });
 
+  it('attaches the duplication doc to a fallow clone finding', () => {
+    const [tagged] = withGuidance([violation('fallow/code-duplication')]);
+    expect(tagged?.guidance).toBe('docs/guardrails/removing-duplication.md');
+  });
+
+  it('attaches the duplication doc to a clone-reshaped finding', () => {
+    const [tagged] = withGuidance([violation('guardrails/clone-reshaped')]);
+    expect(tagged?.guidance).toBe('docs/guardrails/removing-duplication.md');
+  });
+
+  // The mapping keys on the full rule ids, so fallow's other rules (the
+  // complexity family shares the `fallow/` prefix) get no duplication doc.
+  it.each([
+    'fallow/high-complexity',
+    'fallow/high-cyclomatic-complexity',
+    'fallow/high-cognitive-complexity',
+    'guardrails/added-suppression',
+  ])('gives %s no duplication doc', (ruleId) => {
+    const [untagged] = withGuidance([violation(ruleId)]);
+    expect(untagged && Object.hasOwn(untagged, 'guidance')).toBe(false);
+  });
+
   it('is empty for no violations', () => {
     expect(withGuidance([])).toEqual([]);
   });

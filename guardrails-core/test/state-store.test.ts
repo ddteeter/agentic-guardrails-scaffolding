@@ -16,10 +16,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createSession, type FixerLease } from '../src/state.js';
 import {
+  CLONE_RECORD_SUFFIX,
   appendDecision,
+  appendRefusal,
   baseReferenceCache,
   decisionsFile,
   deleteSession,
+  refusalsFile,
   isAgentIdentityReported,
   leasesFile,
   markAgentIdentityReported,
@@ -34,6 +37,7 @@ import {
   savePreflightPass,
   savePushPass,
   readDecisions,
+  readRefusals,
   readViolations,
   recurrenceFile,
   saveRecurrence,
@@ -421,6 +425,21 @@ describe('sweepStale', () => {
     expect(readViolations(directory, 'old')).toEqual([]);
   });
 
+  it('removes a stale clone record without reporting it as a deleted session', () => {
+    const now = 1_000_000_000_000;
+    const dayMs = 86_400_000;
+    const record = path.join(directory, `old${CLONE_RECORD_SUFFIX}`);
+    writeFileSync(record, '[]\n');
+    const oldTime = new Date(now - 2 * dayMs);
+    utimesSync(record, oldTime, oldTime);
+    expect(sweepStale(directory, dayMs, now)).toEqual([]);
+    expect(existsSync(record)).toBe(false);
+  });
+
+  it('names the clone record by its own suffix', () => {
+    expect(CLONE_RECORD_SUFFIX).toBe('.clones.json');
+  });
+
   it('keeps a session exactly on the TTL boundary', () => {
     const now = 1_000_000_000_000;
     const dayMs = 86_400_000;
@@ -517,6 +536,63 @@ describe('decision log', () => {
     sweepStale(directory, 1000, Date.now());
 
     expect(readDecisions(directory)).toHaveLength(1);
+  });
+});
+
+describe('refusal log (#287)', () => {
+  const row = {
+    at: '2026-12-04T10:00:00.000Z',
+    session: 'sid',
+    kind: 'scope' as const,
+    path: 'src/b.ts',
+    rules: ['no-console'],
+  };
+
+  it('writes refusals.jsonl in the state directory', () => {
+    expect(refusalsFile(directory)).toBe(
+      path.join(directory, 'refusals.jsonl'),
+    );
+  });
+
+  it('appends rather than replaces, so the history accumulates', () => {
+    appendRefusal(directory, row);
+    appendRefusal(directory, { ...row, kind: 'read' });
+
+    expect(readRefusals(directory).map((entry) => entry.kind)).toEqual([
+      'scope',
+      'read',
+    ]);
+  });
+
+  it('creates the state directory on the first refusal', () => {
+    const fresh = path.join(root, 'fresh', 'state');
+    appendRefusal(fresh, row);
+    expect(readRefusals(fresh)).toEqual([row]);
+  });
+
+  it('reads an empty log when nothing has been recorded', () => {
+    expect(readRefusals(directory)).toEqual([]);
+  });
+
+  it('drops a malformed line and a row that is not a refusal', () => {
+    appendRefusal(directory, row);
+    appendFileSync(refusalsFile(directory), '{ not json\n');
+    appendFileSync(refusalsFile(directory), `${JSON.stringify({ a: 1 })}\n`);
+    appendRefusal(directory, { ...row, kind: 'suppression' });
+
+    expect(readRefusals(directory).map((entry) => entry.kind)).toEqual([
+      'scope',
+      'suppression',
+    ]);
+  });
+
+  it('survives the stale sweep', () => {
+    appendRefusal(directory, row);
+    const old = new Date(Date.now() - 1000 * 60 * 60 * 24 * 30);
+    utimesSync(refusalsFile(directory), old, old);
+
+    expect(sweepStale(directory, 1000, Date.now())).toEqual([]);
+    expect(readRefusals(directory)).toHaveLength(1);
   });
 });
 

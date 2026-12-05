@@ -642,6 +642,29 @@ directories in one command. Unchanged, and still outside the matcher:
   schema-driven reader. Candidate: the fixer prompt for duplication says that
   reshaping code to evade the detector is not a fix, and that the remedy is to
   extract or to escalate.
+  **Partly fixed with #287 (PR 1).** The gate records each clone group it
+  blocks on, with a copy of every instance's file. When fallow stops
+  reporting the group, it checks the diff for a removed copy (a copy deleted
+  or emptied, or a site that now calls shared code or the other copy), and
+  raises `guardrails/clone-reshaped` when both copies are still there. That
+  finding goes to the main agent with a direct pointer, never to a fixer,
+  and blocks once: the same state on the next attempt is released, with a
+  line and a decision-log row. The fallow message, both fixer prompts and a
+  new `removing-duplication` guidance doc say that a reshape is not a fix.
+  The scope-check hook now logs its refusals (`refusals.jsonl`, in
+  `guardrails report`), the data for choosing the next structural class.
+  Still open: the fixer cannot create the new module an extraction often
+  needs (PR 3, the refactorer and the add-only grant), and it cannot check
+  its own work (PR 2, `fixer-check`).
+- **The mutation-deferred message tells an agent to run the push gate even
+  while another session schedules the lock (2026-12-04, open; found on
+  #287).** Every commit on that branch deferred mutation testing because the
+  machine lock was busy, and each deferral ended "before you report done,
+  run `guardrails gate --mode=push` in the background". An agent follows
+  that literally, so it queues a push gate behind a lock another session is
+  already scheduling. Candidate: say that the push rung measures the files
+  when the branch is pushed, and drop the instruction to run it, or make it
+  conditional on no other session waiting for the lock.
 - **`eslint --fix` (PostToolUse autofix) turned a type guard into a tsc
   error (2026-11-06, open; found on #151).** A `.some()` comparing each
   member of an `as const` tuple (`WIRE_KINDS`) to `kind` was rewritten by

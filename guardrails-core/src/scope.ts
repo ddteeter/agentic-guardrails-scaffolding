@@ -85,6 +85,11 @@ export interface ManifestScope {
   */
   readonly files: ReadonlySet<string>;
   /**
+   * The rule ids of every violation in the selected manifests, denied files
+   * included: what the fixer was handed, for the refusal log.
+   */
+  readonly ruleIds: ReadonlySet<string>;
+  /**
   Whether any manifest exists at all — distinct from an empty `files`.
   */
   readonly active: boolean;
@@ -184,7 +189,7 @@ export function collectManifestScope(
   try {
     entries = readdirSync(directory);
   } catch {
-    return { files: new Set(), active: false };
+    return { files: new Set(), ruleIds: new Set(), active: false };
   }
   const open = entries
     .filter((name) => name.endsWith(MANIFEST_SUFFIX))
@@ -197,14 +202,19 @@ export function collectManifestScope(
     // a crashed or concurrently-running session.
     return {
       files: new Set(),
+      ruleIds: new Set(),
       active: sessionId === undefined && open.length > 0,
     };
   }
   const files = new Set<string>();
+  const ruleIds = new Set<string>();
   for (const id of selected) {
     const manifested = readManifest(
       path.join(directory, `${id}${MANIFEST_SUFFIX}`),
     );
+    for (const violation of manifested) {
+      ruleIds.add(violation.ruleId);
+    }
     // A violation's related tests are editable too: a surviving mutant is
     // filed against the source file but killed by strengthening a test, and
     // the manifest names those tests precisely so the fixer can find them.
@@ -219,7 +229,7 @@ export function collectManifestScope(
       }
     }
   }
-  return { files, active: true };
+  return { files, ruleIds, active: true };
 }
 
 /**
@@ -230,6 +240,10 @@ export interface SessionScope {
   Whether any of the checkouts holds an open fix loop for this session.
   */
   readonly active: boolean;
+  /**
+  The rule ids of every open manifest in every checkout, sorted, once each.
+  */
+  readonly ruleIds: readonly string[];
   /**
   May the fixer write this ABSOLUTE path?
   */
@@ -273,8 +287,10 @@ export function collectSessionScope(
     ),
   );
   const readable = [...unique.slice(0, 1), ...open.map((entry) => entry.root)];
+  const ruleIds = new Set(open.flatMap(({ scope }) => [...scope.ruleIds]));
   return {
     active: open.length > 0,
+    ruleIds: [...ruleIds].toSorted((left, right) => left.localeCompare(right)),
     allowsEdit: (file) => editable.has(path.resolve(file)),
     allowsRead: (file) => readable.some((root) => isWithinRepo(root, file)),
   };

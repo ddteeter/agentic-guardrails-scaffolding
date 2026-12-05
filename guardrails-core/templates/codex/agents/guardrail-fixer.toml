@@ -124,7 +124,9 @@ report, and it is never a suppression:
   `// Stryker disable` directive is the one move that is not yours to make.
 - A **clone you cannot extract** is reported, never ignored. Name the files that
   share the shape and say what blocks the extraction; do not write yourself a
-  `fallow-ignore` comment to make the finding go away.
+  `fallow-ignore` comment to make the finding go away. Editing a copy until the
+  match breaks is not a fix either: reordering, renaming or wrapping one copy
+  leaves both in place, and the gate checks that a copy was removed.
 - A **type error you cannot fix at its source** is reported, never cast away.
 - **Code that may be live** is flagged with the `// GUARDRAIL:` comment above,
   never deleted.

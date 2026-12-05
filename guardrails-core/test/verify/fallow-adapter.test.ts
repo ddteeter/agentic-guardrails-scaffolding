@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  parseFallowCloneGroups,
   parseFallowDupesJson,
   parseFallowHealthJson,
 } from '../../src/verify/fallow-adapter.js';
@@ -196,6 +197,27 @@ describe('parseFallowDupesJson', () => {
     expect(first?.message).toContain('Duplicated code, also at src/b.ts:1');
   });
 
+  it('ends the message by saying a reshape is not a fix', () => {
+    // The gate's clone evidence check (clone-check.ts) re-blocks a group that
+    // stops matching while both copies remain, so the finding says so up
+    // front rather than leaving the fixer to learn it from a second block.
+    const [first] = parseFallowDupesJson(
+      report([
+        {
+          instances: [
+            { file: 'src/a.ts', start_line: 1 },
+            { file: 'src/b.ts', start_line: 1 },
+          ],
+        },
+      ]),
+      ['src/a.ts'],
+    );
+
+    expect(first?.message).toMatch(
+      /likely to diverge\. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed\.$/,
+    );
+  });
+
   it('caps how many sibling sites one message names', () => {
     // A generated file matching itself dozens of times must not become the
     // whole manifest.
@@ -273,6 +295,133 @@ describe('parseFallowDupesJson', () => {
 
   it('reports a clean tree as no violations', () => {
     expect(parseFallowDupesJson(report([]), ['src/a.ts'])).toEqual([]);
+  });
+});
+
+describe('parseFallowCloneGroups', () => {
+  it('hands back every usable group, in scope or not, with its spans', () => {
+    const groups = parseFallowCloneGroups(
+      report([
+        {
+          line_count: 7,
+          instances: [
+            { file: 'src/a.ts', start_line: 3, end_line: 9 },
+            { file: 'src/b.ts', start_line: 20, end_line: 26 },
+          ],
+        },
+        {
+          instances: [
+            { file: 'src/x.ts', start_line: 1 },
+            { file: 'src/y.ts', start_line: 11 },
+          ],
+        },
+      ]),
+    );
+
+    expect(groups).toEqual([
+      {
+        lineCount: 7,
+        instances: [
+          { file: 'src/a.ts', start: 3, end: 9 },
+          { file: 'src/b.ts', start: 20, end: 26 },
+        ],
+      },
+      {
+        lineCount: 5,
+        instances: [
+          { file: 'src/x.ts', start: 1, end: 5 },
+          { file: 'src/y.ts', start: 11, end: 15 },
+        ],
+      },
+    ]);
+  });
+
+  it('ends a span at start_line + line_count - 1 when end_line is absent', () => {
+    const groups = parseFallowCloneGroups(
+      JSON.stringify({
+        clone_groups: [
+          {
+            line_count: 6,
+            instances: [
+              { file: 'src/a.ts', start_line: 10 },
+              { file: 'src/b.ts', start_line: 30, end_line: 'late' },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(groups?.[0]?.instances).toEqual([
+      { file: 'src/a.ts', start: 10, end: 15 },
+      { file: 'src/b.ts', start: 30, end: 35 },
+    ]);
+  });
+
+  it('ends a span at its start when neither end_line nor line_count is there', () => {
+    const groups = parseFallowCloneGroups(
+      JSON.stringify({
+        clone_groups: [
+          {
+            instances: [
+              { file: 'src/a.ts', start_line: 10 },
+              { file: 'src/b.ts', start_line: 30, end_line: 33 },
+            ],
+          },
+        ],
+      }),
+    );
+
+    // Without line_count, the group's size is its longest instance.
+    expect(groups).toEqual([
+      {
+        lineCount: 4,
+        instances: [
+          { file: 'src/a.ts', start: 10, end: 10 },
+          { file: 'src/b.ts', start: 30, end: 33 },
+        ],
+      },
+    ]);
+  });
+
+  it('takes the size from the instances when line_count is not a number', () => {
+    const groups = parseFallowCloneGroups(
+      JSON.stringify({
+        clone_groups: [
+          {
+            line_count: 'seven',
+            instances: [
+              { file: 'src/a.ts', start_line: 3, end_line: 9 },
+              { file: 'src/b.ts', start_line: 20, end_line: 26 },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(groups?.[0]?.lineCount).toBe(7);
+  });
+
+  it('skips a group whose instances do not all parse', () => {
+    const groups = parseFallowCloneGroups(
+      JSON.stringify({
+        clone_groups: [
+          { instances: [{ file: 'src/a.ts' }, { file: 'src/b.ts' }] },
+          null,
+        ],
+      }),
+    );
+
+    expect(groups).toEqual([]);
+  });
+
+  it('is undefined for output that is not a dupes report', () => {
+    // "No report" must never read as "every group is gone".
+    expect(parseFallowCloneGroups('not json at all')).toBeUndefined();
+    expect(parseFallowCloneGroups('{"clone_groups":"nope"}')).toBeUndefined();
+  });
+
+  it('is empty for a clean report', () => {
+    expect(parseFallowCloneGroups(report([]))).toEqual([]);
   });
 });
 

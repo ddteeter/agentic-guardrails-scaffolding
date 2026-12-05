@@ -3,8 +3,8 @@
     "exitCode": 1,
     "stdout": [],
     "stderr": [
-      "src/sum-a.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. (dupes)",
-      "src/sum-b.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. (dupes)",
+      "src/sum-a.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed. (dupes)",
+      "src/sum-b.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed. (dupes)",
       "guardrails: the blocking findings above are also written to .guardrails/state/nosession-commit.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
@@ -13,19 +13,21 @@
           "ruleId": "fallow/code-duplication",
           "file": "src/sum-a.ts",
           "line": 1,
-          "message": "Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge.",
+          "message": "Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed.",
           "severity": "error",
           "fixable": false,
-          "tool": "dupes"
+          "tool": "dupes",
+          "guidance": "docs/guardrails/removing-duplication.md"
         },
         {
           "ruleId": "fallow/code-duplication",
           "file": "src/sum-b.ts",
           "line": 1,
-          "message": "Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge.",
+          "message": "Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed.",
           "severity": "error",
           "fixable": false,
-          "tool": "dupes"
+          "tool": "dupes",
+          "guidance": "docs/guardrails/removing-duplication.md"
         }
       ]
     }
@@ -34,8 +36,8 @@
     "exitCode": 1,
     "stdout": [],
     "stderr": [
-      "src/sum-a.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. (dupes)",
-      "src/sum-b.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. (dupes)",
+      "src/sum-a.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed. (dupes)",
+      "src/sum-b.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed. (dupes)",
       "guardrails: the blocking findings above are also written to .guardrails/state/nosession-push.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
@@ -44,19 +46,21 @@
           "ruleId": "fallow/code-duplication",
           "file": "src/sum-a.ts",
           "line": 1,
-          "message": "Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge.",
+          "message": "Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed.",
           "severity": "error",
           "fixable": false,
-          "tool": "dupes"
+          "tool": "dupes",
+          "guidance": "docs/guardrails/removing-duplication.md"
         },
         {
           "ruleId": "fallow/code-duplication",
           "file": "src/sum-b.ts",
           "line": 1,
-          "message": "Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge.",
+          "message": "Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed.",
           "severity": "error",
           "fixable": false,
-          "tool": "dupes"
+          "tool": "dupes",
+          "guidance": "docs/guardrails/removing-duplication.md"
         }
       ]
     }
@@ -65,8 +69,8 @@
     "exitCode": 1,
     "stdout": [],
     "stderr": [
-      "src/sum-a.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. (dupes)",
-      "src/sum-b.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. (dupes)",
+      "src/sum-a.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed. (dupes)",
+      "src/sum-b.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed. (dupes)",
       "guardrails: the blocking findings above are also written to .guardrails/state/nosession-ci.last.json — an agent can spawn the guardrail-fixer-thorough subagent against that path instead of working through it inline."
     ],
     "manifests": {
@@ -75,19 +79,21 @@
           "ruleId": "fallow/code-duplication",
           "file": "src/sum-a.ts",
           "line": 1,
-          "message": "Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge.",
+          "message": "Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed.",
           "severity": "error",
           "fixable": false,
-          "tool": "dupes"
+          "tool": "dupes",
+          "guidance": "docs/guardrails/removing-duplication.md"
         },
         {
           "ruleId": "fallow/code-duplication",
           "file": "src/sum-b.ts",
           "line": 1,
-          "message": "Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge.",
+          "message": "Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed.",
           "severity": "error",
           "fixable": false,
-          "tool": "dupes"
+          "tool": "dupes",
+          "guidance": "docs/guardrails/removing-duplication.md"
         }
       ]
     }
@@ -96,8 +102,8 @@
     "exitCode": 1,
     "stdout": [],
     "stderr": [
-      "src/sum-a.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. (dupes)",
-      "src/sum-b.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. (dupes)",
+      "src/sum-a.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-b.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed. (dupes)",
+      "src/sum-b.ts:1 [fallow/code-duplication] Duplicated code (12 lines), also at src/sum-a.ts:1. Extract the shared logic when the duplicated behaviour should evolve together; leave it duplicated when the similarity is accidental and likely to diverge. Editing a copy until the match breaks is not a fix: the gate checks that a copy was removed. (dupes)",
       "guardrails: 2 error(s), 0 warning(s)."
     ],
     "manifests": {}

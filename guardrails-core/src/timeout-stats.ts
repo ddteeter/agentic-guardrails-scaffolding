@@ -10,6 +10,7 @@
  */
 import type { TimeoutFile } from './lock-holder.js';
 import type { GateRow } from './run-log.js';
+import { countOccurrences } from './tally.js';
 
 type StrykerPart = NonNullable<GateRow['stryker']>;
 
@@ -179,11 +180,9 @@ function settingsText(run: MeasuredRun): string | undefined {
 }
 
 function tallied(keys: readonly string[]): [string, number][] {
-  const counts = new Map<string, number>();
-  for (const key of keys) {
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return [...counts].toSorted(([, left], [, right]) => right - left);
+  return [...countOccurrences(keys)].toSorted(
+    ([, left], [, right]) => right - left,
+  );
 }
 
 function filesOf(runs: readonly MeasuredRun[]): TimeoutFile[] {
