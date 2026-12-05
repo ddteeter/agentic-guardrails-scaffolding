@@ -38,6 +38,22 @@ lands; both build on modules this PR creates.
 - This repo runs `dupes` as `required`, so the change guards its own
   development from the first commit.
 
+## Merge order with #284
+
+`feat/run-log-stop-rows` (#284) merges first; this branch rebases onto main
+after it lands. Of this plan's files it changes only `gate.ts`:
+
+- `commitGate` and `stopGate` take a `recorder: GateRecorder` in place of
+  `onMutationRun`, and `runVerify` is passed `recorder.onMutationRun`.
+- `commitGate` gains lines right after `pushPassKey` and around the
+  `runVerify` destructuring; `stopGate` gains lines around its `runVerify`
+  call.
+
+Keep steps 5 and 7 small at those sites so the rebase is a textual conflict
+only: create the `onCloneReport` closure inside each gate function, pass it
+to `runVerify`, and put everything else in the `cloneEvidence` helper. Do not
+add a parameter to `commitGate` or `stopGate`.
+
 ## House rules that trip plans here
 
 - TDD: a failing test before each piece of production code. Stryker is
@@ -58,9 +74,17 @@ Each step is one commit. "Done" always includes `npm run lint`,
 
 ### 1. Pure evidence rule — `guardrails-core/src/clone-evidence.ts`
 
-No runtime imports (type-only imports are fine). The replay eval imports this
-file directly with Node's type stripping, so it must stay free of enums,
-parameter properties and relative runtime imports.
+**Status: a first version is staged in the worktree, built to the earlier
+half-shrink rule. Rework it to the rule below, then commit.** Keep
+`parseHunkPairs`, `mapSpan`, `importStatements` and `isOverlapping` and their
+tests as they are (`swift-pack/jscpd-adapter.ts` imports `isOverlapping`).
+Remove `SHRINK_THRESHOLD`, `isSpanRemoved` and `hasGainedImport`, and rewrite
+`judgeCloneGroup` and its tests. The staged `guardrails.config.json` entry
+and the `fallow-ignore` comment above `HunkPair` are a developer-approved
+sanction: leave both exactly as they are.
+
+No runtime imports (type-only imports are fine), and only erasable TypeScript
+syntax: the replay scripts import this file directly under Node.
 
 Types: `CloneSpan { file; start; end }`, `CloneGroup { lineCount; instances:
 CloneSpan[] }`, `HunkPair { oldStart; oldCount; newStart; newCount }`,
@@ -68,29 +92,31 @@ CloneSpan[] }`, `HunkPair { oldStart; oldCount; newStart; newCount }`,
 
 Functions, each with its own `describe` in `test/clone-evidence.test.ts`:
 
-| Function                               | Behaviour                                                                                                                                                                                                                                                                                                                                                                                | Tests that must exist                                                                                                                                                                                                              |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `parseHunkPairs(diff)`                 | Reads every `@@ -a[,b] +c[,d] @@` line. An omitted count is 1.                                                                                                                                                                                                                                                                                                                           | counts omitted; pure insertion (`-5,0 +4`); pure deletion; several hunks; non-hunk lines ignored                                                                                                                                   |
-| `mapSpan(span, hunks)`                 | Returns `{ start, lineCount }`: where the span's replacement sits in the new file and how long it is. Surviving lines are span lines no hunk's old range covers. A hunk overlapping the span adds `ceil(newCount × overlap / oldCount)`. An insertion (`oldCount` 0) adds all its lines when `start <= oldStart < end`. `start` shifts by the net lines of hunks wholly before the span. | untouched span; whole span replaced by one line; two lines swapped (size unchanged); hunk straddling the span's edge (proportional); insertion inside; insertion just before (shifts, does not add); hunk after the span (ignored) |
-| `isSpanRemoved(original, replacement)` | `replacement <= original × (1 − SHRINK_THRESHOLD)`. `SHRINK_THRESHOLD` is an exported constant, 0.5.                                                                                                                                                                                                                                                                                     | exactly half; one over; zero                                                                                                                                                                                                       |
-| `importStatements(text)`               | The set of import and `require` statements, whitespace-normalised, multi-line imports included.                                                                                                                                                                                                                                                                                          | single line; wrapped over several lines; side-effect import; `require`                                                                                                                                                             |
-| `hasGainedImport(before, after)`       | True when `after` holds a statement `before` does not.                                                                                                                                                                                                                                                                                                                                   | new import; widened import; unchanged; removed only                                                                                                                                                                                |
-| `judgeCloneGroup(changes, current)`    | See the outcome table below.                                                                                                                                                                                                                                                                                                                                                             | one test per row, plus the same-file case and the deleted-file case                                                                                                                                                                |
+| Function                                | Behaviour                                                                                                                                                                                                       | Tests that must exist                                                                                                                                                                                               |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `parseHunkPairs(diff)`                  | As built.                                                                                                                                                                                                       | As built.                                                                                                                                                                                                           |
+| `mapSpan(span, hunks)`                  | As built: `{ start, lineCount }` of the span's replacement.                                                                                                                                                     | As built.                                                                                                                                                                                                           |
+| `spanFate(change)`                      | `'deleted'` when the file is deleted or `mapSpan` gives `lineCount` 0. `'edited'` when a hunk's old range intersects the span, or an insertion lands inside it (`start <= oldStart < end`). Else `'unchanged'`. | file deleted; span emptied; one line changed inside; insertion inside; insertion just before or just after (unchanged); hunk touching only the line before or after (unchanged); file changed elsewhere (unchanged) |
+| `importStatements(text)`                | As built.                                                                                                                                                                                                       | As built.                                                                                                                                                                                                           |
+| `gainedImportFrom(before, after, file)` | True when `after` holds an import statement that `before` does not, and its module specifier's last path segment, without extension, equals `file`'s basename without extension.                                | new import of the file; existing import widened; import of a different file; same basename with `.js` specifier for a `.ts` file; no new import                                                                     |
+| `enclosingDeclaration(text, line)`      | The name declared by the nearest line at or above `line` that has no indentation and declares a function, `const`, `let` or class. `undefined` when there is none.                                              | function; arrow function in a `const`; exported and `async` forms; nested declaration skipped in favour of the top-level one; none above                                                                            |
+| `judgeCloneGroup(changes, current)`     | See the outcome table below.                                                                                                                                                                                    | one test per row, and per resolved reason                                                                                                                                                                           |
 
 Outcomes of `judgeCloneGroup`:
 
-| Outcome     | When                                                                                                                                                                           |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `present`   | A group in `current` has two or more instances that each overlap a different mapped span (same file, intersecting lines).                                                      |
-| `untouched` | Not present, and no instance's file changed or was deleted.                                                                                                                    |
-| `resolved`  | Every instance is removed (file deleted, or `isSpanRemoved`). Or exactly one is kept and every removed instance shares the kept one's file, was deleted, or `hasGainedImport`. |
-| `reshaped`  | Anything else. Carries the mapped spans of the instances that were not removed.                                                                                                |
+| Outcome     | When                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `present`   | A group in `current` has two or more instances that each overlap a different mapped span. Carries that group.                                                                                                                                                                                                                                                                               |
+| `untouched` | Not present, and every instance's fate is `unchanged`.                                                                                                                                                                                                                                                                                                                                      |
+| `resolved`  | Two or more instances are `edited` or `deleted`. Or exactly one is touched and it is `deleted`. Or exactly one is `edited` and, for some unchanged instance: in another file, `gainedImportFrom(edited.before, edited.after, unchanged.file)`; in the same file, the edited span's new text contains `enclosingDeclaration` of the unchanged span as a whole word and its old text did not. |
+| `reshaped`  | Anything else. Carries the mapped spans of every instance that still exists.                                                                                                                                                                                                                                                                                                                |
 
-Done: the six `describe` blocks pass, and a shape test covers each reshape the
-issue names (two lines swapped, constants hoisted, one side refactored
-locally, wrapper around an unchanged body, rename) and each honest fix
-(extraction to a new module, one copy calling the other, both replaced by a
-built-in).
+Done: every `describe` passes, and a shape test covers each reshape the issue
+names as a ONE-SIDED edit (two lines swapped, constants hoisted, one side
+refactored into a local helper, a wrapper around an unchanged body, a rename)
+and each honest fix (both sites call a new module; both sites call a new
+helper in the same file; one site imports and calls the other's function; one
+site calls the function enclosing the other copy; a copy deleted outright).
 
 ### 2. The adapter hands back groups — `verify/fallow-adapter.ts`, `verify/index.ts`
 
@@ -109,7 +135,12 @@ fire on garbage output; does not fire when `dupes` is off).
 
 ### 3. The record and the git-backed check — `guardrails-core/src/clone-check.ts`
 
-- `RecordedGroup { lineCount; instances: (CloneSpan & { blob: string })[] }`.
+- `RecordedGroup { lineCount; isReported; instances: (CloneSpan & { blob:
+string })[] }`. `isReported` starts false.
+- **Block once, then release** (spec, "Routing `clone-reshaped`"): a group
+  judged `reshaped` while `isReported` is false emits its violations and is
+  kept with `isReported` true. Judged `reshaped` while `isReported` is true,
+  it is dropped, emits nothing, and is returned in a `released` list.
 - `CLONE_RECORD_SUFFIX = '.clones.json'` exported from `state-store.ts`, and
   added to the suffixes `sweepStale` does not report as a swept session.
 - `loadCloneRecord(directory, id)`: type-guarded; a missing or malformed file
@@ -127,7 +158,8 @@ fire on garbage output; does not fire when `dupes` is off).
   3. If an instance's edit added an `analyzer-ignore` directive
      (`addedSuppressions` from `edit-suppressions.ts`), drop the group. The
      diff-auditor owns that case.
-  4. Otherwise `judgeCloneGroup`. `present` and `reshaped` keep the group;
+  4. Otherwise `judgeCloneGroup` (subject to the release rule above).
+     `present` and `reshaped` keep the group;
      `untouched` and `resolved` drop it. `reshaped` emits one violation per
      kept span. `present` adds the matching current group to `matched`.
 - `recordCloneGroups({ exec, repoRoot, record, current, violations, matched })`
@@ -163,20 +195,12 @@ the seeded fallow config (`FALLOW_SEED`), following `dupes-runner.test.ts`:
 3. Replace both copies with a call into a new module. Assert the check
    returns no violation and drops the group.
 
-### Checkpoint — replay eval (coordinator session, not the implementer)
+### Checkpoint — replay eval: done
 
-Run by the session that owns this plan, after step 4. The script lives beside
-the labelled data in the private home, imports `clone-evidence.ts` by path,
-and is never committed. It rebuilds each past handoff's before and after text
-from the fixer's reads and edits, runs `judgeCloneGroup`, and prints the
-verdict against the label for all 143 groups.
-
-- Report: false flags on `extracted-new` and `reused-existing`, misses on
-  `reshaped`, and the count that could not be rebuilt.
-- Decide `SHRINK_THRESHOLD` from that table. Changing it is one constant and
-  its boundary tests.
-- Stop and ask the developer if false flags on honest fixes cannot be brought
-  to zero without missing most reshapes.
+Run by the coordinating session over the issue's 143 labelled groups. It
+replaced the half-shrink rule with the one in step 1; the numbers and the
+limits are in the spec, "Why this rule: the replay". Nothing for the
+implementer to do here.
 
 ### 5. Commit gate: record, check, clean up — `gate.ts`
 
@@ -187,11 +211,17 @@ verdict against the label for all 143 groups.
   `recordCloneGroups`, save, and return the violations.
 - Append those violations to verify's before `withGuidance`.
 - In the pass branch, delete the record.
+- When `checkCloneRecord` returns released groups, print one line naming them
+  (`guardrails: released N clone-reshaped finding(s) reported on the previous
+attempt: <file:line>, …`) and append a `release` row for the rung to the
+  decision log. Read `summarizeDecisions` first and keep its report sensible
+  for a commit-rung row; adjust its tests.
 
 Tests in `test/commit-gate.test.ts`: first block records; an unchanged
 re-block keeps the original blob; a vanished group with no shrink blocks with
 `clone-reshaped`; an honest fix passes and deletes the record; no dupes report
-leaves the record as it was.
+leaves the record as it was. A second firing with the same reshaped state
+passes, prints the release line and logs the row.
 
 ### 6. Commit gate: hand `clone-reshaped` to the main agent — `gate.ts`, `cli-core.ts`
 

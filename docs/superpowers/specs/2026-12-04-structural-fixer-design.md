@@ -122,24 +122,54 @@ left the changed-file set is not read as resolved.
 ### The evidence rule
 
 For each instance, diff the pre-image blob against the current file
-(`git diff -U0`; `parseDiffHunks` in `verify/mutate-ranges.ts` already parses
-the hunks). An instance is **removed** when its file is gone, or when the lines
-the diff maps its span to number at most half the span's original lines.
+(`git diff -U0 <before> <after>`). An instance is **edited** when a hunk
+changes or inserts lines inside its span, **deleted** when its file is gone or
+its span maps to no lines, and **unchanged** otherwise.
+
+If no instance was edited or deleted, the group left the report for another
+reason (a config change, a scope change) and is dropped without a finding.
 
 A vanished group is **resolved** when any of these holds:
 
-1. every instance is removed;
-2. all but one are removed, and each removed instance's file gained an import
-   it did not have (or the removed and kept instances share a file);
-3. an analyzer-ignore directive was added and is sanctioned. The diff-auditor
-   already owns the unsanctioned case, so the check stays silent there.
+1. two or more instances were edited or deleted;
+2. exactly one was touched, and it was deleted;
+3. exactly one was edited, and it now depends on an unchanged copy. Across
+   files: the edited file gained an import from the unchanged copy's file. In
+   one file: the edited span newly references the declaration that encloses
+   the unchanged copy;
+4. an analyzer-ignore directive was added. The diff-auditor owns that case, so
+   the check stays silent.
 
 Otherwise the gate raises **`guardrails/clone-reshaped`**: one error per
-instance that was not removed, `tool: 'dupes'`, `fixable: false`. The message
-names the sibling spans and the three exits: extract the shared code, restore
-the original and ask the developer for a sanction, or delete a copy.
+instance that still exists, `tool: 'dupes'`, `fixable: false`. The message
+says that one copy was edited until the match broke while the other is
+unchanged, names the spans, and gives the exits: make the same change at the
+other copy, make this site call the other, delete a copy, or restore the
+original and ask the developer for a sanction.
 
-The "half" is a starting value. The replay eval below sets it.
+#### Why this rule: the replay
+
+The first draft of this rule asked each copy's span to shrink by half. Replayed
+over the issue's labelled history (82 groups whose before and after text could
+be rebuilt cleanly from the fixer transcripts), it was wrong:
+
+| Rule                      | Reshapes flagged (58) | Honest extractions flagged (24) | One-sided reuse flagged (7) |
+| ------------------------- | --------------------- | ------------------------------- | --------------------------- |
+| Each span shrinks by half | 58                    | 12                              | 4                           |
+| This rule                 | 51                    | 1                               | 4                           |
+
+- Honest extractions often do not shrink a span: a call with several
+  arguments is nearly as long as what it replaced.
+- 50 of the 58 reshapes edited one copy and left the other untouched. Every
+  honest extraction that could be judged edited all copies.
+- The 3 reshapes this rule passes edited both copies (hoisted clauses, three
+  statements rewritten as one, a one-line wrapper). No measured signal
+  separates them from honest extractions. 4 more could not be judged.
+- The one flagged extraction is probably a replay artifact (its label says
+  both sites changed). The 4 one-sided reuse flags are correct advice: one
+  site now calls a helper and the other copy was left inline.
+- Replay spans are rebuilt from a start line and the group's line count, so
+  they are approximate; the gate gets exact spans from fallow.
 
 ### Routing `clone-reshaped`
 
@@ -156,6 +186,14 @@ It never goes to a fixer or the refactorer. When a manifest holds one:
 A repo can move `dupes` to the Stop rung (an `analyzers` rung override replaces
 the floor). There, `decideGate` escalates a manifest holding a `clone-reshaped`
 finding at once and charges no attempt.
+
+**Block once, then release.** A false `clone-reshaped` has no honest exit: the
+code is already fine, so there is nothing to extract and nothing to sanction.
+So the finding blocks one attempt. The record marks the group as reported; if
+the next firing would raise the same finding again, the gate drops the group,
+raises nothing, prints that it released it, and logs the release. A false flag
+costs one round and cannot stall an unattended lane. The cost: an agent that
+ignores the finding gets through on the second attempt, visibly.
 
 This is #108's mechanism, selected here by rule id. #108's own case (every
 violation names a denied file) can reuse the same path; this PR does not close
@@ -342,8 +380,11 @@ removed, not that the new module is well named or well placed.
 
 ## Known limits
 
-- **A compound dodge passes.** Each copy moved into its own local helper, and
-  those helpers also reshaped, satisfies rule 1 with the repetition intact.
+- **A reshape that edits every copy passes.** About 5% of the history. So
+  does a `clone-reshaped` finding the main agent ignores (block once, then
+  release).
+- **The one-sided rule reads TypeScript and JavaScript only** (import
+  statements and top-level declarations).
 - **An insertion can still change behaviour.** Add-only allows a line inserted
   inside an existing function. Tests and mutation testing are the backstop.
 - **Widening an import is a change.** `import { a }` to `import { a, b }` in a
