@@ -23,7 +23,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { checkCloneRecord, recordCloneGroups } from '../../src/clone-check.js';
 import type { CloneGroup } from '../../src/clone-evidence.js';
@@ -97,10 +97,10 @@ const HOISTED_REQUEST = `export function requireUserId(request: {
 `;
 
 /**
-A copy replaced by a call into the shared module.
+A copy replaced by a call into `module`.
 */
-function callerSource(parameter: string): string {
-  return `import { requireUserId as requireUser } from './user-id.js';
+function callerSource(parameter: string, module = './user-id.js'): string {
+  return `import { requireUserId as requireUser } from '${module}';
 
 export function requireUserId(${parameter}: { userId?: string; expiresAt?: number }): string {
   return requireUser(${parameter});
@@ -108,22 +108,48 @@ export function requireUserId(${parameter}: { userId?: string; expiresAt?: numbe
 `;
 }
 
-async function git(root: string, ...args: string[]): Promise<void> {
+async function git(root: string, ...args: string[]): Promise<string> {
   const result = await exec('git', args, { cwd: root });
   expect(result.code, result.stderr).toBe(0);
+  return result.stdout;
 }
 
-async function buildFixture(): Promise<string> {
+/**
+ * A fixture on a CRLF checkout: `core.autocrlf=true`, and every source file
+ * written to disk with CRLF line endings, as git would check it out there.
+ */
+interface LineEndings {
+  isCrlf: boolean;
+}
+
+const LF: LineEndings = { isCrlf: false };
+const CRLF: LineEndings = { isCrlf: true };
+
+/**
+Write a source file of the fixture with its line endings.
+*/
+async function writeSource(
+  root: string,
+  file: string,
+  text: string,
+  endings: LineEndings,
+): Promise<void> {
+  const onDisk = endings.isCrlf ? text.replaceAll('\n', '\r\n') : text;
+  await writeFile(path.join(root, file), onDisk);
+}
+
+async function buildFixture(endings: LineEndings): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), 'guardrails-clone-evidence-'));
   await mkdir(path.join(root, 'src'), { recursive: true });
   await git(root, 'init', '-q', '-b', 'main');
+  if (endings.isCrlf) await git(root, 'config', 'core.autocrlf', 'true');
   await writeFile(
     path.join(root, 'package.json'),
     `${JSON.stringify({ name: 'clone-evidence-probe', version: '1.0.0', type: 'module' }, undefined, 2)}\n`,
   );
   await writeFile(path.join(root, '.fallowrc.jsonc'), FALLOW_SEED);
-  await writeFile(path.join(root, SESSION), guardSource('session'));
-  await writeFile(path.join(root, REQUEST), guardSource('request'));
+  await writeSource(root, SESSION, guardSource('session'), endings);
+  await writeSource(root, REQUEST, guardSource('request'), endings);
   return root;
 }
 
@@ -158,11 +184,11 @@ function isPairGroup(group: CloneGroup): boolean {
 /**
 A fixture with the clone reported by fallow and recorded, as a block leaves it.
 */
-async function recordedFixture(): Promise<{
+async function recordedFixture(endings: LineEndings = LF): Promise<{
   root: string;
   record: Awaited<ReturnType<typeof recordCloneGroups>>;
 }> {
-  const root = await buildFixture();
+  const root = await buildFixture(endings);
   const first = await runFallow(root);
   expect(
     first.groups.filter((group) => isPairGroup(group)),
@@ -240,5 +266,79 @@ describeUnlessMutating(here)(
         released: [],
       });
     }, 60_000);
+
+    describe('on a CRLF checkout (core.autocrlf=true)', () => {
+      it('records LF blobs, and an untouched file hashes to its recorded blob', async () => {
+        const { root, record } = await recordedFixture(CRLF);
+        await writeSource(root, REQUEST, HOISTED_REQUEST, CRLF);
+
+        const session = record[0]?.instances.find(
+          (instance) => instance.file === SESSION,
+        );
+        expect(session).toBeDefined();
+        const now = await git(root, 'hash-object', '--', SESSION);
+        expect(now.trim()).toBe(session?.blob);
+        // The pre-image the rule reads is what git's clean filter stored.
+        const stored = await git(root, 'cat-file', '-p', session?.blob ?? '');
+        expect(stored).toBe(guardSource('session'));
+      }, 60_000);
+
+      it('raises clone-reshaped for a one-sided reshape fallow no longer matches', async () => {
+        const { root, record } = await recordedFixture(CRLF);
+        await writeSource(root, REQUEST, HOISTED_REQUEST, CRLF);
+
+        const after = await runFallow(root);
+        expect(
+          after.groups.filter((group) => isPairGroup(group)),
+          `fallow still matches the reshape. stdout: ${after.stdout}`,
+        ).toEqual([]);
+        const check = await checkCloneRecord({
+          exec,
+          repoRoot: root,
+          record,
+          current: after.groups,
+        });
+        expect(
+          check.violations.map((violation) => [
+            violation.ruleId,
+            violation.file,
+          ]),
+        ).toEqual([
+          ['guardrails/clone-reshaped', record[0]?.instances[0]?.file],
+          ['guardrails/clone-reshaped', record[0]?.instances[1]?.file],
+        ]);
+        expect(check.remaining).toEqual([{ ...record[0], isReported: true }]);
+      }, 60_000);
+
+      it('passes a one-sided fix that imports the other copy, and drops the group', async () => {
+        const { root, record } = await recordedFixture(CRLF);
+        await writeSource(
+          root,
+          REQUEST,
+          callerSource('request', './session.js'),
+          CRLF,
+        );
+
+        // A git failure also drops a group silently: prove the blobs read.
+        const instances = record[0]?.instances ?? [];
+        for (const instance of instances) {
+          await git(root, 'cat-file', '-e', instance.blob);
+        }
+        const after = await runFallow(root);
+        expect(after.groups.filter((group) => isPairGroup(group))).toEqual([]);
+        const check = await checkCloneRecord({
+          exec,
+          repoRoot: root,
+          record,
+          current: after.groups,
+        });
+        expect(check).toEqual({
+          violations: [],
+          remaining: [],
+          matched: [],
+          released: [],
+        });
+      }, 60_000);
+    });
   },
 );

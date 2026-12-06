@@ -1152,3 +1152,97 @@ describe('judgeCloneGroup on the shapes #287 names', () => {
     });
   });
 });
+
+/**
+`text` as a CRLF checkout (`core.autocrlf`) leaves it on disk.
+*/
+function crlf(text: string): string {
+  return text.replaceAll('\n', '\r\n');
+}
+
+describe('judgeCloneGroup with an LF pre-image and a CRLF file on disk', () => {
+  // Under `core.autocrlf` the pre-image is a blob that went through git's
+  // clean filter (LF) while the current text is read from disk (CRLF); the
+  // hunks come from two blobs, so they agree on line numbers either way.
+  const left = span('left.ts', 4, 9);
+  const right = span('right.ts', 4, 9);
+  const original = change(left, { before: file('total', BODY) });
+
+  function bothEndings(edit: InstanceChange): string[] {
+    return [edit, { ...edit, after: crlf(edit.after) }].map(
+      (variant) => judgeCloneGroup([original, variant], []).outcome,
+    );
+  }
+
+  it('resolves a copy that now imports the other copy’s file', () => {
+    expect(bothEndings(callerOf(right, 'subtotal', './left.js'))).toEqual([
+      'resolved',
+      'resolved',
+    ]);
+  });
+
+  it.each([
+    ["import { total } from './left.js';"],
+    ["const { total } = require('./left.js');"],
+  ])('does not count `%s`, already in the file, as gained', (statement) => {
+    const body = [...BODY.slice(0, 4), '  return sum;', '  log(sum);'];
+    const swap = change(span('right.ts', 5, 10), {
+      hunks: [hunk(9, 2, 9, 2)],
+      before: file('subtotal', BODY, [], [statement]),
+      after: file('subtotal', body, [], [statement]),
+    });
+    expect(bothEndings(swap)).toEqual(['reshaped', 'reshaped']);
+  });
+
+  it('does not count a widened require on its own line as already there', () => {
+    const preamble = ["const { log2 } = require('./left.js');"];
+    const caller = change(span('right.ts', 5, 10), {
+      hunks: [hunk(2, 1, 2, 1), hunk(5, 6, 5, 1)],
+      before: file('subtotal', BODY, [], preamble),
+      after: file(
+        'subtotal',
+        ['  return total(items);'],
+        [],
+        ["const { log2, total } = require('./left.js');"],
+      ),
+    });
+    expect(bothEndings(caller)).toEqual(['resolved', 'resolved']);
+  });
+
+  it('resolves a copy that now calls the declaration enclosing the other', () => {
+    const report = file('report', BODY).split('\n').slice(2);
+    const before = [file('total', BODY), '', ...report].join('\n');
+    const after = before.replace(
+      /(report\(items\) \{\n)[\s\S]*$/,
+      '$1  return total(items);\n}',
+    );
+    const sibling = change(span('same.ts', 4, 9), { before, after: before });
+    const caller = change(span('same.ts', 13, 18), {
+      hunks: [hunk(13, 6, 13, 1)],
+      before,
+      after,
+    });
+    const outcomes = [after, crlf(after)].map(
+      (text) =>
+        judgeCloneGroup([sibling, { ...caller, after: text }], []).outcome,
+    );
+    expect(outcomes).toEqual(['resolved', 'resolved']);
+  });
+
+  it('still calls a same-file mention in a comment a reshape', () => {
+    const declaration = ['export function formatFoo(x) {', '  one(x);', '}'];
+    const caller = change(span('a.ts', 4, 4), {
+      hunks: [hunk(4, 1, 4, 1)],
+      before: [...declaration, '  two(x);'].join('\n'),
+      after: [...declaration, '  two(x); // see formatFoo'].join('\n'),
+    });
+    const outcomes = [caller.after, crlf(caller.after)].map(
+      (text) =>
+        judgeCloneGroup(
+          [change(span('a.ts', 2, 2)), { ...caller, after: text }],
+          [],
+        ).outcome,
+    );
+    expect(outcomes).toEqual(['reshaped', 'reshaped']);
+  });
+});
