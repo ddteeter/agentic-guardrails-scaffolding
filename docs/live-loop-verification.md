@@ -284,6 +284,12 @@ this step and could not start: the copies were `*.test.ts` files, which
 fallow skips, and the sample used `Number.NEGATIVE_INFINITY`, which this
 repo's eslint refuses.
 
+**Run 2026-12-06**, from a Claude Code 2.1.337 session on the #298 fix
+(998a4e3): steps 1 to 3 behaved as written above. On step 3 the commit went
+through under the normal permission flow, and the release line arrived as
+`PreToolUse:Bash hook additional context`, naming both helpers. `report`
+showed the one release and the `.clones.json` record was gone.
+
 ---
 
 ### What "pass" looks like
