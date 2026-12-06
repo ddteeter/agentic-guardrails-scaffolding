@@ -1081,9 +1081,18 @@ ship.log 2>&1 &`), finish the task, and let whoever started the agent read
   `unknown` with a warning); `rerunnable` is the `gh run list` ids of the red
   runs with failed jobs to re-run (never a check-run id from a link); and
   `advice` is `wait` when every failed check is a human gate named in
-  `ship.labelGatedChecks` (below), else `rebase` when the base moved, else
-  `rerun-failed` when there is a run to re-run, else `fix`. The summary line
-  prints it as `next: …`. Ship never calls a failure flaky.
+  `ship.labelGatedChecks` (below), else `rerun-failed` when there is a run
+  to re-run, else `rebase` when the base moved, else `fix`. The summary line
+  prints it as `next: …`. Ship never calls a failure flaky. A base that moved
+  after the commit was tested does not turn a re-runnable failure into
+  `rebase`: ship refuses to push a branch that is behind its base, so the red
+  run tested a commit that held the base as it was then, and the base's new
+  commits did not cause the failure. `next` then reads "origin/main moved
+  after this commit was tested, so its new commits did not cause this.
+  Re-run the failed jobs with guardrails ship --rerun-failed; if they fail
+  again, rebase onto origin/main and ship again. A ruleset that requires an
+  up-to-date branch still needs the rebase before merge." (with the
+  configured base's name).
 - **Checks that are human gates (`ship.labelGatedChecks`).** A check that
   fails until someone adds a label or an approval, and re-runs when they do,
   is not fixed by a rebase: following `rebase` advice for it costs a push
@@ -1100,7 +1109,7 @@ ship.log 2>&1 &`), finish the task, and let whoever started the agent read
   re-run or fix". A red workflow run counts as gated only
   when a failed check of its workflow is on the list, so a run that failed to
   start, or a required check that never reported, keeps the usual advice. One
-  failed check off the list also keeps it: `rebase` when the base moved.
+  failed check off the list also keeps it.
   Names are matched exactly, as `gh pr checks` prints them; an entry that is
   not a non-blank string is dropped. Missing or malformed, the key names no
   check, and ship advises as before.
@@ -1111,9 +1120,11 @@ ship.log 2>&1 &`), finish the task, and let whoever started the agent read
   re-run), waits for each run's attempt to advance, then watches and
   diagnoses the checks as a ship does: one background command, one status.
   It refuses, re-running nothing, when HEAD is not the commit `origin` has
-  for the branch, when there is no pull request, when no red run has jobs to
-  re-run (`error`), and when the base moved since the commit was tested
-  (`behind`). Ship never re-runs on its own.
+  for the branch, when there is no pull request, and when no red run has
+  jobs to re-run (`error`). A base that moved since the commit was tested
+  does not stop it: the re-run tests the same merge as before, and a warning
+  says that a ruleset requiring an up-to-date branch still needs a rebase
+  before merge. Ship never re-runs on its own.
   After the push, ship asks `origin` whether the branch is at the commit it
   pushed. If it is not, ship pushes once more and says so in `warnings`; if it
   still is not, the state is `error` and no checks are read. It needs

@@ -7837,14 +7837,24 @@ describe('runCommand — ship', () => {
     );
   });
 
-  it('says what --rerun-failed does, and that behind can follow it', async () => {
+  it('says what --rerun-failed does, and that a moved base does not stop it (#300)', async () => {
     await runCommand('ship', ['--help'], dependencies());
     const printed = out.join('');
     expect(printed).toContain(
-      '  --rerun-failed     push nothing: re-run the failed jobs of the\n',
+      '  --rerun-failed     push nothing: re-run the failed jobs of the\n' +
+        "                     pushed commit's red runs, then wait for its\n" +
+        '                     checks as a ship does. A base that moved\n' +
+        '                     after the commit was tested does not stop\n' +
+        '                     it: the base was in the commit when it was\n' +
+        '                     pushed, so its new commits did not cause the\n' +
+        '                     failure. A ruleset that requires an\n' +
+        '                     up-to-date branch still needs the rebase\n' +
+        '                     before merge, and a warning says so.\n',
     );
     expect(printed).toContain(
-      'behind: the base moved -- before a push, or since the commit was\n',
+      'behind: the branch does not contain its base, found before a push.\n' +
+        'conflicting is decided before the push too. Either way: rebase,\n' +
+        'then ship.\n',
     );
   });
 

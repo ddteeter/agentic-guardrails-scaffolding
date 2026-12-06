@@ -2301,7 +2301,13 @@ const SHIP_HELP =
   '  --force-with-lease push a branch rebased since its last push\n' +
   '  --rerun-failed     push nothing: re-run the failed jobs of the\n' +
   "                     pushed commit's red runs, then wait for its\n" +
-  '                     checks as a ship does\n' +
+  '                     checks as a ship does. A base that moved\n' +
+  '                     after the commit was tested does not stop\n' +
+  '                     it: the base was in the commit when it was\n' +
+  '                     pushed, so its new commits did not cause the\n' +
+  '                     failure. A ruleset that requires an\n' +
+  '                     up-to-date branch still needs the rebase\n' +
+  '                     before merge, and a warning says so.\n' +
   '  --attach=<f>[#alt] attach an image or video (repeatable): on a new PR\n' +
   '                     with it, on an open one as a comment -- each run\n' +
   '                     posts again. A failed upload is a warning only.\n\n' +
@@ -2316,9 +2322,9 @@ const SHIP_HELP =
   '(--rerun-failed), or fix them, and the summary line prints it as next:.\n' +
   'It says wait instead when every failed check is a human gate listed in\n' +
   'ship.labelGatedChecks, which clearing re-runs.\n' +
-  'behind: the base moved -- before a push, or since the commit was\n' +
-  'tested, for --rerun-failed. conflicting is decided before the push.\n' +
-  'Either way: rebase, then ship.\n';
+  'behind: the branch does not contain its base, found before a push.\n' +
+  'conflicting is decided before the push too. Either way: rebase,\n' +
+  'then ship.\n';
 
 /**
  * The push gate as the pre-push hook runs it: the repository's own

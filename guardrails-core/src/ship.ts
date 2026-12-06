@@ -1435,6 +1435,28 @@ function waitAdvice(
 }
 
 /**
+ * The `rerun-failed` line for what is known about the base.
+ *
+ * A base that moved is no reason to rebase first (#300): `baseCheck` refuses
+ * to push a branch that is behind its base, so the red run tested a commit
+ * that held the base as it was then, and the base's new commits did not
+ * cause the failure.
+ */
+function rerunLine(base: BaseAnswer, origin: string): string {
+  const lines: Record<BaseAnswer, string> = {
+    contains: `${origin} has not moved since this commit was tested: ${RERUN_ADVICE}`,
+    moved:
+      `${origin} moved after this commit was tested, so its new commits did ` +
+      'not cause this. Re-run the failed jobs with guardrails ship ' +
+      `--rerun-failed; if they fail again, rebase onto ${origin} and ship ` +
+      'again. A ruleset that requires an up-to-date branch still needs the ' +
+      'rebase before merge.',
+    unknown: RERUN_ADVICE,
+  };
+  return lines[base];
+}
+
+/**
 The advice, from the evidence, and the line that says it.
 */
 function adviceOf(
@@ -1448,6 +1470,9 @@ function adviceOf(
   if (gates !== undefined) {
     return waitAdvice(gates);
   }
+  if (rerunnable.length > 0) {
+    return { advice: 'rerun-failed', next: rerunLine(base, origin) };
+  }
   if (base === 'moved') {
     return {
       advice: 'rebase',
@@ -1456,20 +1481,11 @@ function adviceOf(
         'and ship again',
     };
   }
-  if (rerunnable.length === 0) {
-    return {
-      advice: 'fix',
-      next:
-        'fix the failing checks and ship again: no failed workflow run can ' +
-        'be re-run',
-    };
-  }
   return {
-    advice: 'rerun-failed',
+    advice: 'fix',
     next:
-      base === 'contains'
-        ? `${origin} has not moved since this commit was tested: ${RERUN_ADVICE}`
-        : RERUN_ADVICE,
+      'fix the failing checks and ship again: no failed workflow run can ' +
+      'be re-run',
   };
 }
 
@@ -1868,9 +1884,13 @@ async function pushedPullRequest(
 
 /**
  * What to re-run, derived afresh from gh -- never from the status file, which
- * may be another ship's -- or the outcome to stop on. A base that moved since
- * the commit was tested is `behind`: re-running would test it against the
- * old base, and only a rebase answers that.
+ * may be another ship's -- or the outcome to stop on.
+ *
+ * A base that moved since the commit was tested does not stop it (#300): the
+ * branch held the base when it was pushed (`baseCheck` sees to that), so the
+ * base's new commits did not cause the failure. The re-run tests the same
+ * merge as before, and a warning says the rebase is still owed where a
+ * ruleset requires an up-to-date branch.
  */
 async function rerunPlan(
   options: ShipOptions,
@@ -1884,17 +1904,15 @@ async function rerunPlan(
   const found = { pr: pr.number, url: pr.url };
   const { base, warnings } = await baseSinceTested(options, sha);
   const origin = `origin/${options.baseBranch}`;
-  if (base === 'moved') {
-    return {
-      ...failure(
-        'behind',
-        `${RERUN}: ${origin} moved after ${sha} was tested, and a re-run ` +
-          `would test it against the old base. Rebase onto ${origin} and ` +
-          'ship again. Nothing was re-run.',
-      ),
-      ...found,
-    };
-  }
+  const asked =
+    base === 'moved'
+      ? [
+          `${origin} moved after ${sha} was tested: the re-run tests the ` +
+            'same merge as before, and a ruleset that requires an ' +
+            `up-to-date branch still needs a rebase onto ${origin} before ` +
+            'merge',
+        ]
+      : warnings;
   const evidence = await readEvidence(options, String(pr.number), sha);
   if (typeof evidence === 'string') {
     return { ...failure('error', evidence), ...found };
@@ -1910,7 +1928,7 @@ async function rerunPlan(
       ...found,
     };
   }
-  return { sha, pr, targets, warnings };
+  return { sha, pr, targets, warnings: asked };
 }
 
 /**
