@@ -144,6 +144,41 @@ describe('mapSpan', () => {
     });
   });
 
+  it('moves the start for a hunk that starts above the span and runs into it', () => {
+    // Old lines 5-14 become 2 new lines; 5 of the old lines are in the span,
+    // so 1 new line is its share and the other 1 sits above it.
+    expect(mapSpan(instance, [hunk(5, 10, 5, 2)])).toEqual({
+      start: 6,
+      lineCount: 7,
+    });
+  });
+
+  it('moves the start down for a growing hunk that runs into the span', () => {
+    // Old lines 8-11 become 8 new lines; 2 old lines are in the span, so 4
+    // new lines are its share and the other 4 sit above it.
+    expect(mapSpan(instance, [hunk(8, 4, 8, 8)])).toEqual({
+      start: 12,
+      lineCount: 13,
+    });
+  });
+
+  it('does not move the start for a hunk that starts inside and runs past the end', () => {
+    // Old lines 15-24 become 2 new lines; 6 old lines are in the span.
+    expect(mapSpan(instance, [hunk(15, 10, 15, 2)])).toEqual({
+      start: 10,
+      lineCount: 7,
+    });
+  });
+
+  it('does not move the start for a hunk that starts on the first line', () => {
+    // Old lines 10-31 become 10 new lines; the span's 11 earn 5 of them, and
+    // the other 5 belong after it, not above.
+    expect(mapSpan(instance, [hunk(10, 22, 10, 10)])).toEqual({
+      start: 10,
+      lineCount: 5,
+    });
+  });
+
   it('adds every line inserted inside the span', () => {
     // Inserted after line 10, the span's first line.
     expect(mapSpan(instance, [hunk(10, 0, 11, 3)])).toEqual({
@@ -446,6 +481,17 @@ describe('judgeCloneGroup', () => {
       const moved = edited(first, [hunk(2, 0, 3, 5)]);
       const current = group(span('a.ts', 22, 25), span('b.ts', 30, 31));
       expect(judgeCloneGroup([moved, change(second)], [current])).toEqual({
+        outcome: 'present',
+        group: current,
+      });
+    });
+
+    it('places a span a hunk from above runs into at its moved start', () => {
+      // Old lines 5-14 become 2 lines, so the span now sits at 6-12: the
+      // current instance at 5-7 overlaps it there, not at the old 10-20.
+      const shrunk = edited(first, [hunk(5, 10, 5, 2)]);
+      const current = group(span('a.ts', 5, 7), span('b.ts', 30, 40));
+      expect(judgeCloneGroup([shrunk, change(second)], [current])).toEqual({
         outcome: 'present',
         group: current,
       });

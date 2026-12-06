@@ -122,9 +122,19 @@ function insertionEffect(span: CloneSpan, hunk: HunkPair): SpanEffect {
 }
 
 /**
+ * How far an overlapping hunk that starts above the span moves its start:
+ * the hunk's old lines above the span are gone, and its new lines that are
+ * not the span's share sit above it instead.
+ */
+function overlapShift(span: CloneSpan, hunk: HunkPair, added: number): number {
+  if (hunk.oldStart >= span.start) return 0;
+  return hunk.newCount - added - (span.start - hunk.oldStart);
+}
+
+/**
  * A hunk replacing old lines moves a span it ends before, and otherwise
  * contributes a share of its new lines in proportion to how much of its old
- * range lies inside the span.
+ * range lies inside the span, moving the span's start when it begins above.
  */
 function replacementEffect(span: CloneSpan, hunk: HunkPair): SpanEffect {
   const oldEnd = hunk.oldStart + hunk.oldCount - 1;
@@ -134,10 +144,11 @@ function replacementEffect(span: CloneSpan, hunk: HunkPair): SpanEffect {
   if (hunk.oldStart > span.end) return NO_EFFECT;
   const overlap =
     Math.min(oldEnd, span.end) - Math.max(hunk.oldStart, span.start) + 1;
+  const added = Math.ceil((hunk.newCount * overlap) / hunk.oldCount);
   return {
-    shift: 0,
+    shift: overlapShift(span, hunk, added),
     covered: overlap,
-    added: Math.ceil((hunk.newCount * overlap) / hunk.oldCount),
+    added,
   };
 }
 
