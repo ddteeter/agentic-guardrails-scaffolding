@@ -102,6 +102,19 @@ export interface SanctionProposal {
   precedent: number;
 }
 
+/**
+ * What `proposeSanctions` derives: the suppressions that still need a grant,
+ * and how many in scope a grant already covers. A covered one is not proposed,
+ * since listing it reads as a second ask (#299).
+ */
+export interface SanctionDerivation {
+  proposals: SanctionProposal[];
+  /**
+  Distinct suppression keys in scope that a grant already covers in full.
+  */
+  granted: number;
+}
+
 export interface SanctionProposalContext {
   readSource: (file: string) => string | undefined;
   /**
@@ -252,14 +265,18 @@ function occurrencesOf(key: string, file: string, source: string): number {
 }
 
 /**
-Grants of this kind the config already holds, keyed and whole-file alike.
-*/
+ * Grants of this kind the config already holds, keyed and whole-file alike.
+ * The key's own entry is left out: a proposal that raises it is not adding to
+ * the precedent it reports.
+ */
 function precedentFor(
+  key: string,
   kind: AuditKind,
   context: SanctionProposalContext,
 ): number {
   const keyed = context.sanctions.filter(
-    (sanction) => sanction.key.split('|', 2)[1] === kind,
+    (sanction) =>
+      sanction.key !== key && sanction.key.split('|', 2)[1] === kind,
   ).length;
   const paths = context.files.filter((file) => file.kind === kind).length;
   return keyed + paths;
@@ -283,6 +300,22 @@ function mechanismNoteFor(count: number): string {
 }
 
 /**
+ * The sentence that marks a raise: the key is already granted, for fewer
+ * occurrences than the file holds. It tells the reader to edit the existing
+ * entry, since a second one beside it would over-grant the key.
+ */
+function raiseNote(count: number, budget: number): string {
+  if (budget === 0) {
+    return '';
+  }
+  return (
+    ` This raises an existing grant, which covers ${budget} of the ${count} ` +
+    `occurrence(s). Raise its count from ${budget} to ${count} rather than ` +
+    `adding a second entry.`
+  );
+}
+
+/**
  * The offer's wording, addressed to the reader rather than asserted about the
  * file. "reads as generated" is the honest register for a path-and-header
  * guess; the sentence that follows tells the reader what to do when the guess
@@ -300,14 +333,45 @@ function wholeFileQuestion(file: string, kind: AuditKind): string {
   );
 }
 
+/**
+ * The occurrences of `key` the config already grants: every keyed entry's
+ * count (1 when absent), summed, as the gate spends them.
+ */
+function grantedBudget(
+  key: string,
+  sanctions: readonly SanctionedSuppression[],
+): number {
+  return sanctions
+    .filter((sanction) => sanction.key === key)
+    .reduce((budget, sanction) => budget + (sanction.count ?? 1), 0);
+}
+
+function hasWholeFileGrant(
+  finding: AuditFinding,
+  files: readonly SanctionedFile[],
+): boolean {
+  return files.some(
+    (file) => file.path === finding.file && file.kind === finding.kind,
+  );
+}
+
+/**
+ * The proposal for one key, or `undefined` when the config already covers it:
+ * a whole-file grant for its path and kind, or keyed grants with budget for
+ * every occurrence in the file.
+ */
 function toProposal(
   finding: AuditFinding,
   key: string,
   context: SanctionProposalContext,
-): SanctionProposal {
+): SanctionProposal | undefined {
   const source = context.readSource(finding.file);
   const count =
     source === undefined ? 1 : occurrencesOf(key, finding.file, source);
+  const budget = grantedBudget(key, context.sanctions);
+  if (hasWholeFileGrant(finding, context.files) || budget >= count) {
+    return undefined;
+  }
   const isGenerated =
     source !== undefined && isGeneratedSource(finding.file, source);
   return {
@@ -318,14 +382,14 @@ function toProposal(
     count,
     entry: countedEntry(key, count),
     cost: COST[finding.kind],
-    mechanismNote: mechanismNoteFor(count),
+    mechanismNote: mechanismNoteFor(count) + raiseNote(count, budget),
     ...(isGenerated && {
       wholeFile: {
         entry: { path: finding.file, kind: finding.kind, reason: '' },
         question: wholeFileQuestion(finding.file, finding.kind),
       },
     }),
-    precedent: precedentFor(finding.kind, context),
+    precedent: precedentFor(key, finding.kind, context),
   };
 }
 
@@ -333,13 +397,14 @@ function toProposal(
  * One proposal per distinct suppression key, in the order the findings arrive.
  * Several occurrences of one key collapse into one entry carrying the real
  * count, which is what the policy file wants and what `sanctions-check`
- * re-derives.
+ * re-derives. A key the config already covers is counted, not proposed.
  */
 export function proposeSanctions(
   findings: readonly AuditFinding[],
   context: SanctionProposalContext,
-): SanctionProposal[] {
+): SanctionDerivation {
   const proposals: SanctionProposal[] = [];
+  let granted = 0;
   const seen = new Set<string>();
   for (const finding of findings) {
     const key = findingKey(finding);
@@ -347,9 +412,14 @@ export function proposeSanctions(
       continue;
     }
     seen.add(key);
-    proposals.push(toProposal(finding, key, context));
+    const proposal = toProposal(finding, key, context);
+    if (proposal === undefined) {
+      granted += 1;
+    } else {
+      proposals.push(proposal);
+    }
   }
-  return proposals;
+  return { proposals, granted };
 }
 
 /**
@@ -455,17 +525,28 @@ function proposalLines(proposal: SanctionProposal): string[] {
   ];
 }
 
+function grantedLines(granted: number): string[] {
+  if (granted === 0) {
+    return [];
+  }
+  return [
+    `guardrails: ${granted} suppression(s) in scope are already covered by a grant.`,
+  ];
+}
+
 /**
 Render derived proposals for the agent that must take them to a human.
 */
-export function formatProposals(
-  proposals: readonly SanctionProposal[],
-): string[] {
+export function formatProposals({
+  proposals,
+  granted,
+}: SanctionDerivation): string[] {
   if (proposals.length === 0) {
-    return [NOTHING_TO_GRANT];
+    return [...grantedLines(granted), NOTHING_TO_GRANT];
   }
   return [
     `guardrails: ${proposals.length} suppression(s) would need a grant.`,
+    ...grantedLines(granted),
     '',
     ...proposals.flatMap((proposal) => proposalLines(proposal)),
     ...ASK_FIRST,

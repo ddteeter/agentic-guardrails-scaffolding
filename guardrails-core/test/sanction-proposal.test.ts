@@ -6,6 +6,7 @@ import {
   findingsFromManifest,
   formatProposals,
   proposeSanctions,
+  type SanctionProposal,
   type SanctionProposalContext,
 } from '../src/sanction-proposal.js';
 import { ADDED_SUPPRESSION_RULE, type Violation } from '../src/violation.js';
@@ -21,6 +22,24 @@ function context(
     files: [],
     ...overrides,
   };
+}
+
+function firstProposal(
+  ...parameters: Parameters<typeof proposeSanctions>
+): SanctionProposal | undefined {
+  return proposeSanctions(...parameters).proposals[0];
+}
+
+/**
+The derived entries as a developer would add them, with a reason filled in.
+*/
+function approved(
+  proposals: readonly SanctionProposal[],
+): SanctionedSuppression[] {
+  return proposals.map((proposal) => ({
+    ...proposal.entry,
+    reason: 'approved',
+  }));
 }
 
 function suppression(violation: Partial<Violation> = {}): Violation {
@@ -99,7 +118,7 @@ describe('proposeSanctions', () => {
   const findings = auditSource('src/a.ts', CAST_LINE);
 
   it('derives the exact key with the auditor’s findingKey', () => {
-    const [proposal] = proposeSanctions(findings, context());
+    const proposal = firstProposal(findings, context());
 
     expect(proposal?.key).toBe(`src/a.ts|cast-any|${CAST_LINE}`);
     expect(proposal?.file).toBe('src/a.ts');
@@ -108,7 +127,7 @@ describe('proposeSanctions', () => {
   });
 
   it('leaves `reason` blank — the argument is the developer’s to accept', () => {
-    const [proposal] = proposeSanctions(findings, context());
+    const proposal = firstProposal(findings, context());
 
     expect(proposal?.entry).toEqual({
       key: `src/a.ts|cast-any|${CAST_LINE}`,
@@ -121,7 +140,7 @@ describe('proposeSanctions', () => {
     // count taken from the blocking diff alone would fail on the next run.
     const source = [CAST_LINE, 'const other = 1;', CAST_LINE].join('\n');
 
-    const [proposal] = proposeSanctions(
+    const proposal = firstProposal(
       auditSource('src/a.ts', source).slice(0, 1),
       context({ readSource: () => source }),
     );
@@ -141,7 +160,7 @@ describe('proposeSanctions', () => {
       proposeSanctions(
         auditSource('src/a.ts', source),
         context({ readSource: () => source }),
-      ),
+      ).proposals,
     ).toHaveLength(1);
   });
 
@@ -154,7 +173,7 @@ describe('proposeSanctions', () => {
       '\n',
     );
 
-    const [proposal] = proposeSanctions(
+    const proposal = firstProposal(
       auditSource('src/routeTree.gen.ts', generated),
       context({ readSource: () => generated }),
     );
@@ -175,7 +194,7 @@ describe('proposeSanctions', () => {
       '\n',
     );
 
-    const [proposal] = proposeSanctions(
+    const proposal = firstProposal(
       auditSource('src/routeTree.gen.ts', generated),
       context({ readSource: () => generated }),
     );
@@ -198,7 +217,8 @@ describe('proposeSanctions', () => {
   ])('offers the whole-file alternative for %s, on its path alone', (file) => {
     // No header in the source: the path is the whole signal here.
     expect(
-      proposeSanctions(auditSource(file, CAST_LINE), context())[0]?.wholeFile,
+      proposeSanctions(auditSource(file, CAST_LINE), context()).proposals[0]
+        ?.wholeFile,
     ).toBeDefined();
   });
 
@@ -207,10 +227,8 @@ describe('proposeSanctions', () => {
     // so over-matching here would put the un-counted exemption in front of a
     // reader for code a person wrote and will keep editing.
     expect(
-      proposeSanctions(
-        auditSource('src/regenerate.ts', CAST_LINE),
-        context(),
-      )[0]?.wholeFile,
+      proposeSanctions(auditSource('src/regenerate.ts', CAST_LINE), context())
+        .proposals[0]?.wholeFile,
     ).toBeUndefined();
   });
 
@@ -230,7 +248,7 @@ describe('proposeSanctions', () => {
       proposeSanctions(
         auditSource('src/schema.ts', generated),
         context({ readSource: () => generated }),
-      )[0]?.wholeFile,
+      ).proposals[0]?.wholeFile,
     ).toBeDefined();
   });
 
@@ -247,7 +265,7 @@ describe('proposeSanctions', () => {
       proposeSanctions(
         auditSource('src/a.ts', source),
         context({ readSource: () => source }),
-      )[0]?.wholeFile,
+      ).proposals[0]?.wholeFile,
     ).toBeUndefined();
   });
 
@@ -261,7 +279,7 @@ describe('proposeSanctions', () => {
       CAST_LINE,
     ].join('\n');
 
-    const [proposal] = proposeSanctions(
+    const proposal = firstProposal(
       auditSource('src/routeTree.gen.ts', generated).slice(0, 1),
       context({ readSource: () => generated }),
     );
@@ -280,7 +298,7 @@ describe('proposeSanctions', () => {
     // grant.
     const source = Array.from({ length: 9 }, () => CAST_LINE).join('\n');
 
-    const [proposal] = proposeSanctions(
+    const proposal = firstProposal(
       auditSource('src/a.ts', source).slice(0, 1),
       context({ readSource: () => source }),
     );
@@ -295,7 +313,7 @@ describe('proposeSanctions', () => {
     // train the reader to ignore it.
     const source = Array.from({ length: 5 }, () => CAST_LINE).join('\n');
 
-    const [proposal] = proposeSanctions(
+    const proposal = firstProposal(
       auditSource('src/a.ts', source).slice(0, 1),
       context({ readSource: () => source }),
     );
@@ -309,7 +327,7 @@ describe('proposeSanctions', () => {
     // is a proposal, and a missing file is the developer's to explain.
     const unreadable = vi.fn<(file: string) => string | undefined>();
 
-    const [proposal] = proposeSanctions(
+    const proposal = firstProposal(
       findings,
       context({ readSource: unreadable }),
     );
@@ -324,7 +342,7 @@ describe('proposeSanctions', () => {
     const other = 'const flag = raw as any;';
     const source = [CAST_LINE, other].join('\n');
 
-    const proposals = proposeSanctions(
+    const { proposals } = proposeSanctions(
       auditSource('src/a.ts', source),
       context({ readSource: () => source }),
     );
@@ -345,7 +363,7 @@ describe('proposeSanctions', () => {
     );
     const source = '// fallow-ignore';
 
-    const [proposal] = proposeSanctions(
+    const proposal = firstProposal(
       auditSource('src/r8.tsx', source),
       context({ readSource: () => source, sanctions: existing }),
     );
@@ -358,9 +376,9 @@ describe('proposeSanctions', () => {
       { path: 'src/gen.ts', kind: 'cast-any', reason: 'generated' },
     ];
 
-    expect(proposeSanctions(findings, context({ files }))[0]?.precedent).toBe(
-      1,
-    );
+    expect(
+      proposeSanctions(findings, context({ files })).proposals[0]?.precedent,
+    ).toBe(1);
   });
 
   it('does not count a whole-file grant of a different kind as precedent', () => {
@@ -368,9 +386,9 @@ describe('proposeSanctions', () => {
       { path: 'src/gen.ts', kind: 'skipped-test', reason: 'generated' },
     ];
 
-    expect(proposeSanctions(findings, context({ files }))[0]?.precedent).toBe(
-      0,
-    );
+    expect(
+      proposeSanctions(findings, context({ files })).proposals[0]?.precedent,
+    ).toBe(0);
   });
 
   it('does not count grants of a different kind as precedent', () => {
@@ -379,7 +397,8 @@ describe('proposeSanctions', () => {
     ];
 
     expect(
-      proposeSanctions(findings, context({ sanctions }))[0]?.precedent,
+      proposeSanctions(findings, context({ sanctions })).proposals[0]
+        ?.precedent,
     ).toBe(0);
   });
 
@@ -390,11 +409,162 @@ describe('proposeSanctions', () => {
       proposeSanctions(
         auditSource('src/a.ts', mutation),
         context({ readSource: () => mutation }),
-      )[0]?.cost,
+      ).proposals[0]?.cost,
     ).toContain('mutant');
-    expect(proposeSanctions(findings, context())[0]?.cost).toContain(
+    expect(proposeSanctions(findings, context()).proposals[0]?.cost).toContain(
       'type system',
     );
+  });
+});
+
+describe('proposeSanctions: what is already granted (#299)', () => {
+  const key = `src/a.ts|cast-any|${CAST_LINE}`;
+  const findings = auditSource('src/a.ts', CAST_LINE);
+  const twice = [CAST_LINE, CAST_LINE].join('\n');
+
+  it('derives nothing on a second run once the entry is granted', () => {
+    const first = proposeSanctions(findings, context());
+
+    const second = proposeSanctions(
+      findings,
+      context({ sanctions: approved(first.proposals) }),
+    );
+
+    expect(second.proposals).toEqual([]);
+    expect(second.granted).toBe(1);
+    expect(formatProposals(second).at(-1)).toBe(
+      'guardrails: no suppression in scope needs a grant. Nothing to derive.',
+    );
+  });
+
+  it('derives nothing on a second run once a counted entry is granted', () => {
+    const read = context({ readSource: () => twice });
+    const first = proposeSanctions(auditSource('src/a.ts', twice), read);
+
+    const second = proposeSanctions(auditSource('src/a.ts', twice), {
+      ...read,
+      sanctions: approved(first.proposals),
+    });
+
+    expect(first.proposals[0]?.entry.count).toBe(2);
+    expect(second.proposals).toEqual([]);
+    expect(second.granted).toBe(1);
+  });
+
+  it('adds up several entries for one key, as the gate does', () => {
+    const sanctions: SanctionedSuppression[] = [
+      { key, reason: 'first' },
+      { key, reason: 'second' },
+    ];
+
+    const derived = proposeSanctions(
+      auditSource('src/a.ts', twice),
+      context({ readSource: () => twice, sanctions }),
+    );
+
+    expect(derived.proposals).toEqual([]);
+    expect(derived.granted).toBe(1);
+  });
+
+  it('takes a whole-file grant for its path and kind as covering the key', () => {
+    const files: SanctionedFile[] = [
+      { path: 'src/a.ts', kind: 'cast-any', reason: 'generated' },
+    ];
+
+    const derived = proposeSanctions(findings, context({ files }));
+
+    expect(derived.proposals).toEqual([]);
+    expect(derived.granted).toBe(1);
+  });
+
+  it('does not take a whole-file grant of another kind as covering the key', () => {
+    const files: SanctionedFile[] = [
+      { path: 'src/a.ts', kind: 'skipped-test', reason: 'generated' },
+    ];
+
+    const derived = proposeSanctions(findings, context({ files }));
+
+    expect(derived.proposals.map((proposal) => proposal.key)).toEqual([key]);
+    expect(derived.granted).toBe(0);
+  });
+
+  it('does not take a whole-file grant for another path as covering the key', () => {
+    const files: SanctionedFile[] = [
+      { path: 'src/b.ts', kind: 'cast-any', reason: 'generated' },
+    ];
+
+    const derived = proposeSanctions(findings, context({ files }));
+
+    expect(derived.proposals.map((proposal) => proposal.key)).toEqual([key]);
+    expect(derived.granted).toBe(0);
+  });
+
+  it('proposes the full count for a key granted too few occurrences', () => {
+    const sanctions: SanctionedSuppression[] = [
+      { key, reason: 'one was reviewed' },
+      { key: 'src/b.ts|cast-any|const x = y as any;', reason: 'reviewed' },
+    ];
+
+    const derived = proposeSanctions(
+      auditSource('src/a.ts', twice),
+      context({ readSource: () => twice, sanctions }),
+    );
+
+    expect(derived.granted).toBe(0);
+    expect(derived.proposals).toHaveLength(1);
+    const [proposal] = derived.proposals;
+    expect(proposal?.count).toBe(2);
+    expect(proposal?.entry).toEqual({ key, reason: '', count: 2 });
+    expect(proposal?.mechanismNote).toContain(
+      'Raise its count from 1 to 2 rather than adding a second entry.',
+    );
+    // The grant being raised is this key's own entry, not precedent for it.
+    expect(proposal?.precedent).toBe(1);
+  });
+
+  it('says a raise is a raise, from which count to which', () => {
+    const sanctions: SanctionedSuppression[] = [{ key, reason: 'one' }];
+
+    const printed = formatProposals(
+      proposeSanctions(
+        auditSource('src/a.ts', twice),
+        context({ readSource: () => twice, sanctions }),
+      ),
+    ).join('\n');
+
+    expect(printed).toContain(
+      'This raises an existing grant, which covers 1 of the 2 ' +
+        'occurrence(s). Raise its count from 1 to 2 rather than adding a ' +
+        'second entry.',
+    );
+    expect(printed).toContain('this would be number 1.');
+  });
+
+  it('marks no raise on a key that has no grant yet', () => {
+    const derived = proposeSanctions(findings, context());
+
+    expect(derived.proposals[0]?.mechanismNote).toBe(
+      'counted and re-derived against the source every run.',
+    );
+    // Nothing at all sits between the mechanism and the cost.
+    const lines = formatProposals(derived);
+    const mechanism = lines.findIndex((line) =>
+      line.startsWith('    mechanism: '),
+    );
+    expect(mechanism).toBeGreaterThan(0);
+    expect(lines[mechanism + 1]).toMatch(/^ {4}cost: /);
+  });
+
+  it('takes a file it cannot read as one occurrence against the grant', () => {
+    const unreadable = vi.fn<(file: string) => string | undefined>();
+
+    const derived = proposeSanctions(
+      findings,
+      context({ readSource: unreadable, sanctions: [{ key, reason: 'ok' }] }),
+    );
+
+    expect(derived.proposals).toEqual([]);
+    expect(derived.granted).toBe(1);
   });
 });
 
@@ -439,7 +609,37 @@ describe('formatProposals', () => {
   });
 
   it('says so plainly when nothing needs a grant', () => {
-    expect(formatProposals([]).join('\n')).toContain('no suppression');
+    expect(formatProposals({ proposals: [], granted: 0 }).join('\n')).toContain(
+      'no suppression',
+    );
+  });
+
+  it('says how many in scope are already granted, beside what is not', () => {
+    const lines = formatProposals({
+      proposals: proposeSanctions(findings, context()).proposals,
+      granted: 2,
+    });
+
+    expect(lines.slice(0, 2)).toEqual([
+      'guardrails: 1 suppression(s) would need a grant.',
+      'guardrails: 2 suppression(s) in scope are already covered by a grant.',
+    ]);
+  });
+
+  it('ends on "Nothing to derive" when every one is already granted', () => {
+    expect(formatProposals({ proposals: [], granted: 3 })).toEqual([
+      'guardrails: 3 suppression(s) in scope are already covered by a grant.',
+      'guardrails: no suppression in scope needs a grant. Nothing to derive.',
+    ]);
+  });
+
+  it('says nothing about grants when none in scope is granted', () => {
+    expect(
+      formatProposals(proposeSanctions(findings, context())).join('\n'),
+    ).not.toContain('covered by a grant');
+    expect(formatProposals({ proposals: [], granted: 0 })).toEqual([
+      'guardrails: no suppression in scope needs a grant. Nothing to derive.',
+    ]);
   });
 
   it('prints no whole-file block for a hand-written file', () => {

@@ -4740,6 +4740,24 @@ describe('runCommand — sanction (derive a grant, install nothing)', () => {
     expect(errors.join('')).toContain('number 3');
   });
 
+  it('derives nothing for a suppression the config already grants (#299)', async () => {
+    // The issue's shape: the entry was approved and added to the working
+    // tree's config, and a second run must not ask for it again.
+    const exec = writeSuppressedSource();
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        sanctionedSuppressions: [{ key: DERIVED_KEY, reason: 'approved' }],
+      }),
+    );
+
+    expect(await runCommand('sanction', [], dependencies({ exec }))).toBe(0);
+    const printed = errors.join('');
+    expect(printed).toContain('1 suppression(s) in scope are already covered');
+    expect(printed).toContain('Nothing to derive');
+    expect(printed).not.toContain('would need a grant');
+  });
+
   it('refuses a space-separated `--from`, rather than quietly reading the diff', async () => {
     // `flag` only recognises `--from=<path>`. Without this, `--from x.json`
     // parses as no flag at all and the command silently falls back to the
