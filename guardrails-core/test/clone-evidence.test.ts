@@ -330,74 +330,183 @@ describe('importStatements', () => {
       "import('./lazy.js');",
       "const lazy = await import('./lazy.js');",
       "// import { b } from './b.js';",
+      "const c = prerequire('./c.js');",
     ].join('\n');
     expect(importStatements(text).size).toBe(0);
+  });
+
+  it('ignores an import or require inside a comment, string or template', () => {
+    const text = [
+      '/*',
+      "import { b } from './b.js';",
+      '*/',
+      'const s = `',
+      "import { c } from './c.js';",
+      '`;',
+      'log("const d = require(\'./d.js\')");',
+    ].join('\n');
+    expect(importStatements(text).size).toBe(0);
+  });
+
+  it('reads a require on the last line, with no line break after it', () => {
+    expect([...importStatements("f();\nconst b = require('./b')")]).toEqual([
+      "const b = require('./b')",
+    ]);
+  });
+
+  it('reads the statement from the source, not the masked text', () => {
+    const text =
+      "import { a } from './a.js'; // it's\nconst b = require('./b');\n";
+    expect([...importStatements(text)]).toEqual([
+      "import { a } from './a.js'",
+      "const b = require('./b');",
+    ]);
   });
 });
 
 describe('hasGainedImportFrom', () => {
   const before = "import { a } from './x.js';\n\nexport const y = a;\n";
+  const EDITED = 'src/a.ts';
 
   it('is true for a new import of the file', () => {
     const after = `import { total } from './lib/total.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'src/lib/total.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, EDITED, 'src/lib/total.ts')).toBe(
+      true,
+    );
   });
 
   it('is true when an existing import of the file is widened', () => {
     const after = before.replace('{ a }', '{ a, b }');
-    expect(hasGainedImportFrom(before, after, 'src/x.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, EDITED, 'src/x.ts')).toBe(true);
   });
 
   it('is false for a new import of a different file', () => {
     const after = `import { total } from './total.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'src/sum.ts')).toBe(false);
+    expect(hasGainedImportFrom(before, after, EDITED, 'src/sum.ts')).toBe(
+      false,
+    );
   });
 
-  it('matches a .js specifier to a .ts file with the same basename', () => {
+  it('matches a .js specifier to a .ts file in the directory it names', () => {
     const after = `import { z } from '../z.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, EDITED, 'z.ts')).toBe(true);
   });
 
   it('matches a specifier with no extension', () => {
     const after = `import { z } from './z';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'pkg/z.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, 'pkg/a.ts', 'pkg/z.ts')).toBe(
+      true,
+    );
   });
 
   it('strips only the last extension of a dotted basename', () => {
     const after = `import { z } from './z.test.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'z.test.ts')).toBe(true);
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(false);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.test.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(false);
   });
 
   it('compares the whole last segment, not a suffix of it', () => {
     const after = `import { z } from './fizz.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'zz.ts')).toBe(false);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'zz.ts')).toBe(false);
   });
 
-  it('names a file by a bare specifier', () => {
-    const after = `import z from 'z';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+  it.each(['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts'])(
+    'drops a .%s extension from the specifier',
+    (extension) => {
+      const after = `import { z } from './z.${extension}';\n${before}`;
+      expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(true);
+    },
+  );
+
+  it('drops a script extension only at the end of the specifier', () => {
+    const after = `import z from './z.js.map';\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.js.map.ts')).toBe(
+      true,
+    );
+  });
+
+  it('does not drop an extension that is not a script one', () => {
+    const after = `import z from './z.json';\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(false);
   });
 
   it('is true when one of several quoted strings on a line names the file', () => {
     const after = `${before}const z = require('./z.js'); log('done');\n`;
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(true);
+  });
+
+  it('reads a second require on the same line', () => {
+    const after = `${before}const w = require('./w.js'), z = require('./z.js');\n`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(true);
   });
 
   it('reads a new require call', () => {
     const after = `${before}const { z } = require('./z.js');\n`;
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(true);
+  });
+
+  it('is false for a bare require statement, which binds nothing', () => {
+    const after = `${before}require('./z.js');\n`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(false);
   });
 
   it('is false when the only import of the file was already there', () => {
     const after = before.replace('y = a', 'y = a + 1');
-    expect(hasGainedImportFrom(before, after, 'x.ts')).toBe(false);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'x.ts')).toBe(false);
   });
 
   it('is false when an import was only removed', () => {
-    expect(hasGainedImportFrom(before, 'export const y = 1;\n', 'x.ts')).toBe(
-      false,
-    );
+    expect(
+      hasGainedImportFrom(before, 'export const y = 1;\n', 'a.ts', 'x.ts'),
+    ).toBe(false);
+  });
+
+  it('is false for a specifier whose .. climbs above the repository root', () => {
+    const after = `import { z } from '../z.js';\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(false);
+  });
+});
+
+describe('hasGainedImportFrom resolves the specifier against the edited file', () => {
+  const before = 'export const y = 1;\n';
+
+  it.each([
+    ['src/a.ts', "import { f } from './utils.js'", 'src/utils.ts', true],
+    ['src/x/a.ts', "import { f } from '../utils'", 'src/utils.ts', true],
+    ['src/a.ts', "import { f } from './utils'", 'src/utils/index.ts', true],
+    ['src/a.ts', "import { f } from './utils/'", 'src/utils/index.ts', true],
+    ['src/a.ts', "const { f } = require('./utils')", 'src/utils.ts', true],
+    ['src/a.ts', "import { f } from 'lodash/utils'", 'src/utils.ts', false],
+    ['src/x/a.ts', "import { f } from './utils.js'", 'src/utils.ts', false],
+    ['src/a.ts', "import { f } from '@/utils'", 'src/utils.ts', false],
+    ['src/a.ts', "import { f } from 'utils'", 'src/utils.ts', false],
+    ['src/a.ts', "import './utils.js'", 'src/utils.ts', false],
+    ['src/a.ts', "const reimport = './utils.js'", 'src/utils.ts', false],
+    ['src/a.ts', "  require('./utils.js')", 'src/utils.ts', false],
+    ['src/a.ts', "  const { f } = require('./utils.js')", 'src/utils.ts', true],
+    ['src/a.ts', "// import { f } from './utils.js'", 'src/utils.ts', false],
+    ['src/a.ts', "import { f } from './utils'", 'src/other/index.ts', false],
+  ])(
+    '%s gaining `%s` against %s is %s',
+    (edited, statement, copy, isEvidence) => {
+      const after = `${statement};\n${before}`;
+      expect(hasGainedImportFrom(before, after, edited, copy)).toBe(isEvidence);
+    },
+  );
+
+  it.each([
+    ['a block comment', "/*\nimport { f } from './utils.js';\n*/"],
+    ['a template', "const s = `\nimport { f } from './utils.js';\n`;"],
+    ['a template string', "log(`const { f } = require('./utils.js')`);"],
+  ])('is false for an import inside %s', (_where, text) => {
+    expect(
+      hasGainedImportFrom(
+        before,
+        `${text}\n${before}`,
+        'src/a.ts',
+        'src/utils.ts',
+      ),
+    ).toBe(false);
   });
 });
 
