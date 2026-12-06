@@ -14,6 +14,7 @@ import type { GateDecision } from '../src/gate-decision.js';
 import type { HookInput } from '../src/hook-io.js';
 import {
   formatCopilotStopOutput,
+  formatPreToolUseContext,
   formatPreToolUseDeny,
   formatStopHookOutput,
   hookFilePaths,
@@ -356,6 +357,21 @@ describe('formatPreToolUseDeny', () => {
         permissionDecisionReason: 'nope',
       },
     });
+  });
+});
+
+describe('formatPreToolUseContext (#298)', () => {
+  it('carries the context to Claude, and makes no permission decision', () => {
+    expect(
+      JSON.stringify(formatPreToolUseContext('guardrails: released 2')),
+    ).toBe(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          additionalContext: 'guardrails: released 2',
+        },
+      }),
+    );
   });
 });
 

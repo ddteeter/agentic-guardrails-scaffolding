@@ -19,6 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type CliDependencies, runCommand } from '../src/cli-core.js';
 import { saveCloneRecord } from '../src/clone-check.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
+import type { Dialect } from '../src/hook-io.js';
+import { isRecord } from '../src/is-record.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
 import { gateFailures } from '../src/ship.js';
@@ -3914,6 +3916,11 @@ function reshapedCommitDependencies(
       line: 1,
     },
   ],
+  /**
+  One recorded group per entry, each already reported or not: a reported
+  group is released (#298).
+  */
+  reported: readonly boolean[] = [false],
 ): CliDependencies {
   writeFileSync(
     path.join(root, 'guardrails.config.json'),
@@ -3932,16 +3939,18 @@ function reshapedCommitDependencies(
   mkdirSync(path.join(root, 'src'), { recursive: true });
   writeFileSync(path.join(root, 'src', 'a.ts'), 'one\nTWO\nthree\n');
   writeFileSync(path.join(root, 'src', 'b.ts'), 'one\ntwo\nthree\n');
-  saveCloneRecord(stateDirectory(root), 'nosession-commit', [
-    {
+  saveCloneRecord(
+    stateDirectory(root),
+    'nosession-commit',
+    reported.map((isReported) => ({
       lineCount: 3,
-      isReported: false,
+      isReported,
       instances: [
         { file: 'src/a.ts', start: 1, end: 3, blob: 'OLD' },
         { file: 'src/b.ts', start: 1, end: 3, blob: 'SAME' },
       ],
-    },
-  ]);
+    })),
+  );
   const eslintJson = JSON.stringify([
     { filePath: path.join(root, 'src/a.ts'), messages: eslintMessages },
   ]);
@@ -4058,6 +4067,126 @@ describe('a commit block holding clone-reshaped goes to the main agent (#287)', 
     expect(out.join('')).toBe('');
     expect(errors.join('')).toContain(RESHAPED_POINTER);
     expect(errors.join('')).toContain('not blocking (enforcement: warn)');
+  });
+});
+
+/**
+What the commit gate says when it releases the reshaped group's two findings.
+*/
+const RELEASE_LINE =
+  'guardrails: released 2 clone-reshaped finding(s) reported on the ' +
+  'previous attempt: src/a.ts:1, src/b.ts:1';
+
+/**
+`gate --mode=pretooluse` in `dialect` on an agent's `git commit`.
+*/
+async function preToolUseCommit(
+  base: CliDependencies,
+  dialect: Dialect = 'claude',
+): Promise<void> {
+  await runCommand('gate', ['--mode=pretooluse', `--dialect=${dialect}`], {
+    ...base,
+    readStdin: () =>
+      Promise.resolve(
+        JSON.stringify({
+          cwd: root,
+          tool_name: 'bash',
+          tool_input: { command: 'git commit -m x' },
+        }),
+      ),
+  });
+}
+
+/**
+The deny reason in a PreToolUse payload of either shape.
+*/
+function preToolUseReason(payload: string): unknown {
+  const parsed: unknown = JSON.parse(payload);
+  if (!isRecord(parsed)) return undefined;
+  const nested = parsed.hookSpecificOutput;
+  return isRecord(nested)
+    ? nested.permissionDecisionReason
+    : parsed.permissionDecisionReason;
+}
+
+/**
+The end of `reason` as long as a blank line and the release line.
+*/
+function releaseSuffix(reason: unknown): string {
+  return String(reason).slice(-(RELEASE_LINE.length + 2));
+}
+
+describe('the clone release line reaches the agent through PreToolUse (#298)', () => {
+  beforeEach(() => {
+    // The gate also writes the line to the real stderr, for a terminal.
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('allows a Claude commit that released findings, carrying the line as context', async () => {
+    await preToolUseCommit(reshapedCommitDependencies('block', [], [true]));
+
+    expect(out.join('')).toBe(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          additionalContext: RELEASE_LINE,
+        },
+      }),
+    );
+    expect(out.join('')).not.toContain('permissionDecision');
+  });
+
+  it('stays silent on a Claude pass that released nothing', async () => {
+    await preToolUseCommit(reshapedCommitDependencies('block', [], []));
+
+    expect(out.join('')).toBe('');
+    expect(errors.join('')).toBe('');
+  });
+
+  it.each<Dialect>(['copilot', 'codex'])(
+    'stays silent on a %s pass that released findings: it has no channel',
+    async (dialect) => {
+      await preToolUseCommit(
+        reshapedCommitDependencies('block', [], [true]),
+        dialect,
+      );
+
+      expect(out.join('')).toBe('');
+    },
+  );
+
+  it.each<Dialect>(['claude', 'copilot', 'codex'])(
+    'adds the line to the reason of a %s deny for something else',
+    async (dialect) => {
+      await preToolUseCommit(
+        reshapedCommitDependencies('block', undefined, [true]),
+        dialect,
+      );
+
+      const reason = preToolUseReason(out.join(''));
+      expect(reason).toEqual(expect.stringContaining('guardrail-fixer'));
+      expect(releaseSuffix(reason)).toBe(`\n\n${RELEASE_LINE}`);
+    },
+  );
+
+  it('adds nothing to the reason of a deny that released nothing', async () => {
+    await preToolUseCommit(reshapedCommitDependencies('block'));
+
+    expect(preToolUseReason(out.join(''))).toBe(RESHAPED_POINTER);
+  });
+
+  it('adds the line to the reason of a deny that hands a reshape to the main agent', async () => {
+    await preToolUseCommit(
+      reshapedCommitDependencies('block', [], [false, true]),
+    );
+
+    const reason = preToolUseReason(out.join(''));
+    expect(reason).toEqual(expect.stringContaining('do NOT spawn a fixer'));
+    expect(releaseSuffix(reason)).toBe(`\n\n${RELEASE_LINE}`);
   });
 });
 

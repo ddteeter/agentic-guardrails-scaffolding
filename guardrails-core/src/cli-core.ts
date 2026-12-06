@@ -74,6 +74,7 @@ import { readJsonFile } from './json-file.js';
 import {
   type Dialect,
   formatCopilotStopOutput,
+  formatPreToolUseContext,
   formatPreToolUseDeny,
   formatStopHookOutput,
   hookFilePaths,
@@ -1423,22 +1424,30 @@ async function gatePreToolUseCommand(
   const config = loadConfig(repoRoot);
   // Quiet: this rung answers a hook with a JSON decision.
   const base = await resolveBase(dependencies, repoRoot, config);
-  const { violations, findings, blocked, delegation, unreadable, direct } =
-    await runCommitGate({
-      ...commitGateOptionsFromConfig(
-        repoRoot,
-        config,
-        dependencies.exec,
-        base.base,
-      ),
-      sessionId: input.sessionId,
-      // Staged for a commit, as `.husky/pre-commit` asks for: under branch
-      // scope every agent commit re-mutated the whole branch -- untracked
-      // files included -- until it outgrew the hook deadline.
-      changedScope: writeScope(shellCall(input)),
-    });
+  const {
+    violations,
+    findings,
+    blocked,
+    delegation,
+    unreadable,
+    direct,
+    release,
+  } = await runCommitGate({
+    ...commitGateOptionsFromConfig(
+      repoRoot,
+      config,
+      dependencies.exec,
+      base.base,
+    ),
+    sessionId: input.sessionId,
+    // Staged for a commit, as `.husky/pre-commit` asks for: under branch
+    // scope every agent commit re-mutated the whole branch -- untracked
+    // files included -- until it outgrew the hook deadline.
+    changedScope: writeScope(shellCall(input)),
+  });
   if (!blocked) {
-    return; // allow (silent)
+    allowCommit(dependencies, release, dialect);
+    return;
   }
   if (unreadable !== undefined) {
     // Denied, never allowed-with-a-warning, and not softened by `warn`: this
@@ -1474,7 +1483,31 @@ async function gatePreToolUseCommand(
     dependencies.stderr(NOT_BLOCKING_NOTE);
     return;
   }
-  dependencies.stdout(JSON.stringify(formatPreToolUseDeny(reason, dialect)));
+  const deny = formatPreToolUseDeny(withReleaseLine(reason, release), dialect);
+  dependencies.stdout(JSON.stringify(deny));
+}
+
+/**
+ * Allow an agent's commit the gate passed. In Claude Code a release line
+ * (#298) rides along as context, the one thing a passing PreToolUse hook can
+ * say to the agent: its stderr is not shown. Copilot and Codex have no such
+ * channel, so there the allow stays silent, as it is with no line.
+ */
+function allowCommit(
+  dependencies: CliDependencies,
+  release: string | undefined,
+  dialect: Dialect,
+): void {
+  if (release !== undefined && dialect === 'claude') {
+    dependencies.stdout(JSON.stringify(formatPreToolUseContext(release)));
+  }
+}
+
+/**
+A deny reason, with the release line of the same run after it (#298).
+*/
+function withReleaseLine(reason: string, release: string | undefined): string {
+  return release === undefined ? reason : `${reason}\n\n${release}`;
 }
 
 const CONFIG_FILE = CONFIG_FILE_NAME;
