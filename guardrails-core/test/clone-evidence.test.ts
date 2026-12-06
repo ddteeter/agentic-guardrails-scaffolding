@@ -209,6 +209,15 @@ describe('mapSpan', () => {
     });
   });
 
+  it('shifts by the net lines of a replacement that ends lines above the span', () => {
+    // Old lines 5-7 become 1 new line; lines 8 and 9 stand between the hunk
+    // and the span, so none of it is the span's and nothing is shared.
+    expect(mapSpan(instance, [hunk(5, 3, 5, 1)])).toEqual({
+      start: 8,
+      lineCount: 11,
+    });
+  });
+
   it('ignores a hunk after the span', () => {
     expect(mapSpan(instance, [hunk(21, 4, 21, 9)])).toEqual({
       start: 10,
