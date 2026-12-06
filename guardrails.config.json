@@ -119,6 +119,10 @@
     {
       "key": "guardrails-core/test/drift/under-mutation.ts|skipped-test|return describe.skipIf(isUnderMutationRun(moduleDirectory));",
       "reason": "The one place the drift guards stand down: describeUnlessMutating(here) skips a guard only inside this repo's own Stryker sandbox, where nested stryker, ESLint and knip cannot start and would fail Stryker's dry run as analyzer-failed. The guards assert facts about upstream tools, not about mutants, so nothing is lost under mutation; they still run in npm test, CI and every gate rung. Any new guard that calls the helper is skipped the same way without a finding of its own, so a reviewer should check that a new caller is a live probe of third-party tooling."
+    },
+    {
+      "key": "guardrails-core/src/clone-evidence.ts|mutation-suppress|// Stryker disable next-line ArrayDeclaration",
+      "reason": "Proven-equivalent mutant; equivalence argument recorded at the site. maskNonCode's brace stack is read only by trackBrace, as pop() === 'template'. An entry seeded at the bottom is popped only when the stack would otherwise be empty, where undefined and the placeholder both fail that comparison and leave the stack empty."
     }
   ],
   "distribution": "solo",

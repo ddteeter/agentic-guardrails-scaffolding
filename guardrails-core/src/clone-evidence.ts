@@ -327,6 +327,11 @@ export function maskNonCode(text: string): string {
     text,
     index: 0,
     mode: 'code',
+    // Equivalent mutant: an entry seeded at the bottom of this stack is only
+    // popped when the stack would otherwise be empty. `trackBrace` is the one
+    // reader, and it compares the popped value with 'template'; `undefined`
+    // and a seeded placeholder both fail that test and leave the stack empty.
+    // Stryker disable next-line ArrayDeclaration
     braces: [],
     output: [],
   };
