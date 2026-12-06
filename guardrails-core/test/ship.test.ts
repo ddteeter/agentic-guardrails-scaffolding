@@ -543,7 +543,9 @@ describe('ship: the happy path', () => {
     });
     const lines = calls.map((call) => call.line);
     expect(lines).toContain('git push -u origin HEAD');
-    expect(lines).toContain('gh pr checks 42 --watch --fail-fast');
+    expect(lines).toContain(
+      'gh pr checks 42 --watch --fail-fast --interval 60',
+    );
     expect(lines.some((line) => line.startsWith('gh pr create'))).toBe(false);
     expect(calls.every((call) => call.cwd === root)).toBe(true);
   });
@@ -1539,7 +1541,8 @@ describe('ship: CI', () => {
     expect(delays).toEqual([15_000]);
     expect(
       calls.filter(
-        (call) => call.line === 'gh pr checks 42 --watch --fail-fast',
+        (call) =>
+          call.line === 'gh pr checks 42 --watch --fail-fast --interval 60',
       ),
     ).toHaveLength(2);
   });
@@ -1646,7 +1649,8 @@ describe('ship: CI', () => {
     expect(delays).toEqual([15_000, 15_000]);
     expect(
       calls.filter(
-        (call) => call.line === 'gh pr checks 42 --watch --fail-fast',
+        (call) =>
+          call.line === 'gh pr checks 42 --watch --fail-fast --interval 60',
       ),
     ).toHaveLength(3);
   });
@@ -2256,7 +2260,8 @@ describe('ship: the details a reader acts on', () => {
       await vi.advanceTimersByTimeAsync(14_999);
       expect(
         calls.filter(
-          (call) => call.line === 'gh pr checks 42 --watch --fail-fast',
+          (call) =>
+            call.line === 'gh pr checks 42 --watch --fail-fast --interval 60',
         ),
       ).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(1);
@@ -2438,11 +2443,11 @@ describe('ship: a branch behind or conflicting with its base (#178)', () => {
 });
 
 describe('ship: the first failed check ends the wait (#178)', () => {
-  it('watches with --fail-fast', async () => {
+  it('watches with --fail-fast, polling once a minute (#293)', async () => {
     const { exec, calls } = fakeExec(HAPPY);
     await ship(options(exec));
     expect(calls.map((call) => call.line)).toContain(
-      'gh pr checks 42 --watch --fail-fast',
+      'gh pr checks 42 --watch --fail-fast --interval 60',
     );
   });
 
@@ -2463,7 +2468,7 @@ describe('ship: the first failed check ends the wait (#178)', () => {
     });
   });
 
-  it('watches without --fail-fast when gh does not know it', async () => {
+  it('watches without --fail-fast when gh does not know it, still once a minute (#293)', async () => {
     const { exec, calls } = fakeExec({
       ...HAPPY,
       'gh pr checks 42 --watch --fail-fast': failed(
@@ -2476,8 +2481,8 @@ describe('ship: the first failed check ends the wait (#178)', () => {
       .map((call) => call.line)
       .filter((line) => line.startsWith('gh pr checks 42 --watch'));
     expect(watches).toEqual([
-      'gh pr checks 42 --watch --fail-fast',
-      'gh pr checks 42 --watch',
+      'gh pr checks 42 --watch --fail-fast --interval 60',
+      'gh pr checks 42 --watch --interval 60',
     ]);
   });
 });
@@ -3383,7 +3388,7 @@ describe('ship --rerun-failed (#198)', () => {
     expect(lines.some((line) => line.startsWith('gh run watch'))).toBe(false);
   });
 
-  it('waits for a run still going to finish before re-running it', async () => {
+  it('waits for a run still going to finish, polling once a minute, before re-running it (#293)', async () => {
     const { lines } = await rerun(
       rerunAnswers({
         'gh pr checks 42 --json': [
@@ -3404,7 +3409,7 @@ describe('ship --rerun-failed (#198)', () => {
         ],
       }),
     );
-    const watched = lines.indexOf('gh run watch 11');
+    const watched = lines.indexOf('gh run watch 11 --interval 60');
     expect(watched).toBeGreaterThan(-1);
     expect(watched).toBeLessThan(lines.indexOf('gh run rerun 11 --failed'));
   });

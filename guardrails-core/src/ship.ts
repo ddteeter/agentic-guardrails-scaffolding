@@ -1233,6 +1233,15 @@ What gh says when it is older than a flag ship passes.
 const UNKNOWN_FLAG = 'unknown flag: --fail-fast';
 
 /**
+ * How often, in seconds, ship's gh watches look at CI (#293). gh's own
+ * defaults (10 seconds for `pr checks`, 3 for `run watch`) spend the
+ * account's shared GraphQL budget hundreds of times over on an hour-long CI
+ * run, and other sessions run out with it. CI takes tens of minutes, so
+ * learning a result up to a minute late costs nothing.
+ */
+const POLL_INTERVAL = ['--interval', '60'] as const;
+
+/**
  * Watch the checks until they settle or one fails (#178). Without
  * `--fail-fast` the watch ends only with the slowest check, which can be the
  * better part of an hour after the first one went red; the checks still
@@ -1243,7 +1252,14 @@ async function watchUntilFirstFailure(
   number: string,
 ): Promise<ExecResult> {
   const watch = (flags: readonly string[]): Promise<ExecResult> =>
-    gh(options, ['pr', 'checks', number, '--watch', ...flags]);
+    gh(options, [
+      'pr',
+      'checks',
+      number,
+      '--watch',
+      ...flags,
+      ...POLL_INTERVAL,
+    ]);
   const fast = await watch(['--fail-fast']);
   return output(fast).includes(UNKNOWN_FLAG) ? watch([]) : fast;
 }
@@ -1909,7 +1925,7 @@ async function rerunTargets(
   for (const run of targets) {
     const id = String(run.id);
     if (run.status !== 'completed') {
-      await gh(options, ['run', 'watch', id]);
+      await gh(options, ['run', 'watch', id, ...POLL_INTERVAL]);
     }
     const asked = await gh(options, ['run', 'rerun', id, '--failed']);
     if (asked.code !== 0) {
