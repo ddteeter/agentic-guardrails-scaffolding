@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   loadCloneRecord,
@@ -2335,6 +2335,73 @@ describe('runStopGate: the clone record, where dupes runs at this rung (#287)', 
     expect(loadCloneRecord(stateDirectory(root), 'sid')).toEqual([
       RECORDED_GROUP,
     ]);
+  });
+});
+
+/**
+ * A turn with one reshaped clone and one other blocking finding (#287
+ * review): the first Stop hands the clone to the main agent and holds the
+ * other finding back, and the retry decides on what is actually left rather
+ * than releasing it.
+ */
+describe('runStopGate: findings held behind a clone-reshaped escalation (#287)', () => {
+  const reshapedTurn = {
+    hashes: { 'src/a.ts': 'NEW', 'src/b.ts': 'SAME' },
+    groups: [],
+    isViolating: true,
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('escalates first, saying one other finding is waiting', async () => {
+    seedCloneRecord();
+
+    const { decision } = await runStopGate(cloneStop(reshapedTurn));
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message).toContain(
+      '1 other finding(s) are not in that manifest.',
+    );
+  });
+
+  it('blocks the retry on the held-back finding once the clone is resolved', async () => {
+    seedCloneRecord();
+    await runStopGate(cloneStop(reshapedTurn));
+
+    const { decision } = await runStopGate({
+      ...cloneStop({ ...reshapedTurn, hashes: { 'src/a.ts': 'OLD' } }),
+      isRetry: true,
+    });
+
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.block).toBe(true);
+    expect(decision.fixerAgent).toBe('guardrail-fixer');
+    expect(
+      readViolations(stateDirectory(root), 'sid').map(
+        (violation) => violation.ruleId,
+      ),
+    ).toEqual(['no-console']);
+  });
+
+  it('releases an untouched clone on the retry and still blocks on the held-back finding', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    seedCloneRecord();
+    await runStopGate(cloneStop(reshapedTurn));
+
+    const { decision } = await runStopGate({
+      ...cloneStop(reshapedTurn),
+      isRetry: true,
+    });
+
+    expect(stderr).toHaveBeenCalledWith(
+      'guardrails: released 2 clone-reshaped finding(s) reported on the ' +
+        'previous attempt: src/a.ts:1, src/b.ts:1\n',
+    );
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.block).toBe(true);
+    expect(decision.fixerAgent).toBe('guardrail-fixer');
   });
 });
 

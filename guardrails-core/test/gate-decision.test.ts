@@ -1002,12 +1002,12 @@ describe('decideGate — clone-reshaped goes to the main agent (#287)', () => {
     );
   });
 
-  it('charges no attempt, and marks the session escalated', () => {
+  it('charges no attempt, and leaves the session unescalated', () => {
     const session = { ...createSession(), attempts: 2 };
 
     const decision = decideGate(input({ violations: [reshaped], session }));
 
-    expect(decision.nextSession).toEqual({ ...session, escalated: true });
+    expect(decision.nextSession).toEqual(session);
     expect(decision.log).toEqual({
       outcome: 'escalate',
       fixer: undefined,
@@ -1036,18 +1036,44 @@ describe('decideGate — clone-reshaped goes to the main agent (#287)', () => {
     });
   });
 
-  it('is released on the next retry, as any escalation is', () => {
-    const first = decideGate(input({ violations: [reshaped] }));
+  it('clears an escalation left over from an earlier turn', () => {
+    const session = { ...createSession(), attempts: 1, escalated: true };
+
+    const decision = decideGate(input({ violations: [reshaped], session }));
+
+    expect(decision.nextSession).toEqual({ ...session, escalated: false });
+  });
+
+  // The findings held back from the manifest are decided on the next
+  // attempt, not released with the clone (#287 review).
+  it('hands a retry holding only the held-back finding to a fixer', () => {
+    const held = v({ ruleId: 'no-console' });
+    const first = decideGate(input({ violations: [reshaped, held] }));
 
     const retry = decideGate(
       input({
-        violations: [v({ ruleId: 'no-console' })],
+        violations: [held],
         session: first.nextSession,
         isRetry: true,
       }),
     );
 
-    expect(retry.outcome).toBe('release');
+    expect(retry.outcome).toBe('delegate');
+    expect(retry.block).toBe(true);
+    expect(retry.fixerAgent).toBe('guardrail-fixer');
+    expect(retry.log.attempt).toBe(1);
+  });
+
+  it('lets a retry with nothing left stop clean', () => {
+    const first = decideGate(
+      input({ violations: [reshaped, v({ ruleId: 'no-console' })] }),
+    );
+
+    const retry = decideGate(
+      input({ violations: [], session: first.nextSession, isRetry: true }),
+    );
+
+    expect(retry.outcome).toBe('clean');
     expect(retry.block).toBe(false);
   });
 });
