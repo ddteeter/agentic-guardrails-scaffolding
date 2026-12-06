@@ -169,30 +169,33 @@ orchestrating session spawns `isolation: "worktree"` subagents:
 
 ## 9. Clone evidence — _a reshaped clone is not a fix_ (#287)
 
-This step needs no agent: a terminal `git commit` runs the same commit gate.
-Run it once after #287 merges, in a throwaway worktree so nothing lands on a
-real branch:
+This step needs no fixer: a `git commit` runs the commit gate. Run it in a
+throwaway worktree so nothing lands on a real branch:
 
 ```sh
-git worktree add ../gr-clone-live -b live/clone-check main
+git fetch origin main
+git worktree add ../gr-clone-live -b live/clone-check origin/main
 cd ../gr-clone-live
 npm install   # the prepare script builds guardrails-core
 ```
 
+The copies go in helper files, not in `*.test.ts` files: fallow's default
+duplicates ignores skip `**/*.test.*`, so two identical test files are never
+a clone group. Each helper has a small test that imports it, so knip does not
+report the helper as unused.
+
 1. **Make a clone and get blocked.** Create
-   `guardrails-core/test/live-clone-a.test.ts` with this content, and
-   `guardrails-core/test/live-clone-b.test.ts` as an exact copy:
+   `guardrails-core/test/live-clone-a.ts` with this content, and
+   `guardrails-core/test/live-clone-b.ts` as an exact copy:
 
    ```ts
-   import { expect, it } from 'vitest';
-
-   function summarize(values: readonly number[]): {
+   export function summarize(values: readonly number[]): {
      total: number;
      largest: number;
      count: number;
    } {
      let total = 0;
-     let largest = Number.NEGATIVE_INFINITY;
+     let largest = -Infinity;
      for (const value of values) {
        total += value;
        if (value > largest) {
@@ -201,32 +204,40 @@ npm install   # the prepare script builds guardrails-core
      }
      return { total, largest, count: values.length };
    }
+   ```
+
+   Then `guardrails-core/test/live-clone-a.test.ts`, and
+   `live-clone-b.test.ts` the same but importing `./live-clone-b.js`:
+
+   ```ts
+   import { expect, it } from 'vitest';
+
+   import { summarize } from './live-clone-a.js';
 
    it('sums', () => {
      expect(summarize([1, 2, 3]).total).toBe(6);
    });
    ```
 
-   Run `npx fallow dupes` and confirm it reports the two files as one group
-   (if it does not, lengthen the helper until it does). Then
-   `git add guardrails-core/test/live-clone-*.test.ts` and
-   `git commit -m "live: clone"`.
+   Run `npx fallow dupes` and confirm it reports the two helpers as one
+   group (if it does not, lengthen the helper until it does). Then
+   `git add` the four files and `git commit -m "live: clone"`.
    **Expected:** the commit is refused with two
-   `[fallow/code-duplication]` lines, each message ending "Editing a copy
-   until the match breaks is not a fix: the gate checks that a copy was
-   removed.", and a pointer naming `guardrail-fixer-thorough`.
+   `[fallow/code-duplication]` findings and nothing else, and a pointer
+   naming `guardrail-fixer-thorough`.
    `.guardrails/state/nosession-commit.clones.json` now exists (from a
-   Claude Code session it is `<session>-commit.clones.json`).
+   Claude Code session it is `<session>-commit.clones.json`, and the refusal
+   arrives as the Bash PreToolUse hook's denial, before git runs).
 
 2. **Reshape one copy, commit again, and see the direct pointer.** In
-   `live-clone-b.test.ts` only, swap the two `let` lines and replace the
-   `if` block with `largest = value > largest ? value : largest;`. Run
-   `npx fallow dupes` and confirm the group is gone; reshape further if it
-   is not, because this step needs fallow to have stopped matching. Then
-   `git add guardrails-core/test/live-clone-b.test.ts` and
+   `live-clone-b.ts` only, swap the two `let` lines and replace the `if`
+   block with `largest = Math.max(value, largest);`. Run `npx fallow dupes`
+   and confirm the group is gone; reshape further if it is not, because this
+   step needs fallow to have stopped matching. Then
+   `git add guardrails-core/test/live-clone-b.ts` and
    `git commit -m "live: reshape"`.
    **Expected:** the commit is refused with two
-   `[guardrails/clone-reshaped]` lines, one per file, and this pointer,
+   `guardrails/clone-reshaped` findings, one per helper, and this pointer,
    which names no fixer:
 
    ```text
@@ -238,27 +249,38 @@ npm install   # the prepare script builds guardrails-core
    `clone-reshaped` entries, each with
    `"guidance": "docs/guardrails/removing-duplication.md"`.
 
-3. **Commit again unchanged, and see the release line.** Run
+3. **Commit again unchanged, and see the release.** Run
    `git commit -m "live: reshape"` again with nothing changed.
-   **Expected:** the commit goes through, after this line:
+   **Expected:** the commit goes through. From a terminal, this line comes
+   first:
 
    ```text
-   guardrails: released 2 clone-reshaped finding(s) reported on the previous attempt: guardrails-core/test/live-clone-a.test.ts:<line>, guardrails-core/test/live-clone-b.test.ts:<line>
+   guardrails: released 2 clone-reshaped finding(s) reported on the previous attempt: guardrails-core/test/live-clone-a.ts:<line>, guardrails-core/test/live-clone-b.ts:<line>
    ```
 
-   `npx guardrails-core report` then prints
-   `commit rung — 1 release(s), and no other decision recorded`.
+   From a Claude Code session the line is not shown (#298): the release
+   happens in the PreToolUse hook's run, whose output is dropped when it
+   allows the command. Either way, `npx guardrails-core report` then prints
+   `commit rung — 1 release(s), and no other decision recorded`, and the
+   `.clones.json` record is gone.
 
 4. **Optional, the honest fix.** Undo step 3's commit
-   (`git reset --hard HEAD~1`), recreate the two identical files from step
-   1, and repeat its refused commit. Then move `summarize` into a new
-   `guardrails-core/test/live-clone-helper.ts` that both tests import,
-   `git add` all three files, and commit. **Expected:** no
-   `clone-reshaped` finding, and the `.clones.json` record is gone once the
-   commit passes.
+   (`git reset --hard HEAD~1`), recreate the four files from step 1, and
+   repeat its refused commit. Then move `live-clone-a.ts` to
+   `live-clone-helper.ts`, delete `live-clone-b.ts`, point both tests at
+   `./live-clone-helper.js`, `git add` the changes, and commit.
+   **Expected:** the commit passes with no `clone-reshaped` finding and no
+   new release in the report, and the `.clones.json` and `.pre-fix.json`
+   files are gone.
 
 Clean up with `cd -` and
 `git worktree remove --force ../gr-clone-live && git branch -D live/clone-check`.
+
+**Run 2026-12-05**, from a Claude Code session on main @ e459985: steps 1 to
+4 behaved as written above. The first attempt followed the earlier text of
+this step and could not start: the copies were `*.test.ts` files, which
+fallow skips, and the sample used `Number.NEGATIVE_INFINITY`, which this
+repo's eslint refuses.
 
 ---
 

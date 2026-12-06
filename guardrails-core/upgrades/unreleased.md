@@ -32,7 +32,9 @@ scope-check hook now logs every refusal it makes to a fixer.
     scope-lock, and prints a pointer that says to resolve them yourself and
     not to spawn a fixer. Other findings in the same commit are held back and
     reported on the next attempt; the pointer says how many. At the Stop rung
-    the same finding escalates at once and charges no fix attempt.
+    the same finding escalates at once and charges no fix attempt, and the
+    findings it held back are decided on the next attempt as usual: a fixer
+    is named for them, and they are not released with the clone.
   - **It blocks once.** The next attempt with the same reshaped state is not
     blocked by it again (it still blocks on anything else), and prints `guardrails: released N clone-reshaped finding(s) reported on
 the previous attempt: <file:line>, …`. The release is also a row in
@@ -41,11 +43,29 @@ the previous attempt: <file:line>, …`. The release is also a row in
   - The record is dropped, with no finding, when git can no longer read the
     stored copy, or when the edit added a `fallow-ignore` directive (the
     diff-auditor reports that instead).
+  - **What counts as one site now calling the other is read from code.** In
+    the same file, a mention of the unchanged copy's name counts only in code:
+    one in a comment, a string or template text does not, while one inside a
+    template's `${…}` does. Across files, a gained `import` or `require` of
+    the unchanged copy's file counts only when its specifier is relative
+    (`./`, `../`) and, resolved against the edited file's directory, names
+    that file (a JS/TS extension may be left off, and a directory names its
+    `index` file). A package or path-alias specifier (`@/utils`) is never
+    evidence, nor is an import inside a comment or string, a side-effect
+    `import './x.js'`, or a bare `require('./x')` statement that binds
+    nothing. `import {} from './x'` still counts. Regex literals are not
+    recognised as non-code.
 - **The `fallow/code-duplication` message gains one sentence:** "Editing a
   copy until the match breaks is not a fix: the gate checks that a copy was
   removed." Its manifest entries now carry
   `"guidance": "docs/guardrails/removing-duplication.md"`, as
   `guardrails/clone-reshaped` entries do. Exit codes are unchanged.
+- **`guardrails ship` polls CI every 60 seconds (#293).** Its
+  `gh pr checks --watch` calls (with `--fail-fast`, and the fallback without
+  it) and the `gh run watch` before a re-run now pass `--interval 60`,
+  instead of gh's defaults of 10 and 3 seconds, which spent the account's
+  shared GraphQL budget on long CI waits. A result is noticed up to a minute
+  later; nothing else changes.
 - **New guidance doc: `docs/guardrails/removing-duplication.md`**, installed
   by `init` like `crushing-mutants`: also as the `removing-duplication` skill
   where `init` installs skills, and in the Copilot instructions index. It covers

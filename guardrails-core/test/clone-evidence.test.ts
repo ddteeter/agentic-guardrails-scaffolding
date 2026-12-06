@@ -10,6 +10,7 @@ import {
   importStatements,
   judgeCloneGroup,
   mapSpan,
+  maskNonCode,
   parseHunkPairs,
   spanFate,
 } from '../src/clone-evidence.js';
@@ -144,6 +145,41 @@ describe('mapSpan', () => {
     });
   });
 
+  it('moves the start for a hunk that starts above the span and runs into it', () => {
+    // Old lines 5-14 become 2 new lines; 5 of the old lines are in the span,
+    // so 1 new line is its share and the other 1 sits above it.
+    expect(mapSpan(instance, [hunk(5, 10, 5, 2)])).toEqual({
+      start: 6,
+      lineCount: 7,
+    });
+  });
+
+  it('moves the start down for a growing hunk that runs into the span', () => {
+    // Old lines 8-11 become 8 new lines; 2 old lines are in the span, so 4
+    // new lines are its share and the other 4 sit above it.
+    expect(mapSpan(instance, [hunk(8, 4, 8, 8)])).toEqual({
+      start: 12,
+      lineCount: 13,
+    });
+  });
+
+  it('does not move the start for a hunk that starts inside and runs past the end', () => {
+    // Old lines 15-24 become 2 new lines; 6 old lines are in the span.
+    expect(mapSpan(instance, [hunk(15, 10, 15, 2)])).toEqual({
+      start: 10,
+      lineCount: 7,
+    });
+  });
+
+  it('does not move the start for a hunk that starts on the first line', () => {
+    // Old lines 10-31 become 10 new lines; the span's 11 earn 5 of them, and
+    // the other 5 belong after it, not above.
+    expect(mapSpan(instance, [hunk(10, 22, 10, 10)])).toEqual({
+      start: 10,
+      lineCount: 5,
+    });
+  });
+
   it('adds every line inserted inside the span', () => {
     // Inserted after line 10, the span's first line.
     expect(mapSpan(instance, [hunk(10, 0, 11, 3)])).toEqual({
@@ -168,6 +204,15 @@ describe('mapSpan', () => {
 
   it('shifts by the net lines of a replacement wholly before the span', () => {
     expect(mapSpan(instance, [hunk(7, 3, 7, 1)])).toEqual({
+      start: 8,
+      lineCount: 11,
+    });
+  });
+
+  it('shifts by the net lines of a replacement that ends lines above the span', () => {
+    // Old lines 5-7 become 1 new line; lines 8 and 9 stand between the hunk
+    // and the span, so none of it is the span's and nothing is shared.
+    expect(mapSpan(instance, [hunk(5, 3, 5, 1)])).toEqual({
       start: 8,
       lineCount: 11,
     });
@@ -294,73 +339,256 @@ describe('importStatements', () => {
       "import('./lazy.js');",
       "const lazy = await import('./lazy.js');",
       "// import { b } from './b.js';",
+      "const c = prerequire('./c.js');",
     ].join('\n');
     expect(importStatements(text).size).toBe(0);
+  });
+
+  it('ignores an import or require inside a comment, string or template', () => {
+    const text = [
+      '/*',
+      "import { b } from './b.js';",
+      '*/',
+      'const s = `',
+      "import { c } from './c.js';",
+      '`;',
+      'log("const d = require(\'./d.js\')");',
+    ].join('\n');
+    expect(importStatements(text).size).toBe(0);
+  });
+
+  it('reads a require on the last line, with no line break after it', () => {
+    expect([...importStatements("f();\nconst b = require('./b')")]).toEqual([
+      "const b = require('./b')",
+    ]);
+  });
+
+  it('reads the statement from the source, not the masked text', () => {
+    const text =
+      "import { a } from './a.js'; // it's\nconst b = require('./b');\n";
+    expect([...importStatements(text)]).toEqual([
+      "import { a } from './a.js'",
+      "const b = require('./b');",
+    ]);
   });
 });
 
 describe('hasGainedImportFrom', () => {
   const before = "import { a } from './x.js';\n\nexport const y = a;\n";
+  const EDITED = 'src/a.ts';
 
   it('is true for a new import of the file', () => {
     const after = `import { total } from './lib/total.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'src/lib/total.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, EDITED, 'src/lib/total.ts')).toBe(
+      true,
+    );
   });
 
   it('is true when an existing import of the file is widened', () => {
     const after = before.replace('{ a }', '{ a, b }');
-    expect(hasGainedImportFrom(before, after, 'src/x.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, EDITED, 'src/x.ts')).toBe(true);
   });
 
   it('is false for a new import of a different file', () => {
     const after = `import { total } from './total.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'src/sum.ts')).toBe(false);
+    expect(hasGainedImportFrom(before, after, EDITED, 'src/sum.ts')).toBe(
+      false,
+    );
   });
 
-  it('matches a .js specifier to a .ts file with the same basename', () => {
+  it('matches a .js specifier to a .ts file in the directory it names', () => {
     const after = `import { z } from '../z.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, EDITED, 'z.ts')).toBe(true);
   });
 
   it('matches a specifier with no extension', () => {
     const after = `import { z } from './z';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'pkg/z.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, 'pkg/a.ts', 'pkg/z.ts')).toBe(
+      true,
+    );
   });
 
   it('strips only the last extension of a dotted basename', () => {
     const after = `import { z } from './z.test.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'z.test.ts')).toBe(true);
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(false);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.test.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(false);
   });
 
   it('compares the whole last segment, not a suffix of it', () => {
     const after = `import { z } from './fizz.js';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'zz.ts')).toBe(false);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'zz.ts')).toBe(false);
   });
 
-  it('names a file by a bare specifier', () => {
-    const after = `import z from 'z';\n${before}`;
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+  it.each(['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts'])(
+    'drops a .%s extension from the specifier',
+    (extension) => {
+      const after = `import { z } from './z.${extension}';\n${before}`;
+      expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(true);
+    },
+  );
+
+  it('drops a script extension only at the end of the specifier', () => {
+    const after = `import z from './z.js.map';\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.js.map.ts')).toBe(
+      true,
+    );
+  });
+
+  it('does not drop an extension that is not a script one', () => {
+    const after = `import z from './z.json';\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(false);
   });
 
   it('is true when one of several quoted strings on a line names the file', () => {
     const after = `${before}const z = require('./z.js'); log('done');\n`;
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(true);
+  });
+
+  it('reads a second require on the same line', () => {
+    const after = `${before}const w = require('./w.js'), z = require('./z.js');\n`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(true);
   });
 
   it('reads a new require call', () => {
     const after = `${before}const { z } = require('./z.js');\n`;
-    expect(hasGainedImportFrom(before, after, 'z.ts')).toBe(true);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(true);
+  });
+
+  it('is false for a bare require statement, which binds nothing', () => {
+    const after = `${before}require('./z.js');\n`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(false);
   });
 
   it('is false when the only import of the file was already there', () => {
     const after = before.replace('y = a', 'y = a + 1');
-    expect(hasGainedImportFrom(before, after, 'x.ts')).toBe(false);
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'x.ts')).toBe(false);
   });
 
   it('is false when an import was only removed', () => {
-    expect(hasGainedImportFrom(before, 'export const y = 1;\n', 'x.ts')).toBe(
-      false,
+    expect(
+      hasGainedImportFrom(before, 'export const y = 1;\n', 'a.ts', 'x.ts'),
+    ).toBe(false);
+  });
+
+  it('is false for a specifier whose .. climbs above the repository root', () => {
+    const after = `import { z } from '../z.js';\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'a.ts', 'z.ts')).toBe(false);
+  });
+});
+
+describe('hasGainedImportFrom resolves the specifier against the edited file', () => {
+  const before = 'export const y = 1;\n';
+
+  it.each([
+    ['src/a.ts', "import { f } from './utils.js'", 'src/utils.ts', true],
+    ['src/x/a.ts', "import { f } from '../utils'", 'src/utils.ts', true],
+    ['src/a.ts', "import { f } from './utils'", 'src/utils/index.ts', true],
+    ['src/a.ts', "import { f } from './utils/'", 'src/utils/index.ts', true],
+    ['src/a.ts', "const { f } = require('./utils')", 'src/utils.ts', true],
+    ['src/a.ts', "import { f } from 'lodash/utils'", 'src/utils.ts', false],
+    ['src/x/a.ts', "import { f } from './utils.js'", 'src/utils.ts', false],
+    ['src/a.ts', "import { f } from '@/utils'", 'src/utils.ts', false],
+    ['src/a.ts', "import { f } from 'utils'", 'src/utils.ts', false],
+    ['src/a.ts', "import './utils.js'", 'src/utils.ts', false],
+    ['src/a.ts', "const reimport = './utils.js'", 'src/utils.ts', false],
+    ['src/a.ts', "  require('./utils.js')", 'src/utils.ts', false],
+    ['src/a.ts', "  const { f } = require('./utils.js')", 'src/utils.ts', true],
+    ['src/a.ts', "// import { f } from './utils.js'", 'src/utils.ts', false],
+    ['src/a.ts', "import { f } from './utils'", 'src/other/index.ts', false],
+  ])(
+    '%s gaining `%s` against %s is %s',
+    (edited, statement, copy, isEvidence) => {
+      const after = `${statement};\n${before}`;
+      expect(hasGainedImportFrom(before, after, edited, copy)).toBe(isEvidence);
+    },
+  );
+
+  it.each([
+    ['a block comment', "/*\nimport { f } from './utils.js';\n*/"],
+    ['a template', "const s = `\nimport { f } from './utils.js';\n`;"],
+    ['a template string', "log(`const { f } = require('./utils.js')`);"],
+  ])('is false for an import inside %s', (_where, text) => {
+    expect(
+      hasGainedImportFrom(
+        before,
+        `${text}\n${before}`,
+        'src/a.ts',
+        'src/utils.ts',
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('maskNonCode', () => {
+  it('blanks the text of a line comment and keeps the line break', () => {
+    expect(maskNonCode('a(); // b(c)\nd();')).toBe('a(); //     \nd();');
+  });
+
+  it('blanks a block comment across lines, keeping its line breaks', () => {
+    expect(maskNonCode('a /* b\nc */ d')).toBe('a /*  \n  */ d');
+  });
+
+  it('blanks single- and double-quoted strings, keeping the quotes', () => {
+    expect(maskNonCode(`f('ab', "cd");`)).toBe(`f('  ', "  ");`);
+  });
+
+  it('blanks template text', () => {
+    expect(maskNonCode('f(`ab c`);')).toBe('f(`    `);');
+  });
+
+  it('keeps code inside a template substitution', () => {
+    expect(maskNonCode('`a${b(c)}d`')).toBe('` ${b(c)} `');
+  });
+
+  it('keeps code inside a template nested in a substitution', () => {
+    expect(maskNonCode('`x${a(`y${b}z`)}w`')).toBe('` ${a(` ${b} `)} `');
+  });
+
+  it('keeps braces of an object inside a substitution as code', () => {
+    expect(maskNonCode('`${f({ a: 1 })}t`')).toBe('`${f({ a: 1 })} `');
+  });
+
+  it('does not end a string at an escaped quote', () => {
+    expect(maskNonCode(String.raw`f('a\'b'); g();`)).toBe("f('    '); g();");
+    expect(maskNonCode(String.raw`f("a\"b"); g();`)).toBe('f("    "); g();');
+    expect(maskNonCode('f(`a\\`b`); g();')).toBe('f(`    `); g();');
+  });
+
+  it('blanks an escape as two characters, closing on the quote after it', () => {
+    expect(maskNonCode(String.raw`f('\'', 1);`)).toBe("f('  ', 1);");
+  });
+
+  it('does not open a substitution at an escaped dollar sign', () => {
+    expect(maskNonCode('`\\${a}`')).toBe('`     `');
+  });
+
+  it('does not open a string at a quote inside a comment', () => {
+    expect(maskNonCode("// it's\nf();")).toBe('//     \nf();');
+    expect(maskNonCode("/* it's */ f();")).toBe('/*      */ f();');
+  });
+
+  it('does not open a comment at a marker inside a string', () => {
+    expect(maskNonCode("f('//', '/*'); g();")).toBe("f('  ', '  '); g();");
+  });
+
+  it('ends an unterminated quoted string at the end of its line', () => {
+    expect(maskNonCode("f('ab\ng();")).toBe("f('  \ng();");
+  });
+
+  it('does not throw on an unterminated string or comment at the end', () => {
+    expect(maskNonCode("f('ab")).toBe("f('  ");
+    expect(maskNonCode('f(`ab')).toBe('f(`  ');
+    expect(maskNonCode('f(/* ab')).toBe('f(/*   ');
+    expect(maskNonCode("f('ab\\")).toBe("f('   ");
+  });
+
+  it('keeps the length and the line breaks, CRLF included', () => {
+    const text = "a('x\\\r\ny');\r\n/* b\r\nc */ `d\r\n${e}`\r\n// f\r\n";
+    const masked = maskNonCode(text);
+    expect(masked).toHaveLength(text.length);
+    expect(masked.split('\r\n')).toHaveLength(text.split('\r\n').length);
+    expect(masked).toBe(
+      "a('  \r\n ');\r\n/*  \r\n  */ ` \r\n${e}`\r\n//  \r\n",
     );
   });
 });
@@ -446,6 +674,17 @@ describe('judgeCloneGroup', () => {
       const moved = edited(first, [hunk(2, 0, 3, 5)]);
       const current = group(span('a.ts', 22, 25), span('b.ts', 30, 31));
       expect(judgeCloneGroup([moved, change(second)], [current])).toEqual({
+        outcome: 'present',
+        group: current,
+      });
+    });
+
+    it('places a span a hunk from above runs into at its moved start', () => {
+      // Old lines 5-14 become 2 lines, so the span now sits at 6-12: the
+      // current instance at 5-7 overlaps it there, not at the old 10-20.
+      const shrunk = edited(first, [hunk(5, 10, 5, 2)]);
+      const current = group(span('a.ts', 5, 7), span('b.ts', 30, 40));
+      expect(judgeCloneGroup([shrunk, change(second)], [current])).toEqual({
         outcome: 'present',
         group: current,
       });
@@ -594,6 +833,68 @@ describe('judgeCloneGroup', () => {
         hunks: [hunk(4, 1, 4, 1)],
         before: [...before, '  two();', '  alpha();'].join('\n'),
         after: [...before, '  alpha();', '  alpha();'].join('\n'),
+      });
+      expect(judgeCloneGroup([change(sibling), caller], []).outcome).toBe(
+        'resolved',
+      );
+    });
+  });
+
+  describe('a same-file mention counts only in code', () => {
+    const declaration = ['export function formatFoo(x) {', '  one(x);', '}'];
+    const sibling = span('a.ts', 2, 2);
+
+    function verdictFor(line: string): string {
+      const caller = change(span('a.ts', 4, 4), {
+        hunks: [hunk(4, 1, 4, 1)],
+        before: [...declaration, '  two(x);'].join('\n'),
+        after: [...declaration, line].join('\n'),
+      });
+      return judgeCloneGroup([change(sibling), caller], []).outcome;
+    }
+
+    it('a line comment naming it is a reshape', () => {
+      expect(verdictFor('  two(x); // see formatFoo')).toBe('reshaped');
+    });
+
+    it('a quoted string naming it is a reshape', () => {
+      expect(verdictFor("  log('formatFoo');")).toBe('reshaped');
+      expect(verdictFor('  log("formatFoo");')).toBe('reshaped');
+    });
+
+    it('a block comment naming it is a reshape', () => {
+      expect(verdictFor('  two(x); /* formatFoo */')).toBe('reshaped');
+    });
+
+    it('plain template text naming it is a reshape', () => {
+      expect(verdictFor('  log(`calls formatFoo`);')).toBe('reshaped');
+    });
+
+    it('a real call resolves it', () => {
+      expect(verdictFor('  formatFoo(x);')).toBe('resolved');
+    });
+
+    it('a call inside a template substitution resolves it', () => {
+      expect(verdictFor('  log(`${formatFoo(x)}`);')).toBe('resolved');
+    });
+
+    it('a call inside a block comment that opens above the span is a reshape', () => {
+      const notes = [...declaration, '/* notes:'];
+      const caller = change(span('a.ts', 5, 5), {
+        hunks: [hunk(5, 1, 5, 1)],
+        before: [...notes, '  two(x);', '*/'].join('\n'),
+        after: [...notes, '  formatFoo(x);', '*/'].join('\n'),
+      });
+      expect(judgeCloneGroup([change(sibling), caller], []).outcome).toBe(
+        'reshaped',
+      );
+    });
+
+    it('a name only in a comment before the edit does not block a real call', () => {
+      const caller = change(span('a.ts', 4, 4), {
+        hunks: [hunk(4, 1, 4, 1)],
+        before: [...declaration, '  two(x); // not formatFoo yet'].join('\n'),
+        after: [...declaration, '  formatFoo(x);'].join('\n'),
       });
       expect(judgeCloneGroup([change(sibling), caller], []).outcome).toBe(
         'resolved',
@@ -858,5 +1159,99 @@ describe('judgeCloneGroup on the shapes #287 names', () => {
         outcome: 'resolved',
       });
     });
+  });
+});
+
+/**
+`text` as a CRLF checkout (`core.autocrlf`) leaves it on disk.
+*/
+function crlf(text: string): string {
+  return text.replaceAll('\n', '\r\n');
+}
+
+describe('judgeCloneGroup with an LF pre-image and a CRLF file on disk', () => {
+  // Under `core.autocrlf` the pre-image is a blob that went through git's
+  // clean filter (LF) while the current text is read from disk (CRLF); the
+  // hunks come from two blobs, so they agree on line numbers either way.
+  const left = span('left.ts', 4, 9);
+  const right = span('right.ts', 4, 9);
+  const original = change(left, { before: file('total', BODY) });
+
+  function bothEndings(edit: InstanceChange): string[] {
+    return [edit, { ...edit, after: crlf(edit.after) }].map(
+      (variant) => judgeCloneGroup([original, variant], []).outcome,
+    );
+  }
+
+  it('resolves a copy that now imports the other copy’s file', () => {
+    expect(bothEndings(callerOf(right, 'subtotal', './left.js'))).toEqual([
+      'resolved',
+      'resolved',
+    ]);
+  });
+
+  it.each([
+    ["import { total } from './left.js';"],
+    ["const { total } = require('./left.js');"],
+  ])('does not count `%s`, already in the file, as gained', (statement) => {
+    const body = [...BODY.slice(0, 4), '  return sum;', '  log(sum);'];
+    const swap = change(span('right.ts', 5, 10), {
+      hunks: [hunk(9, 2, 9, 2)],
+      before: file('subtotal', BODY, [], [statement]),
+      after: file('subtotal', body, [], [statement]),
+    });
+    expect(bothEndings(swap)).toEqual(['reshaped', 'reshaped']);
+  });
+
+  it('does not count a widened require on its own line as already there', () => {
+    const preamble = ["const { log2 } = require('./left.js');"];
+    const caller = change(span('right.ts', 5, 10), {
+      hunks: [hunk(2, 1, 2, 1), hunk(5, 6, 5, 1)],
+      before: file('subtotal', BODY, [], preamble),
+      after: file(
+        'subtotal',
+        ['  return total(items);'],
+        [],
+        ["const { log2, total } = require('./left.js');"],
+      ),
+    });
+    expect(bothEndings(caller)).toEqual(['resolved', 'resolved']);
+  });
+
+  it('resolves a copy that now calls the declaration enclosing the other', () => {
+    const report = file('report', BODY).split('\n').slice(2);
+    const before = [file('total', BODY), '', ...report].join('\n');
+    const after = before.replace(
+      /(report\(items\) \{\n)[\s\S]*$/,
+      '$1  return total(items);\n}',
+    );
+    const sibling = change(span('same.ts', 4, 9), { before, after: before });
+    const caller = change(span('same.ts', 13, 18), {
+      hunks: [hunk(13, 6, 13, 1)],
+      before,
+      after,
+    });
+    const outcomes = [after, crlf(after)].map(
+      (text) =>
+        judgeCloneGroup([sibling, { ...caller, after: text }], []).outcome,
+    );
+    expect(outcomes).toEqual(['resolved', 'resolved']);
+  });
+
+  it('still calls a same-file mention in a comment a reshape', () => {
+    const declaration = ['export function formatFoo(x) {', '  one(x);', '}'];
+    const caller = change(span('a.ts', 4, 4), {
+      hunks: [hunk(4, 1, 4, 1)],
+      before: [...declaration, '  two(x);'].join('\n'),
+      after: [...declaration, '  two(x); // see formatFoo'].join('\n'),
+    });
+    const outcomes = [caller.after, crlf(caller.after)].map(
+      (text) =>
+        judgeCloneGroup(
+          [change(span('a.ts', 2, 2)), { ...caller, after: text }],
+          [],
+        ).outcome,
+    );
+    expect(outcomes).toEqual(['reshaped', 'reshaped']);
   });
 });

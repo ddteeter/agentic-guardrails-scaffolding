@@ -385,6 +385,18 @@ removed, not that the new module is well named or well placed.
   release).
 - **The one-sided rule reads TypeScript and JavaScript only** (import
   statements and top-level declarations).
+- **Only a relative specifier is evidence.** A gained import of a bare
+  specifier (a package) or a tsconfig path alias (`@/utils`) never counts as
+  one site now using the other, even when it names the unchanged copy's file,
+  because resolving it needs the repo's module resolution. A side-effect
+  `import './x.js'` and a bare `require('./x')` statement bind nothing and do
+  not count either; `import {} from './x'` still does (a small known gap).
+  Replayed against the corpus, this stricter rule gave the same numbers as
+  before.
+- **Regex literals are not masked.** Comments, strings and template text are
+  blanked before a mention or an import is looked for; a regex literal is
+  read as code, so a quote or `//` inside one can mis-mask the rest of its
+  line, and a backtick or `/*` the lines after it.
 - **An insertion can still change behaviour.** Add-only allows a line inserted
   inside an existing function. Tests and mutation testing are the backstop.
 - **Widening an import is a change.** `import { a }` to `import { a, b }` in a

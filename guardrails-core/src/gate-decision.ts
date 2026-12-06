@@ -653,11 +653,18 @@ function releaseDecision(input: GateInput): GateDecision {
  * A manifest holding `clone-reshaped` findings escalates at once (#287):
  * they are the main agent's to resolve, never a fixer's (see
  * `cloneReshapedPointer`), so no fixer is named and no attempt is charged.
- * The session is marked escalated like any escalation, so the next retry is
- * released. `undefined` when there are none.
+ * `undefined` when there are none.
  *
  * The caller writes only those findings to the manifest; the rest are
  * counted here, so the pointer can say they exist.
+ *
+ * Unlike a spent ladder, the session is NOT marked escalated, because that
+ * would release the next retry whole, and with it the findings this block
+ * held back unseen. The next Stop decides on what is there: the clone record
+ * releases a clone still reshaped (block once, then release), and anything
+ * else goes to the ladder. That cannot loop, since each recorded group is
+ * reported once. An escalation left over from an earlier turn is cleared, as
+ * the ladder clears it, for the same reason.
  */
 function cloneReshapedDecision(input: GateInput): GateDecision | undefined {
   const { violations, session } = input;
@@ -678,7 +685,7 @@ function cloneReshapedDecision(input: GateInput): GateDecision | undefined {
     message:
       `${cloneReshapedPointer(reshaped, input.manifestPath)}${held} ` +
       `Then try to stop again.`,
-    nextSession: { ...session, escalated: true },
+    nextSession: { ...session, escalated: false },
     nextRecurrence: input.recurrence,
     log: logEntry({
       outcome: 'escalate',
