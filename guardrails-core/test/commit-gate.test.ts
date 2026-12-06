@@ -1036,6 +1036,13 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
     return parseRuns(readFileSync(runLogPath(lockPath), 'utf8'));
   }
 
+  /**
+  Each row's clone counts, oldest first.
+  */
+  function cloneCounts(): unknown[] {
+    return rows().map((row) => (row.kind === 'gate' ? row.clones : row));
+  }
+
   it('writes the hand-off to the main agent as a block that ran its analyzers', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };
     await cloneGate(output, undefined, lockPath);
@@ -1055,6 +1062,66 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
     });
     expect(row).toHaveProperty('diff');
     expect(ranTools(row)).toEqual(['dupes']);
+  });
+
+  it('counts the group judged and the two findings raised on the row that raises them (#296)', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output, undefined, lockPath);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+
+    await cloneGate(output, undefined, lockPath);
+
+    expect(cloneCounts()).toEqual([
+      undefined,
+      { judged: 1, reshaped: 2, released: 0 },
+    ]);
+  });
+
+  it('counts the group judged and the two findings released on the row that releases them (#296)', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output, undefined, lockPath);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+    await cloneGate(output, undefined, lockPath);
+
+    await cloneGate(output, undefined, lockPath);
+
+    expect(cloneCounts().at(-1)).toEqual({
+      judged: 1,
+      reshaped: 0,
+      released: 2,
+    });
+  });
+
+  it('counts a group still reported as not judged (#296)', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output, undefined, lockPath);
+
+    await cloneGate(output, undefined, lockPath);
+
+    expect(cloneCounts()).toEqual([
+      undefined,
+      { judged: 0, reshaped: 0, released: 0 },
+    ]);
+  });
+
+  it('leaves the counts off a run with a record but no duplication report (#296)', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output, undefined, lockPath);
+    reshapeFirstCopy();
+    // Keeps the gate blocked, so the record it had is still there after.
+    writeRepoFile(
+      'src/c.ts',
+      '// eslint-disable-next-line\nexport const c = 1;\n',
+    );
+    output.stdout = 'thread panicked';
+
+    await cloneGate(output, undefined, lockPath);
+
+    expect(cloneRecord()).toHaveLength(1);
+    expect(rows()).toHaveLength(2);
+    expect(cloneCounts()).toEqual([undefined, undefined]);
   });
 
   it('writes the release as a pass that ran its analyzers', async () => {

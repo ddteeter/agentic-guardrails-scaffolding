@@ -105,6 +105,7 @@ import type { MutationLock } from './mutation-lock.js';
 import { withPackages } from './workspaces.js';
 import { diffStat } from './diff-stat.js';
 import { type GateChecked, logGateRun, startRun } from './gate-run-log.js';
+import type { ClonesPart } from './run-log.js';
 import type { MutationRunRecord } from './verify/mutation-run.js';
 import { resolveBaseReference } from './verify/git.js';
 
@@ -850,6 +851,10 @@ interface CloneEvidenceInput {
   What blocks this firing; the duplication groups it names are recorded.
   */
   violations: readonly Violation[];
+  /**
+  Told the check's counts for the row, when the record had a group (#296).
+  */
+  onClones: (clones: ClonesPart) => void;
 }
 
 /**
@@ -867,10 +872,15 @@ async function cloneEvidence(input: CloneEvidenceInput): Promise<Violation[]> {
     repoRoot: input.repoRoot,
     current: input.groups,
   };
-  const check = await checkCloneRecord({
-    ...git,
-    record: loadCloneRecord(directory, input.id),
-  });
+  const record = loadCloneRecord(directory, input.id);
+  const check = await checkCloneRecord({ ...git, record });
+  if (record.length > 0) {
+    input.onClones({
+      judged: check.judged,
+      reshaped: check.violations.length,
+      released: check.released.length,
+    });
+  }
   const next = await recordCloneGroups({
     ...git,
     record: check.remaining,
@@ -951,12 +961,13 @@ export async function runStopGate(
 }
 
 /**
-What a gate tells its row while it runs: the stryker record, and what it
-checked (#284).
+What a gate tells its row while it runs: the stryker record, what it checked
+(#284), and what its clone evidence check counted (#296).
 */
 interface GateRecorder {
   onMutationRun: (record: MutationRunRecord) => void;
   onChecked: (checked: GateChecked) => void;
+  onClones: (clones: ClonesPart) => void;
 }
 
 /**
@@ -978,12 +989,16 @@ async function loggedGateRun<Result>(
   const start = startRun();
   let mutationRun: MutationRunRecord | undefined;
   let checked: GateChecked = {};
+  let clones: ClonesPart | undefined;
   const result = await run({
     onMutationRun: (record) => {
       mutationRun = record;
     },
     onChecked: (reported) => {
       checked = reported;
+    },
+    onClones: (counted) => {
+      clones = counted;
     },
   });
   await logGateRun({
@@ -994,7 +1009,7 @@ async function loggedGateRun<Result>(
     start,
     mutationRun,
     isBlocked: isBlocked(result),
-    checked,
+    checked: { ...checked, clones },
     environment: process.env,
     warn: writeWarning,
   });
@@ -1115,6 +1130,7 @@ async function stopGate(
     id: sessionId,
     groups: cloneReport,
     violations,
+    onClones: recorder.onClones,
   });
   // Guidance rides on the violation so it reaches the fixer through the
   // manifest — the one channel every runtime reads. `runVerify`'s violations
@@ -1373,8 +1389,7 @@ function directBlock(
  */
 async function commitCloneEvidence(
   options: CommitGateOptions,
-  manifestId: string,
-  groups: readonly CloneGroup[] | undefined,
+  firing: Pick<CloneEvidenceInput, 'id' | 'groups' | 'onClones'>,
   violations: readonly Violation[],
 ): Promise<Violation[]> {
   return cloneEvidence({
@@ -1382,8 +1397,7 @@ async function commitCloneEvidence(
     repoRoot: options.repoRoot,
     rung: options.profile ?? 'commit',
     session: options.sessionId ?? 'nosession',
-    id: manifestId,
-    groups,
+    ...firing,
     violations,
   });
 }
@@ -1485,8 +1499,7 @@ async function commitGate(
   );
   const reshaped = await commitCloneEvidence(
     options,
-    manifestId,
-    cloneReport,
+    { id: manifestId, groups: cloneReport, onClones: recorder.onClones },
     blockingViolations(violations),
   );
   const guided = withGuidance([...violations, ...reshaped]);

@@ -690,6 +690,10 @@ describe('what the gates checked (#284)', () => {
     ['whether it was cached', { cached: false }],
     ['its change set', { diff: EMPTY }],
     ['the analyzers it ran', { analyzers: ran(1, 1) }],
+    [
+      'what its clone check counted',
+      { clones: { judged: 0, reshaped: 0, released: 0 } },
+    ],
   ])('summarizes a rung whose one row says only %s', (_label, over) => {
     expect(
       summarizeRuns([stopTurn(over)], { now: NOW, sinceMs: WEEK }).rungs.stop
@@ -792,6 +796,54 @@ describe('what the gates checked (#284)', () => {
     );
     expect(text).toContain('analyzer tsc: 1 run(s), median 10s, p90 10s');
     expect(text).toContain('analyzer eslint: 1 run(s), median 9.9s, p90 9.9s');
+  });
+});
+
+describe('what the clone evidence check counted (#296)', () => {
+  const rows: RunRow[] = [
+    stopTurn({ clones: { judged: 1, reshaped: 2, released: 0 } }),
+    stopTurn({ clones: { judged: 1, reshaped: 0, released: 2 } }),
+    stopTurn({ clones: { judged: 0, reshaped: 0, released: 0 } }),
+    stopTurn({ cached: true }),
+    stopTurn({ rung: 'commit', cached: false }),
+  ];
+  const stats = (): ReturnType<typeof summarizeRuns> =>
+    summarizeRuns(rows, { now: NOW, sinceMs: WEEK });
+
+  it('totals each count over the runs that carried them, and counts those runs', () => {
+    expect(stats().rungs.stop?.checked?.clones).toEqual({
+      runs: 3,
+      judged: 2,
+      reshaped: 2,
+      released: 2,
+    });
+  });
+
+  it('says nothing of clones for a rung none of whose runs carried them', () => {
+    expect(stats().rungs.commit?.checked).toEqual({
+      cached: { count: 0, of: 1, unknown: 0 },
+      analyzers: [],
+    });
+    expect(stats().rungs.stop?.checked?.clones).toBeDefined();
+    expect(
+      summarizeRuns([stopTurn({ cached: false })], { now: NOW, sinceMs: WEEK })
+        .rungs.stop?.checked?.clones,
+    ).toBeUndefined();
+  });
+
+  it('prints the totals under the rung that carried them, and nothing under the one that did not', () => {
+    expect(formatStats(stats())).toBe(
+      [
+        'guardrails stats: 5 run(s) from 2026-11-12T12:00:00.000Z to 2026-11-19T12:00:00.000Z',
+        'projects: app 5 (5 row(s) predate project identity)',
+        'stop: 4 run(s) (pass 4)',
+        '  cached: 1 of 1 (100%); 3 run(s) did not say',
+        '  clone check: 3 run(s), 2 group(s) judged, 2 clone-reshaped finding(s) raised, 2 released',
+        'commit: 1 run(s) (pass 1)',
+        '  cached: 0 of 1 (0%)',
+        '',
+      ].join('\n'),
+    );
   });
 });
 

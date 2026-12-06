@@ -140,6 +140,7 @@ describe('checkCloneRecord', () => {
       remaining: [],
       matched: [],
       released: [],
+      judged: 1,
     });
     expect(git.calls).toEqual([hash('a.ts'), hash('b.ts')]);
   });
@@ -188,6 +189,7 @@ describe('checkCloneRecord', () => {
     });
     expect(check.violations).toEqual([]);
     expect(check.remaining).toEqual([]);
+    expect(check.judged).toBe(1);
   });
 
   it('asks git nothing more about a file it cannot hash', async () => {
@@ -222,6 +224,7 @@ describe('checkCloneRecord', () => {
       remaining: [],
       matched: [],
       released: [],
+      judged: 0,
     });
   });
 
@@ -250,6 +253,7 @@ describe('checkCloneRecord', () => {
     ]);
     expect(check.remaining).toEqual([{ ...recorded(), isReported: true }]);
     expect(check.released).toEqual([]);
+    expect(check.judged).toBe(1);
     expect(git.calls).toContain(diff('bbb', 'bbb2'));
     expect(git.calls).toContain(catFile('bbb'));
   });
@@ -293,6 +297,7 @@ describe('checkCloneRecord', () => {
         { file: 'a.ts', start: 3, end: 8 },
         { file: 'b.ts', start: 3, end: 8 },
       ],
+      judged: 1,
     });
   });
 
@@ -316,6 +321,7 @@ describe('checkCloneRecord', () => {
       remaining: [recorded(true)],
       matched: [current],
       released: [],
+      judged: 0,
     });
   });
 
@@ -338,6 +344,7 @@ describe('checkCloneRecord', () => {
     });
     expect(check.violations).toEqual([]);
     expect(check.remaining).toEqual([]);
+    expect(check.judged).toBe(1);
   });
 
   it.each([
@@ -359,6 +366,7 @@ describe('checkCloneRecord', () => {
       remaining: [],
       matched: [],
       released: [],
+      judged: 0,
     });
   });
 
@@ -379,6 +387,7 @@ describe('checkCloneRecord', () => {
     });
     expect(check.violations).toEqual([]);
     expect(check.remaining).toEqual([]);
+    expect(check.judged).toBe(0);
   });
 
   it('still judges an edit that added a different kind of suppression', async () => {
@@ -424,6 +433,8 @@ describe('checkCloneRecord', () => {
       'b.ts',
     ]);
     expect(check.remaining).toEqual([{ ...recorded(), isReported: true }]);
+    // Both no longer reported: one untouched, one reshaped.
+    expect(check.judged).toBe(2);
   });
 });
 

@@ -1,13 +1,13 @@
 /**
  * What the gates checked, for `guardrails stats` (#284): the share of a
- * rung's runs that were cached, the share whose change set was empty, and
- * how long each analyzer took.
+ * rung's runs that were cached, the share whose change set was empty, how
+ * long each analyzer took, and what the clone evidence check counted (#296).
  *
- * Read from the run-log rows' `cached`, `diff` and `analyzers`. A row written
- * before they were recorded says nothing of them, so it counts as unknown,
- * never as a run that was not cached or not empty.
+ * Read from the run-log rows' `cached`, `diff`, `analyzers` and `clones`. A
+ * row written before they were recorded says nothing of them, so it counts as
+ * unknown, never as a run that was not cached or not empty.
  */
-import type { GateRow } from './run-log.js';
+import type { ClonesPart, GateRow } from './run-log.js';
 import { type Spread, spreadOfSome } from './spread.js';
 
 /**
@@ -25,6 +25,16 @@ interface AnalyzerTime {
   ms: Spread;
 }
 
+/**
+The clone counts summed over the `runs` that carried them.
+*/
+interface CloneTotals {
+  runs: number;
+  judged: number;
+  reshaped: number;
+  released: number;
+}
+
 export interface CheckedSummary {
   cached?: Share | undefined;
   emptyDiff?: Share | undefined;
@@ -32,6 +42,7 @@ export interface CheckedSummary {
   Slowest median first, then by name.
   */
   analyzers: AnalyzerTime[];
+  clones?: CloneTotals | undefined;
 }
 
 /**
@@ -75,6 +86,23 @@ function analyzerTimes(rows: readonly GateRow[]): AnalyzerTime[] {
     );
 }
 
+function cloneTotals(rows: readonly GateRow[]): CloneTotals | undefined {
+  const carried = rows.flatMap((row) =>
+    row.clones === undefined ? [] : [row.clones],
+  );
+  if (carried.length === 0) {
+    return undefined;
+  }
+  const sum = (count: (clones: ClonesPart) => number): number =>
+    carried.reduce((total, clones) => total + count(clones), 0);
+  return {
+    runs: carried.length,
+    judged: sum((clones) => clones.judged),
+    reshaped: sum((clones) => clones.reshaped),
+    released: sum((clones) => clones.released),
+  };
+}
+
 /**
 What a rung's rows say they checked, or `undefined` when none says.
 */
@@ -93,10 +121,12 @@ export function summarizeChecked(
       (diff) => diff.files === 0,
     ),
     analyzers: analyzerTimes(rows),
+    clones: cloneTotals(rows),
   };
   return summary.cached === undefined &&
     summary.emptyDiff === undefined &&
-    summary.analyzers.length === 0
+    summary.analyzers.length === 0 &&
+    summary.clones === undefined
     ? undefined
     : summary;
 }
@@ -127,6 +157,18 @@ function shareLine(label: string, share: Share | undefined): string[] {
   ];
 }
 
+function clonesLine(totals: CloneTotals | undefined): string[] {
+  if (totals === undefined) {
+    return [];
+  }
+  return [
+    `  clone check: ${String(totals.runs)} run(s), ` +
+      `${String(totals.judged)} group(s) judged, ` +
+      `${String(totals.reshaped)} clone-reshaped finding(s) raised, ` +
+      `${String(totals.released)} released`,
+  ];
+}
+
 /**
 The summary's lines under its rung, `duration` formatting long times.
 */
@@ -146,5 +188,6 @@ export function checkedLines(
         `median ${analyzerDuration(ms.median, duration)}, ` +
         `p90 ${analyzerDuration(ms.p90, duration)}`,
     ),
+    ...clonesLine(summary.clones),
   ];
 }

@@ -182,6 +182,17 @@ export interface AnalyzersPart {
   skipped: AnalyzerSkip[];
 }
 
+/**
+ * What a gate's clone evidence check (#287) found, counted (#296): recorded
+ * groups no longer reported and given a verdict, `clone-reshaped` findings
+ * raised, and those released.
+ */
+export interface ClonesPart {
+  judged: number;
+  reshaped: number;
+  released: number;
+}
+
 export interface GateRow extends RowBase {
   kind: 'gate';
   rung: string;
@@ -202,6 +213,10 @@ export interface GateRow extends RowBase {
   Absent on a cached row: nothing ran.
   */
   analyzers?: AnalyzersPart | undefined;
+  /**
+  Present only when the gate had a clone record with a group to check.
+  */
+  clones?: ClonesPart | undefined;
 }
 
 export interface ShipRow extends RowBase {
@@ -499,6 +514,14 @@ function analyzersOf(value: unknown): AnalyzersPart | undefined {
   return ran && skipped && { ran, skipped };
 }
 
+function clonesOf(value: unknown): ClonesPart | undefined {
+  return required(value, {
+    judged: 'number',
+    reshaped: 'number',
+    released: 'number',
+  });
+}
+
 function headOf(value: unknown): string | null | undefined {
   return typeof value === 'string' || value === null ? value : undefined;
 }
@@ -520,6 +543,7 @@ function gateOf(fields: Fields, base: RowBase): GateRow | undefined {
         head: headOf(fields.head),
         diff: diffOf(fields.diff),
         analyzers: analyzersOf(fields.analyzers),
+        clones: clonesOf(fields.clones),
       };
 }
 
