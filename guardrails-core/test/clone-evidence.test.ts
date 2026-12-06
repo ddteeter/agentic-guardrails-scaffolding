@@ -10,6 +10,7 @@ import {
   importStatements,
   judgeCloneGroup,
   mapSpan,
+  maskNonCode,
   parseHunkPairs,
   spanFate,
 } from '../src/clone-evidence.js';
@@ -400,6 +401,80 @@ describe('hasGainedImportFrom', () => {
   });
 });
 
+describe('maskNonCode', () => {
+  it('blanks the text of a line comment and keeps the line break', () => {
+    expect(maskNonCode('a(); // b(c)\nd();')).toBe('a(); //     \nd();');
+  });
+
+  it('blanks a block comment across lines, keeping its line breaks', () => {
+    expect(maskNonCode('a /* b\nc */ d')).toBe('a /*  \n  */ d');
+  });
+
+  it('blanks single- and double-quoted strings, keeping the quotes', () => {
+    expect(maskNonCode(`f('ab', "cd");`)).toBe(`f('  ', "  ");`);
+  });
+
+  it('blanks template text', () => {
+    expect(maskNonCode('f(`ab c`);')).toBe('f(`    `);');
+  });
+
+  it('keeps code inside a template substitution', () => {
+    expect(maskNonCode('`a${b(c)}d`')).toBe('` ${b(c)} `');
+  });
+
+  it('keeps code inside a template nested in a substitution', () => {
+    expect(maskNonCode('`x${a(`y${b}z`)}w`')).toBe('` ${a(` ${b} `)} `');
+  });
+
+  it('keeps braces of an object inside a substitution as code', () => {
+    expect(maskNonCode('`${f({ a: 1 })}t`')).toBe('`${f({ a: 1 })} `');
+  });
+
+  it('does not end a string at an escaped quote', () => {
+    expect(maskNonCode(String.raw`f('a\'b'); g();`)).toBe("f('    '); g();");
+    expect(maskNonCode(String.raw`f("a\"b"); g();`)).toBe('f("    "); g();');
+    expect(maskNonCode('f(`a\\`b`); g();')).toBe('f(`    `); g();');
+  });
+
+  it('blanks an escape as two characters, closing on the quote after it', () => {
+    expect(maskNonCode(String.raw`f('\'', 1);`)).toBe("f('  ', 1);");
+  });
+
+  it('does not open a substitution at an escaped dollar sign', () => {
+    expect(maskNonCode('`\\${a}`')).toBe('`     `');
+  });
+
+  it('does not open a string at a quote inside a comment', () => {
+    expect(maskNonCode("// it's\nf();")).toBe('//     \nf();');
+    expect(maskNonCode("/* it's */ f();")).toBe('/*      */ f();');
+  });
+
+  it('does not open a comment at a marker inside a string', () => {
+    expect(maskNonCode("f('//', '/*'); g();")).toBe("f('  ', '  '); g();");
+  });
+
+  it('ends an unterminated quoted string at the end of its line', () => {
+    expect(maskNonCode("f('ab\ng();")).toBe("f('  \ng();");
+  });
+
+  it('does not throw on an unterminated string or comment at the end', () => {
+    expect(maskNonCode("f('ab")).toBe("f('  ");
+    expect(maskNonCode('f(`ab')).toBe('f(`  ');
+    expect(maskNonCode('f(/* ab')).toBe('f(/*   ');
+    expect(maskNonCode("f('ab\\")).toBe("f('   ");
+  });
+
+  it('keeps the length and the line breaks, CRLF included', () => {
+    const text = "a('x\\\r\ny');\r\n/* b\r\nc */ `d\r\n${e}`\r\n// f\r\n";
+    const masked = maskNonCode(text);
+    expect(masked).toHaveLength(text.length);
+    expect(masked.split('\r\n')).toHaveLength(text.split('\r\n').length);
+    expect(masked).toBe(
+      "a('  \r\n ');\r\n/*  \r\n  */ ` \r\n${e}`\r\n//  \r\n",
+    );
+  });
+});
+
 function at(lines: string[], line: number): string | undefined {
   return enclosingDeclaration(lines.join('\n'), line);
 }
@@ -640,6 +715,68 @@ describe('judgeCloneGroup', () => {
         hunks: [hunk(4, 1, 4, 1)],
         before: [...before, '  two();', '  alpha();'].join('\n'),
         after: [...before, '  alpha();', '  alpha();'].join('\n'),
+      });
+      expect(judgeCloneGroup([change(sibling), caller], []).outcome).toBe(
+        'resolved',
+      );
+    });
+  });
+
+  describe('a same-file mention counts only in code', () => {
+    const declaration = ['export function formatFoo(x) {', '  one(x);', '}'];
+    const sibling = span('a.ts', 2, 2);
+
+    function verdictFor(line: string): string {
+      const caller = change(span('a.ts', 4, 4), {
+        hunks: [hunk(4, 1, 4, 1)],
+        before: [...declaration, '  two(x);'].join('\n'),
+        after: [...declaration, line].join('\n'),
+      });
+      return judgeCloneGroup([change(sibling), caller], []).outcome;
+    }
+
+    it('a line comment naming it is a reshape', () => {
+      expect(verdictFor('  two(x); // see formatFoo')).toBe('reshaped');
+    });
+
+    it('a quoted string naming it is a reshape', () => {
+      expect(verdictFor("  log('formatFoo');")).toBe('reshaped');
+      expect(verdictFor('  log("formatFoo");')).toBe('reshaped');
+    });
+
+    it('a block comment naming it is a reshape', () => {
+      expect(verdictFor('  two(x); /* formatFoo */')).toBe('reshaped');
+    });
+
+    it('plain template text naming it is a reshape', () => {
+      expect(verdictFor('  log(`calls formatFoo`);')).toBe('reshaped');
+    });
+
+    it('a real call resolves it', () => {
+      expect(verdictFor('  formatFoo(x);')).toBe('resolved');
+    });
+
+    it('a call inside a template substitution resolves it', () => {
+      expect(verdictFor('  log(`${formatFoo(x)}`);')).toBe('resolved');
+    });
+
+    it('a call inside a block comment that opens above the span is a reshape', () => {
+      const notes = [...declaration, '/* notes:'];
+      const caller = change(span('a.ts', 5, 5), {
+        hunks: [hunk(5, 1, 5, 1)],
+        before: [...notes, '  two(x);', '*/'].join('\n'),
+        after: [...notes, '  formatFoo(x);', '*/'].join('\n'),
+      });
+      expect(judgeCloneGroup([change(sibling), caller], []).outcome).toBe(
+        'reshaped',
+      );
+    });
+
+    it('a name only in a comment before the edit does not block a real call', () => {
+      const caller = change(span('a.ts', 4, 4), {
+        hunks: [hunk(4, 1, 4, 1)],
+        before: [...declaration, '  two(x); // not formatFoo yet'].join('\n'),
+        after: [...declaration, '  formatFoo(x);'].join('\n'),
       });
       expect(judgeCloneGroup([change(sibling), caller], []).outcome).toBe(
         'resolved',

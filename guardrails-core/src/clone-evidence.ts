@@ -178,6 +178,162 @@ export function mapSpan(
   };
 }
 
+type MaskMode =
+  | 'code'
+  | 'line-comment'
+  | 'block-comment'
+  | 'single-quoted'
+  | 'double-quoted'
+  | 'template';
+
+/**
+ * A scan through one file for `maskNonCode`. `braces` holds one entry per
+ * `{` open in code: `template` for a `${` substitution, whose `}` returns to
+ * the template's text, and `block` for any other.
+ */
+interface MaskScan {
+  text: string;
+  index: number;
+  mode: MaskMode;
+  braces: ('block' | 'template')[];
+  output: string[];
+}
+
+const OPENERS = new Map<string, MaskMode>([
+  ['//', 'line-comment'],
+  ['/*', 'block-comment'],
+  ["'", 'single-quoted'],
+  ['"', 'double-quoted'],
+  ['`', 'template'],
+]);
+
+/**
+ * Keep the next `count` characters. Like `blank`, it advances only past the
+ * characters that are there, so the scan never steps beyond the text.
+ */
+function keep(scan: MaskScan, count: number): void {
+  const characters = scan.text.slice(scan.index, scan.index + count);
+  scan.output.push(characters);
+  scan.index += characters.length;
+}
+
+/**
+Replace the next `count` characters with spaces, keeping line breaks.
+*/
+function blank(scan: MaskScan, count: number): void {
+  const characters = scan.text.slice(scan.index, scan.index + count);
+  scan.output.push(characters.replaceAll(/[^\r\n]/g, ' '));
+  scan.index += characters.length;
+}
+
+/**
+Switch to `mode`, keeping the `count` characters that open or close it.
+*/
+function enter(scan: MaskScan, mode: MaskMode, count: number): void {
+  scan.mode = mode;
+  keep(scan, count);
+}
+
+function current(scan: MaskScan): string {
+  return scan.text.charAt(scan.index);
+}
+
+function isAt(scan: MaskScan, marker: string): boolean {
+  return scan.text.startsWith(marker, scan.index);
+}
+
+/**
+A backslash and what it escapes, a CRLF line continuation as one.
+*/
+function blankEscape(scan: MaskScan): void {
+  blank(scan, scan.text.startsWith('\r\n', scan.index + 1) ? 3 : 2);
+}
+
+function trackBrace(scan: MaskScan): void {
+  const character = current(scan);
+  if (character === '{') scan.braces.push('block');
+  if (character === '}' && scan.braces.pop() === 'template') {
+    scan.mode = 'template';
+  }
+  keep(scan, 1);
+}
+
+function codeStep(scan: MaskScan): void {
+  const opener = [scan.text.slice(scan.index, scan.index + 2), current(scan)]
+    .map((candidate) => ({ candidate, mode: OPENERS.get(candidate) }))
+    .find((found) => found.mode !== undefined);
+  if (opener?.mode === undefined) {
+    trackBrace(scan);
+    return;
+  }
+  enter(scan, opener.mode, opener.candidate.length);
+}
+
+function lineCommentStep(scan: MaskScan): void {
+  if (current(scan) === '\n') enter(scan, 'code', 1);
+  else blank(scan, 1);
+}
+
+function blockCommentStep(scan: MaskScan): void {
+  if (isAt(scan, '*/')) enter(scan, 'code', 2);
+  else blank(scan, 1);
+}
+
+/**
+ * A quoted string ends at its closing quote, or, unterminated, at the end of
+ * its line.
+ */
+function quotedStep(scan: MaskScan, quote: string): void {
+  const character = current(scan);
+  if (character === '\\') blankEscape(scan);
+  else if (character === quote || character === '\n') enter(scan, 'code', 1);
+  else blank(scan, 1);
+}
+
+function templateStep(scan: MaskScan): void {
+  if (current(scan) === '\\') {
+    blankEscape(scan);
+  } else if (current(scan) === '`') {
+    enter(scan, 'code', 1);
+  } else if (isAt(scan, '${')) {
+    scan.braces.push('template');
+    enter(scan, 'code', 2);
+  } else {
+    blank(scan, 1);
+  }
+}
+
+const MASK_STEPS: Record<MaskMode, (scan: MaskScan) => void> = {
+  code: codeStep,
+  'line-comment': lineCommentStep,
+  'block-comment': blockCommentStep,
+  'single-quoted': (scan) => {
+    quotedStep(scan, "'");
+  },
+  'double-quoted': (scan) => {
+    quotedStep(scan, '"');
+  },
+  template: templateStep,
+};
+
+/**
+ * `text` with the contents of every comment, quoted string and template
+ * text replaced by spaces: the same length, the same line breaks, the
+ * delimiters kept. Code inside a template's `${…}` is kept, nested templates
+ * included. Regex literals are not recognised.
+ */
+export function maskNonCode(text: string): string {
+  const scan: MaskScan = {
+    text,
+    index: 0,
+    mode: 'code',
+    braces: [],
+    output: [],
+  };
+  while (scan.index < text.length) MASK_STEPS[scan.mode](scan);
+  return scan.output.join('');
+}
+
 // An import's bindings hold no quotes, so the statement runs from `import`
 // to the end of its first quoted specifier, across lines when it wraps.
 const IMPORT_STATEMENT = /^import(?![\w$.(])[^'"]*['"][^'"]*['"]/gm;
@@ -337,8 +493,10 @@ function linesOf(text: string, start: number, count: number): string {
 }
 
 /**
- * Whether the edited instance's new text newly names the declaration that
- * encloses `copy`, a span of the same file.
+ * Whether the edited instance's new code newly names the declaration that
+ * encloses `copy`, a span of the same file. Both files are masked whole
+ * before the span's lines are taken, so a comment opened above the span
+ * still hides what it covers.
  */
 function isCallingEnclosing(edited: InstanceChange, copy: CloneSpan): boolean {
   const name = enclosingDeclaration(edited.before, copy.start);
@@ -347,9 +505,11 @@ function isCallingEnclosing(edited: InstanceChange, copy: CloneSpan): boolean {
   const mention = new RegExp(String.raw`(?<![\w$])${escaped}(?![\w$])`);
   const placement = mapSpan(edited.span, edited.hunks);
   const original = edited.span;
+  const after = maskNonCode(edited.after);
+  const before = maskNonCode(edited.before);
   return (
-    mention.test(linesOf(edited.after, placement.start, placement.lineCount)) &&
-    !mention.test(linesOf(edited.before, original.start, spanLength(original)))
+    mention.test(linesOf(after, placement.start, placement.lineCount)) &&
+    !mention.test(linesOf(before, original.start, spanLength(original)))
   );
 }
 
