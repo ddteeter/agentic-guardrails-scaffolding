@@ -1,5 +1,8 @@
 ---
 version: unreleased
+supersedes:
+  - search: 'gate --mode=push'
+    because: 'if it tells agents to run `guardrails gate --mode=push` after the commit rung defers mutation testing, the deferred-mutation note now says the push rung measures those files when the work ships, and not to start a push-rung run only for this'
 ---
 
 # Unreleased — what changed for an agent
@@ -82,6 +85,97 @@ the previous attempt: <file:line>, …`. The release is also a row in
   rule id after the decision report, and prints nothing extra while the log
   is empty. Like the decision log, it is gitignored with the rest of
   `.guardrails/state/` and survives the stale-session sweep.
+- **In Claude Code, the agent sees the release line (#298).** When the
+  commit gate runs in the Bash PreToolUse hook, allows the commit, and
+  releases a `clone-reshaped` finding, the hook now answers with the line as
+  context:
+
+  ```json
+  {
+    "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "guardrails: released N clone-reshaped finding(s) reported on the previous attempt: <file:line>, …"
+    }
+  }
+  ```
+
+  It gives no `permissionDecision`, so the call goes through the normal
+  permission flow as if the hook were silent. With no release, the hook
+  stays silent as before. When the same run denies the commit for another
+  finding, the release line follows the deny's reason after a blank line, in
+  every dialect. Copilot and Codex have no channel on a passing hook, so
+  there an allowed commit stays silent. The Stop rung still writes the line
+  to stderr only.
+
+- **A gate row in the run log counts the clone check (#296).** A `gate` row
+  gains `clones: { judged, reshaped, released }` when the clone evidence
+  check had a recorded group to check. `judged` is the recorded groups no
+  longer reported that were given a verdict, `reshaped` the
+  `clone-reshaped` findings raised, and `released` those released. The field
+  is absent on a cached row and on a run with no duplication report, and
+  rows written before it still read. `guardrails stats` prints the totals
+  under each rung that has them:
+
+  ```text
+    clone check: <runs> run(s), <judged> group(s) judged, <reshaped> clone-reshaped finding(s) raised, <released> released
+  ```
+
+- **The deferred-mutation note names no command (#295).** When the mutation
+  lock is busy and the commit rung defers mutation testing, the note used to
+  end "before you report done, run `guardrails gate --mode=push` in the
+  background." It now reads: "mutation testing was deferred for N file(s)
+  because the mutation lock is busy, so this rung did not measure them. The
+  push rung measures them when you ship (`guardrails ship`): do not report
+  the work done before that push has passed, and do not start a push-rung
+  run only for this."
+- **`guardrails ship` advises `rerun-failed` on a red run even when the base
+  moved (#300).** On `ci-red` with a failed run that can be re-run, `advice`
+  is `rerun-failed` whether or not the base moved since the commit was
+  tested. Before, a moved base gave `rebase`. Ship refuses to push a branch
+  that is behind its base, so the red run tested a commit that held the base
+  as it was then, and the base's new commits did not cause the failure. When
+  the base moved, the `next:` line reads (with the configured base's name):
+  "origin/main moved after this commit was tested, so its new commits did
+  not cause this. Re-run the failed jobs with guardrails ship
+  --rerun-failed; if they fail again, rebase onto origin/main and ship
+  again. A ruleset that requires an up-to-date branch still needs the rebase
+  before merge." With nothing to re-run, a moved base still advises
+  `rebase`, and a failure that is all human gates still advises `wait`.
+- **`guardrails ship --rerun-failed` no longer refuses when the base moved
+  (#300).** It used to stop with `behind` and re-run nothing. It now re-runs
+  the failed jobs and watches, and its `warnings` carry "origin/main moved
+  after <sha> was tested: the re-run tests the same merge as before, and a
+  ruleset that requires an up-to-date branch still needs a rebase onto
+  origin/main before merge". `behind` now comes only from the check before a
+  push. The help text and `docs/adoption.md` say the same.
+- **`guardrails sanction` no longer lists a suppression that is already
+  granted (#299).** A key is skipped when a `sanctionedFiles` entry covers
+  its path and kind, or when its `sanctionedSuppressions` entries (count 1
+  when absent, summed as the gate spends them) cover every occurrence in the
+  file. The output then says
+  `guardrails: N suppression(s) in scope are already covered by a grant.`,
+  and when every one was covered it ends on
+  `guardrails: no suppression in scope needs a grant. Nothing to derive.` A
+  key granted fewer occurrences than the file holds is still proposed with
+  the full count, and its `mechanism:` line adds "This raises an existing
+  grant, which covers N of the M occurrence(s). Raise its count from N to M
+  rather than adding a second entry." Its `precedent:` line no longer counts
+  the key's own entry.
+- **`gh run watch --help` and `gh pr checks --watch --help` are no longer
+  denied (#297).** The foreground-wait hook uses the rule `guardrails ship`
+  already had: `--help` or `-h` as a whole argument of that one command.
+  Every such call on the line must ask for help, so
+  `gh run watch --help && gh run watch 123` is still denied, and so is
+  `gh run watch --helpful`. For `gh pr checks`, the help argument may come
+  before or after `--watch`.
+
+## Instructions this supersedes
+
+- **Running the push rung after a deferral.** If an instruction tells a lane
+  to run `guardrails gate --mode=push` when the commit rung defers mutation
+  testing, it now contradicts the note the agent reads. Drop it: the push
+  rung measures the deferred files when the work ships
+  (`guardrails ship`).
 
 ## What to wire
 

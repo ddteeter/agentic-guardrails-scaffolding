@@ -383,6 +383,15 @@ removed, not that the new module is well named or well placed.
 - **A reshape that edits every copy passes.** About 5% of the history. So
   does a `clone-reshaped` finding the main agent ignores (block once, then
   release).
+- **Only a Claude Code agent sees the release line on a passing hook.** When
+  the commit gate releases a `clone-reshaped` finding in the Bash PreToolUse
+  hook and allows the commit, Claude Code gets the line as
+  `additionalContext` (#298). Copilot and Codex have no channel on a passing
+  hook, so their agents do not see it; they see it only when the same run
+  denies the commit for another finding, in the deny's reason.
+- **The Stop rung's release line is stderr only.** A passing Stop hook does
+  not show its stderr to the agent, so a release at the Stop rung is not
+  seen there.
 - **The one-sided rule reads TypeScript and JavaScript only** (import
   statements and top-level declarations).
 - **Only a relative specifier is evidence.** A gained import of a bare
