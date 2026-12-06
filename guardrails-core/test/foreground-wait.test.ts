@@ -64,6 +64,20 @@ describe('foregroundWait: the waits it names', () => {
     ['guardrails ship --help && guardrails ship', 'guardrails ship'],
     ['guardrails ship --helpful', 'guardrails ship'],
     ['guardrails ship --body-file="--help"', 'guardrails ship'],
+    ['gh run watch --helpful', 'gh run watch'],
+    ['gh run watch --help && gh run watch 123', 'gh run watch'],
+    ['gh run watch 123; gh run watch -h', 'gh run watch'],
+    ['gh run watch 123 | grep -h x', 'gh run watch'],
+    [
+      'gh pr checks 12 --watch; gh pr checks --watch --help',
+      'gh pr checks --watch',
+    ],
+    [
+      'gh pr checks --watch -h; gh pr checks 12 --watch',
+      'gh pr checks --watch',
+    ],
+    ['gh pr checks 12 --watch --helpful', 'gh pr checks --watch'],
+    ['gh pr checks 12 --watch | grep -h x', 'gh pr checks --watch'],
   ])('names %j', (command, expected) => {
     expect(foregroundWait(command, LIMIT)).toBe(expected);
   });
@@ -100,6 +114,12 @@ describe('foregroundWait: what it leaves alone', () => {
     'npx guardrails ship -h',
     'npx guardrails-core ship --body-file=pr.md --help',
     'node ./node_modules/guardrails-core/dist/cli.mjs ship -h | head',
+    'gh run watch --help',
+    'gh run watch -h',
+    'gh run watch 123 --help | head',
+    'gh pr checks --watch --help',
+    'gh pr checks 12 -h --watch',
+    'gh pr checks 12; gh pr checks --watch --help',
   ])('allows %j', (command) => {
     expect(foregroundWait(command, LIMIT)).toBeUndefined();
   });

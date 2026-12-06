@@ -75,12 +75,22 @@ const DETACHED_JOB = new RegExp(
   'g',
 );
 
+/**
+ * `gh pr checks` with `--watch` among its own arguments. Captures the rest of
+ * that one command, up to the next boundary, so a help argument before or
+ * after `--watch` is seen.
+ */
 const GH_PR_CHECKS_WATCH = new RegExp(
-  String.raw`${AT_COMMAND}gh[ \t]+pr[ \t]+checks\b[^\n;&|]*[ \t]--watch\b`,
+  String.raw`${AT_COMMAND}gh[ \t]+pr[ \t]+checks\b(?=[^\n;&|]*[ \t]--watch\b)([^\n;&|]*)`,
+  'g',
 );
 
+/**
+`gh run watch`, capturing the rest of that one command as its arguments.
+*/
 const GH_RUN_WATCH = new RegExp(
-  String.raw`${AT_COMMAND}gh[ \t]+run[ \t]+watch\b`,
+  String.raw`${AT_COMMAND}gh[ \t]+run[ \t]+watch\b([^\n;&|]*)`,
+  'g',
 );
 
 /**
@@ -130,18 +140,20 @@ const SHIP = new RegExp(
 
 /**
  * `--help` or `-h` as a whole argument. `ship --help` prints its usage and
- * pushes nothing (#151), so it waits on nothing either. The text it tests is
- * what follows `ship`, so an argument always has a space or tab before it.
+ * pushes nothing (#151), and `gh run watch --help` watches nothing (#297), so
+ * neither waits. The text it tests is what follows the command's name, so an
+ * argument always has a space or tab before it.
  */
 const HELP_ARGUMENT = /[ \t](?:--help|-h)(?=[ \t]|$)/;
 
 /**
- * Whether any `guardrails ship` in the command would ship. Every one must ask
- * for help to pass: one help call does not excuse a real ship beside it.
+ * Whether any command `pattern` finds would really run, not print its help.
+ * `pattern` captures that one command's arguments. Every occurrence must ask
+ * for help to pass: one help call does not excuse a real wait beside it.
  */
-function hasRealShip(text: string): boolean {
+function hasRealCall(text: string, pattern: RegExp): boolean {
   return text
-    .matchAll(SHIP)
+    .matchAll(pattern)
     .some(([, argumentText = '']) => !HELP_ARGUMENT.test(argumentText));
 }
 
@@ -178,16 +190,16 @@ export function foregroundWait(
   const text = withoutQuotedText(
     withoutQuotedHeredocBodies(command),
   ).replaceAll(DETACHED_JOB, '$1:;');
-  if (GH_PR_CHECKS_WATCH.test(text)) {
+  if (hasRealCall(text, GH_PR_CHECKS_WATCH)) {
     return 'gh pr checks --watch';
   }
-  if (GH_RUN_WATCH.test(text)) {
+  if (hasRealCall(text, GH_RUN_WATCH)) {
     return 'gh run watch';
   }
   if (isPollingLoop(text)) {
     return 'a wait loop on kill -0 or pgrep';
   }
-  if (hasRealShip(text)) {
+  if (hasRealCall(text, SHIP)) {
     return 'guardrails ship';
   }
   return longSleep(text, sleepLimitSeconds);
