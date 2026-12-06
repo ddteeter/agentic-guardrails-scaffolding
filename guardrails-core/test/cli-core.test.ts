@@ -6634,13 +6634,19 @@ describe('a blocked commit while the mutation lock is busy', () => {
     expect(reason).toContain('Spawn the guardrail-fixer subagent');
   });
 
-  it('says in the deny to run the push rung before reporting done (#229)', async () => {
+  it('says in the deny that the push rung measures them when you ship (#229, #295)', async () => {
     configureBusyLockRepo({});
-    expect(await commitThroughBash(busyLockWithAnError())).toContain(
+    const reason = await commitThroughBash(busyLockWithAnError());
+    expect(reason).toContain(
       'then commit again. Also, mutation testing was deferred for 2 file(s) because the mutation ' +
-        'lock is busy, so this rung did not measure them: before you report ' +
-        'done, run `guardrails gate --mode=push` in the background.',
+        'lock is busy, so this rung did not measure them. The push rung ' +
+        'measures them when you ship (`guardrails ship`): do not report ' +
+        'the work done before that push has passed, and do not start a ' +
+        'push-rung run only for this.',
     );
+    // A lane is not told to start a push of its own, outside the schedule
+    // a coordinator keeps for the lock (#295).
+    expect(reason).not.toContain('gate --mode=push');
   });
 
   it('says it after a wait too, when a Stop-rung fixer holds the file', async () => {
@@ -6661,8 +6667,13 @@ describe('a blocked commit while the mutation lock is busy', () => {
     expect(reason).toContain('guardrails: 1 violation(s), ');
     expect(reason).toContain(
       'Wait for that guardrail-fixer to report, then commit again. Also, ' +
-        'mutation testing was deferred for 2 file(s)',
+        'mutation testing was deferred for 2 file(s) because the mutation ' +
+        'lock is busy, so this rung did not measure them. The push rung ' +
+        'measures them when you ship (`guardrails ship`): do not report ' +
+        'the work done before that push has passed, and do not start a ' +
+        'push-rung run only for this.',
     );
+    expect(reason).not.toContain('gate --mode=push');
   });
 
   it('ends a wait with no deferral on the instruction to commit again', async () => {
@@ -6709,7 +6720,7 @@ describe('a blocked commit while the mutation lock is busy', () => {
     configureBusyLockRepo({ stryker: 'off' });
     const reason = await commitThroughBash(busyLockWithAnError());
     expect(reason).toContain('1 violation(s)');
-    expect(reason).not.toContain('gate --mode=push');
+    expect(reason).not.toContain('push rung');
     expect(reason.endsWith('then commit again.')).toBe(true);
   });
 
@@ -6725,10 +6736,12 @@ describe('a blocked commit while the mutation lock is busy', () => {
     const said = errors.join('');
     expect(said).toContain(
       'guardrails: mutation testing was deferred for 2 file(s) because the ' +
-        'mutation lock is busy, so this rung did not measure them: before ' +
-        'you report done, run `guardrails gate --mode=push` in the ' +
-        'background.\n',
+        'mutation lock is busy, so this rung did not measure them. The push ' +
+        'rung measures them when you ship (`guardrails ship`): do not report ' +
+        'the work done before that push has passed, and do not start a ' +
+        'push-rung run only for this.\n',
     );
+    expect(said).not.toContain('gate --mode=push');
     // The warnings stay in a developer's terminal; only the manifest drops
     // them, and the line that names it says which part it holds.
     expect(said).toContain('[guardrails/mutation-deferred]');
@@ -6750,7 +6763,10 @@ describe('a blocked commit while the mutation lock is busy', () => {
     ).toBe(0);
     expect(errors.join('')).toContain(
       'guardrails: mutation testing was deferred for 1 file(s) because the ' +
-        'mutation lock is busy',
+        'mutation lock is busy, so this rung did not measure them. The push ' +
+        'rung measures them when you ship (`guardrails ship`): do not report ' +
+        'the work done before that push has passed, and do not start a ' +
+        'push-rung run only for this.\n',
     );
   });
 

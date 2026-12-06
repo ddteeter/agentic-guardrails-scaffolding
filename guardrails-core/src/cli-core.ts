@@ -799,14 +799,18 @@ function isIndexOnly(
 }
 
 /**
- * What to do about a commit rung that deferred its mutation run (#229), or
+ * What a commit rung that deferred its mutation run leaves undone (#229), or
  * `undefined` when nothing was deferred.
  *
  * A busy lock defers by design and the push rung re-mutates the whole branch,
  * so nothing escapes. But a lane that commits and stops leaves its first
  * sight of the survivors to its pre-push: on one lane, 46 of them. The
  * per-file advisory says "Nothing to do", which is true of the commit; this
- * says what is left to do before the work is called done.
+ * says the work is not done until the push has measured them.
+ *
+ * It names no command to run now (#295). It once said to run the push rung in
+ * the background, and every lane that read it started one of its own, outside
+ * the schedule a coordinator keeps for the machine-wide lock.
  */
 function deferredMutationNote(
   violations: readonly Violation[],
@@ -817,9 +821,10 @@ function deferredMutationNote(
   return deferred === 0
     ? undefined
     : `mutation testing was deferred for ${deferred} file(s) because the ` +
-        `mutation lock is busy, so this rung did not measure them: before ` +
-        `you report done, run \`guardrails gate --mode=push\` in the ` +
-        `background.`;
+        `mutation lock is busy, so this rung did not measure them. The push ` +
+        `rung measures them when you ship (\`guardrails ship\`): do not ` +
+        `report the work done before that push has passed, and do not start ` +
+        `a push-rung run only for this.`;
 }
 
 /**
