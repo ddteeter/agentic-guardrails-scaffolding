@@ -33,6 +33,7 @@ import {
   loadPushPass,
   loadRecurrence,
   loadSession,
+  loadStructuralLoop,
   saveCleanTree,
   saveLeases,
   savePreflightPass,
@@ -43,6 +44,7 @@ import {
   recurrenceFile,
   saveRecurrence,
   saveSession,
+  saveStructuralLoop,
   sessionFile,
   stateDirectory,
   sweepStale,
@@ -479,6 +481,78 @@ describe('sweepStale', () => {
 
   it('is a no-op on a missing directory', () => {
     expect(sweepStale(path.join(root, 'absent'), 1000, Date.now())).toEqual([]);
+  });
+});
+
+function structuralLoopPath(): string {
+  return path.join(directory, 'sid-commit.structural.json');
+}
+
+describe('structural loop (#287)', () => {
+  it('round-trips a loop beside its manifest', () => {
+    const loop = { digest: 'abc', isHandedBack: true };
+    saveStructuralLoop(directory, 'sid-commit', loop);
+    expect(loadStructuralLoop(directory, 'sid-commit')).toEqual(loop);
+    expect(existsSync(structuralLoopPath())).toBe(true);
+    expect(loadStructuralLoop(directory, 'other')).toBeUndefined();
+  });
+
+  it('creates the state directory when it does not exist yet', () => {
+    rmSync(directory, { recursive: true, force: true });
+    saveStructuralLoop(directory, 'sid-commit', {
+      digest: 'abc',
+      isHandedBack: false,
+    });
+    expect(loadStructuralLoop(directory, 'sid-commit')).toEqual({
+      digest: 'abc',
+      isHandedBack: false,
+    });
+  });
+
+  it.each([
+    ['not JSON', '{'],
+    ['an array', '[]'],
+    ['null', 'null'],
+    ['a digest that is not a string', '{"digest":1,"isHandedBack":true}'],
+    ['a flag that is not a boolean', '{"digest":"abc","isHandedBack":"yes"}'],
+    ['no flag', '{"digest":"abc"}'],
+  ])('reads %s as absent', (_name, text) => {
+    writeFileSync(structuralLoopPath(), text);
+    expect(loadStructuralLoop(directory, 'sid-commit')).toBeUndefined();
+  });
+
+  it('keeps only the two fields it knows', () => {
+    writeFileSync(
+      structuralLoopPath(),
+      '{"digest":"abc","isHandedBack":false,"extra":"dropped"}',
+    );
+    expect(loadStructuralLoop(directory, 'sid-commit')).toEqual({
+      digest: 'abc',
+      isHandedBack: false,
+    });
+  });
+
+  it('deletes the file when saved as undefined, and tolerates it missing', () => {
+    saveStructuralLoop(directory, 'sid-commit', {
+      digest: 'abc',
+      isHandedBack: false,
+    });
+    saveStructuralLoop(directory, 'sid-commit', undefined);
+    expect(existsSync(structuralLoopPath())).toBe(false);
+    expect(() => {
+      saveStructuralLoop(directory, 'sid-commit', undefined);
+    }).not.toThrow();
+  });
+
+  it('is swept when stale without being reported as a deleted session', () => {
+    const now = 1_000_000_000_000;
+    const dayMs = 86_400_000;
+    saveStructuralLoop(directory, 'old', { digest: 'abc', isHandedBack: true });
+    const stale = path.join(directory, 'old.structural.json');
+    const oldTime = new Date(now - 2 * dayMs);
+    utimesSync(stale, oldTime, oldTime);
+    expect(sweepStale(directory, dayMs, now)).toEqual([]);
+    expect(existsSync(stale)).toBe(false);
   });
 });
 

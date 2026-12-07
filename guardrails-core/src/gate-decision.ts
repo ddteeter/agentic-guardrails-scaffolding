@@ -125,6 +125,12 @@ export interface GateLogEntry {
   The manifest was identical to the previous block's.
   */
   stalled: boolean;
+  /**
+   * How many other findings this block held back for a later attempt, while
+   * its manifest carried a structural finding (#287). Present only on a block
+   * that held some back, so a row written before it existed reads the same.
+   */
+  waiting?: number;
 }
 
 export interface GateDecision {
