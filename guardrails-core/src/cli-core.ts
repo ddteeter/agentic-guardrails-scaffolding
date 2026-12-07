@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { auditDiff, type AuditFinding } from './audit.js';
 import {
   BASE_ENVIRONMENT_VARIABLE,
+  type BaseReferenceCache,
   type EffectiveBase,
   resolveEffectiveBase,
 } from './base-reference.js';
@@ -71,6 +72,8 @@ import {
   proposeSanctions,
 } from './sanction-proposal.js';
 import { readJsonFile } from './json-file.js';
+import { FIXER_CHECK_COMMAND } from './fixer-check-line.js';
+import { runFixerCheck } from './fixer-check.js';
 import {
   type Dialect,
   formatCopilotStopOutput,
@@ -123,6 +126,7 @@ import {
 import {
   collectSessionScope,
   isWithinRepo,
+  manifestRung,
   type SessionScope,
 } from './scope.js';
 import {
@@ -133,6 +137,7 @@ import {
   loadLeases,
   loadRecurrence,
   loadSession,
+  manifestFile,
   markAgentIdentityReported,
   readDecisions,
   readRefusals,
@@ -400,6 +405,7 @@ async function resolveBase(
   repoRoot: string,
   config: RepoConfig,
   explicit?: string,
+  cache: BaseReferenceCache = baseReferenceCache(repoRoot),
 ): Promise<EffectiveBase> {
   return resolveEffectiveBase({
     exec: dependencies.exec,
@@ -407,7 +413,7 @@ async function resolveBase(
     configBase: config.baseBranch,
     // Straight through, not conditionally spread -- see `EffectiveBaseOptions`.
     explicit,
-    cache: baseReferenceCache(repoRoot),
+    cache,
   });
 }
 
@@ -1859,6 +1865,99 @@ async function sanctionCommand(
     dependencies.stderr(`${line}\n`);
   }
   return 0;
+}
+
+/**
+The manifest `fixer-check` was named, or the one line saying why it cannot be.
+*/
+type NamedManifest =
+  | { id: string; manifest: Violation[]; refusal?: undefined }
+  | { refusal: string };
+
+/**
+ * The manifest `fixer-check` was named, or the one line saying why it cannot
+ * be used. The path is resolved against the git root, as the pointer that
+ * printed it was, and must name a manifest in this checkout's own state
+ * directory: the command reads nothing else on an argument's strength.
+ */
+function namedManifest(
+  repoRoot: string,
+  rest: readonly string[],
+): NamedManifest {
+  const [argument, ...extra] = rest;
+  if (argument === undefined || extra.length > 0) {
+    return {
+      refusal:
+        `${FIXER_CHECK_COMMAND} takes one argument, the manifest path its ` +
+        `pointer printed.`,
+    };
+  }
+  const resolved = path.resolve(repoRoot, argument);
+  const id = path.basename(resolved, '.last.json');
+  if (resolved !== manifestFile(stateDirectory(repoRoot), id)) {
+    return {
+      refusal:
+        `${argument} is not a manifest in this checkout's state directory; ` +
+        `refusing to read it.`,
+    };
+  }
+  const { parsed } = readJsonFile(resolved);
+  if (!Array.isArray(parsed)) {
+    return { refusal: `no readable violations manifest at ${argument}.` };
+  }
+  return { id, manifest: parsed.filter((entry) => isViolation(entry)) };
+}
+
+function recordNothing(): void {
+  // fixer-check writes no guardrails state, a remembered base included.
+}
+
+/**
+ * The base-reference cache with its writes dropped: fixer-check reads a
+ * remembered base and records none. A stale entry costs it one `gh` call.
+ */
+function readOnlyBaseCache(repoRoot: string): BaseReferenceCache {
+  return { read: baseReferenceCache(repoRoot).read, write: recordNothing };
+}
+
+/**
+ * `fixer-check <manifest>` (#287): re-run the checks behind one manifest and
+ * print what is still there and what is new. Read-only: it goes through
+ * `runFixerCheck` alone, never a gate, so it writes no manifest, marker,
+ * lease, decision, run-log row or clone record. Exit 0 when both lists are
+ * empty, 1 when either is not, 2 when the manifest cannot be used.
+ */
+async function fixerCheckCommand(
+  dependencies: CliDependencies,
+  rest: string[],
+): Promise<number> {
+  const repoRoot = await commandRepoRoot(dependencies);
+  const named = namedManifest(repoRoot, rest);
+  if (named.refusal !== undefined) {
+    dependencies.stderr(`guardrails: ${named.refusal}\n`);
+    return 2;
+  }
+  const config = loadConfig(repoRoot);
+  // Quiet, as the hook rungs resolve it: a fixer reads the report on stdout.
+  const base = await resolveBase(
+    dependencies,
+    repoRoot,
+    config,
+    undefined,
+    readOnlyBaseCache(repoRoot),
+  );
+  const report = await runFixerCheck({
+    exec: dependencies.exec,
+    repoRoot,
+    baseBranch: base.base,
+    rung: manifestRung(named.id),
+    manifestId: named.id,
+    manifest: named.manifest,
+    settings: verifySettingsOf(config),
+    resolveBin: binResolver(repoRoot),
+  });
+  dependencies.stdout(report.text);
+  return report.stillThere.length > 0 || report.introduced.length > 0 ? 1 : 0;
 }
 
 /**
@@ -3314,6 +3413,7 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['lock', lockCommand],
   ['preflight', preflightCommand],
   ['swift-mutate', swiftMutateCommand],
+  [FIXER_CHECK_COMMAND, fixerCheckCommand],
 ]);
 
 export async function runCommand(
@@ -3378,6 +3478,7 @@ export async function runCommand(
           '       [--base=<ref>]\n' +
           '  verify [--base=<ref>]\n' +
           '  sanction [--from=<violations manifest>]\n' +
+          '  fixer-check <manifest>\n' +
           `  ${SHIP_USAGE}\n` +
           '  preflight [--mode=hook]\n' +
           '  lock [--timeout=<seconds>] -- <cmd> [args…]\n' +

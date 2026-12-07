@@ -240,6 +240,41 @@ describe('which analyzers run', () => {
     expect(report.ran).toEqual(['eslint', 'tsc', 'knip']);
   });
 
+  it('runs npm-peers for an npm finding, and counts the finding as re-checked', async () => {
+    // npm-peers files its findings as `tool: 'npm'`, the binary it runs.
+    const runs: string[] = [];
+    const peer = violation('package.json', 1, 'npm/invalid-peer', 'npm');
+    const pack = recordingPack(['eslint', 'npm-peers'], runs);
+    const { exec } = fakeExec();
+    const report = await check(
+      {
+        manifest: [peer],
+        packs: [
+          {
+            ...pack,
+            analyzers: pack.analyzers.map((analyzer) =>
+              analyzer.tool === 'npm-peers'
+                ? {
+                    ...analyzer,
+                    run: () => {
+                      runs.push('npm-peers');
+                      return Promise.resolve([peer]);
+                    },
+                  }
+                : analyzer,
+            ),
+          },
+        ],
+      },
+      exec,
+    );
+    expect(runs).toEqual(['eslint', 'npm-peers']);
+    expect(report.notRechecked).toEqual([]);
+    expect(lines(report.stillThere)).toEqual([
+      'package.json:1 npm/invalid-peer',
+    ]);
+  });
+
   it('keeps a manifest tool the repository turned off, off', async () => {
     const { exec, calls } = fakeExec();
     await check(

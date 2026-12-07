@@ -24,6 +24,7 @@ import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import type { Dialect } from '../src/hook-io.js';
 import { isRecord } from '../src/is-record.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
+import { runLogPath } from '../src/run-log.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
 import { gateFailures } from '../src/ship.js';
 import {
@@ -9926,5 +9927,289 @@ describe('the commit gate stands down for a shell-locked caller (#287)', () => {
     const output = out.join('');
     expect(output).toContain('deny');
     expect(output).toContain('capability-lock');
+  });
+});
+
+function writeManifest(id: string, violations: readonly Violation[]): void {
+  writeViolations(stateDirectory(root), id, violations);
+}
+
+describe('runCommand — fixer-check (#287)', () => {
+  let calls: string[];
+
+  /**
+   * An exec that records every call. eslint reports `no-console` on
+   * `src/foo.ts` when `isDirty`; every other tool answers clean.
+   */
+  function fixerExec(isDirty: boolean): Exec {
+    const eslint = JSON.stringify([
+      {
+        filePath: path.join(root, 'src/foo.ts'),
+        messages: isDirty
+          ? [
+              {
+                ruleId: 'no-console',
+                severity: 2,
+                message: 'Unexpected console.',
+                line: 1,
+              },
+            ]
+          : [],
+      },
+    ]);
+    return (command, args) => {
+      const line = [command, ...args].join(' ');
+      calls.push(line);
+      if (line === 'git rev-parse --abbrev-ref HEAD') {
+        return Promise.resolve(ok('feature'));
+      }
+      if (command === 'gh') {
+        return Promise.resolve({ stdout: '', stderr: 'no pr', code: 1 });
+      }
+      if (line.includes('--name-only')) {
+        return Promise.resolve(ok('src/foo.ts'));
+      }
+      if (line.includes('eslint')) return Promise.resolve(ok(eslint));
+      return Promise.resolve(ok(''));
+    };
+  }
+
+  beforeEach(() => {
+    calls = [];
+    mkdirSync(path.join(root, '.git'));
+    mkdirSync(path.join(root, 'src'));
+    writeFileSync(path.join(root, 'src', 'foo.ts'), 'console.log(1);\n');
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({ baseBranch: 'main', analyzers: { stryker: 'off' } }),
+    );
+    writeManifest('sid-commit', [{ ...violation('src/foo.ts'), line: 1 }]);
+  });
+
+  it('is listed in the usage', async () => {
+    await runCommand('nope', [], dependencies());
+    expect(errors.join('')).toContain('  fixer-check <manifest>\n');
+  });
+
+  it.each([
+    ['no argument', [], 'one argument'],
+    ['two arguments', [COMMIT_PATH, STOP_PATH], 'one argument'],
+    [
+      'a path outside the state directory',
+      ['src/sid-commit.last.json'],
+      'not a manifest',
+    ],
+    [
+      'a path into another checkout',
+      ['../other/.guardrails/state/sid-commit.last.json'],
+      'not a manifest',
+    ],
+    [
+      'a file in the state directory that is no manifest',
+      ['.guardrails/state/sid.json'],
+      'not a manifest',
+    ],
+    [
+      'a manifest that is missing',
+      ['.guardrails/state/gone.last.json'],
+      'no readable violations manifest',
+    ],
+  ])(
+    'exits 2 with one line and spawns nothing for %s',
+    async (_label, rest, why) => {
+      writeFileSync(path.join(stateDirectory(root), 'sid.json'), '{}');
+      const code = await runCommand(
+        'fixer-check',
+        rest,
+        dependencies({ exec: fixerExec(true) }),
+      );
+      expect(code).toBe(2);
+      expect(errors.join('')).toMatch(/^guardrails: [^\n]+\n$/);
+      expect(errors.join('')).toContain(why);
+      expect(out.join('')).toBe('');
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it('exits 2 for a manifest-named file that holds no violations list', async () => {
+    writeFileSync(
+      path.join(stateDirectory(root), 'odd.last.json'),
+      JSON.stringify({ not: 'a manifest' }),
+    );
+    const code = await runCommand(
+      'fixer-check',
+      ['.guardrails/state/odd.last.json'],
+      dependencies({ exec: fixerExec(true) }),
+    );
+    expect(code).toBe(2);
+    expect(errors.join('')).toMatch(/^guardrails: [^\n]+\n$/);
+    expect(errors.join('')).toContain('no readable violations manifest');
+    expect(calls).toEqual([]);
+  });
+
+  it('exits 2 for a manifest in another repository, named absolutely', async () => {
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'fixer-check-other-'));
+    try {
+      writeViolations(stateDirectory(elsewhere), 'sid-commit', [
+        violation('src/foo.ts'),
+      ]);
+      const code = await runCommand(
+        'fixer-check',
+        [path.join(elsewhere, COMMIT_PATH)],
+        dependencies({ exec: fixerExec(true) }),
+      );
+      expect(code).toBe(2);
+      expect(calls).toEqual([]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it('exits 1 and prints the report to stdout when a finding is still there', async () => {
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: fixerExec(true) }),
+    );
+    expect(code).toBe(1);
+    const report = out.join('');
+    expect(report).toContain('still there (1):');
+    expect(report).toContain('src/foo.ts:1 [no-console]');
+    expect(report).toContain('new since the manifest (0):');
+    expect(errors.join('')).toBe('');
+  });
+
+  it('exits 0 when the manifest’s findings are gone and nothing is new', async () => {
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: fixerExec(false) }),
+    );
+    expect(code).toBe(0);
+    expect(out.join('')).toContain('still there (0):');
+    expect(errors.join('')).toBe('');
+  });
+
+  it('drops manifest entries that are not violations before it checks anything', async () => {
+    writeFileSync(
+      path.join(stateDirectory(root), 'mixed-commit.last.json'),
+      JSON.stringify([
+        'junk',
+        { file: 'src/foo.ts', ruleId: 'no-console' },
+        { ...violation('src/foo.ts'), line: 1 },
+      ]),
+    );
+    const code = await runCommand(
+      'fixer-check',
+      ['.guardrails/state/mixed-commit.last.json'],
+      dependencies({ exec: fixerExec(true) }),
+    );
+    expect(code).toBe(1);
+    expect(out.join('')).toContain('still there (1):');
+    expect(out.join('')).not.toContain('not re-checked here');
+  });
+
+  it('exits 1 when the only finding is new since the manifest', async () => {
+    writeManifest('sid-commit', [
+      { ...violation('src/foo.ts'), ruleId: 'TS2304', tool: 'tsc', line: 5 },
+    ]);
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: fixerExec(true) }),
+    );
+    expect(code).toBe(1);
+    expect(out.join('')).toContain('still there (0):');
+    expect(out.join('')).toContain('new since the manifest (1):');
+  });
+
+  it('holds the run to the manifest’s rung: a commit manifest reads the index', async () => {
+    await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: fixerExec(false) }),
+    );
+    expect(calls.some((call) => call.includes('--cached'))).toBe(true);
+  });
+
+  it('reads a Stop manifest over the branch, not the index', async () => {
+    writeManifest('sid', [{ ...violation('src/foo.ts'), line: 1 }]);
+    await runCommand(
+      'fixer-check',
+      [STOP_PATH],
+      dependencies({ exec: fixerExec(false) }),
+    );
+    expect(calls.some((call) => call.includes('--cached'))).toBe(false);
+  });
+
+  it('resolves the path against the git root, from a subdirectory', async () => {
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ cwd: path.join(root, 'src'), exec: fixerExec(true) }),
+    );
+    expect(code).toBe(1);
+    expect(out.join('')).toContain('src/foo.ts:1 [no-console]');
+  });
+
+  it('writes nothing: every state file is byte-identical, and no run log appears', async () => {
+    const directory = stateDirectory(root);
+    writeFileSync(path.join(directory, 'sid-commit.pre-fix.json'), '[]');
+    saveSession(directory, 'sid', {
+      attempts: 1,
+      ruleCounts: {},
+      corrected: [],
+    });
+    writeFileSync(path.join(directory, 'leases.json'), '{"leases":[]}\n');
+    writeFileSync(path.join(directory, 'decisions.jsonl'), '{"v":1}\n');
+    writeFileSync(
+      path.join(directory, 'clean-tree.json'),
+      '{"fingerprint":"x"}',
+    );
+    writeFileSync(
+      path.join(directory, 'push-pass.json'),
+      '{"fingerprint":"x","base":"main"}',
+    );
+    // Stale, so resolving the base asks again and would record the answer.
+    writeFileSync(
+      path.join(directory, 'base-refs.json'),
+      JSON.stringify({ feature: { base: null, at: 0 } }),
+    );
+    saveCloneRecord(directory, 'sid-commit', [
+      {
+        lineCount: 3,
+        isReported: false,
+        instances: [
+          { file: 'src/foo.ts', start: 1, end: 3, blob: 'OLD' },
+          { file: 'src/bar.ts', start: 1, end: 3, blob: 'SAME' },
+        ],
+      },
+    ]);
+    const lock = path.join(root, 'gate.lock');
+    const before = snapshotTree(directory);
+
+    await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({
+        exec: fixerExec(true),
+        env: { GUARDRAILS_GATE_LOCK: lock },
+      }),
+    );
+
+    expect(calls).toContain('gh pr view --json baseRefName');
+    expect(snapshotTree(directory)).toEqual(before);
+    expect(existsSync(runLogPath(lock))).toBe(false);
+  });
+
+  it('refuses to run from an install resolved outside the checkout', async () => {
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ selfPath: ELSEWHERE_CLI, exec: fixerExec(true) }),
+    );
+    expect(code).not.toBe(0);
+    expect(errors.join('')).toContain(ELSEWHERE_CLI);
+    expect(calls).toEqual([]);
   });
 });

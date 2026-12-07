@@ -37,6 +37,20 @@ Run whatever the manifest names, because a fix in one file can break another.
 */
 const ALWAYS_RUN = ['eslint', 'tsc'];
 
+/**
+ * The analyzer behind a finding whose `tool` is not the analyzer's name.
+ * `npm-peers` files its findings as `npm`, the binary it runs; the parity
+ * goldens and the pointers read that field, so it is mapped here rather than
+ * renamed.
+ */
+const ANALYZER_OF_TOOL: ReadonlyMap<string, string> = new Map([
+  ['npm', 'npm-peers'],
+]);
+
+function analyzerOf(violation: Violation): string {
+  return ANALYZER_OF_TOOL.get(violation.tool) ?? violation.tool;
+}
+
 const MAX_LISTED = 15;
 
 const MAX_MESSAGE = 200;
@@ -114,7 +128,7 @@ function analyzerModes(
 ): Record<string, AnalyzerMode> {
   const runSet = new Set([
     ...ALWAYS_RUN,
-    ...input.manifest.map((violation) => violation.tool),
+    ...input.manifest.map((violation) => analyzerOf(violation)),
   ]);
   if (hasCloneRecord) runSet.add('dupes');
   const modes: Record<string, AnalyzerMode> = {
@@ -303,7 +317,7 @@ export async function runFixerCheck(
   );
   const ran = result.analyzers.ran.map((run) => run.tool);
   const isRechecked = (violation: Violation): boolean =>
-    ran.includes(violation.tool);
+    ran.includes(analyzerOf(violation));
   const report = {
     ran,
     ...split(
