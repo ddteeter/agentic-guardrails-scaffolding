@@ -72,7 +72,7 @@ import {
   proposeSanctions,
 } from './sanction-proposal.js';
 import { readJsonFile } from './json-file.js';
-import { FIXER_CHECK_COMMAND } from './fixer-check-line.js';
+import { FIXER_CHECK_COMMAND, fixerCheckNote } from './fixer-check-line.js';
 import { runFixerCheck } from './fixer-check.js';
 import {
   type Dialect,
@@ -722,6 +722,10 @@ function commitPointer(
   }
   const staged = index === '' ? '' : ` ${index}${HOOK_ORDER_NOTE}`;
   const deferred = deferredMutationNote(violations);
+  // A block with no session opened no loop, so its line would be denied.
+  const checkNote = delegation.isLoopOpen
+    ? fixerCheckNote(delegation.manifestPath)
+    : '';
   const after = deferred === undefined ? '' : ` Also, ${deferred}`;
   if (delegation.waitFor !== undefined) {
     return (
@@ -737,7 +741,7 @@ function commitPointer(
   return (
     `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
     `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.${duplicationNote(violations)}${staged}${after}`
+    `commit again.${checkNote}${duplicationNote(violations)}${staged}${after}`
   );
 }
 

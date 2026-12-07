@@ -23,7 +23,9 @@ import { saveCloneRecord } from '../src/clone-check.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import type { Dialect } from '../src/hook-io.js';
 import { isRecord } from '../src/is-record.js';
+import { fixerCheckNote } from '../src/fixer-check-line.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
+import { collectSessionScope } from '../src/scope.js';
 import { runLogPath } from '../src/run-log.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
 import { gateFailures } from '../src/ship.js';
@@ -5467,6 +5469,14 @@ async function deniedCommitReason(...dialect: string[]): Promise<string> {
 }
 
 /**
+The fixer-check sentence a spawn pointer appends for a session's manifest.
+*/
+const DEFAULT_STOP_NOTE = fixerCheckNote('.guardrails/state/default.last.json');
+const SID_COMMIT_NOTE = fixerCheckNote(
+  '.guardrails/state/sid-commit.last.json',
+);
+
+/**
 An eslint run with one error and two warnings, for a Stop to be blocked by.
 */
 function errorAndWarningsExec(): Exec {
@@ -5509,8 +5519,8 @@ describe('a blocked Stop that also raised warnings', () => {
     };
     expect(
       printed.reason.endsWith(
-        'Then try to stop again. 2 warning(s) did not block and are not in ' +
-          'the manifest: prefer-const ×2.',
+        `Then try to stop again.${DEFAULT_STOP_NOTE} 2 warning(s) did not ` +
+          'block and are not in the manifest: prefer-const ×2.',
       ),
     ).toBe(true);
   });
@@ -5525,7 +5535,8 @@ describe('a gate that names a fixer this checkout has not built', () => {
     generatesFixerAgents();
     const reason = await blockedStopReason();
     expect(reason).toContain(
-      `Then try to stop again.${noDefinitionFor('guardrail-fixer', 'default')}`,
+      `Then try to stop again.${DEFAULT_STOP_NOTE}` +
+        noDefinitionFor('guardrail-fixer', 'default'),
     );
     expect(reason.endsWith('start a new session.')).toBe(true);
   });
@@ -5533,13 +5544,17 @@ describe('a gate that names a fixer this checkout has not built', () => {
   it('adds nothing to a blocked Stop whose fixer is built', async () => {
     generatesFixerAgents(BOTH_FIXERS_BUILT);
     const reason = await blockedStopReason();
-    expect(reason.endsWith('Then try to stop again.')).toBe(true);
+    expect(reason.endsWith(`Then try to stop again.${DEFAULT_STOP_NOTE}`)).toBe(
+      true,
+    );
   });
 
   it('adds nothing to a blocked Stop for a host that loads no Claude agents', async () => {
     generatesFixerAgents();
     const reason = await blockedStopReason('--dialect=copilot');
-    expect(reason.endsWith('Then try to stop again.')).toBe(true);
+    expect(reason.endsWith(`Then try to stop again.${DEFAULT_STOP_NOTE}`)).toBe(
+      true,
+    );
   });
 
   it('tells a denied commit the same', async () => {
@@ -6771,7 +6786,8 @@ describe('a blocked commit while the mutation lock is busy', () => {
     configureBusyLockRepo({});
     const reason = await commitThroughBash(busyLockWithAnError());
     expect(reason).toContain(
-      'then commit again. Also, mutation testing was deferred for 2 file(s) because the mutation ' +
+      `then commit again.${SID_COMMIT_NOTE} Also, mutation testing was ` +
+        'deferred for 2 file(s) because the mutation ' +
         'lock is busy, so this rung did not measure them. The push rung ' +
         'measures them when you ship (`guardrails ship`): do not report ' +
         'the work done before that push has passed, and do not start a ' +
@@ -6854,7 +6870,7 @@ describe('a blocked commit while the mutation lock is busy', () => {
     const reason = await commitThroughBash(busyLockWithAnError());
     expect(reason).toContain('1 violation(s)');
     expect(reason).not.toContain('push rung');
-    expect(reason.endsWith('then commit again.')).toBe(true);
+    expect(reason.endsWith(`then commit again.${SID_COMMIT_NOTE}`)).toBe(true);
   });
 
   it('says it on the hook surface too, where the commit is blocked', async () => {
@@ -7062,7 +7078,7 @@ describe('a commit refused for a partly staged file (guardrails/staged-differs)'
       'guardrails: 2 violation(s), 0 added suppression(s). Written to ' +
         '.guardrails/state/sid-commit.last.json. Do NOT read it. Spawn the ' +
         'guardrail-fixer subagent and give it that path to fix, then commit ' +
-        `again. ${INDEX_REMEDY}${HOOK_ORDER_NOTE}`,
+        `again.${SID_COMMIT_NOTE} ${INDEX_REMEDY}${HOOK_ORDER_NOTE}`,
     );
   });
 
@@ -10211,5 +10227,80 @@ describe('runCommand — fixer-check (#287)', () => {
     expect(code).not.toBe(0);
     expect(errors.join('')).toContain(ELSEWHERE_CLI);
     expect(calls).toEqual([]);
+  });
+});
+
+/**
+ * #287: the pointer that orders a spawn prints the one line the fixer may
+ * run, and that line is one scope-check allows for the same block. Both come
+ * from `manifestPointerPath` and `fixerCheckLine`; this is the guard that
+ * they have not drifted apart.
+ */
+describe('spawn pointers print the line scope-check allows (#287)', () => {
+  it('a Stop block prints the line, and the hook allows it', async () => {
+    const stdin = JSON.stringify({ cwd: root, session_id: 'sid' });
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      dependencies({
+        exec: failingVerifyExec(),
+        readStdin: () => Promise.resolve(stdin),
+      }),
+    );
+    expect(out.join('')).toContain(`pass it on with the path: \`${L}\``);
+    expect(collectSessionScope([root], 'sid', Date.now()).checkLines).toContain(
+      L,
+    );
+  });
+
+  it('a commit block prints the line in its deny reason, and the hook allows it', async () => {
+    const blocking = blockingCommitDependencies('block');
+    const stdin = JSON.stringify({
+      cwd: root,
+      session_id: 'sid',
+      tool_name: 'Bash',
+      tool_input: { command: 'git commit -m x' },
+    });
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...blocking,
+      readStdin: () => Promise.resolve(stdin),
+    });
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { permissionDecisionReason: string };
+    };
+    const reason = printed.hookSpecificOutput.permissionDecisionReason;
+    expect(reason).toContain(
+      'give it that path to fix, then commit again. To check its own edit ' +
+        'the fixer may run exactly this and nothing else; pass it on with ' +
+        `the path: \`${LC}\``,
+    );
+    expect(collectSessionScope([root], 'sid', Date.now()).checkLines).toContain(
+      LC,
+    );
+  });
+
+  it('a commit block with no session prints no line: it opened no loop', async () => {
+    const blocking = blockingCommitDependencies('block');
+    const stdin = JSON.stringify({
+      cwd: root,
+      tool_name: 'Bash',
+      tool_input: { command: 'git commit -m x' },
+    });
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...blocking,
+      readStdin: () => Promise.resolve(stdin),
+    });
+    expect(out.join('')).toContain('then commit again.');
+    expect(out.join('')).not.toContain('fixer-check');
+    expect(
+      collectSessionScope([root], undefined, Date.now()).checkLines,
+    ).toEqual([]);
+  });
+
+  it('the git hook’s pointer prints no line: no loop is open for it', async () => {
+    const blocking = blockingCommitDependencies('block');
+    expect(await runCommand('gate', ['--mode=commit'], blocking)).toBe(1);
+    expect(errors.join('')).toContain('also written to');
+    expect(errors.join('')).not.toContain('fixer-check');
   });
 });

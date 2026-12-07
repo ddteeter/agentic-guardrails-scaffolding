@@ -379,6 +379,12 @@ export interface CommitDelegation {
    * The message itself is the CLI's — this carries the fact, not the wording.
    */
   waitFor?: LeaseOverlap | undefined;
+  /**
+   * Whether this block opened a scope-lock loop (an agent's commit, which
+   * carries a session). Only then does scope-check allow the manifest's
+   * fixer-check line, so only then may the pointer print it (#287).
+   */
+  isLoopOpen: boolean;
 }
 
 interface CommitGateCommon {
@@ -1584,7 +1590,8 @@ async function commitGate(
   // agent's commit (a hook payload carries the session): a developer's commit
   // through `.githooks/pre-commit` spawns no fixer, and a loop opened there
   // would confine whichever session next ran without one.
-  if (options.sessionId !== undefined) {
+  const isLoopOpen = options.sessionId !== undefined;
+  if (isLoopOpen) {
     writeFileSync(snapshotFile(directory, manifestId), '[]');
   }
 
@@ -1622,6 +1629,7 @@ async function commitGate(
       manifestPath,
       fixerAgent,
       waitFor: cycle.overlap,
+      isLoopOpen,
     },
     release,
   };
