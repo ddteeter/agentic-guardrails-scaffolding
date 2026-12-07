@@ -120,7 +120,11 @@ import {
   withoutQuotedHeredocBodies,
   withoutInertStrings,
 } from './shell-command.js';
-import { collectSessionScope, isWithinRepo } from './scope.js';
+import {
+  collectSessionScope,
+  isWithinRepo,
+  type SessionScope,
+} from './scope.js';
 import {
   appendRefusal,
   baseReferenceCache,
@@ -1989,11 +1993,10 @@ function isReportedFixer(input: HookInput): boolean {
 
 /**
  * Whether a missing `agentId` identifies the main thread on this dialect, for
- * this session -- see `isFixerCaller`. A Codex call that carries one is the
- * proof, so it is recorded here for the calls after it.
+ * this session -- see `isFixerCaller`. Read-only: `isAbsenceMainThread` is the
+ * variant that also records what the call proves.
  */
-function isAbsenceMainThread(
-  input: HookInput,
+function isMainThreadWhenAbsent(
   dialect: Dialect,
   directory: string,
   sessionId: string,
@@ -2001,14 +2004,24 @@ function isAbsenceMainThread(
   if (dialect === 'claude') {
     return true;
   }
-  if (dialect !== 'codex') {
-    return false;
-  }
-  const isReported = isAgentIdentityReported(directory, sessionId);
-  if (!isReported && input.agentId !== undefined) {
+  return dialect === 'codex' && isAgentIdentityReported(directory, sessionId);
+}
+
+/**
+ * `isMainThreadWhenAbsent`, recording the proof as it goes: a Codex call that
+ * carries an `agentId` settles the question for the calls after it.
+ */
+function isAbsenceMainThread(
+  input: HookInput,
+  dialect: Dialect,
+  directory: string,
+  sessionId: string,
+): boolean {
+  const isMainThread = isMainThreadWhenAbsent(dialect, directory, sessionId);
+  if (dialect === 'codex' && !isMainThread && input.agentId !== undefined) {
     markAgentIdentityReported(directory, sessionId);
   }
-  return isReported;
+  return isMainThread;
 }
 
 /**
@@ -2056,6 +2069,88 @@ function isConfinedCaller(
   );
 }
 
+/**
+ * Is this caller held to the capability lock (#287)?
+ *
+ * A caller the host names as a fixer always is, whether or not a loop is open:
+ * with none open its allowed set is simply empty. While a loop is open, so is
+ * any caller the scope-lock confines -- on Codex before the session has shown
+ * identity, that is everyone.
+ *
+ * Read-only: it records neither identity nor a heartbeat, so the commit gate
+ * can ask the same question without leaving a trace.
+ */
+function isCapabilityLocked(
+  input: HookInput,
+  dialect: Dialect,
+  repoRoot: string,
+  isLoopOpen: boolean,
+): boolean {
+  if (isReportedFixer(input)) {
+    return true;
+  }
+  return (
+    isLoopOpen &&
+    isFixerCaller(
+      input,
+      isMainThreadWhenAbsent(
+        dialect,
+        stateDirectory(repoRoot),
+        input.sessionId ?? 'default',
+      ),
+    )
+  );
+}
+
+/**
+ * The capability lock's reason for denying this call, or `undefined` when it
+ * allows it (#287).
+ *
+ * A locked caller gets no shell and no MCP, with one exemption: a shell call
+ * whose command is STRICTLY equal to one of `scope.checkLines`. No trimming and
+ * no normalising -- anything that is not the line is not the line. MCP is
+ * never exempt. The reason names the allowed lines, so the fixer learns the
+ * exact spelling from the hook even if the main agent never passed it on.
+ *
+ * Shared by `scope-check` and the commit gate's PreToolUse hook, which both see
+ * a Claude `Bash` call and must give it the same answer.
+ */
+function capabilityDenial(
+  input: HookInput,
+  dialect: Dialect,
+  repoRoot: string,
+  scope: SessionScope,
+): string | undefined {
+  const toolName = input.toolName ?? '';
+  const isShell = SHELL_TOOLS.test(toolName);
+  if (!isShell && !toolName.startsWith('mcp__')) {
+    return undefined;
+  }
+  if (!isCapabilityLocked(input, dialect, repoRoot, scope.active)) {
+    return undefined;
+  }
+  if (isShell && scope.checkLines.includes(input.command ?? '')) {
+    return undefined;
+  }
+  return capabilityReason(scope.checkLines);
+}
+
+/**
+The capability lock's denial, naming the lines a fixer may still run.
+*/
+function capabilityReason(lines: readonly string[]): string {
+  const reason =
+    'Fixer capability-lock: shell and MCP tools are unavailable while a ' +
+    'guardrail fixer is active.';
+  if (lines.length === 0) {
+    return reason;
+  }
+  const quoted = lines.map((line) => `\`${line}\``);
+  return lines.length === 1
+    ? `${reason} The one command available is: ${quoted.join('')}`
+    : `${reason} The one command available is one of: ${quoted.join(', ')}`;
+}
+
 async function scopeCheckCommand(
   dependencies: CliDependencies,
   dialect: Dialect,
@@ -2087,20 +2182,12 @@ async function scopeCheckCommand(
     rules: scope.ruleIds,
     now,
   };
-  // Codex custom agents do not expose a per-agent tool allowlist. While a
-  // fixer manifest is active, the repo-level hook therefore enforces the same
-  // no-shell/no-MCP boundary that Claude and Copilot express declaratively.
-  if (
-    isConfined &&
-    (SHELL_TOOLS.test(input.toolName ?? '') ||
-      (input.toolName?.startsWith('mcp__') ?? false))
-  ) {
-    refuse(
-      refusals,
-      { kind: 'capability', path: undefined },
-      'Fixer capability-lock: shell and MCP tools are unavailable while a ' +
-        'guardrail fixer is active.',
-    );
+  // Codex custom agents do not expose a per-agent tool allowlist, and a fixer
+  // that holds a shell may run only its one check line (#287), so this hook
+  // enforces the no-shell/no-MCP boundary itself.
+  const capability = capabilityDenial(input, dialect, repoRoot, scope);
+  if (capability !== undefined) {
+    refuse(refusals, { kind: 'capability', path: undefined }, capability);
     return;
   }
   // No empty-list guard: both branches below reduce to "no path violates the

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -36,6 +37,7 @@ import {
   leasesFile,
   loadLeases,
   loadSession,
+  markAgentIdentityReported,
   readRefusals,
   saveLeases,
   saveSession,
@@ -9529,5 +9531,271 @@ describe('runCommand — report prints the refusal log (#287)', () => {
     expect(text.indexOf('no gate decisions recorded')).toBeLessThan(
       text.indexOf('guardrails refusal log'),
     );
+  });
+});
+
+const STOP_PATH = '.guardrails/state/sid.last.json';
+const COMMIT_PATH = '.guardrails/state/sid-commit.last.json';
+const L = `npx guardrails-core fixer-check ${STOP_PATH}`;
+const LC = `npx guardrails-core fixer-check ${COMMIT_PATH}`;
+
+/**
+How a shell-shaped call reaches scope-check: the fixer's `Bash` by default.
+*/
+interface LineCall {
+  readonly identity?: Readonly<Record<string, string>>;
+  readonly toolName?: string;
+  readonly dialect?: Dialect;
+}
+
+/**
+Run scope-check on one call carrying `command`, and return what it printed.
+*/
+async function lineCheck(
+  command: unknown,
+  call: LineCall = {},
+): Promise<string> {
+  const stdin = JSON.stringify({
+    session_id: 'sid',
+    cwd: root,
+    tool_name: call.toolName ?? 'Bash',
+    tool_input: command === undefined ? {} : { command },
+    ...(call.identity ?? FIXER_IDENTITY),
+  });
+  out.length = 0;
+  await runCommand(
+    'scope-check',
+    [`--dialect=${call.dialect ?? 'claude'}`],
+    dependencies({ readStdin: () => Promise.resolve(stdin) }),
+  );
+  return out.join('');
+}
+
+/**
+ * What a scope-check call said, and the refusal rows it left: `said` is
+ * `capability-lock` for that denial, else the raw output.
+ */
+function verdict(output: string): { said: string; rows: string[] } {
+  return {
+    said:
+      output.includes('deny') && output.includes('capability-lock')
+        ? 'capability-lock'
+        : output,
+    rows: refusals().map(
+      (row) => `${row.kind}:${row.path ?? '-'}:${row.session}`,
+    ),
+  };
+}
+
+async function lineVerdict(
+  command: unknown,
+  call: LineCall = {},
+): Promise<{ said: string; rows: string[] }> {
+  return verdict(await lineCheck(command, call));
+}
+
+const DENIED = { said: 'capability-lock', rows: ['capability:-:sid'] };
+const ALLOWED = { said: '', rows: [] };
+const MAIN_THREAD = { identity: {} };
+
+function clearRefusals(): void {
+  rmSync(path.join(stateDirectory(root), 'refusals.jsonl'), { force: true });
+}
+
+describe('scope-check allows one shell line (#287)', () => {
+  describe('with the session Stop loop open', () => {
+    beforeEach(() => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+    });
+
+    it('allows the line exactly as the pointer prints it', async () => {
+      expect(await lineVerdict(L)).toEqual(ALLOWED);
+    });
+
+    it.each([
+      ['a leading space', ` ${L}`],
+      ['a trailing space', `${L} `],
+      ['a trailing newline', `${L}\n`],
+      ['a tab in place of a space', L.replace(' ', '\t')],
+      ['two spaces after npx', L.replace('npx ', 'npx  ')],
+      ['&& ls', `${L} && ls`],
+      ['; ls', `${L}; ls`],
+      ['| tee out', `${L} | tee out`],
+      ['> out', `${L} > out`],
+      ['2>&1', `${L} 2>&1`],
+      ['a trailing &', `${L} &`],
+      ['|| true', `${L} || true`],
+      ['a subshell', `(${L})`],
+      ['a command substitution', `$(${L})`],
+      ['backticks', `\`${L}\``],
+      ['an env assignment', `FOO=1 ${L}`],
+      ['env', `env ${L}`],
+      ['time', `time ${L}`],
+      ['timeout', `timeout 60 ${L}`],
+      ['cd into a subdirectory', `cd sub && ${L}`],
+      ['cd elsewhere', `cd /elsewhere && ${L}`],
+      ['a ./ path', `npx guardrails-core fixer-check ./${STOP_PATH}`],
+      [
+        'a double-quoted path',
+        `npx guardrails-core fixer-check "${STOP_PATH}"`,
+      ],
+      [
+        'a single-quoted path',
+        `npx guardrails-core fixer-check '${STOP_PATH}'`,
+      ],
+      [
+        'a doubled separator',
+        'npx guardrails-core fixer-check .guardrails//state/sid.last.json',
+      ],
+      ['another case', L.toUpperCase()],
+      ['--json', `${L} --json`],
+      ['an extra argument', `${L} extra`],
+      [
+        'the hook form',
+        `node -e "import('guardrails-core/cli')" guardrails fixer-check ${STOP_PATH}`,
+      ],
+      [
+        'the cli.mjs form',
+        `node ./node_modules/guardrails-core/dist/cli.mjs fixer-check ${STOP_PATH}`,
+      ],
+      ['a guardrails bin', `guardrails fixer-check ${STOP_PATH}`],
+      ['npx --yes', `npx --yes guardrails-core fixer-check ${STOP_PATH}`],
+      [
+        'a path outside the state directory',
+        'npx guardrails-core fixer-check src/sid.last.json',
+      ],
+      [
+        'a path into another checkout',
+        'npx guardrails-core fixer-check ../other/.guardrails/state/sid.last.json',
+      ],
+      ['the commit line, whose loop is not open', LC],
+      ['missing', undefined],
+      ['a number', 42],
+      ['an argv array', ['npx', 'guardrails-core', 'fixer-check', STOP_PATH]],
+    ])('denies the line with %s', async (_label, command) => {
+      expect(await lineVerdict(command)).toEqual(DENIED);
+    });
+
+    it('denies the line with an absolute path', async () => {
+      const absolute = path.join(root, STOP_PATH);
+      expect(
+        await lineVerdict(`npx guardrails-core fixer-check ${absolute}`),
+      ).toEqual(DENIED);
+    });
+
+    it('denies the line for another session’s open manifests', async () => {
+      writeActiveViolations('other', [violation('src/a.ts')]);
+      writeActiveViolations('other-commit', [violation('src/a.ts')]);
+      expect(
+        await lineVerdict(
+          'npx guardrails-core fixer-check .guardrails/state/other.last.json',
+        ),
+      ).toEqual(DENIED);
+      clearRefusals();
+      expect(
+        await lineVerdict(
+          'npx guardrails-core fixer-check .guardrails/state/other-commit.last.json',
+        ),
+      ).toEqual(DENIED);
+    });
+
+    it('never exempts an MCP tool, even one carrying the line', async () => {
+      expect(await lineVerdict(L, { toolName: 'mcp__x__run' })).toEqual(DENIED);
+    });
+
+    it('names the line in the denial', async () => {
+      expect(await lineCheck('ls')).toContain(
+        `The one command available is: \`${L}\``,
+      );
+    });
+
+    it('allows the Claude main thread any shell command', async () => {
+      expect(await lineVerdict('ls', MAIN_THREAD)).toEqual(ALLOWED);
+      expect(await lineVerdict('git status', MAIN_THREAD)).toEqual(ALLOWED);
+    });
+
+    it('allows a subagent of another type any shell command', async () => {
+      const sibling = { agent_id: 'sib', agent_type: 'general-purpose' };
+      expect(await lineVerdict('ls', { identity: sibling })).toEqual(ALLOWED);
+    });
+
+    it('confines a Codex caller whose session has not shown identity, line excepted', async () => {
+      const codex = { ...MAIN_THREAD, dialect: 'codex' } as const;
+      expect(await lineVerdict('git status', codex)).toEqual(DENIED);
+      clearRefusals();
+      expect(await lineVerdict(L, codex)).toEqual(ALLOWED);
+    });
+
+    it('frees the Codex main thread once the session has shown identity', async () => {
+      await lineCheck(L, { dialect: 'codex' });
+      expect(isAgentIdentityReported(stateDirectory(root), 'sid')).toBe(true);
+      expect(
+        await lineVerdict('git status', { ...MAIN_THREAD, dialect: 'codex' }),
+      ).toEqual(ALLOWED);
+    });
+  });
+
+  it('allows both lines when the Stop and commit loops are open', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    writeActiveViolations('sid-commit', [violation('src/b.ts')]);
+    expect(await lineVerdict(L)).toEqual(ALLOWED);
+    expect(await lineVerdict(LC)).toEqual(ALLOWED);
+    expect(await lineCheck('ls')).toContain(
+      `The one command available is one of: \`${L}\`, \`${LC}\``,
+    );
+  });
+
+  it('reads no identity record on a dialect that is neither claude nor codex', async () => {
+    // Copilot never writes one; one left by a Codex run in the same checkout
+    // must not free a Copilot caller that reports no identity.
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    markAgentIdentityReported(stateDirectory(root), 'sid');
+    expect(
+      await lineVerdict('ls', { ...MAIN_THREAD, dialect: 'copilot' }),
+    ).toEqual(DENIED);
+  });
+
+  it('denies the line of a manifest whose marker is gone', async () => {
+    writeViolations(stateDirectory(root), 'sid', [violation('src/a.ts')]);
+    expect(await lineVerdict(L)).toEqual(DENIED);
+  });
+
+  it('denies the commit line once its marker is older than the lease', async () => {
+    writeActiveViolations('sid-commit', [violation('src/a.ts')]);
+    const marker = path.join(stateDirectory(root), 'sid-commit.pre-fix.json');
+    const old = new Date(Date.now() - 31 * 60 * 1000);
+    utimesSync(marker, old, old);
+    expect(await lineVerdict(LC)).toEqual(DENIED);
+  });
+
+  it('denies a host-named fixer every shell call when no loop is open', async () => {
+    const output = await lineCheck('ls');
+    expect(verdict(output)).toEqual(DENIED);
+    expect(output).not.toContain('command available');
+  });
+
+  it('denies a host-named fixer MCP when no loop is open', async () => {
+    expect(await lineVerdict(undefined, { toolName: 'mcp__x__run' })).toEqual(
+      DENIED,
+    );
+  });
+
+  it('leaves a Codex caller alone when no loop is open', async () => {
+    expect(
+      await lineVerdict('ls', { ...MAIN_THREAD, dialect: 'codex' }),
+    ).toEqual(ALLOWED);
+  });
+
+  it('still denies a host-named fixer when the state directory is unreadable', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const directory = stateDirectory(root);
+    chmodSync(directory, 0o000);
+    try {
+      const output = await lineCheck('ls');
+      expect(output).toContain('deny');
+      expect(output).toContain('capability-lock');
+    } finally {
+      chmodSync(directory, 0o755);
+    }
   });
 });
