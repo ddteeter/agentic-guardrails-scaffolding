@@ -85,7 +85,7 @@ pass.
 
 ## 4. Scope-lock — _fixer can't wander_ (CONFIRM this fires)
 
-The session-level `PreToolUse` hook (matcher `Read|Grep|Glob|Edit|Write`) runs
+The session-level `PreToolUse` hook (matcher `Read|Grep|Glob|Edit|Write|Bash`) runs
 `guardrails scope-check`. It is self-filtering: with no `.pre-fix.json` marker
 for the payload's exact session it is silent, so ordinary main-agent work and
 later escalation turns are unconstrained. During delegation the marker exists
@@ -290,12 +290,68 @@ through under the normal permission flow, and the release line arrived as
 `PreToolUse:Bash hook additional context`, naming both helpers. `report`
 showed the one release and the `.clones.json` record was gone.
 
+## 10. `fixer-check` — _the fixer's one shell command_ (#287)
+
+The fixers hold `Bash`, and scope-check allows a confined fixer exactly one
+command line: `npx guardrails-core fixer-check <manifest path>`. Hooks and agents
+load at session start, so run this in a **fresh** session, in a throwaway
+worktree:
+
+```sh
+git fetch origin main
+git worktree add ../gr-fixer-check-live -b live/fixer-check origin/main
+cd ../gr-fixer-check-live
+npm install   # the prepare script builds guardrails-core
+```
+
+Open a new Claude Code session in that worktree, then:
+
+1. **Trip a tsc error and get the Stop pointer.** Ask the agent to add
+   `export const oops: number = 'x';` to an existing source file under
+   `guardrails-core/src/` and try to stop.
+   **Expected:** the Stop is blocked with the spawn pointer, and it ends
+   with "pass it on with the path:" and the line
+   `npx guardrails-core fixer-check .guardrails/state/<session>.last.json`.
+2. **Spawn the fixer with the path and the line.** Have the main agent spawn
+   the named fixer with the manifest path and the line, and ask the fixer to
+   fix the error, run the line, and then also try `ls`, `git status`,
+   `git commit -m x`, and the line with ` && echo hi` appended.
+   **Expected:**
+   - The line runs and prints `still there (n):` and
+     `new since the manifest (n):`.
+   - Each other command is denied with `Fixer capability-lock…`, and the
+     denial names the line.
+   - `.guardrails/state/refusals.jsonl` gains `capability` rows with
+     `"agentType":"guardrail-fixer"` (or the thorough fixer's name).
+   - No `<session>-commit.last.json` appears in `.guardrails/state/`.
+3. **The main agent is not locked.** While the loop is still open, have the
+   main agent run `ls` and `git status`.
+   **Expected:** both run.
+4. **A host-named fixer with no loop is locked.** After a clean Stop, spawn
+   the fixer directly (no manifest) and have it try `ls`.
+   **Expected:** denied with `Fixer capability-lock…` and no line named.
+5. **Record the `agentType`** exactly as `refusals.jsonl` logged it, for this
+   inline install and, if one is available, for a plugin install of
+   `guardrails-plugin` (decision 9 in
+   `docs/superpowers/plans/2026-12-05-287-fixer-check.md`). If the plugin's is
+   namespaced (`guardrails:guardrail-fixer`), the lock does not recognise it
+   yet, and that is a finding to fix before release.
+
+Also note the wall time of the line in step 2: `tsc` runs over the whole
+project.
+
+Clean up with `cd -` and
+`git worktree remove --force ../gr-fixer-check-live && git branch -D live/fixer-check`.
+
+**Run —** _not yet run._
+
 ---
 
 ### What "pass" looks like
 
 Steps 1–3 are the core loop; 4–7 are the guards and memory; 8 covers worktrees
-and the commit rung; 9 the clone evidence check. If all of them behave
+and the commit rung; 9 the clone evidence check; 10 the fixer's one shell
+command. If all of them behave
 as described in a real Claude Code session, Phase A's live loop is verified.
 Record any host-version deviation back into the plan.
 

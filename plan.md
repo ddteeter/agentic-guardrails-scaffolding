@@ -429,6 +429,27 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **A fixer can check its own edit (#287 PR 2a, 2026-12-07).**
+  `npx guardrails-core fixer-check <manifest>` re-runs eslint, tsc and the
+  manifest's analyzers (never mutation testing) and prints what is still
+  there and what is new. A confined fixer may run exactly that line, and the
+  spawn pointers print it. This answers the "no shell to re-run the scan"
+  half of the GR-10 entry below. Open before release:
+  - Live-loop step 10 has not been run (`docs/live-loop-verification.md`),
+    including the `agentType` a plugin install reports (decision 9 of
+    `docs/superpowers/plans/2026-12-05-287-fixer-check.md`).
+  - The Copilot identity probe (`docs/copilot-live-loop-verification.md`
+    §6) gates the release and PR 2b.
+  - **Found while building it:** fixer-check keeps only findings in the
+    manifest's files, so an analyzer that crashed (its
+    `guardrails/analyzer-failed` finding names `package.json`) leaves both
+    lists empty. The gate's re-verify still catches it, but the fixer reads
+    an empty report. Candidate: report a failed analyzer on its own line.
+  - **Fixed while building it:** npm-peers files its findings as tool
+    `npm`, so fixer-check did not run it for them and listed them as not
+    re-checked; it now maps the tool to its analyzer. And a commit block
+    with no session opens no loop, so its pointer no longer prints a line
+    the hook would deny.
 - **A fixer read a current manifest as stale, and did nothing
   (2026-11-27, open; the Swift-pack lane, GR-10).** A
   `fallow/code-duplication` finding named two lines of one file. fallow
