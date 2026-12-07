@@ -123,6 +123,10 @@
     {
       "key": "guardrails-core/src/clone-evidence.ts|mutation-suppress|// Stryker disable next-line ArrayDeclaration",
       "reason": "Proven-equivalent mutant; equivalence argument recorded at the site. maskNonCode's brace stack is read only by trackBrace, as pop() === 'template'. An entry seeded at the bottom is popped only when the stack would otherwise be empty, where undefined and the placeholder both fail that comparison and leave the stack empty."
+    },
+    {
+      "key": "guardrails-core/src/fixer-check.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
+      "reason": "False clone of the #266 class, approved by the developer for #287 PR 2a. fallow matched the tail of FixerCheckInput plus FixerCheckReport against GateConfig plus GateInput in gate-decision.ts: two runs of documented interface fields with nothing in common but their shape, which will diverge. The directive sits on the clone's first line (baseBranch). It costs clone detection on that one declaration run; a real future copy of it would not be reported. Remove it if #266 makes type-only clones advisory."
     }
   ],
   "distribution": "solo",
