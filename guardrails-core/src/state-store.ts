@@ -46,6 +46,16 @@ export function manifestFile(directory: string, sessionId: string): string {
   return path.join(directory, `${sessionId}.last.json`);
 }
 
+/**
+ * The manifest's path as a pointer prints it: relative to the checkout whose
+ * state directory holds it. The scope-check hook builds the one shell line a
+ * fixer may run from this same function (#287), so the line a pointer hands
+ * out and the line the hook allows cannot drift apart.
+ */
+export function manifestPointerPath(repoRoot: string, id: string): string {
+  return path.relative(repoRoot, manifestFile(stateDirectory(repoRoot), id));
+}
+
 const AGENT_IDENTITY_SUFFIX = '.identity.json';
 
 /**

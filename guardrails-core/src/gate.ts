@@ -70,7 +70,7 @@ import {
   loadPushPass,
   loadRecurrence,
   loadSession,
-  manifestFile,
+  manifestPointerPath,
   type PushPass,
   saveCleanTree,
   saveLeases,
@@ -1058,10 +1058,7 @@ async function stopGate(
   const snapshotPath = snapshotFile(directory, sessionId);
   const isHadSnapshot = existsSync(snapshotPath);
   const baseline = readSnapshot(snapshotPath);
-  const manifestPath = path.relative(
-    repoRoot,
-    manifestFile(directory, sessionId),
-  );
+  const manifestPath = manifestPointerPath(repoRoot, sessionId);
 
   const diff = await workingDiff(options);
   if (diff.unreadable !== undefined) {
@@ -1535,10 +1532,7 @@ async function commitGate(
   // `guardrails/mutation-deferred` warnings that say "Nothing to do".
   const blocking = blockingViolations(guided);
   const isBlocked = blocking.length > 0 || findings.length > 0;
-  const manifestPath = path.relative(
-    options.repoRoot,
-    manifestFile(directory, manifestId),
-  );
+  const manifestPath = manifestPointerPath(options.repoRoot, manifestId);
   const owner = `commit:${manifestId}`;
   if (!isBlocked) {
     // Nothing written on a pass, deliberately: a stale manifest left behind is

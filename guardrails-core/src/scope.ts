@@ -22,9 +22,11 @@
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { fixerCheckLine } from './fixer-check-line.js';
 import { readJsonFile } from './json-file.js';
 import { LEASE_TTL_MS } from './state.js';
-import { stateDirectory } from './state-store.js';
+import { manifestPointerPath, stateDirectory } from './state-store.js';
+import type { Rung } from './verify/analyzer-policy.js';
 import { isViolation, type Violation } from './violation.js';
 
 /**
@@ -93,6 +95,11 @@ export interface ManifestScope {
   Whether any manifest exists at all — distinct from an empty `files`.
   */
   readonly active: boolean;
+  /**
+   * The ids of the selected open manifests, sorted: what the one shell line a
+   * fixer may run is built from (#287).
+   */
+  readonly manifestIds: readonly string[];
 }
 
 const MANIFEST_SUFFIX = '.last.json';
@@ -107,7 +114,7 @@ const ACTIVE_SUFFIX = '.pre-fix.json';
  * UUIDs, which are full of hyphens, so a loose suffix match would let a
  * manifest named for one session's rung read as belonging to another.
  */
-const RUNG_SUFFIXES: readonly string[] = ['commit', 'push', 'ci'];
+const RUNG_SUFFIXES: readonly Rung[] = ['commit', 'push', 'ci'];
 
 function isSessionManifest(id: string, sessionId: string): boolean {
   return (
@@ -116,8 +123,12 @@ function isSessionManifest(id: string, sessionId: string): boolean {
   );
 }
 
-function isRungManifest(id: string): boolean {
-  return RUNG_SUFFIXES.some((rung) => id.endsWith(`-${rung}`));
+/**
+ * The rung that wrote the manifest `id`, read from its suffix: a manifest
+ * records its rung only in its file name, and the bare session id is Stop's.
+ */
+export function manifestRung(id: string): Rung {
+  return RUNG_SUFFIXES.find((rung) => id.endsWith(`-${rung}`)) ?? 'stop';
 }
 
 /**
@@ -138,7 +149,7 @@ function isLoopOpen(directory: string, id: string, now: number): boolean {
   if (marker === undefined) {
     return false;
   }
-  return !isRungManifest(id) || now - marker.mtimeMs < LEASE_TTL_MS;
+  return manifestRung(id) === 'stop' || now - marker.mtimeMs < LEASE_TTL_MS;
 }
 
 /**
@@ -189,7 +200,12 @@ export function collectManifestScope(
   try {
     entries = readdirSync(directory);
   } catch {
-    return { files: new Set(), ruleIds: new Set(), active: false };
+    return {
+      files: new Set(),
+      ruleIds: new Set(),
+      active: false,
+      manifestIds: [],
+    };
   }
   const open = entries
     .filter((name) => name.endsWith(MANIFEST_SUFFIX))
@@ -204,6 +220,7 @@ export function collectManifestScope(
       files: new Set(),
       ruleIds: new Set(),
       active: sessionId === undefined && open.length > 0,
+      manifestIds: [],
     };
   }
   const files = new Set<string>();
@@ -229,7 +246,12 @@ export function collectManifestScope(
       }
     }
   }
-  return { files, ruleIds, active: true };
+  return {
+    files,
+    ruleIds,
+    active: true,
+    manifestIds: selected.toSorted((left, right) => left.localeCompare(right)),
+  };
 }
 
 /**
@@ -244,6 +266,13 @@ export interface SessionScope {
   The rule ids of every open manifest in every checkout, sorted, once each.
   */
   readonly ruleIds: readonly string[];
+  /**
+   * The one shell line a fixer may run for each open manifest of the caller's
+   * OWN checkout (`roots[0]`), in manifest-id order (#287). A line names its
+   * manifest by a path relative to its checkout, so a line for another root
+   * would be wrong when run from this cwd.
+   */
+  readonly checkLines: readonly string[];
   /**
   May the fixer write this ABSOLUTE path?
   */
@@ -291,9 +320,21 @@ export function collectSessionScope(
   return {
     active: open.length > 0,
     ruleIds: [...ruleIds].toSorted((left, right) => left.localeCompare(right)),
+    checkLines: open
+      .filter((entry) => entry.root === unique[0])
+      .flatMap(({ root, scope }) => checkLinesOf(root, scope.manifestIds)),
     allowsEdit: (file) => editable.has(path.resolve(file)),
     allowsRead: (file) => readable.some((root) => isWithinRepo(root, file)),
   };
+}
+
+/**
+The check lines for `ids` in `root`, leaving out an id no line can carry.
+*/
+function checkLinesOf(root: string, ids: readonly string[]): string[] {
+  return ids
+    .map((id) => fixerCheckLine(manifestPointerPath(root, id)))
+    .filter((line) => line !== undefined);
 }
 
 /**

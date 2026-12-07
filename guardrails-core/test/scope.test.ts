@@ -10,10 +10,12 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { fixerCheckLine } from '../src/fixer-check-line.js';
 import {
   collectManifestScope,
   collectSessionScope,
   isWithinRepo,
+  manifestRung,
 } from '../src/scope.js';
 import { LEASE_TTL_MS } from '../src/state.js';
 import { stateDirectory, writeViolations } from '../src/state-store.js';
@@ -485,5 +487,144 @@ describe('the rule ids of the open manifests (#287)', () => {
     ]);
     const scope = collectSessionScope([root, nested], 's1', Date.now());
     expect(scope.ruleIds).toEqual(['no-console']);
+  });
+});
+
+describe('the open manifest ids (#287)', () => {
+  it('names the selected open manifests, sorted', () => {
+    writeActiveViolations('s1-commit', [v('src/b.ts')]);
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    writeActiveViolations('s2', [v('src/c.ts')]);
+    expect(collectManifestScope(directory, 's1').manifestIds).toEqual([
+      's1',
+      's1-commit',
+    ]);
+  });
+
+  it('names the one open manifest when there is no session id', () => {
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    expect(collectManifestScope(directory).manifestIds).toEqual(['s1']);
+  });
+
+  it('names none when several are open and there is no session id', () => {
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    writeActiveViolations('s2', [v('src/b.ts')]);
+    expect(collectManifestScope(directory).manifestIds).toEqual([]);
+  });
+
+  it('names none when the state directory does not exist', () => {
+    expect(
+      collectManifestScope(path.join(root, 'missing'), 's1').manifestIds,
+    ).toEqual([]);
+  });
+
+  it('names a manifest whose violations all name denied files', () => {
+    writeActiveViolations('s1', [v('package.json')]);
+    expect(collectManifestScope(directory, 's1').manifestIds).toEqual(['s1']);
+  });
+});
+
+function lineFor(id: string): string | undefined {
+  return fixerCheckLine(path.join('.guardrails', 'state', `${id}.last.json`));
+}
+
+describe('the check lines of the open manifests (#287)', () => {
+  it('gives one line for one open Stop manifest', () => {
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    expect(collectSessionScope([root], 's1', Date.now()).checkLines).toEqual([
+      lineFor('s1'),
+    ]);
+  });
+
+  it('gives two lines for an open Stop and commit manifest', () => {
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    writeActiveViolations('s1-commit', [v('src/b.ts')]);
+    expect(collectSessionScope([root], 's1', Date.now()).checkLines).toEqual([
+      lineFor('s1'),
+      lineFor('s1-commit'),
+    ]);
+  });
+
+  it('does not list another session’s open manifest', () => {
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    writeActiveViolations('s2', [v('src/b.ts')]);
+    writeActiveViolations('s2-commit', [v('src/b.ts')]);
+    expect(collectSessionScope([root], 's1', Date.now()).checkLines).toEqual([
+      lineFor('s1'),
+    ]);
+  });
+
+  it('does not list a manifest with no marker', () => {
+    writeViolations(directory, 's1', [v('src/a.ts')]);
+    expect(collectSessionScope([root], 's1', Date.now()).checkLines).toEqual(
+      [],
+    );
+  });
+
+  it('does not list a rung manifest whose marker is past the TTL', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts')]);
+    const marker = path.join(directory, 's1-commit.pre-fix.json');
+    const now = Date.now();
+    const old = (now - LEASE_TTL_MS - 1000) / 1000;
+    utimesSync(marker, old, old);
+    expect(collectSessionScope([root], 's1', now).checkLines).toEqual([]);
+  });
+
+  it('gives none with no session id and two open manifests', () => {
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    writeActiveViolations('s2', [v('src/b.ts')]);
+    expect(
+      collectSessionScope([root], undefined, Date.now()).checkLines,
+    ).toEqual([]);
+  });
+
+  it('gives none for a loop open only in a second root', () => {
+    // A line for another checkout names a path relative to THAT checkout,
+    // which would be wrong when run from this cwd.
+    const nested = path.join(root, '.claude', 'worktrees', 'agent-1');
+    mkdirSync(stateDirectory(nested), { recursive: true });
+    activateIn(nested, 's1', ['src/a.ts']);
+    const scope = collectSessionScope([root, nested], 's1', Date.now());
+    expect(scope.active).toBe(true);
+    expect(scope.checkLines).toEqual([]);
+  });
+
+  it('gives only the first root’s line when both roots hold a loop', () => {
+    const nested = path.join(root, '.claude', 'worktrees', 'agent-1');
+    mkdirSync(stateDirectory(nested), { recursive: true });
+    activateIn(nested, 's1-commit', ['src/a.ts']);
+    activateIn(root, 's1', ['src/b.ts']);
+    expect(
+      collectSessionScope([root, nested], 's1', Date.now()).checkLines,
+    ).toEqual([lineFor('s1')]);
+  });
+
+  it('gives none for an id holding an unsafe character', () => {
+    writeActiveViolations('s 1', [v('src/a.ts')]);
+    const scope = collectSessionScope([root], 's 1', Date.now());
+    expect(scope.active).toBe(true);
+    expect(scope.checkLines).toEqual([]);
+  });
+
+  it('gives none when no loop is open', () => {
+    expect(collectSessionScope([root], 's1', Date.now()).checkLines).toEqual(
+      [],
+    );
+  });
+});
+
+describe('manifestRung (#287)', () => {
+  it.each([
+    ['s1-commit', 'commit'],
+    ['s1-push', 'push'],
+    ['s1-ci', 'ci'],
+    ['nosession-commit', 'commit'],
+    ['123e4567-e89b-12d3-a456-426614174000', 'stop'],
+    ['123e4567-e89b-12d3-a456-426614174000-commit', 'commit'],
+    ['s1', 'stop'],
+    ['s1-other', 'stop'],
+    ['s1commit', 'stop'],
+  ] as const)('reads %s as the %s rung', (id, rung) => {
+    expect(manifestRung(id)).toBe(rung);
   });
 });
