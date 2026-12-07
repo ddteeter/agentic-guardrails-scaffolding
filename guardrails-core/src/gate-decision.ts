@@ -44,6 +44,11 @@ export interface GateConfig {
   fastFixer: string;
   thoroughFixer: string;
   /**
+   * The agent a structural finding is handed to, or `undefined` where this
+   * host is not offered one (Copilot): see `toGateConfig`.
+   */
+  structuralFixer?: string;
+  /**
    * Classifies a violation as "loose" — a class where a green fix can be far
    * from a good one (architecture, mutants, logic-revealing type errors,
    * maybe-live dead code). Loose classes route above the bottom tier from

@@ -262,12 +262,16 @@ function binResolver(repoRoot: string): (tool: string) => string {
  * `runCommitGate` at one call site and not the other is a real regression, not
  * an accident of two similar-looking sites. Each caller still spreads its own
  * extra fields (`sessionId`, `profile`, `changedScope`) on top.
+ *
+ * `dialect` is the host the block will be handed to; the git hook knows none
+ * and passes `claude`, as its pointer does.
  */
 function commitGateOptionsFromConfig(
   repoRoot: string,
   config: RepoConfig,
   exec: Exec,
-  baseBranch: string = config.baseBranch,
+  baseBranch: string,
+  dialect: Dialect,
 ): Pick<
   CommitGateOptions,
   | 'repoRoot'
@@ -297,7 +301,7 @@ function commitGateOptionsFromConfig(
     sanctionedSuppressions: config.sanctionedSuppressions,
     sanctionedFiles: config.sanctionedFiles,
     ...verifySettingsOf(config),
-    config: toGateConfig(config),
+    config: toGateConfig(config, dialect),
     mutationLock: machineLock(config.mutationLock),
   };
 }
@@ -637,7 +641,7 @@ async function gateStopCommand(
     sessionId,
     baseBranch: base.base,
     exec: dependencies.exec,
-    config: toGateConfig(config),
+    config: toGateConfig(config, dialect),
     resolveBin: binResolver(repoRoot),
     ...verifySettingsOf(config),
     isRetry: input.stopHookActive,
@@ -907,6 +911,8 @@ async function gateCommitCommand(
       config,
       dependencies.exec,
       base.base,
+      // A git hook cannot tell which host ran the commit.
+      'claude',
     ),
     changedScope,
     profile,
@@ -1487,6 +1493,7 @@ async function gatePreToolUseCommand(
       config,
       dependencies.exec,
       base.base,
+      dialect,
     ),
     sessionId: input.sessionId,
     // Staged for a commit, as `.husky/pre-commit` asks for: under branch
@@ -2891,7 +2898,7 @@ The configured fixers this checkout generates and has not built.
 function unbuiltFixersOf(repoRoot: string): string[] {
   const config = loadConfig(repoRoot);
   return unbuiltFixerAgents(
-    [config.fastFixer, config.thoroughFixer],
+    [config.fastFixer, config.thoroughFixer, config.structuralFixer],
     repoSourceReader(repoRoot),
   );
 }

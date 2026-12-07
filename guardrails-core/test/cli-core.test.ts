@@ -5374,6 +5374,18 @@ describe('session-start: fixer agents the build has not written', () => {
     );
   });
 
+  it('names the structural fixer when it is not built (#287)', async () => {
+    generatesFixerAgents(BOTH_FIXERS_BUILT);
+    writeFileSync(
+      path.join(root, 'guardrails-plugin', 'agents', 'guardrail-refactorer.md'),
+      '# guardrail-refactorer\n',
+    );
+    await runCommand('session-start', [], dependencies());
+    expect(errors.join('')).toContain(
+      'guardrails-plugin/agents/ (guardrail-refactorer). ',
+    );
+  });
+
   it('says nothing once they are built', async () => {
     generatesFixerAgents(BOTH_FIXERS_BUILT);
     await runCommand('session-start', [], dependencies());

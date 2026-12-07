@@ -34,6 +34,7 @@ describe('defaultConfig', () => {
       enforcement: 'warn',
       fastFixer: 'guardrail-fixer',
       thoroughFixer: 'guardrail-fixer-thorough',
+      structuralFixer: 'guardrail-refactorer',
       looseRules: [],
     });
   });
@@ -74,6 +75,22 @@ describe('loadConfig', () => {
     // Unspecified fields keep their defaults.
     expect(config.recurThreshold).toBe(3);
     expect(config.fastFixer).toBe('guardrail-fixer');
+  });
+
+  it('reads a repo-named structural fixer (#287)', () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({ structuralFixer: 'house-refactorer' }),
+    );
+    expect(loadConfig(root).structuralFixer).toBe('house-refactorer');
+  });
+
+  it('falls back to the default structural fixer when the value is not a string', () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({ structuralFixer: 42 }),
+    );
+    expect(loadConfig(root).structuralFixer).toBe('guardrail-refactorer');
   });
 
   it('sets the Copilot model knobs when present as strings', () => {
@@ -131,17 +148,37 @@ describe('loadConfig', () => {
 
 describe('toGateConfig', () => {
   it('projects the core fields onto the gate config shape', () => {
-    expect(toGateConfig(defaultConfig())).toMatchObject({
+    expect(toGateConfig(defaultConfig(), 'claude')).toMatchObject({
       maxAttempts: 3,
       recurThreshold: 3,
       graduationThreshold: 3,
       fastFixer: 'guardrail-fixer',
       thoroughFixer: 'guardrail-fixer-thorough',
+      structuralFixer: 'guardrail-refactorer',
     });
   });
 
+  it('offers the structural fixer to Claude and Codex', () => {
+    const config = { ...defaultConfig(), structuralFixer: 'house-refactorer' };
+    expect(toGateConfig(config, 'claude').structuralFixer).toBe(
+      'house-refactorer',
+    );
+    expect(toGateConfig(config, 'codex').structuralFixer).toBe(
+      'house-refactorer',
+    );
+  });
+
+  it('does not offer the structural fixer to Copilot (#287, 2a decision 5)', () => {
+    const gate = toGateConfig(defaultConfig(), 'copilot');
+    expect(gate).not.toHaveProperty('structuralFixer');
+    expect(gate.thoroughFixer).toBe('guardrail-fixer-thorough');
+  });
+
   it('builds an isLoose predicate from built-in defaults plus repo looseRules', () => {
-    const gate = toGateConfig({ ...defaultConfig(), looseRules: ['house/x'] });
+    const gate = toGateConfig(
+      { ...defaultConfig(), looseRules: ['house/x'] },
+      'claude',
+    );
     expect(gate.isLoose?.({ ruleId: 'vitest/expect-expect' } as never)).toBe(
       true,
     );

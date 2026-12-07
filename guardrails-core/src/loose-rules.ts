@@ -20,6 +20,8 @@
  * escalation. These are textbook loose rules.
  */
 
+import { DUPLICATION_RULE } from './violation.js';
+
 /**
 Rule *names* (the segment after the last `/`) that are loose in any plugin.
 */
@@ -147,6 +149,21 @@ export function isBuiltinLoose(ruleId: string): boolean {
     LOOSE_PREFIXES.some((prefix) => ruleId.startsWith(prefix)) ||
     LOOSE_PATTERNS.some((pattern) => pattern.test(ruleId))
   );
+}
+
+/**
+ * Is this a structural finding: one whose fix removes a copy rather than
+ * edits a line (#287)? Such a finding goes to the structural fixer, which may
+ * delete the copy and add a shared module; the line-level fixers may do
+ * neither.
+ *
+ * fallow's clone group only. Swift's `jscpd/code-duplication` is not one: the
+ * evidence check that tells a removed copy from a reshaped one reads fallow's
+ * clone record, so a jscpd clone stays with the thorough fixer. Not
+ * repo-configurable yet.
+ */
+export function isStructural(ruleId: string): boolean {
+  return ruleId === DUPLICATION_RULE;
 }
 
 /**
