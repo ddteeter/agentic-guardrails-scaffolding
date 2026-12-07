@@ -161,3 +161,53 @@ describe('fixer agents — project-rules contract', () => {
     expect(thorough).toContain('same standing as');
   });
 });
+
+/**
+ * What the fast fixer's prompt has to say about its one shell command (#287).
+ *
+ * The fixer may run `fixer-check` on its own manifest and nothing else. The
+ * hook enforces the "nothing else"; the prompt is what keeps the fixer from
+ * spending its attempt fighting the hook, from waiting on a check its runtime
+ * cannot run, and from reading an empty report as the end of the loop.
+ */
+const FIXER_CHECK_CONTRACT: readonly (readonly [string, string])[] = [
+  ['names the command', 'npx guardrails-core fixer-check <manifest path>'],
+  ['says to type it exactly and alone', 'typed exactly as given and alone'],
+  ['says every other shell command is denied', 'Every other shell command'],
+  ['says not to look for a way round', 'do not look for a way round'],
+  ['says it is optional', 'The check is optional'],
+  ['says to carry on without a shell tool', 'no shell tool'],
+  ['says to run it in the foreground', 'in the foreground'],
+  ['says the re-verify still decides', "does not replace the gate's re-verify"],
+  ['says an empty result is not done', 'an empty result is not "done"'],
+  ['says it never runs mutation testing', 'never runs mutation testing'],
+  ['says never the push rung', 'push rung'],
+];
+
+describe('fixer agents — fixer-check contract (#287)', () => {
+  it.each(FIXER_CHECK_CONTRACT)('fast tier %s', (_case, phrase) => {
+    expect(agentSource('guardrail-fixer')).toContain(phrase);
+  });
+
+  it('points the thorough tier at it by reference', () => {
+    const thorough = agentSource('guardrail-fixer-thorough');
+    expect(thorough).toContain('fixer-check');
+    expect(thorough).toContain("gate's re-verify");
+  });
+
+  it('grants both Claude fixers Bash, which the scope-check hook confines', () => {
+    for (const name of ['guardrail-fixer', 'guardrail-fixer-thorough']) {
+      expect(agentSource(name), name).toContain(
+        'tools: Read, Grep, Glob, Edit, Write, Bash\n',
+      );
+    }
+  });
+
+  it('carries it into the committed Copilot fixer', () => {
+    const generated = readFileSync(
+      path.join(repoDirectory, '.github', 'agents', 'guardrail-fixer.agent.md'),
+      'utf8',
+    );
+    expect(generated).toContain('fixer-check');
+  });
+});

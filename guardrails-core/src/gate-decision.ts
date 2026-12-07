@@ -11,6 +11,7 @@
  * without a filesystem, a git repo, or a running agent.
  */
 
+import { fixerCheckNote } from './fixer-check-line.js';
 import {
   bumpRecurrence,
   forgiveAttempt,
@@ -340,7 +341,7 @@ function delegatePointer(input: DelegatePointerInput): string {
     regression === undefined
       ? tersePointer(violations.length, manifestPath, fixerAgent)
       : regressionPointer(violations, manifestPath, fixerAgent, regression);
-  return spawn + duplicationNote(violations);
+  return spawn + fixerCheckNote(manifestPath) + duplicationNote(violations);
 }
 
 /**

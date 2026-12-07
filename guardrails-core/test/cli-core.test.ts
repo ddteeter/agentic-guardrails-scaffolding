@@ -1,7 +1,9 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -21,7 +23,10 @@ import { saveCloneRecord } from '../src/clone-check.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import type { Dialect } from '../src/hook-io.js';
 import { isRecord } from '../src/is-record.js';
+import { fixerCheckNote } from '../src/fixer-check-line.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
+import { collectSessionScope } from '../src/scope.js';
+import { runLogPath } from '../src/run-log.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
 import { gateFailures } from '../src/ship.js';
 import {
@@ -36,6 +41,7 @@ import {
   leasesFile,
   loadLeases,
   loadSession,
+  markAgentIdentityReported,
   readRefusals,
   saveLeases,
   saveSession,
@@ -2274,6 +2280,29 @@ function codexEdit(agent: Record<string, string> = {}): string {
   });
 }
 
+/**
+A Copilot `edit` of a file outside the manifest, with any agent fields.
+*/
+function copilotEdit(agent: Record<string, string> = {}): string {
+  return JSON.stringify({
+    cwd: root,
+    sessionId: 'sid',
+    toolName: 'edit',
+    toolArgs: { path: path.join(root, 'src/other.ts') },
+    ...agent,
+  });
+}
+
+async function runCopilotScopeCheck(stdin: string): Promise<string> {
+  out.length = 0;
+  await runCommand(
+    'scope-check',
+    ['--dialect=copilot'],
+    dependencies({ readStdin: () => Promise.resolve(stdin) }),
+  );
+  return out.join('');
+}
+
 async function runCodexScopeCheck(stdin: string): Promise<string> {
   out.length = 0;
   await runCommand(
@@ -2634,22 +2663,41 @@ describe('scope-check trigger conditions', () => {
       expect(statSync(marker).mtimeMs).toBe(before);
     });
 
-    it('never records identity on a dialect that is neither claude nor codex', async () => {
+    it('records identity from a Copilot call that carries an agentId', async () => {
       writeActiveViolations('sid', [violation('src/a.ts')]);
-      await runCommand(
-        'scope-check',
-        ['--dialect=copilot'],
-        dependencies({
-          readStdin: () =>
-            Promise.resolve(
-              codexEdit({
-                agent_id: 'thread-2',
-                agent_type: 'guardrail-fixer',
-              }),
-            ),
-        }),
+      await runCopilotScopeCheck(
+        copilotEdit({ agentId: 'sub-1', agentType: 'guardrail-fixer' }),
       );
-      expect(isAgentIdentityReported(stateDirectory(root), 'sid')).toBe(false);
+      expect(isAgentIdentityReported(stateDirectory(root), 'sid')).toBe(true);
+    });
+
+    it('confines a Copilot main thread until the session shows an agentId, then frees it', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      expect(await runCopilotScopeCheck(copilotEdit())).toContain(
+        'src/other.ts',
+      );
+      await runCopilotScopeCheck(
+        copilotEdit({ agentId: 'sub-1', agentType: 'general-purpose' }),
+      );
+      expect(await runCopilotScopeCheck(copilotEdit())).toBe('');
+    });
+
+    it('confines a Copilot subagent whose type it was not told', async () => {
+      // The docs say `agentType` is sent "when known": unknown is not "not
+      // the fixer".
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      expect(
+        await runCopilotScopeCheck(copilotEdit({ agentId: 'sub-1' })),
+      ).toContain('src/other.ts');
+    });
+
+    it('does not confine a Copilot subagent of another type', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      expect(
+        await runCopilotScopeCheck(
+          copilotEdit({ agentId: 'sub-1', agentType: 'general-purpose' }),
+        ),
+      ).toBe('');
     });
   });
 
@@ -5463,6 +5511,14 @@ async function deniedCommitReason(...dialect: string[]): Promise<string> {
 }
 
 /**
+The fixer-check sentence a spawn pointer appends for a session's manifest.
+*/
+const DEFAULT_STOP_NOTE = fixerCheckNote('.guardrails/state/default.last.json');
+const SID_COMMIT_NOTE = fixerCheckNote(
+  '.guardrails/state/sid-commit.last.json',
+);
+
+/**
 An eslint run with one error and two warnings, for a Stop to be blocked by.
 */
 function errorAndWarningsExec(): Exec {
@@ -5505,8 +5561,8 @@ describe('a blocked Stop that also raised warnings', () => {
     };
     expect(
       printed.reason.endsWith(
-        'Then try to stop again. 2 warning(s) did not block and are not in ' +
-          'the manifest: prefer-const ×2.',
+        `Then try to stop again.${DEFAULT_STOP_NOTE} 2 warning(s) did not ` +
+          'block and are not in the manifest: prefer-const ×2.',
       ),
     ).toBe(true);
   });
@@ -5521,7 +5577,8 @@ describe('a gate that names a fixer this checkout has not built', () => {
     generatesFixerAgents();
     const reason = await blockedStopReason();
     expect(reason).toContain(
-      `Then try to stop again.${noDefinitionFor('guardrail-fixer', 'default')}`,
+      `Then try to stop again.${DEFAULT_STOP_NOTE}` +
+        noDefinitionFor('guardrail-fixer', 'default'),
     );
     expect(reason.endsWith('start a new session.')).toBe(true);
   });
@@ -5529,13 +5586,17 @@ describe('a gate that names a fixer this checkout has not built', () => {
   it('adds nothing to a blocked Stop whose fixer is built', async () => {
     generatesFixerAgents(BOTH_FIXERS_BUILT);
     const reason = await blockedStopReason();
-    expect(reason.endsWith('Then try to stop again.')).toBe(true);
+    expect(reason.endsWith(`Then try to stop again.${DEFAULT_STOP_NOTE}`)).toBe(
+      true,
+    );
   });
 
   it('adds nothing to a blocked Stop for a host that loads no Claude agents', async () => {
     generatesFixerAgents();
     const reason = await blockedStopReason('--dialect=copilot');
-    expect(reason.endsWith('Then try to stop again.')).toBe(true);
+    expect(reason.endsWith(`Then try to stop again.${DEFAULT_STOP_NOTE}`)).toBe(
+      true,
+    );
   });
 
   it('tells a denied commit the same', async () => {
@@ -6767,7 +6828,8 @@ describe('a blocked commit while the mutation lock is busy', () => {
     configureBusyLockRepo({});
     const reason = await commitThroughBash(busyLockWithAnError());
     expect(reason).toContain(
-      'then commit again. Also, mutation testing was deferred for 2 file(s) because the mutation ' +
+      `then commit again.${SID_COMMIT_NOTE} Also, mutation testing was ` +
+        'deferred for 2 file(s) because the mutation ' +
         'lock is busy, so this rung did not measure them. The push rung ' +
         'measures them when you ship (`guardrails ship`): do not report ' +
         'the work done before that push has passed, and do not start a ' +
@@ -6850,7 +6912,7 @@ describe('a blocked commit while the mutation lock is busy', () => {
     const reason = await commitThroughBash(busyLockWithAnError());
     expect(reason).toContain('1 violation(s)');
     expect(reason).not.toContain('push rung');
-    expect(reason.endsWith('then commit again.')).toBe(true);
+    expect(reason.endsWith(`then commit again.${SID_COMMIT_NOTE}`)).toBe(true);
   });
 
   it('says it on the hook surface too, where the commit is blocked', async () => {
@@ -7058,7 +7120,7 @@ describe('a commit refused for a partly staged file (guardrails/staged-differs)'
       'guardrails: 2 violation(s), 0 added suppression(s). Written to ' +
         '.guardrails/state/sid-commit.last.json. Do NOT read it. Spawn the ' +
         'guardrail-fixer subagent and give it that path to fix, then commit ' +
-        `again. ${INDEX_REMEDY}${HOOK_ORDER_NOTE}`,
+        `again.${SID_COMMIT_NOTE} ${INDEX_REMEDY}${HOOK_ORDER_NOTE}`,
     );
   });
 
@@ -9529,5 +9591,762 @@ describe('runCommand — report prints the refusal log (#287)', () => {
     expect(text.indexOf('no gate decisions recorded')).toBeLessThan(
       text.indexOf('guardrails refusal log'),
     );
+  });
+});
+
+const STOP_PATH = '.guardrails/state/sid.last.json';
+const COMMIT_PATH = '.guardrails/state/sid-commit.last.json';
+const L = `npx guardrails-core fixer-check ${STOP_PATH}`;
+const LC = `npx guardrails-core fixer-check ${COMMIT_PATH}`;
+
+/**
+How a shell-shaped call reaches scope-check: the fixer's `Bash` by default.
+*/
+interface LineCall {
+  readonly identity?: Readonly<Record<string, string>>;
+  readonly toolName?: string;
+  readonly dialect?: Dialect;
+}
+
+/**
+Run scope-check on one call carrying `command`, and return what it printed.
+*/
+async function lineCheck(
+  command: unknown,
+  call: LineCall = {},
+): Promise<string> {
+  const stdin = JSON.stringify({
+    session_id: 'sid',
+    cwd: root,
+    tool_name: call.toolName ?? 'Bash',
+    tool_input: command === undefined ? {} : { command },
+    ...(call.identity ?? FIXER_IDENTITY),
+  });
+  out.length = 0;
+  await runCommand(
+    'scope-check',
+    [`--dialect=${call.dialect ?? 'claude'}`],
+    dependencies({ readStdin: () => Promise.resolve(stdin) }),
+  );
+  return out.join('');
+}
+
+/**
+ * What a scope-check call said, and the refusal rows it left: `said` is
+ * `capability-lock` for that denial, else the raw output.
+ */
+function verdict(output: string): { said: string; rows: string[] } {
+  return {
+    said:
+      output.includes('deny') && output.includes('capability-lock')
+        ? 'capability-lock'
+        : output,
+    rows: refusals().map(
+      (row) => `${row.kind}:${row.path ?? '-'}:${row.session}`,
+    ),
+  };
+}
+
+async function lineVerdict(
+  command: unknown,
+  call: LineCall = {},
+): Promise<{ said: string; rows: string[] }> {
+  return verdict(await lineCheck(command, call));
+}
+
+const DENIED = { said: 'capability-lock', rows: ['capability:-:sid'] };
+const ALLOWED = { said: '', rows: [] };
+const MAIN_THREAD = { identity: {} };
+
+function clearRefusals(): void {
+  rmSync(path.join(stateDirectory(root), 'refusals.jsonl'), { force: true });
+}
+
+describe('scope-check allows one shell line (#287)', () => {
+  describe('with the session Stop loop open', () => {
+    beforeEach(() => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+    });
+
+    it('allows the line exactly as the pointer prints it', async () => {
+      expect(await lineVerdict(L)).toEqual(ALLOWED);
+    });
+
+    it.each([
+      ['a leading space', ` ${L}`],
+      ['a trailing space', `${L} `],
+      ['a trailing newline', `${L}\n`],
+      ['a tab in place of a space', L.replace(' ', '\t')],
+      ['two spaces after npx', L.replace('npx ', 'npx  ')],
+      ['&& ls', `${L} && ls`],
+      ['; ls', `${L}; ls`],
+      ['| tee out', `${L} | tee out`],
+      ['> out', `${L} > out`],
+      ['2>&1', `${L} 2>&1`],
+      ['a trailing &', `${L} &`],
+      ['|| true', `${L} || true`],
+      ['a subshell', `(${L})`],
+      ['a command substitution', `$(${L})`],
+      ['backticks', `\`${L}\``],
+      ['an env assignment', `FOO=1 ${L}`],
+      ['env', `env ${L}`],
+      ['time', `time ${L}`],
+      ['timeout', `timeout 60 ${L}`],
+      ['cd into a subdirectory', `cd sub && ${L}`],
+      ['cd elsewhere', `cd /elsewhere && ${L}`],
+      ['a ./ path', `npx guardrails-core fixer-check ./${STOP_PATH}`],
+      [
+        'a double-quoted path',
+        `npx guardrails-core fixer-check "${STOP_PATH}"`,
+      ],
+      [
+        'a single-quoted path',
+        `npx guardrails-core fixer-check '${STOP_PATH}'`,
+      ],
+      [
+        'a doubled separator',
+        'npx guardrails-core fixer-check .guardrails//state/sid.last.json',
+      ],
+      ['another case', L.toUpperCase()],
+      ['--json', `${L} --json`],
+      ['an extra argument', `${L} extra`],
+      [
+        'the hook form',
+        `node -e "import('guardrails-core/cli')" guardrails fixer-check ${STOP_PATH}`,
+      ],
+      [
+        'the cli.mjs form',
+        `node ./node_modules/guardrails-core/dist/cli.mjs fixer-check ${STOP_PATH}`,
+      ],
+      ['a guardrails bin', `guardrails fixer-check ${STOP_PATH}`],
+      ['npx --yes', `npx --yes guardrails-core fixer-check ${STOP_PATH}`],
+      [
+        'a path outside the state directory',
+        'npx guardrails-core fixer-check src/sid.last.json',
+      ],
+      [
+        'a path into another checkout',
+        'npx guardrails-core fixer-check ../other/.guardrails/state/sid.last.json',
+      ],
+      ['the commit line, whose loop is not open', LC],
+      ['missing', undefined],
+      ['a number', 42],
+      ['an argv array', ['npx', 'guardrails-core', 'fixer-check', STOP_PATH]],
+    ])('denies the line with %s', async (_label, command) => {
+      expect(await lineVerdict(command)).toEqual(DENIED);
+    });
+
+    it('denies the line with an absolute path', async () => {
+      const absolute = path.join(root, STOP_PATH);
+      expect(
+        await lineVerdict(`npx guardrails-core fixer-check ${absolute}`),
+      ).toEqual(DENIED);
+    });
+
+    it('denies the line for another session’s open manifests', async () => {
+      writeActiveViolations('other', [violation('src/a.ts')]);
+      writeActiveViolations('other-commit', [violation('src/a.ts')]);
+      expect(
+        await lineVerdict(
+          'npx guardrails-core fixer-check .guardrails/state/other.last.json',
+        ),
+      ).toEqual(DENIED);
+      clearRefusals();
+      expect(
+        await lineVerdict(
+          'npx guardrails-core fixer-check .guardrails/state/other-commit.last.json',
+        ),
+      ).toEqual(DENIED);
+    });
+
+    it('never exempts an MCP tool, even one carrying the line', async () => {
+      expect(await lineVerdict(L, { toolName: 'mcp__x__run' })).toEqual(DENIED);
+    });
+
+    it('names the line in the denial', async () => {
+      expect(await lineCheck('ls')).toContain(
+        `The one command available is: \`${L}\``,
+      );
+    });
+
+    it('allows the Claude main thread any shell command', async () => {
+      expect(await lineVerdict('ls', MAIN_THREAD)).toEqual(ALLOWED);
+      expect(await lineVerdict('git status', MAIN_THREAD)).toEqual(ALLOWED);
+    });
+
+    it('allows a subagent of another type any shell command', async () => {
+      const sibling = { agent_id: 'sib', agent_type: 'general-purpose' };
+      expect(await lineVerdict('ls', { identity: sibling })).toEqual(ALLOWED);
+    });
+
+    it('confines a Codex caller whose session has not shown identity, line excepted', async () => {
+      const codex = { ...MAIN_THREAD, dialect: 'codex' } as const;
+      expect(await lineVerdict('git status', codex)).toEqual(DENIED);
+      clearRefusals();
+      expect(await lineVerdict(L, codex)).toEqual(ALLOWED);
+    });
+
+    it('frees the Codex main thread once the session has shown identity', async () => {
+      await lineCheck(L, { dialect: 'codex' });
+      expect(isAgentIdentityReported(stateDirectory(root), 'sid')).toBe(true);
+      expect(
+        await lineVerdict('git status', { ...MAIN_THREAD, dialect: 'codex' }),
+      ).toEqual(ALLOWED);
+    });
+  });
+
+  it('allows both lines when the Stop and commit loops are open', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    writeActiveViolations('sid-commit', [violation('src/b.ts')]);
+    expect(await lineVerdict(L)).toEqual(ALLOWED);
+    expect(await lineVerdict(LC)).toEqual(ALLOWED);
+    expect(await lineCheck('ls')).toContain(
+      `The one command available is one of: \`${L}\`, \`${LC}\``,
+    );
+  });
+
+  it('locks a Copilot main thread until the session has shown identity, as on Codex', async () => {
+    // Copilot reads identity the way Codex does: absence is the main thread
+    // only once this session has shown an `agentId`.
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    expect(
+      await lineVerdict('ls', { ...MAIN_THREAD, dialect: 'copilot' }),
+    ).toEqual(DENIED);
+    markAgentIdentityReported(stateDirectory(root), 'sid');
+    clearRefusals();
+    expect(
+      await lineVerdict('ls', { ...MAIN_THREAD, dialect: 'copilot' }),
+    ).toEqual(ALLOWED);
+  });
+
+  it('denies the line of a manifest whose marker is gone', async () => {
+    writeViolations(stateDirectory(root), 'sid', [violation('src/a.ts')]);
+    expect(await lineVerdict(L)).toEqual(DENIED);
+  });
+
+  it('denies the commit line once its marker is older than the lease', async () => {
+    writeActiveViolations('sid-commit', [violation('src/a.ts')]);
+    const marker = path.join(stateDirectory(root), 'sid-commit.pre-fix.json');
+    const old = new Date(Date.now() - 31 * 60 * 1000);
+    utimesSync(marker, old, old);
+    expect(await lineVerdict(LC)).toEqual(DENIED);
+  });
+
+  it('denies a host-named fixer every shell call when no loop is open', async () => {
+    const output = await lineCheck('ls');
+    expect(verdict(output)).toEqual(DENIED);
+    expect(output).not.toContain('command available');
+  });
+
+  it('denies a host-named fixer MCP when no loop is open', async () => {
+    expect(await lineVerdict(undefined, { toolName: 'mcp__x__run' })).toEqual(
+      DENIED,
+    );
+  });
+
+  it('leaves a Codex caller alone when no loop is open', async () => {
+    expect(
+      await lineVerdict('ls', { ...MAIN_THREAD, dialect: 'codex' }),
+    ).toEqual(ALLOWED);
+  });
+
+  it('still denies a host-named fixer when the state directory is unreadable', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const directory = stateDirectory(root);
+    chmodSync(directory, 0o000);
+    try {
+      const output = await lineCheck('ls');
+      expect(output).toContain('deny');
+      expect(output).toContain('capability-lock');
+    } finally {
+      chmodSync(directory, 0o755);
+    }
+  });
+});
+
+/**
+Every file under `directory`, by relative path, with its bytes.
+*/
+function snapshotTree(directory: string): Record<string, string> {
+  const entries = readdirSync(directory, {
+    recursive: true,
+    withFileTypes: true,
+  }).filter((entry) => entry.isFile());
+  return Object.fromEntries(
+    entries.map((entry) => {
+      const full = path.join(entry.parentPath, entry.name);
+      return [path.relative(directory, full), readFileSync(full, 'base64')];
+    }),
+  );
+}
+
+describe('the commit gate stands down for a shell-locked caller (#287)', () => {
+  let commands: string[];
+
+  /**
+   * Run the PreToolUse gate on one shell call, against a repo whose commit
+   * gate would block, recording every command the gate spawns.
+   */
+  async function gateOn(
+    command: string,
+    identity: Readonly<Record<string, string>> = FIXER_IDENTITY,
+  ): Promise<string> {
+    const blocking = blockingCommitDependencies('block');
+    const stdin = JSON.stringify({
+      session_id: 'sid',
+      cwd: root,
+      tool_name: 'Bash',
+      tool_input: { command },
+      ...identity,
+    });
+    out.length = 0;
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...blocking,
+      exec: (bin, args, options) => {
+        commands.push([bin, ...args].join(' '));
+        return blocking.exec(bin, args, options);
+      },
+      readStdin: () => Promise.resolve(stdin),
+    });
+    return out.join('');
+  }
+
+  beforeEach(() => {
+    commands = [];
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+  });
+
+  it('denies a fixer’s commit with the capability reason, spawning and writing nothing', async () => {
+    const before = snapshotTree(stateDirectory(root));
+    const output = await gateOn('git commit -m x');
+    expect(output).toContain('deny');
+    expect(output).toContain('capability-lock');
+    expect(output).toContain(`The one command available is: \`${L}\``);
+    expect(commands).toEqual([]);
+    expect(snapshotTree(stateDirectory(root))).toEqual(before);
+  });
+
+  it('gives a fixer’s foreground wait the capability reason, not the wait one', async () => {
+    const output = await gateOn('sleep 600');
+    expect(output).toContain('capability-lock');
+    expect(output).not.toContain('run_in_background');
+  });
+
+  it('says nothing to a fixer’s check line', async () => {
+    expect(await gateOn(L)).toBe('');
+    expect(commands).toEqual([]);
+  });
+
+  it('runs the gate on the main thread’s commit as before', async () => {
+    const output = await gateOn('git commit -m x', {});
+    expect(output).toContain('deny');
+    expect(output).not.toContain('capability-lock');
+    expect(commands.some((line) => line.includes('eslint'))).toBe(true);
+  });
+
+  it('reads the loop from the repository the payload’s cwd sits in', async () => {
+    // The hook process may start anywhere; the payload's cwd, walked up to
+    // its checkout, is where the session's state lives.
+    mkdirSync(path.join(root, '.git'));
+    mkdirSync(path.join(root, 'packages', 'web'), { recursive: true });
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'guardrails-elsewhere-'));
+    try {
+      const stdin = JSON.stringify({
+        session_id: 'sid',
+        cwd: path.join(root, 'packages', 'web'),
+        tool_name: 'Bash',
+        tool_input: { command: 'git commit -m x' },
+        ...FIXER_IDENTITY,
+      });
+      await runCommand(
+        'gate',
+        ['--mode=pretooluse'],
+        dependencies({
+          cwd: elsewhere,
+          readStdin: () => Promise.resolve(stdin),
+        }),
+      );
+      expect(out.join('')).toContain(`The one command available is: \`${L}\``);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it('denies a Copilot commit while a loop is open, since Copilot shows no identity', async () => {
+    // The spec's stated cost: Copilot's preToolUse names no agent, so while
+    // a loop is open everyone in the session is held to the lock.
+    const blocking = blockingCommitDependencies('block');
+    const stdin = JSON.stringify({
+      sessionId: 'sid',
+      workingDirectory: root,
+      toolName: 'bash',
+      toolArgs: { command: 'git commit -m x' },
+    });
+    await runCommand('gate', ['--mode=pretooluse', '--dialect=copilot'], {
+      ...blocking,
+      readStdin: () => Promise.resolve(stdin),
+    });
+    const output = out.join('');
+    expect(output).toContain('deny');
+    expect(output).toContain('capability-lock');
+  });
+});
+
+function writeManifest(id: string, violations: readonly Violation[]): void {
+  writeViolations(stateDirectory(root), id, violations);
+}
+
+describe('runCommand — fixer-check (#287)', () => {
+  let calls: string[];
+
+  /**
+   * An exec that records every call. eslint reports `no-console` on
+   * `src/foo.ts` when `isDirty`; every other tool answers clean.
+   */
+  function fixerExec(isDirty: boolean): Exec {
+    const eslint = JSON.stringify([
+      {
+        filePath: path.join(root, 'src/foo.ts'),
+        messages: isDirty
+          ? [
+              {
+                ruleId: 'no-console',
+                severity: 2,
+                message: 'Unexpected console.',
+                line: 1,
+              },
+            ]
+          : [],
+      },
+    ]);
+    return (command, args) => {
+      const line = [command, ...args].join(' ');
+      calls.push(line);
+      if (line === 'git rev-parse --abbrev-ref HEAD') {
+        return Promise.resolve(ok('feature'));
+      }
+      if (command === 'gh') {
+        return Promise.resolve({ stdout: '', stderr: 'no pr', code: 1 });
+      }
+      if (line.includes('--name-only')) {
+        return Promise.resolve(ok('src/foo.ts'));
+      }
+      if (line.includes('eslint')) return Promise.resolve(ok(eslint));
+      return Promise.resolve(ok(''));
+    };
+  }
+
+  beforeEach(() => {
+    calls = [];
+    mkdirSync(path.join(root, '.git'));
+    mkdirSync(path.join(root, 'src'));
+    writeFileSync(path.join(root, 'src', 'foo.ts'), 'console.log(1);\n');
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({ baseBranch: 'main', analyzers: { stryker: 'off' } }),
+    );
+    writeManifest('sid-commit', [{ ...violation('src/foo.ts'), line: 1 }]);
+  });
+
+  it('is listed in the usage', async () => {
+    await runCommand('nope', [], dependencies());
+    expect(errors.join('')).toContain('  fixer-check <manifest>\n');
+  });
+
+  it.each([
+    ['no argument', [], 'one argument'],
+    ['two arguments', [COMMIT_PATH, STOP_PATH], 'one argument'],
+    [
+      'a path outside the state directory',
+      ['src/sid-commit.last.json'],
+      'not a manifest',
+    ],
+    [
+      'a path into another checkout',
+      ['../other/.guardrails/state/sid-commit.last.json'],
+      'not a manifest',
+    ],
+    [
+      'a file in the state directory that is no manifest',
+      ['.guardrails/state/sid.json'],
+      'not a manifest',
+    ],
+    [
+      'a manifest that is missing',
+      ['.guardrails/state/gone.last.json'],
+      'no readable violations manifest',
+    ],
+  ])(
+    'exits 2 with one line and spawns nothing for %s',
+    async (_label, rest, why) => {
+      writeFileSync(path.join(stateDirectory(root), 'sid.json'), '{}');
+      const code = await runCommand(
+        'fixer-check',
+        rest,
+        dependencies({ exec: fixerExec(true) }),
+      );
+      expect(code).toBe(2);
+      expect(errors.join('')).toMatch(/^guardrails: [^\n]+\n$/);
+      expect(errors.join('')).toContain(why);
+      expect(out.join('')).toBe('');
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it('exits 2 for a manifest-named file that holds no violations list', async () => {
+    writeFileSync(
+      path.join(stateDirectory(root), 'odd.last.json'),
+      JSON.stringify({ not: 'a manifest' }),
+    );
+    const code = await runCommand(
+      'fixer-check',
+      ['.guardrails/state/odd.last.json'],
+      dependencies({ exec: fixerExec(true) }),
+    );
+    expect(code).toBe(2);
+    expect(errors.join('')).toMatch(/^guardrails: [^\n]+\n$/);
+    expect(errors.join('')).toContain('no readable violations manifest');
+    expect(calls).toEqual([]);
+  });
+
+  it('exits 2 for a manifest in another repository, named absolutely', async () => {
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'fixer-check-other-'));
+    try {
+      writeViolations(stateDirectory(elsewhere), 'sid-commit', [
+        violation('src/foo.ts'),
+      ]);
+      const code = await runCommand(
+        'fixer-check',
+        [path.join(elsewhere, COMMIT_PATH)],
+        dependencies({ exec: fixerExec(true) }),
+      );
+      expect(code).toBe(2);
+      expect(calls).toEqual([]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it('exits 1 and prints the report to stdout when a finding is still there', async () => {
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: fixerExec(true) }),
+    );
+    expect(code).toBe(1);
+    const report = out.join('');
+    expect(report).toContain('still there (1):');
+    expect(report).toContain('src/foo.ts:1 [no-console]');
+    expect(report).toContain('new since the manifest (0):');
+    expect(errors.join('')).toBe('');
+  });
+
+  it('exits 0 when the manifest’s findings are gone and nothing is new', async () => {
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: fixerExec(false) }),
+    );
+    expect(code).toBe(0);
+    expect(out.join('')).toContain('still there (0):');
+    expect(errors.join('')).toBe('');
+  });
+
+  it('drops manifest entries that are not violations before it checks anything', async () => {
+    writeFileSync(
+      path.join(stateDirectory(root), 'mixed-commit.last.json'),
+      JSON.stringify([
+        'junk',
+        { file: 'src/foo.ts', ruleId: 'no-console' },
+        { ...violation('src/foo.ts'), line: 1 },
+      ]),
+    );
+    const code = await runCommand(
+      'fixer-check',
+      ['.guardrails/state/mixed-commit.last.json'],
+      dependencies({ exec: fixerExec(true) }),
+    );
+    expect(code).toBe(1);
+    expect(out.join('')).toContain('still there (1):');
+    expect(out.join('')).not.toContain('not re-checked here');
+  });
+
+  it('exits 1 when the only finding is new since the manifest', async () => {
+    writeManifest('sid-commit', [
+      { ...violation('src/foo.ts'), ruleId: 'TS2304', tool: 'tsc', line: 5 },
+    ]);
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: fixerExec(true) }),
+    );
+    expect(code).toBe(1);
+    expect(out.join('')).toContain('still there (0):');
+    expect(out.join('')).toContain('new since the manifest (1):');
+  });
+
+  it('holds the run to the manifest’s rung: a commit manifest reads the index', async () => {
+    await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: fixerExec(false) }),
+    );
+    expect(calls.some((call) => call.includes('--cached'))).toBe(true);
+  });
+
+  it('reads a Stop manifest over the branch, not the index', async () => {
+    writeManifest('sid', [{ ...violation('src/foo.ts'), line: 1 }]);
+    await runCommand(
+      'fixer-check',
+      [STOP_PATH],
+      dependencies({ exec: fixerExec(false) }),
+    );
+    expect(calls.some((call) => call.includes('--cached'))).toBe(false);
+  });
+
+  it('resolves the path against the git root, from a subdirectory', async () => {
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ cwd: path.join(root, 'src'), exec: fixerExec(true) }),
+    );
+    expect(code).toBe(1);
+    expect(out.join('')).toContain('src/foo.ts:1 [no-console]');
+  });
+
+  it('writes nothing: every state file is byte-identical, and no run log appears', async () => {
+    const directory = stateDirectory(root);
+    writeFileSync(path.join(directory, 'sid-commit.pre-fix.json'), '[]');
+    saveSession(directory, 'sid', {
+      attempts: 1,
+      ruleCounts: {},
+      corrected: [],
+    });
+    writeFileSync(path.join(directory, 'leases.json'), '{"leases":[]}\n');
+    writeFileSync(path.join(directory, 'decisions.jsonl'), '{"v":1}\n');
+    writeFileSync(
+      path.join(directory, 'clean-tree.json'),
+      '{"fingerprint":"x"}',
+    );
+    writeFileSync(
+      path.join(directory, 'push-pass.json'),
+      '{"fingerprint":"x","base":"main"}',
+    );
+    // Stale, so resolving the base asks again and would record the answer.
+    writeFileSync(
+      path.join(directory, 'base-refs.json'),
+      JSON.stringify({ feature: { base: null, at: 0 } }),
+    );
+    saveCloneRecord(directory, 'sid-commit', [
+      {
+        lineCount: 3,
+        isReported: false,
+        instances: [
+          { file: 'src/foo.ts', start: 1, end: 3, blob: 'OLD' },
+          { file: 'src/bar.ts', start: 1, end: 3, blob: 'SAME' },
+        ],
+      },
+    ]);
+    const lock = path.join(root, 'gate.lock');
+    const before = snapshotTree(directory);
+
+    await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({
+        exec: fixerExec(true),
+        env: { GUARDRAILS_GATE_LOCK: lock },
+      }),
+    );
+
+    expect(calls).toContain('gh pr view --json baseRefName');
+    expect(snapshotTree(directory)).toEqual(before);
+    expect(existsSync(runLogPath(lock))).toBe(false);
+  });
+
+  it('refuses to run from an install resolved outside the checkout', async () => {
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ selfPath: ELSEWHERE_CLI, exec: fixerExec(true) }),
+    );
+    expect(code).not.toBe(0);
+    expect(errors.join('')).toContain(ELSEWHERE_CLI);
+    expect(calls).toEqual([]);
+  });
+});
+
+/**
+ * #287: the pointer that orders a spawn prints the one line the fixer may
+ * run, and that line is one scope-check allows for the same block. Both come
+ * from `manifestPointerPath` and `fixerCheckLine`; this is the guard that
+ * they have not drifted apart.
+ */
+describe('spawn pointers print the line scope-check allows (#287)', () => {
+  it('a Stop block prints the line, and the hook allows it', async () => {
+    const stdin = JSON.stringify({ cwd: root, session_id: 'sid' });
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      dependencies({
+        exec: failingVerifyExec(),
+        readStdin: () => Promise.resolve(stdin),
+      }),
+    );
+    expect(out.join('')).toContain(`pass it on with the path: \`${L}\``);
+    expect(collectSessionScope([root], 'sid', Date.now()).checkLines).toContain(
+      L,
+    );
+  });
+
+  it('a commit block prints the line in its deny reason, and the hook allows it', async () => {
+    const blocking = blockingCommitDependencies('block');
+    const stdin = JSON.stringify({
+      cwd: root,
+      session_id: 'sid',
+      tool_name: 'Bash',
+      tool_input: { command: 'git commit -m x' },
+    });
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...blocking,
+      readStdin: () => Promise.resolve(stdin),
+    });
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { permissionDecisionReason: string };
+    };
+    const reason = printed.hookSpecificOutput.permissionDecisionReason;
+    expect(reason).toContain(
+      'give it that path to fix, then commit again. To check its own edit ' +
+        'the fixer may run exactly this and nothing else; pass it on with ' +
+        `the path: \`${LC}\``,
+    );
+    expect(collectSessionScope([root], 'sid', Date.now()).checkLines).toContain(
+      LC,
+    );
+  });
+
+  it('a commit block with no session prints no line: it opened no loop', async () => {
+    const blocking = blockingCommitDependencies('block');
+    const stdin = JSON.stringify({
+      cwd: root,
+      tool_name: 'Bash',
+      tool_input: { command: 'git commit -m x' },
+    });
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...blocking,
+      readStdin: () => Promise.resolve(stdin),
+    });
+    expect(out.join('')).toContain('then commit again.');
+    expect(out.join('')).not.toContain('fixer-check');
+    expect(
+      collectSessionScope([root], undefined, Date.now()).checkLines,
+    ).toEqual([]);
+  });
+
+  it('the git hook’s pointer prints no line: no loop is open for it', async () => {
+    const blocking = blockingCommitDependencies('block');
+    expect(await runCommand('gate', ['--mode=commit'], blocking)).toBe(1);
+    expect(errors.join('')).toContain('also written to');
+    expect(errors.join('')).not.toContain('fixer-check');
   });
 });

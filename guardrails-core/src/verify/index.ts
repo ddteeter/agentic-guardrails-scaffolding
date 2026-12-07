@@ -215,6 +215,15 @@ export interface VerifyOptions {
    */
   changedScope?: 'branch' | 'staged';
   /**
+   * Repo-relative files to judge as they stand on disk, whatever the index
+   * holds (`fixer-check`, #287). Present, even empty, they join the rung's
+   * change set and the commit rung's staged guard does not run: a fixer's
+   * edits are unstaged, so a staged file it fixed always differs on disk, and
+   * the question it asks is about the working tree, not the next commit.
+   * Absent, the change set and the guard are as before.
+   */
+  workingTreeFiles?: readonly string[] | undefined;
+  /**
    * Repo-relative text reader for the sanction-integrity check (#103): the
    * policy file and the sources its keys name. Defaults to `repoSourceReader`;
    * injected in tests.
@@ -2837,8 +2846,13 @@ async function withStagedGuard(
   run: () => Promise<Violation[]>,
 ): Promise<Violation[]> {
   // Nothing staged (or git could not list it, which is already reported):
-  // there is no staged content to compare the disk with.
-  if (options.changedScope !== 'staged' || staged.length === 0) {
+  // there is no staged content to compare the disk with. A run that names
+  // working-tree files asked to judge the disk, so there is nothing to guard.
+  if (
+    options.changedScope !== 'staged' ||
+    options.workingTreeFiles !== undefined ||
+    staged.length === 0
+  ) {
     return run();
   }
   const before = await stagedFilesEditedOnDisk(options, staged);
@@ -2980,8 +2994,11 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
       options.onMutationRun?.(record);
     },
   };
-  const { files: changed, violations: gitViolations } =
+  const { files: discovered, violations: gitViolations } =
     await changedFiles(tracked);
+  const changed = [
+    ...new Set([...discovered, ...(options.workingTreeFiles ?? [])]),
+  ];
   const resolveBin = options.resolveBin ?? ((tool) => tool);
   const profile = options.profile ?? 'stop';
 

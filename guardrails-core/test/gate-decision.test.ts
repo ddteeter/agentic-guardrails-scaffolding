@@ -38,6 +38,14 @@ const config: GateConfig = {
 // docs/live-loop-verification.md -- a fixture is documentation too.
 const manifestPath = '.guardrails/state/sid.last.json';
 
+/**
+The sentence a spawn pointer appends for `manifestPath` (#287).
+*/
+const CHECK_NOTE =
+  ' To check its own edit the fixer may run exactly this and nothing else; ' +
+  'pass it on with the path: ' +
+  '`npx guardrails-core fixer-check .guardrails/state/sid.last.json`';
+
 function input(overrides: Partial<Parameters<typeof decideGate>[0]> = {}) {
   return {
     violations: [v({ ruleId: 'no-console' })],
@@ -133,7 +141,7 @@ describe('decideGate — a manifest with duplication findings', () => {
     expect(decision.message).toBe(
       `3 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
         'Spawn the guardrail-fixer subagent and give it that path to fix. ' +
-        `Then try to stop again.${EXTRACTION_IS_YOURS}`,
+        `Then try to stop again.${CHECK_NOTE}${EXTRACTION_IS_YOURS}`,
     );
   });
 
@@ -142,7 +150,7 @@ describe('decideGate — a manifest with duplication findings', () => {
     expect(decision.message).toBe(
       `1 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
         'Spawn the guardrail-fixer subagent and give it that path to fix. ' +
-        'Then try to stop again.',
+        `Then try to stop again.${CHECK_NOTE}`,
     );
   });
 
@@ -164,7 +172,7 @@ describe('decideGate — a manifest with duplication findings', () => {
     expect(decision.message).toContain('its own regression');
     expect(
       decision.message.endsWith(
-        `Then try to stop again.${EXTRACTION_IS_YOURS}`,
+        `Then try to stop again.${CHECK_NOTE}${EXTRACTION_IS_YOURS}`,
       ),
     ).toBe(true);
   });
@@ -1075,5 +1083,71 @@ describe('decideGate — clone-reshaped goes to the main agent (#287)', () => {
 
     expect(retry.outcome).toBe('clean');
     expect(retry.block).toBe(false);
+  });
+});
+
+/**
+ * #287: a pointer that orders a spawn hands the main agent the one command
+ * line the fixer may run, so it can pass it on. A pointer that says to wait,
+ * or that gives the work to the main agent, has no fixer to hand it to.
+ */
+describe('decideGate — the fixer-check line rides on spawn pointers (#287)', () => {
+  const inherited = v({ ruleId: 'a/one', file: 'src/a.ts', line: 1 });
+  const collateral = v({ ruleId: 'tsc/2322', file: 'src/b.ts', line: 7 });
+
+  it('is on the first delegation', () => {
+    expect(decideGate(input()).message).toContain(CHECK_NOTE);
+  });
+
+  it('is on the regression pointer', () => {
+    const decision = afterFixer([inherited], [inherited, collateral]);
+    expect(decision.message).toContain('its own regression');
+    expect(decision.message).toContain(CHECK_NOTE);
+  });
+
+  it('is not on the unchanged pointer', () => {
+    const decision = afterFixer([inherited], [inherited]);
+    expect(decision.message).toContain('UNCHANGED');
+    expect(decision.message).not.toContain('fixer-check');
+  });
+
+  it('is not on the leased pointer', () => {
+    const decision = decideGate(
+      input({
+        leaseOverlap: {
+          owner: 'commit:sid-commit',
+          manifestPath: '.guardrails/state/sid-commit.last.json',
+          fixerAgent: 'guardrail-fixer',
+          files: ['src/foo.ts'],
+        },
+      }),
+    );
+    expect(decision.message).toContain('do NOT spawn a fixer yet');
+    expect(decision.message).not.toContain('fixer-check');
+  });
+
+  it('is not on the escalation', () => {
+    const decision = decideGate(
+      input({ session: { ...createSession(), attempts: 3 } }),
+    );
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message).not.toContain('fixer-check');
+  });
+
+  it('is not on the clone-reshaped pointer', () => {
+    const decision = decideGate(
+      input({
+        violations: [v({ ruleId: 'guardrails/clone-reshaped', tool: 'dupes' })],
+      }),
+    );
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message).not.toContain('fixer-check');
+  });
+
+  it('is left off when the manifest path would need quoting', () => {
+    const decision = decideGate(
+      input({ manifestPath: '.guardrails/state/a b.last.json' }),
+    );
+    expect(decision.message).toMatch(/Then try to stop again\.$/);
   });
 });

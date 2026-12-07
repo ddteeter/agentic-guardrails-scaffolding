@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Read|Grep|Glob|Edit|Write",
+        "matcher": "Read|Grep|Glob|Edit|Write|Bash",
         "hooks": [
           {
             "type": "command",

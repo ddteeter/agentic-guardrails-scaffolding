@@ -4519,6 +4519,51 @@ describe('changed-file scope', () => {
     expect(calls.some((call) => call.command === 'eslint')).toBe(false);
   });
 
+  it('judges a staged file that differs on disk when the run names working-tree files', async () => {
+    // fixer-check (#287): a fixer's edits are unstaged, so the files it fixed
+    // differ from the index. Named, they are judged from disk by eslint and
+    // tsc rather than refused.
+    const { exec, calls } = fakeExec({
+      'git diff --cached --name-only --diff-filter=ACMR': {
+        stdout: 'src/staged.ts',
+        stderr: '',
+        code: 0,
+      },
+      'git ls-files --modified': {
+        stdout: 'src/staged.ts',
+        stderr: '',
+        code: 0,
+      },
+    });
+    const { violations } = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+      changedScope: 'staged',
+      profile: 'commit',
+      workingTreeFiles: ['src/staged.ts'],
+    });
+    expect(violations.map((violation) => violation.ruleId)).not.toContain(
+      'guardrails/staged-differs',
+    );
+    expect(lintedFiles(calls)).toEqual(['src/staged.ts']);
+    expect(
+      calls.some((call) => call.command === 'tsc' || call.args.includes('tsc')),
+    ).toBe(true);
+  });
+
+  it('lints a named working-tree file that is not staged', async () => {
+    const { exec, calls } = scopeExec();
+    await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+      changedScope: 'staged',
+      workingTreeFiles: ['src/fixed.ts'],
+    });
+    expect(lintedFiles(calls)).toEqual(['src/staged.ts', 'src/fixed.ts']);
+  });
+
   it('stays silent under staged scope when git cannot be spawned', async () => {
     // A missing git is reported once by runVerify's own spawn tracker; this
     // path must not blame the index for it, nor invent a changed set.

@@ -205,14 +205,15 @@ describe('buildDesiredFiles — the shipped template tree', () => {
         PreToolUse?: { matcher?: string; hooks?: { command: string }[] }[];
       };
     };
-    const bashHook = settings.hooks?.PreToolUse?.find((entry) =>
-      (entry.matcher ?? '').includes('Bash'),
+    // Every entry that matches Bash: since #287 the scope-check entry does
+    // too, and the gate may sit in any of them.
+    const bashHooks = (settings.hooks?.PreToolUse ?? []).filter((entry) =>
+      (entry.matcher ?? '').split('|').includes('Bash'),
     );
-    expect(bashHook).toBeDefined();
     expect(
-      bashHook?.hooks?.some((hook) =>
-        hook.command.includes('gate --mode=pretooluse'),
-      ),
+      bashHooks
+        .flatMap((entry) => entry.hooks ?? [])
+        .some((hook) => hook.command.includes('gate --mode=pretooluse')),
     ).toBe(true);
   });
 

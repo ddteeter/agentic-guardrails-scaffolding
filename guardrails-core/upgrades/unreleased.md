@@ -1,3 +1,79 @@
 ---
 version: unreleased
 ---
+
+# Unreleased — what changed for an agent
+
+**A fixer can now check its own edit (#287).** A new read-only command,
+`fixer-check`, re-runs the checks behind one manifest and says which of its
+findings are still there and what is new. A confined fixer may run exactly
+that command line and no other shell command. The pointer that orders a spawn
+prints the line, and the Claude fixers now hold `Bash` so they can run it.
+
+## Behaviour that changed
+
+- **New command: `npx guardrails-core fixer-check <manifest>`.** The argument
+  is the manifest path as a pointer prints it,
+  `.guardrails/state/<id>.last.json`, resolved against the git root.
+  - It re-runs `eslint`, `tsc`, every analyzer the manifest names, and, when
+    a clone record exists for the manifest, `dupes` with the clone evidence
+    check. It runs at the manifest's own rung, over the manifest's files and
+    their related tests, read from disk.
+  - It never runs mutation testing (`stryker`, `swift-mutate`), whatever the
+    config says, and takes no mutation lock.
+  - It prints to stdout a header naming the tools it ran, then
+    `still there (n):` and `new since the manifest (n):`, each at most 15
+    lines, then `not re-checked here: <rule ×n, …>` for findings whose tool
+    did not run. A finding is matched by file and rule, so one that moved to
+    another line is still there, not new.
+  - Exit codes: **0** when both lists are empty, **1** when either is not,
+    **2** when the argument is missing, is not a manifest in this checkout's
+    state directory, or cannot be read.
+  - It writes nothing: no manifest, marker, lease, decision row, run-log row,
+    clone record or remembered base. It is not the gate. An empty result is
+    not "done"; the gate's re-verify still decides, mutation testing
+    included.
+  - The Stop gate rewrites a manifest on every retry, so "new since the
+    manifest" is measured against the manifest as it stands when the command
+    runs.
+- **The spawn pointers print the line.** The Stop pointer that orders a
+  spawn, the regression pointer, and the commit rung's spawn pointer end with:
+  "To check its own edit the fixer may run exactly this and nothing else;
+  pass it on with the path: `npx guardrails-core fixer-check <path>`". The
+  wait, escalation and `clone-reshaped` pointers do not, nor does the git
+  hook's pointer, nor a commit block that carries no session: none of those
+  has an open loop, so the line would be denied.
+- **A confined fixer gets one shell command.** The scope-check hook allows a
+  confined caller's shell call only when its command is exactly the line for
+  one of the session's open manifests in the caller's own checkout. Anything
+  else, including the same line with a `cd`, a pipe, an extra flag, other
+  quoting or other spacing, is denied with "Fixer capability-lock…" and the
+  line, and logged as a `capability` row in
+  `.guardrails/state/refusals.jsonl`. MCP calls are never allowed.
+- **The commit gate stands down for a shell-locked caller.** A confined
+  fixer's `git commit` is denied with the same capability reason, and the
+  gate does not run for it: no manifest, lease, clone record or analyzer run.
+- **The lock on a host-named fixer no longer needs an open loop.** A caller
+  the host names as a fixer is denied every shell and MCP call even when no
+  manifest is open. On Codex this is stricter than before.
+- **The Claude scope-check matcher includes `Bash`**
+  (`Read|Grep|Glob|Edit|Write|Bash`), in the scaffolded
+  `.claude/settings.json` and in the plugin's hooks. Both fixer agents list
+  `Bash`, and the fast fixer's procedure says how to use the line: typed
+  exactly, alone, in the foreground, optional, and never the push rung or any
+  other command.
+- **Copilot is unchanged in this release.** Its fixers hold no shell tool,
+  so they have no self-check. Inside the hook, Copilot now reads agent
+  identity the way Codex does: a missing `agentId` means the main thread only
+  once the session has shown one. Until Copilot sends one, which has not been
+  seen live, everyone in the session stays confined while a loop is open, as
+  before.
+
+## What to wire
+
+- Re-run `npx guardrails-core init --apply`. The hook matcher reaches you
+  through the scaffold templates. The fixer agent files are owned by
+  guardrails, so an agent file you edited is left alone: pass `--force` to
+  replace it, or add `Bash` to its `tools` and the procedure item by hand.
+- Start a fresh session afterwards: hooks and agents load at session start.
+- Nothing else. No config key is new.

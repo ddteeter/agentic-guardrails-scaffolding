@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { auditDiff, type AuditFinding } from './audit.js';
 import {
   BASE_ENVIRONMENT_VARIABLE,
+  type BaseReferenceCache,
   type EffectiveBase,
   resolveEffectiveBase,
 } from './base-reference.js';
@@ -71,6 +72,8 @@ import {
   proposeSanctions,
 } from './sanction-proposal.js';
 import { readJsonFile } from './json-file.js';
+import { FIXER_CHECK_COMMAND, fixerCheckNote } from './fixer-check-line.js';
+import { runFixerCheck } from './fixer-check.js';
 import {
   type Dialect,
   formatCopilotStopOutput,
@@ -120,7 +123,12 @@ import {
   withoutQuotedHeredocBodies,
   withoutInertStrings,
 } from './shell-command.js';
-import { collectSessionScope, isWithinRepo } from './scope.js';
+import {
+  collectSessionScope,
+  isWithinRepo,
+  manifestRung,
+  type SessionScope,
+} from './scope.js';
 import {
   appendRefusal,
   baseReferenceCache,
@@ -129,6 +137,7 @@ import {
   loadLeases,
   loadRecurrence,
   loadSession,
+  manifestFile,
   markAgentIdentityReported,
   readDecisions,
   readRefusals,
@@ -396,6 +405,7 @@ async function resolveBase(
   repoRoot: string,
   config: RepoConfig,
   explicit?: string,
+  cache: BaseReferenceCache = baseReferenceCache(repoRoot),
 ): Promise<EffectiveBase> {
   return resolveEffectiveBase({
     exec: dependencies.exec,
@@ -403,7 +413,7 @@ async function resolveBase(
     configBase: config.baseBranch,
     // Straight through, not conditionally spread -- see `EffectiveBaseOptions`.
     explicit,
-    cache: baseReferenceCache(repoRoot),
+    cache,
   });
 }
 
@@ -712,6 +722,10 @@ function commitPointer(
   }
   const staged = index === '' ? '' : ` ${index}${HOOK_ORDER_NOTE}`;
   const deferred = deferredMutationNote(violations);
+  // A block with no session opened no loop, so its line would be denied.
+  const checkNote = delegation.isLoopOpen
+    ? fixerCheckNote(delegation.manifestPath)
+    : '';
   const after = deferred === undefined ? '' : ` Also, ${deferred}`;
   if (delegation.waitFor !== undefined) {
     return (
@@ -727,7 +741,7 @@ function commitPointer(
   return (
     `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
     `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.${duplicationNote(violations)}${staged}${after}`
+    `commit again.${checkNote}${duplicationNote(violations)}${staged}${after}`
   );
 }
 
@@ -1212,6 +1226,38 @@ function didDenyForegroundWait(
 }
 
 /**
+ * Deny a call the capability lock denies (#287), before anything else in the
+ * commit gate's hook looks at it.
+ *
+ * On Claude both `Bash` hooks run for one call, so a fixer's `git commit`
+ * denied by scope-check would still reach the commit gate, which would rewrite
+ * the session's commit manifest, open a marker, take a lease, update the clone
+ * record -- spending a block-once release -- and perhaps run stryker. It asks
+ * scope-check's question through the same read-only helper, and writes no
+ * refusal row: scope-check's row is the record. An
+ * allowed line falls through; the gate has nothing to say about it.
+ */
+function didDenyLockedCapability(
+  dependencies: CliDependencies,
+  input: HookInput,
+  dialect: Dialect,
+): boolean {
+  // A filesystem walk, as `didDenyForegroundWait` does, rather than
+  // `commandRepoRoot`: this runs on every shell call, and the git fallback
+  // would spawn in whatever directory the payload names before the gate has
+  // chosen the repository the write lands in.
+  const where = input.cwd ?? dependencies.cwd;
+  const repoRoot = findGitRoot(where) ?? where;
+  const scope = collectSessionScope([repoRoot], input.sessionId, Date.now());
+  const reason = capabilityDenial(input, dialect, repoRoot, scope);
+  if (reason === undefined) {
+    return false;
+  }
+  denyPreToolUse(dependencies, reason, dialect);
+  return true;
+}
+
+/**
  * The remedy when the write's repository cannot be told: the two literal
  * shapes `commandTarget` always resolves.
  */
@@ -1397,6 +1443,9 @@ async function gatePreToolUseCommand(
 ): Promise<void> {
   const stdin = await dependencies.readStdin();
   const input = parseHookInput(stdin);
+  if (didDenyLockedCapability(dependencies, input, dialect)) {
+    return;
+  }
   if (didDenyForegroundWait(dependencies, input, dialect)) {
     return;
   }
@@ -1823,6 +1872,99 @@ async function sanctionCommand(
 }
 
 /**
+The manifest `fixer-check` was named, or the one line saying why it cannot be.
+*/
+type NamedManifest =
+  | { id: string; manifest: Violation[]; refusal?: undefined }
+  | { refusal: string };
+
+/**
+ * The manifest `fixer-check` was named, or the one line saying why it cannot
+ * be used. The path is resolved against the git root, as the pointer that
+ * printed it was, and must name a manifest in this checkout's own state
+ * directory: the command reads nothing else on an argument's strength.
+ */
+function namedManifest(
+  repoRoot: string,
+  rest: readonly string[],
+): NamedManifest {
+  const [argument, ...extra] = rest;
+  if (argument === undefined || extra.length > 0) {
+    return {
+      refusal:
+        `${FIXER_CHECK_COMMAND} takes one argument, the manifest path its ` +
+        `pointer printed.`,
+    };
+  }
+  const resolved = path.resolve(repoRoot, argument);
+  const id = path.basename(resolved, '.last.json');
+  if (resolved !== manifestFile(stateDirectory(repoRoot), id)) {
+    return {
+      refusal:
+        `${argument} is not a manifest in this checkout's state directory; ` +
+        `refusing to read it.`,
+    };
+  }
+  const { parsed } = readJsonFile(resolved);
+  if (!Array.isArray(parsed)) {
+    return { refusal: `no readable violations manifest at ${argument}.` };
+  }
+  return { id, manifest: parsed.filter((entry) => isViolation(entry)) };
+}
+
+function recordNothing(): void {
+  // fixer-check writes no guardrails state, a remembered base included.
+}
+
+/**
+ * The base-reference cache with its writes dropped: fixer-check reads a
+ * remembered base and records none. A stale entry costs it one `gh` call.
+ */
+function readOnlyBaseCache(repoRoot: string): BaseReferenceCache {
+  return { read: baseReferenceCache(repoRoot).read, write: recordNothing };
+}
+
+/**
+ * `fixer-check <manifest>` (#287): re-run the checks behind one manifest and
+ * print what is still there and what is new. Read-only: it goes through
+ * `runFixerCheck` alone, never a gate, so it writes no manifest, marker,
+ * lease, decision, run-log row or clone record. Exit 0 when both lists are
+ * empty, 1 when either is not, 2 when the manifest cannot be used.
+ */
+async function fixerCheckCommand(
+  dependencies: CliDependencies,
+  rest: string[],
+): Promise<number> {
+  const repoRoot = await commandRepoRoot(dependencies);
+  const named = namedManifest(repoRoot, rest);
+  if (named.refusal !== undefined) {
+    dependencies.stderr(`guardrails: ${named.refusal}\n`);
+    return 2;
+  }
+  const config = loadConfig(repoRoot);
+  // Quiet, as the hook rungs resolve it: a fixer reads the report on stdout.
+  const base = await resolveBase(
+    dependencies,
+    repoRoot,
+    config,
+    undefined,
+    readOnlyBaseCache(repoRoot),
+  );
+  const report = await runFixerCheck({
+    exec: dependencies.exec,
+    repoRoot,
+    baseBranch: base.base,
+    rung: manifestRung(named.id),
+    manifestId: named.id,
+    manifest: named.manifest,
+    settings: verifySettingsOf(config),
+    resolveBin: binResolver(repoRoot),
+  });
+  dependencies.stdout(report.text);
+  return report.stillThere.length > 0 || report.introduced.length > 0 ? 1 : 0;
+}
+
+/**
  * Exit code for an audit that could not read its input.
  *
  * Distinct from 1, which means "findings were found": a caller reading this
@@ -1957,9 +2099,12 @@ const FIXER_AGENT_TYPES: ReadonlySet<string> = new Set([
  *   `isAgentIdentityReported`); until then the session-scoped lock stands,
  *   because Codex has no per-agent tool allowlist and this hook is its only
  *   enforcement.
- * - **copilot** reports nothing on `preToolUse` -- only on
- *   `subagentStart`/`subagentStop` -- so absence is "I cannot tell you" and
- *   everyone in the session is confined.
+ * - **copilot** is read the way Codex is (#287). GitHub's hooks reference
+ *   says a hook fired inside a subagent carries `agentId` and, when known,
+ *   `agentType`, but this repo has only ever seen a `preToolUse` with
+ *   neither. So absence means "main thread" only once this session
+ *   has shown a present `agentId`; until then everyone in the session is
+ *   confined. If Copilot never sends one, nothing changes.
  */
 function isFixerCaller(
   input: HookInput,
@@ -1989,11 +2134,10 @@ function isReportedFixer(input: HookInput): boolean {
 
 /**
  * Whether a missing `agentId` identifies the main thread on this dialect, for
- * this session -- see `isFixerCaller`. A Codex call that carries one is the
- * proof, so it is recorded here for the calls after it.
+ * this session -- see `isFixerCaller`. Read-only: `isAbsenceMainThread` is the
+ * variant that also records what the call proves.
  */
-function isAbsenceMainThread(
-  input: HookInput,
+function isMainThreadWhenAbsent(
   dialect: Dialect,
   directory: string,
   sessionId: string,
@@ -2001,14 +2145,27 @@ function isAbsenceMainThread(
   if (dialect === 'claude') {
     return true;
   }
-  if (dialect !== 'codex') {
-    return false;
-  }
-  const isReported = isAgentIdentityReported(directory, sessionId);
-  if (!isReported && input.agentId !== undefined) {
+  return isAgentIdentityReported(directory, sessionId);
+}
+
+/**
+ * `isMainThreadWhenAbsent`, recording the proof as it goes: a Codex or
+ * Copilot call that carries an `agentId` settles the question for the calls
+ * after it.
+ */
+function isAbsenceMainThread(
+  input: HookInput,
+  dialect: Dialect,
+  directory: string,
+  sessionId: string,
+): boolean {
+  const isMainThread = isMainThreadWhenAbsent(dialect, directory, sessionId);
+  // Claude's absence is always the main thread, so only the dialects that
+  // must learn it reach the record.
+  if (!isMainThread && input.agentId !== undefined) {
     markAgentIdentityReported(directory, sessionId);
   }
-  return isReported;
+  return isMainThread;
 }
 
 /**
@@ -2056,6 +2213,88 @@ function isConfinedCaller(
   );
 }
 
+/**
+ * Is this caller held to the capability lock (#287)?
+ *
+ * A caller the host names as a fixer always is, whether or not a loop is open:
+ * with none open its allowed set is simply empty. While a loop is open, so is
+ * any caller the scope-lock confines -- on Codex before the session has shown
+ * identity, that is everyone.
+ *
+ * Read-only: it records neither identity nor a heartbeat, so the commit gate
+ * can ask the same question without leaving a trace.
+ */
+function isCapabilityLocked(
+  input: HookInput,
+  dialect: Dialect,
+  repoRoot: string,
+  isLoopOpen: boolean,
+): boolean {
+  if (isReportedFixer(input)) {
+    return true;
+  }
+  return (
+    isLoopOpen &&
+    isFixerCaller(
+      input,
+      isMainThreadWhenAbsent(
+        dialect,
+        stateDirectory(repoRoot),
+        input.sessionId ?? 'default',
+      ),
+    )
+  );
+}
+
+/**
+ * The capability lock's reason for denying this call, or `undefined` when it
+ * allows it (#287).
+ *
+ * A locked caller gets no shell and no MCP, with one exemption: a shell call
+ * whose command is STRICTLY equal to one of `scope.checkLines`. No trimming and
+ * no normalising -- anything that is not the line is not the line. MCP is
+ * never exempt. The reason names the allowed lines, so the fixer learns the
+ * exact spelling from the hook even if the main agent never passed it on.
+ *
+ * Shared by `scope-check` and the commit gate's PreToolUse hook, which both see
+ * a Claude `Bash` call and must give it the same answer.
+ */
+function capabilityDenial(
+  input: HookInput,
+  dialect: Dialect,
+  repoRoot: string,
+  scope: SessionScope,
+): string | undefined {
+  const toolName = input.toolName ?? '';
+  const isShell = SHELL_TOOLS.test(toolName);
+  if (!isShell && !toolName.startsWith('mcp__')) {
+    return undefined;
+  }
+  if (!isCapabilityLocked(input, dialect, repoRoot, scope.active)) {
+    return undefined;
+  }
+  if (isShell && scope.checkLines.includes(input.command ?? '')) {
+    return undefined;
+  }
+  return capabilityReason(scope.checkLines);
+}
+
+/**
+The capability lock's denial, naming the lines a fixer may still run.
+*/
+function capabilityReason(lines: readonly string[]): string {
+  const reason =
+    'Fixer capability-lock: shell and MCP tools are unavailable while a ' +
+    'guardrail fixer is active.';
+  if (lines.length === 0) {
+    return reason;
+  }
+  const quoted = lines.map((line) => `\`${line}\``);
+  return lines.length === 1
+    ? `${reason} The one command available is: ${quoted.join('')}`
+    : `${reason} The one command available is one of: ${quoted.join(', ')}`;
+}
+
 async function scopeCheckCommand(
   dependencies: CliDependencies,
   dialect: Dialect,
@@ -2087,20 +2326,12 @@ async function scopeCheckCommand(
     rules: scope.ruleIds,
     now,
   };
-  // Codex custom agents do not expose a per-agent tool allowlist. While a
-  // fixer manifest is active, the repo-level hook therefore enforces the same
-  // no-shell/no-MCP boundary that Claude and Copilot express declaratively.
-  if (
-    isConfined &&
-    (SHELL_TOOLS.test(input.toolName ?? '') ||
-      (input.toolName?.startsWith('mcp__') ?? false))
-  ) {
-    refuse(
-      refusals,
-      { kind: 'capability', path: undefined },
-      'Fixer capability-lock: shell and MCP tools are unavailable while a ' +
-        'guardrail fixer is active.',
-    );
+  // Codex custom agents do not expose a per-agent tool allowlist, and a fixer
+  // that holds a shell may run only its one check line (#287), so this hook
+  // enforces the no-shell/no-MCP boundary itself.
+  const capability = capabilityDenial(input, dialect, repoRoot, scope);
+  if (capability !== undefined) {
+    refuse(refusals, { kind: 'capability', path: undefined }, capability);
     return;
   }
   // No empty-list guard: both branches below reduce to "no path violates the
@@ -3192,6 +3423,7 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['lock', lockCommand],
   ['preflight', preflightCommand],
   ['swift-mutate', swiftMutateCommand],
+  [FIXER_CHECK_COMMAND, fixerCheckCommand],
 ]);
 
 export async function runCommand(
@@ -3256,6 +3488,7 @@ export async function runCommand(
           '       [--base=<ref>]\n' +
           '  verify [--base=<ref>]\n' +
           '  sanction [--from=<violations manifest>]\n' +
+          '  fixer-check <manifest>\n' +
           `  ${SHIP_USAGE}\n` +
           '  preflight [--mode=hook]\n' +
           '  lock [--timeout=<seconds>] -- <cmd> [args…]\n' +

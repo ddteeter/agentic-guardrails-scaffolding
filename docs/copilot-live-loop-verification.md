@@ -180,6 +180,74 @@ cloud's one reliable floor regardless of whether `agentStop` fires there
 `.github/hooks/guardrails.json` is on `main`, a future phase can drive a live
 cloud run the same way this doc drives the CLI in §3.
 
+## 6. Identity probe — does a subagent's `preToolUse` say who it is? (#287)
+
+`fixer-check` (#287) gives Copilot fixers a self-check only if the hook can
+tell a fixer from the main agent. GitHub's hooks reference says a hook fired
+inside a subagent carries `agentId` and, when known, `agentType`; this repo
+has only ever seen a `preToolUse` with neither. The hook already reads
+identity the way it does on Codex: a missing `agentId` means the main thread
+only once the session has shown one. This probe settles whether that ever
+happens.
+
+A human runs it. It needs Copilot CLI installed and signed in, VS Code with
+agent mode and hooks on, and, for the cloud row, the Copilot cloud agent on a
+repository you can push to (paid plans only). An agent can prepare the branch,
+the script and this section; it cannot drive any of the three surfaces.
+
+1. **Probe hook (never merged).** On a throwaway branch, add
+   `probe/log-hook.mjs`: it reads the hook payload from stdin and appends one
+   reduced JSON line to `probe/pretooluse.jsonl`, holding only:
+   - the sorted top-level key names;
+   - `toolName`;
+   - `typeof toolArgs`;
+   - whether `agentId`, `agentType` and `parentAgentId` are present, and the
+     value of `agentType`.
+
+   It records no file contents. Add it as the first `preToolUse` entry in
+   `.github/hooks/guardrails.json`, with no matcher:
+   `{"type":"command","command":"node probe/log-hook.mjs","timeoutSec":30}`.
+
+2. **CLI.** On the same branch (the CLI reads hooks from the working tree),
+   regenerate the Copilot agents with `execute` added to their tools. In one
+   session, have the main agent read a file and run `echo main`, then
+   delegate to `guardrail-fixer` with a task to read a file, edit a scratch
+   file and run `echo sub`.
+3. **Cloud.** The cloud agent reads hooks from the default branch only (§5).
+   In a scratch repository, run `npx guardrails-core init --apply`, and put the
+   probe hook and script on its default branch. Assign it a task that uses the
+   `guardrail-fixer` agent the same way and commits `probe/pretooluse.jsonl`
+   in its pull request.
+4. **VS Code.** Run the same task in agent mode. VS Code runs the `.claude/`
+   hooks, so add the probe to `.claude/settings.json` on the throwaway
+   branch instead. Note whether hooks fire at all on the account's plan.
+5. **Read the rows.** First confirm a main-thread row exists: no rows means
+   the hook did not fire, which is a different finding, and the row is not
+   met. Then, for the subagent's read, edit and shell rows: is `agentId`
+   present, and what is `agentType`? Note `typeof toolArgs` and the shell
+   tool's `toolName`.
+6. **Record** each surface below: date, Copilot version, and the reduced rows
+   for the main-thread call, subagent read, subagent edit and subagent shell.
+   Delete the throwaway branch and repository.
+
+What the rows decide:
+
+| CLI subagent `preToolUse` has `agentId` | Cloud has it | Decision                                                                   |
+| --------------------------------------- | ------------ | -------------------------------------------------------------------------- |
+| yes                                     | yes          | Open PR 2b (the `execute` alias and the `bash` matcher)                    |
+| yes                                     | no           | Do not ship. The spec needs both, and one `.agent.md` serves both surfaces |
+| no                                      | either       | Do not ship                                                                |
+| hook did not fire on a surface          | —            | Not met. File a finding and stop                                           |
+
+The CLI and VS Code rows gate the release that carries `fixer-check`; the
+cloud row gates PR 2b.
+
+**Run (CLI) —** _not yet run._
+
+**Run (cloud) —** _not yet run._
+
+**Run (VS Code) —** _not yet run._
+
 ---
 
 ### What "pass" looks like

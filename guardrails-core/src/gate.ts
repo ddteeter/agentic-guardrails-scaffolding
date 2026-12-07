@@ -70,7 +70,7 @@ import {
   loadPushPass,
   loadRecurrence,
   loadSession,
-  manifestFile,
+  manifestPointerPath,
   type PushPass,
   saveCleanTree,
   saveLeases,
@@ -379,6 +379,12 @@ export interface CommitDelegation {
    * The message itself is the CLI's — this carries the fact, not the wording.
    */
   waitFor?: LeaseOverlap | undefined;
+  /**
+   * Whether this block opened a scope-lock loop (an agent's commit, which
+   * carries a session). Only then does scope-check allow the manifest's
+   * fixer-check line, so only then may the pointer print it (#287).
+   */
+  isLoopOpen: boolean;
 }
 
 interface CommitGateCommon {
@@ -1058,10 +1064,7 @@ async function stopGate(
   const snapshotPath = snapshotFile(directory, sessionId);
   const isHadSnapshot = existsSync(snapshotPath);
   const baseline = readSnapshot(snapshotPath);
-  const manifestPath = path.relative(
-    repoRoot,
-    manifestFile(directory, sessionId),
-  );
+  const manifestPath = manifestPointerPath(repoRoot, sessionId);
 
   const diff = await workingDiff(options);
   if (diff.unreadable !== undefined) {
@@ -1535,10 +1538,7 @@ async function commitGate(
   // `guardrails/mutation-deferred` warnings that say "Nothing to do".
   const blocking = blockingViolations(guided);
   const isBlocked = blocking.length > 0 || findings.length > 0;
-  const manifestPath = path.relative(
-    options.repoRoot,
-    manifestFile(directory, manifestId),
-  );
+  const manifestPath = manifestPointerPath(options.repoRoot, manifestId);
   const owner = `commit:${manifestId}`;
   if (!isBlocked) {
     // Nothing written on a pass, deliberately: a stale manifest left behind is
@@ -1590,7 +1590,8 @@ async function commitGate(
   // agent's commit (a hook payload carries the session): a developer's commit
   // through `.githooks/pre-commit` spawns no fixer, and a loop opened there
   // would confine whichever session next ran without one.
-  if (options.sessionId !== undefined) {
+  const isLoopOpen = options.sessionId !== undefined;
+  if (isLoopOpen) {
     writeFileSync(snapshotFile(directory, manifestId), '[]');
   }
 
@@ -1628,6 +1629,7 @@ async function commitGate(
       manifestPath,
       fixerAgent,
       waitFor: cycle.overlap,
+      isLoopOpen,
     },
     release,
   };

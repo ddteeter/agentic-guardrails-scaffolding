@@ -26,6 +26,7 @@ import {
   isAgentIdentityReported,
   leasesFile,
   markAgentIdentityReported,
+  manifestPointerPath,
   loadCleanTree,
   loadLeases,
   loadPreflightPass,
@@ -933,5 +934,20 @@ describe('preflight pass record (#243)', () => {
 
     expect(sweepStale(directory, 1000, Date.now())).toEqual([]);
     expect(loadPreflightPass(directory)).toEqual(PREFLIGHT_PASS);
+  });
+});
+
+describe('manifestPointerPath (#287)', () => {
+  it('is the manifest path relative to the checkout, as a pointer prints it', () => {
+    expect(manifestPointerPath(root, 'sid-commit')).toBe(
+      path.join('.guardrails', 'state', 'sid-commit.last.json'),
+    );
+  });
+
+  it('is the path a pointer resolves back to the manifest file', () => {
+    writeViolations(directory, 'sid', []);
+    expect(existsSync(path.join(root, manifestPointerPath(root, 'sid')))).toBe(
+      true,
+    );
   });
 });

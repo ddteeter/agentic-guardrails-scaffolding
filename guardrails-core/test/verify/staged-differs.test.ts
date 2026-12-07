@@ -111,6 +111,7 @@ function gitExec(git: Git): {
 async function verify(
   git: Git,
   changedScope: 'staged' | 'branch' = 'staged',
+  workingTreeFiles?: readonly string[],
 ): Promise<{
   rules: string[];
   messages: string[];
@@ -130,6 +131,7 @@ async function verify(
     readSource: nothing,
     declaredProviders: new Set<string>(),
     packs: [recordingPack(runs)],
+    workingTreeFiles,
   });
   return {
     rules: violations.map((violation) => violation.ruleId),
@@ -284,5 +286,51 @@ describe('a staged file that differs on disk', () => {
     });
     expect(result.runs).toEqual([['src/a.ts']]);
     expect(result.rules).toEqual(['guardrails/analyzer-failed']);
+  });
+});
+
+/**
+ * `fixer-check` judges the working tree a fixer is editing (#287). Its edits
+ * are unstaged, so at the commit rung every staged file it touched differs on
+ * disk -- the normal state after a fix, not a reason to refuse. Naming the
+ * files it wants judged turns the guard off and adds them to the change set.
+ */
+describe('a run that names the working-tree files it judges', () => {
+  it('runs the analyzers on a staged file that differs on disk, and does not refuse it', async () => {
+    const result = await verify(
+      { staged: ['src/a.ts'], modified: [['src/a.ts'], ['src/a.ts']] },
+      'staged',
+      ['src/a.ts'],
+    );
+    expect(result.rules).toEqual([]);
+    expect(result.runs).toEqual([['src/a.ts']]);
+    expect(result.calls).not.toContain('git ls-files --modified');
+  });
+
+  it('still skips the guard when the list is empty', async () => {
+    const result = await verify(
+      { staged: ['src/a.ts'], modified: [['src/a.ts'], ['src/a.ts']] },
+      'staged',
+      [],
+    );
+    expect(result.rules).toEqual([]);
+    expect(result.runs).toEqual([['src/a.ts']]);
+    expect(result.calls).not.toContain('git ls-files --modified');
+  });
+
+  it('adds the named files to the staged ones, each once', async () => {
+    const result = await verify(
+      { staged: ['src/a.ts'], modified: [[], []] },
+      'staged',
+      ['src/b.ts', 'src/a.ts'],
+    );
+    expect(result.runs).toEqual([['src/a.ts', 'src/b.ts']]);
+  });
+
+  it('adds the named files to the branch diff too', async () => {
+    const result = await verify({ staged: [], modified: [[], []] }, 'branch', [
+      'src/b.ts',
+    ]);
+    expect(result.runs).toEqual([['src/b.ts']]);
   });
 });
