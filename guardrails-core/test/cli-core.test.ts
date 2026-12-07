@@ -9865,6 +9865,117 @@ describe('scope-check allows one shell line (#287)', () => {
 });
 
 /**
+ * The identity a host reports for a fixer it loaded from a plugin: the type
+ * namespaced by the plugin (or its marketplace) as `<namespace>:<agent>`.
+ */
+function namespaced(agentType: string): Readonly<Record<string, string>> {
+  return { agent_id: 'plugin-fixer', agent_type: agentType };
+}
+
+describe('a plugin-namespaced fixer is still a fixer (#313)', () => {
+  // Live-loop step 10 saw Claude Code report `guardrails-plugin:guardrail-fixer`
+  // for a fixer loaded with --plugin-dir. An unrecognised type with an
+  // agent_id is an ordinary subagent, so the raw-string match failed OPEN:
+  // no shell lock, no edit scope-lock. Only the name after the last `:` says
+  // which agent it is; the namespace depends on how the plugin was installed.
+  const fixers = [
+    'guardrails-plugin:guardrail-fixer',
+    'guardrails-plugin:guardrail-fixer-thorough',
+    'some-marketplace:guardrail-fixer-thorough',
+    'a:b:guardrail-fixer',
+  ];
+
+  it.each(fixers)(
+    'denies %s every shell call when no loop is open',
+    async (type) => {
+      expect(await lineVerdict('ls', { identity: namespaced(type) })).toEqual(
+        DENIED,
+      );
+    },
+  );
+
+  it.each(fixers)(
+    'allows %s only the fixer-check line while a loop is open',
+    async (type) => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      const identity = namespaced(type);
+      expect(await lineVerdict('ls', { identity })).toEqual(DENIED);
+      clearRefusals();
+      expect(await lineVerdict(L, { identity })).toEqual(ALLOWED);
+    },
+  );
+
+  it.each(fixers)(
+    'scope-locks an edit by %s outside the manifest',
+    async (type) => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      const output = await runScopeCheck(
+        editStdin(
+          { file_path: path.join(root, 'src/forbidden.ts'), content: 'x' },
+          namespaced(type),
+          'Write',
+        ),
+      );
+      expect(output).toContain('deny');
+      expect(output).toContain('scope-lock');
+    },
+  );
+
+  it.each(fixers)('stamps the session lease for %s', async (type) => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    saveLeases(stateDirectory(root), [
+      {
+        owner: 'stop:sid',
+        manifestPath: STOP_PATH,
+        fixerAgent: 'guardrail-fixer',
+        files: ['src/a.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+    const before = Date.now();
+    await runScopeCheck(
+      editStdin(
+        { file_path: listed(), content: 'x' },
+        namespaced(type),
+        'Write',
+      ),
+    );
+    const [stamped] = loadLeases(stateDirectory(root));
+    expect(stamped?.lastSeenAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it.each([
+    ['a plugin agent that is not a fixer', 'guardrails-plugin:other-agent'],
+    ['a namespace named like a fixer', 'guardrail-fixer:evil'],
+    ['a namespace with no agent after it', 'guardrail-fixer:'],
+    ['a fixer name with a suffix', 'guardrails-plugin:guardrail-fixer-x'],
+  ])('leaves %s alone', async (_label, type) => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const identity = namespaced(type);
+    expect(await lineVerdict('ls', { identity })).toEqual(ALLOWED);
+    expect(
+      await runScopeCheck(
+        editStdin(
+          { file_path: path.join(root, 'src/forbidden.ts'), content: 'x' },
+          identity,
+          'Write',
+        ),
+      ),
+    ).toBe('');
+  });
+
+  it('logs the type exactly as the host reported it', async () => {
+    await lineCheck('ls', {
+      identity: namespaced('guardrails-plugin:guardrail-fixer'),
+    });
+    expect(refusals().map((row) => row.agentType)).toEqual([
+      'guardrails-plugin:guardrail-fixer',
+    ]);
+  });
+});
+
+/**
 Every file under `directory`, by relative path, with its bytes.
 */
 function snapshotTree(directory: string): Record<string, string> {

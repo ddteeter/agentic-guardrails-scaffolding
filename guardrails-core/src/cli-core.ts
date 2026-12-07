@@ -2073,6 +2073,20 @@ const FIXER_AGENT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Does the host's reported `agentType` name a fixer (#313)?
+ *
+ * A host namespaces an agent it loaded from a plugin as `<namespace>:<agent>`
+ * -- Claude Code reported `guardrails-plugin:guardrail-fixer` for a
+ * `--plugin-dir` install -- and the namespace depends on how the plugin was
+ * installed. Only the name after the last `:` says which agent it is, so that
+ * is what is matched. Matching the raw string failed OPEN: an unrecognised
+ * type with an `agentId` is an ordinary subagent, and is not confined at all.
+ */
+function isFixerType(agentType: string): boolean {
+  return FIXER_AGENT_TYPES.has(agentType.slice(agentType.lastIndexOf(':') + 1));
+}
+
+/**
  * Should this caller be confined to the violations manifest?
  *
  * The manifest is keyed by SESSION, and a subagent shares its parent's session
@@ -2113,9 +2127,7 @@ function isFixerCaller(
   if (input.agentId === undefined) {
     return !isAbsenceMainThread;
   }
-  return (
-    input.agentType === undefined || FIXER_AGENT_TYPES.has(input.agentType)
-  );
+  return input.agentType === undefined || isFixerType(input.agentType);
 }
 
 /**
@@ -2127,9 +2139,7 @@ function isFixerCaller(
 function isReportedFixer(input: HookInput): boolean {
   // No type is no fixer type: `?? ''` rather than a separate guard, which
   // would be redundant at runtime and exist only to narrow for the compiler.
-  return (
-    input.agentId !== undefined && FIXER_AGENT_TYPES.has(input.agentType ?? '')
-  );
+  return input.agentId !== undefined && isFixerType(input.agentType ?? '');
 }
 
 /**
