@@ -16,6 +16,7 @@ import path from 'node:path';
 import type {
   BaseHookInput,
   PreToolUseHookInput,
+  PreToolUseHookSpecificOutput,
   StopHookInput,
   StopHookSpecificOutput,
   SyncHookJSONOutput,
@@ -393,6 +394,21 @@ export function formatPreToolUseDeny(
       permissionDecisionReason: reason,
     },
   };
+}
+
+/**
+ * A passing Claude PreToolUse that tells the agent something (#298): the
+ * text rides in `additionalContext`, and no `permissionDecision` is given,
+ * so the normal permission flow decides the call as if the hook were silent.
+ * Copilot and Codex have no channel on a passing hook, so there is no
+ * dialect here.
+ */
+export function formatPreToolUseContext(context: string): HookOutput {
+  const preToolUse: PreToolUseHookSpecificOutput = {
+    hookEventName: 'PreToolUse',
+    additionalContext: context,
+  };
+  return { hookSpecificOutput: preToolUse };
 }
 
 /** Flat Stop block for Copilot and Codex: correction folded into `reason`

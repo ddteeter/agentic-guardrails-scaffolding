@@ -105,6 +105,7 @@ import type { MutationLock } from './mutation-lock.js';
 import { withPackages } from './workspaces.js';
 import { diffStat } from './diff-stat.js';
 import { type GateChecked, logGateRun, startRun } from './gate-run-log.js';
+import type { ClonesPart } from './run-log.js';
 import type { MutationRunRecord } from './verify/mutation-run.js';
 import { resolveBaseReference } from './verify/git.js';
 
@@ -394,6 +395,12 @@ interface CommitGateCommon {
    * that actually checked something.
    */
   cached?: true | undefined;
+  /**
+   * The line saying which `clone-reshaped` findings this run released, when
+   * it released any (#298). It is also written to stderr, for a commit from a
+   * terminal; this copy is for a hook, whose stderr the agent may never see.
+   */
+  release?: string | undefined;
 }
 
 /**
@@ -850,27 +857,53 @@ interface CloneEvidenceInput {
   What blocks this firing; the duplication groups it names are recorded.
   */
   violations: readonly Violation[];
+  /**
+  Told the check's counts for the row, when the record had a group (#296).
+  */
+  onClones: (clones: ClonesPart) => void;
+}
+
+/**
+What one firing's clone evidence check found.
+*/
+interface CloneEvidence {
+  /**
+  The `clone-reshaped` findings to add to verify's.
+  */
+  reshaped: Violation[];
+  /**
+  The release line, when the check released any finding.
+  */
+  release: string | undefined;
 }
 
 /**
  * Check the clone record against this firing's report, record the groups it
- * blocks on, and return the `clone-reshaped` findings to add to verify's.
+ * blocks on, and return the `clone-reshaped` findings to add to verify's,
+ * with the release line when it released any.
  *
  * One helper for both gates, so the record is kept the same way at each, and
  * so the gate functions only collect the report and pass it here.
  */
-async function cloneEvidence(input: CloneEvidenceInput): Promise<Violation[]> {
-  if (input.groups === undefined) return [];
+async function cloneEvidence(
+  input: CloneEvidenceInput,
+): Promise<CloneEvidence> {
+  if (input.groups === undefined) return { reshaped: [], release: undefined };
   const directory = stateDirectory(input.repoRoot);
   const git = {
     exec: input.exec,
     repoRoot: input.repoRoot,
     current: input.groups,
   };
-  const check = await checkCloneRecord({
-    ...git,
-    record: loadCloneRecord(directory, input.id),
-  });
+  const record = loadCloneRecord(directory, input.id);
+  const check = await checkCloneRecord({ ...git, record });
+  if (record.length > 0) {
+    input.onClones({
+      judged: check.judged,
+      reshaped: check.violations.length,
+      released: check.released.length,
+    });
+  }
   const next = await recordCloneGroups({
     ...git,
     record: check.remaining,
@@ -878,8 +911,10 @@ async function cloneEvidence(input: CloneEvidenceInput): Promise<Violation[]> {
     violations: input.violations,
   });
   saveCloneRecord(directory, input.id, next);
-  reportReleases(directory, input, check.released);
-  return check.violations;
+  return {
+    reshaped: check.violations,
+    release: reportReleases(directory, input, check.released),
+  };
 }
 
 /**
@@ -892,13 +927,13 @@ function reportReleases(
   directory: string,
   firing: { rung: string; session: string },
   released: readonly CloneSpan[],
-): void {
-  if (released.length === 0) return;
+): string | undefined {
+  if (released.length === 0) return undefined;
   const places = released.map((span) => `${span.file}:${String(span.start)}`);
-  writeWarning(
+  const line =
     `guardrails: released ${String(released.length)} clone-reshaped ` +
-      `finding(s) reported on the previous attempt: ${places.join(', ')}`,
-  );
+    `finding(s) reported on the previous attempt: ${places.join(', ')}`;
+  writeWarning(line);
   appendDecision(directory, {
     at: new Date().toISOString(),
     rung: firing.rung,
@@ -911,6 +946,7 @@ function reportReleases(
     resolved: 0,
     stalled: false,
   });
+  return line;
 }
 
 /**
@@ -951,12 +987,13 @@ export async function runStopGate(
 }
 
 /**
-What a gate tells its row while it runs: the stryker record, and what it
-checked (#284).
+What a gate tells its row while it runs: the stryker record, what it checked
+(#284), and what its clone evidence check counted (#296).
 */
 interface GateRecorder {
   onMutationRun: (record: MutationRunRecord) => void;
   onChecked: (checked: GateChecked) => void;
+  onClones: (clones: ClonesPart) => void;
 }
 
 /**
@@ -978,12 +1015,16 @@ async function loggedGateRun<Result>(
   const start = startRun();
   let mutationRun: MutationRunRecord | undefined;
   let checked: GateChecked = {};
+  let clones: ClonesPart | undefined;
   const result = await run({
     onMutationRun: (record) => {
       mutationRun = record;
     },
     onChecked: (reported) => {
       checked = reported;
+    },
+    onClones: (counted) => {
+      clones = counted;
     },
   });
   await logGateRun({
@@ -994,7 +1035,7 @@ async function loggedGateRun<Result>(
     start,
     mutationRun,
     isBlocked: isBlocked(result),
-    checked,
+    checked: { ...checked, clones },
     environment: process.env,
     warn: writeWarning,
   });
@@ -1107,7 +1148,7 @@ async function stopGate(
   const found = verified?.violations ?? [];
   const violations = blockingViolations(found);
   const advisories = advisoryViolations(found);
-  const reshaped = await cloneEvidence({
+  const { reshaped } = await cloneEvidence({
     exec,
     repoRoot,
     rung: 'stop',
@@ -1115,6 +1156,7 @@ async function stopGate(
     id: sessionId,
     groups: cloneReport,
     violations,
+    onClones: recorder.onClones,
   });
   // Guidance rides on the violation so it reaches the fixer through the
   // manifest — the one channel every runtime reads. `runVerify`'s violations
@@ -1373,17 +1415,15 @@ function directBlock(
  */
 async function commitCloneEvidence(
   options: CommitGateOptions,
-  manifestId: string,
-  groups: readonly CloneGroup[] | undefined,
+  firing: Pick<CloneEvidenceInput, 'id' | 'groups' | 'onClones'>,
   violations: readonly Violation[],
-): Promise<Violation[]> {
+): Promise<CloneEvidence> {
   return cloneEvidence({
     exec: options.exec,
     repoRoot: options.repoRoot,
     rung: options.profile ?? 'commit',
     session: options.sessionId ?? 'nosession',
-    id: manifestId,
-    groups,
+    ...firing,
     violations,
   });
 }
@@ -1483,10 +1523,9 @@ async function commitGate(
     options.sessionId,
     options.profile ?? 'commit',
   );
-  const reshaped = await commitCloneEvidence(
+  const { reshaped, release } = await commitCloneEvidence(
     options,
-    manifestId,
-    cloneReport,
+    { id: manifestId, groups: cloneReport, onClones: recorder.onClones },
     blockingViolations(violations),
   );
   const guided = withGuidance([...violations, ...reshaped]);
@@ -1516,7 +1555,13 @@ async function commitGate(
     rmSync(snapshotFile(directory, manifestId), { force: true });
     saveCloneRecord(directory, manifestId, []);
     rememberPushPass(directory, pass, skippedAnalyzers);
-    return { violations: guided, findings, blocked: false, skippedAnalyzers };
+    return {
+      violations: guided,
+      findings,
+      blocked: false,
+      skippedAnalyzers,
+      release,
+    };
   }
 
   const combined = forTheFixer(
@@ -1535,6 +1580,7 @@ async function commitGate(
       blocked: true,
       skippedAnalyzers,
       direct,
+      release,
     };
   }
   writeViolations(directory, manifestId, combined);
@@ -1583,6 +1629,7 @@ async function commitGate(
       fixerAgent,
       waitFor: cycle.overlap,
     },
+    release,
   };
 }
 

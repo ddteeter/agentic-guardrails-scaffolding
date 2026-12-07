@@ -74,6 +74,7 @@ import { readJsonFile } from './json-file.js';
 import {
   type Dialect,
   formatCopilotStopOutput,
+  formatPreToolUseContext,
   formatPreToolUseDeny,
   formatStopHookOutput,
   hookFilePaths,
@@ -799,14 +800,18 @@ function isIndexOnly(
 }
 
 /**
- * What to do about a commit rung that deferred its mutation run (#229), or
+ * What a commit rung that deferred its mutation run leaves undone (#229), or
  * `undefined` when nothing was deferred.
  *
  * A busy lock defers by design and the push rung re-mutates the whole branch,
  * so nothing escapes. But a lane that commits and stops leaves its first
  * sight of the survivors to its pre-push: on one lane, 46 of them. The
  * per-file advisory says "Nothing to do", which is true of the commit; this
- * says what is left to do before the work is called done.
+ * says the work is not done until the push has measured them.
+ *
+ * It names no command to run now (#295). It once said to run the push rung in
+ * the background, and every lane that read it started one of its own, outside
+ * the schedule a coordinator keeps for the machine-wide lock.
  */
 function deferredMutationNote(
   violations: readonly Violation[],
@@ -817,9 +822,10 @@ function deferredMutationNote(
   return deferred === 0
     ? undefined
     : `mutation testing was deferred for ${deferred} file(s) because the ` +
-        `mutation lock is busy, so this rung did not measure them: before ` +
-        `you report done, run \`guardrails gate --mode=push\` in the ` +
-        `background.`;
+        `mutation lock is busy, so this rung did not measure them. The push ` +
+        `rung measures them when you ship (\`guardrails ship\`): do not ` +
+        `report the work done before that push has passed, and do not start ` +
+        `a push-rung run only for this.`;
 }
 
 /**
@@ -1418,22 +1424,30 @@ async function gatePreToolUseCommand(
   const config = loadConfig(repoRoot);
   // Quiet: this rung answers a hook with a JSON decision.
   const base = await resolveBase(dependencies, repoRoot, config);
-  const { violations, findings, blocked, delegation, unreadable, direct } =
-    await runCommitGate({
-      ...commitGateOptionsFromConfig(
-        repoRoot,
-        config,
-        dependencies.exec,
-        base.base,
-      ),
-      sessionId: input.sessionId,
-      // Staged for a commit, as `.husky/pre-commit` asks for: under branch
-      // scope every agent commit re-mutated the whole branch -- untracked
-      // files included -- until it outgrew the hook deadline.
-      changedScope: writeScope(shellCall(input)),
-    });
+  const {
+    violations,
+    findings,
+    blocked,
+    delegation,
+    unreadable,
+    direct,
+    release,
+  } = await runCommitGate({
+    ...commitGateOptionsFromConfig(
+      repoRoot,
+      config,
+      dependencies.exec,
+      base.base,
+    ),
+    sessionId: input.sessionId,
+    // Staged for a commit, as `.husky/pre-commit` asks for: under branch
+    // scope every agent commit re-mutated the whole branch -- untracked
+    // files included -- until it outgrew the hook deadline.
+    changedScope: writeScope(shellCall(input)),
+  });
   if (!blocked) {
-    return; // allow (silent)
+    allowCommit(dependencies, release, dialect);
+    return;
   }
   if (unreadable !== undefined) {
     // Denied, never allowed-with-a-warning, and not softened by `warn`: this
@@ -1469,7 +1483,31 @@ async function gatePreToolUseCommand(
     dependencies.stderr(NOT_BLOCKING_NOTE);
     return;
   }
-  dependencies.stdout(JSON.stringify(formatPreToolUseDeny(reason, dialect)));
+  const deny = formatPreToolUseDeny(withReleaseLine(reason, release), dialect);
+  dependencies.stdout(JSON.stringify(deny));
+}
+
+/**
+ * Allow an agent's commit the gate passed. In Claude Code a release line
+ * (#298) rides along as context, the one thing a passing PreToolUse hook can
+ * say to the agent: its stderr is not shown. Copilot and Codex have no such
+ * channel, so there the allow stays silent, as it is with no line.
+ */
+function allowCommit(
+  dependencies: CliDependencies,
+  release: string | undefined,
+  dialect: Dialect,
+): void {
+  if (release !== undefined && dialect === 'claude') {
+    dependencies.stdout(JSON.stringify(formatPreToolUseContext(release)));
+  }
+}
+
+/**
+A deny reason, with the release line of the same run after it (#298).
+*/
+function withReleaseLine(reason: string, release: string | undefined): string {
+  return release === undefined ? reason : `${reason}\n\n${release}`;
 }
 
 const CONFIG_FILE = CONFIG_FILE_NAME;
@@ -2296,7 +2334,13 @@ const SHIP_HELP =
   '  --force-with-lease push a branch rebased since its last push\n' +
   '  --rerun-failed     push nothing: re-run the failed jobs of the\n' +
   "                     pushed commit's red runs, then wait for its\n" +
-  '                     checks as a ship does\n' +
+  '                     checks as a ship does. A base that moved\n' +
+  '                     after the commit was tested does not stop\n' +
+  '                     it: the base was in the commit when it was\n' +
+  '                     pushed, so its new commits did not cause the\n' +
+  '                     failure. A ruleset that requires an\n' +
+  '                     up-to-date branch still needs the rebase\n' +
+  '                     before merge, and a warning says so.\n' +
   '  --attach=<f>[#alt] attach an image or video (repeatable): on a new PR\n' +
   '                     with it, on an open one as a comment -- each run\n' +
   '                     posts again. A failed upload is a warning only.\n\n' +
@@ -2311,9 +2355,9 @@ const SHIP_HELP =
   '(--rerun-failed), or fix them, and the summary line prints it as next:.\n' +
   'It says wait instead when every failed check is a human gate listed in\n' +
   'ship.labelGatedChecks, which clearing re-runs.\n' +
-  'behind: the base moved -- before a push, or since the commit was\n' +
-  'tested, for --rerun-failed. conflicting is decided before the push.\n' +
-  'Either way: rebase, then ship.\n';
+  'behind: the branch does not contain its base, found before a push.\n' +
+  'conflicting is decided before the push too. Either way: rebase,\n' +
+  'then ship.\n';
 
 /**
  * The push gate as the pre-push hook runs it: the repository's own

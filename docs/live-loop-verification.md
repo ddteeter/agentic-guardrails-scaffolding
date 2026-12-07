@@ -258,9 +258,11 @@ report the helper as unused.
    guardrails: released 2 clone-reshaped finding(s) reported on the previous attempt: guardrails-core/test/live-clone-a.ts:<line>, guardrails-core/test/live-clone-b.ts:<line>
    ```
 
-   From a Claude Code session the line is not shown (#298): the release
-   happens in the PreToolUse hook's run, whose output is dropped when it
-   allows the command. Either way, `npx guardrails-core report` then prints
+   From a Claude Code session the same line arrives as context on the
+   commit that goes through: the release happens in the Bash PreToolUse
+   hook's run, which allows the command and answers with the line in
+   `hookSpecificOutput.additionalContext` and no `permissionDecision`.
+   Either way, `npx guardrails-core report` then prints
    `commit rung — 1 release(s), and no other decision recorded`, and the
    `.clones.json` record is gone.
 
@@ -281,6 +283,12 @@ Clean up with `cd -` and
 this step and could not start: the copies were `*.test.ts` files, which
 fallow skips, and the sample used `Number.NEGATIVE_INFINITY`, which this
 repo's eslint refuses.
+
+**Run 2026-12-06**, from a Claude Code 2.1.337 session on the #298 fix
+(998a4e3): steps 1 to 3 behaved as written above. On step 3 the commit went
+through under the normal permission flow, and the release line arrived as
+`PreToolUse:Bash hook additional context`, naming both helpers. `report`
+showed the one release and the `.clones.json` record was gone.
 
 ---
 

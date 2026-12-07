@@ -130,6 +130,8 @@ const QUEUED_ONLY: MutationRunRecord = {
   },
 };
 
+const CLONES = { judged: 1, reshaped: 0, released: 2 };
+
 function ignoreWarning(line: string): void {
   expect(line).toBeTypeOf('string');
 }
@@ -143,7 +145,12 @@ function input(over: Partial<GateRunInput> = {}): GateRunInput {
     start: START,
     mutationRun: RAN,
     isBlocked: false,
-    checked: { cached: false, analyzers: ANALYZERS, diff: DIFF },
+    checked: {
+      cached: false,
+      analyzers: ANALYZERS,
+      diff: DIFF,
+      clones: CLONES,
+    },
     environment: {},
     warn: ignoreWarning,
     clock: CLOCK,
@@ -177,6 +184,7 @@ describe('logGateRun', () => {
         head: HEAD_SHA,
         diff: DIFF,
         analyzers: ANALYZERS,
+        clones: CLONES,
         machine: {
           cores: 10,
           concurrency: '3',
@@ -249,7 +257,7 @@ describe('logGateRun', () => {
     await logGateRun(input({ rung: 'stop', checked: {} }));
     const [row] = rows();
     expect(row).toMatchObject({ rung: 'stop', head: HEAD_SHA });
-    for (const part of ['cached', 'diff', 'analyzers']) {
+    for (const part of ['cached', 'diff', 'analyzers', 'clones']) {
       expect(row).not.toHaveProperty(part);
     }
   });

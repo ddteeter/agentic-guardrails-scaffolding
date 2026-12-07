@@ -341,6 +341,7 @@ const CHECKED: GateRow = {
       { tool: 'swiftlint', provider: 'swiftlint', why: 'undeclared' },
     ],
   },
+  clones: { judged: 2, reshaped: 2, released: 1 },
 };
 
 describe('what a gate row checked (#284)', () => {
@@ -366,7 +367,7 @@ describe('what a gate row checked (#284)', () => {
   it('reads an old row with none of the parts unchanged', () => {
     const [parsed] = parseRuns(JSON.stringify(GATE));
     expect(parsed).toStrictEqual(GATE);
-    for (const part of ['cached', 'head', 'diff', 'analyzers']) {
+    for (const part of ['cached', 'head', 'diff', 'analyzers', 'clones']) {
       expect(parsed).not.toHaveProperty(part);
     }
   });
@@ -452,6 +453,22 @@ describe('what a gate row checked (#284)', () => {
       'a skip without a provider',
       'analyzers',
       { ran: [], skipped: [{ tool: 'knip', why: 'off' }] },
+    ],
+    ['clone counts that are not an object', 'clones', 3],
+    [
+      'clone counts without a judged count',
+      'clones',
+      { reshaped: 0, released: 0 },
+    ],
+    [
+      'clone counts without a reshaped count',
+      'clones',
+      { judged: 1, released: 0 },
+    ],
+    [
+      'clone counts with released as text',
+      'clones',
+      { judged: 1, reshaped: 0, released: '2' },
     ],
   ])('drops %s, and keeps the rest of the row', (_label, key, value) => {
     const [parsed] = parseRuns(JSON.stringify({ ...CHECKED, [key]: value }));

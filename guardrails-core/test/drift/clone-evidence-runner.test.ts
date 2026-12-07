@@ -264,6 +264,7 @@ describeUnlessMutating(here)(
         remaining: [],
         matched: [],
         released: [],
+        judged: 1,
       });
     }, 60_000);
 
@@ -337,6 +338,7 @@ describeUnlessMutating(here)(
           remaining: [],
           matched: [],
           released: [],
+          judged: 1,
         });
       }, 60_000);
     });

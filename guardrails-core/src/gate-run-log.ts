@@ -20,6 +20,7 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import {
   type AnalyzersPart,
   appendRun,
+  type ClonesPart,
   type DiffPart,
   type GateRow,
   type LockRow,
@@ -66,6 +67,10 @@ export interface GateChecked {
   */
   analyzers?: AnalyzersPart | undefined;
   diff?: DiffPart | undefined;
+  /**
+  Absent unless the clone evidence check had a recorded group to check.
+  */
+  clones?: ClonesPart | undefined;
 }
 
 export interface GateRunInput {
@@ -174,6 +179,7 @@ export async function logGateRun(input: GateRunInput): Promise<void> {
     head: await headOf(input.exec, input.repoRoot),
     diff: checked.diff,
     analyzers: checked.analyzers,
+    clones: checked.clones,
     machine: {
       cores: clock.cores(),
       concurrency: mutationRun?.concurrency ?? 'default',

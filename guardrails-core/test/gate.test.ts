@@ -2468,6 +2468,7 @@ describe('runStopGate: the run-log row on the clone-evidence paths (#287)', () =
       rung: 'stop',
       outcome: 'block',
       cached: false,
+      clones: { judged: 1, reshaped: 2, released: 0 },
     });
     expect(row).toHaveProperty('diff');
     expect(ranTools(row)).toContain('dupes');
@@ -2498,8 +2499,29 @@ describe('runStopGate: the run-log row on the clone-evidence paths (#287)', () =
       rung: 'stop',
       outcome: 'pass',
       cached: false,
+      clones: { judged: 0, reshaped: 0, released: 0 },
     });
     expect(row).toHaveProperty('diff');
     expect(ranTools(row)).toContain('dupes');
+  });
+
+  it('leaves the clone counts off a cached turn, which checked no record (#296)', async () => {
+    const stop = cloneStop({ hashes: {}, groups: [] });
+    await runStopGate(stop);
+    seedCloneRecord();
+
+    await loggedStop(stop);
+
+    const row = onlyRow();
+    expect(row).toMatchObject({ kind: 'gate', rung: 'stop', cached: true });
+    expect(row).not.toHaveProperty('clones');
+  });
+
+  it('leaves the clone counts off a turn with no record to check (#296)', async () => {
+    await loggedStop(cloneStop({ hashes: {}, groups: [] }));
+
+    const row = onlyRow();
+    expect(row).toMatchObject({ kind: 'gate', rung: 'stop', cached: false });
+    expect(row).not.toHaveProperty('clones');
   });
 });

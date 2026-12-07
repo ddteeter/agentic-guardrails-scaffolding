@@ -2849,7 +2849,10 @@ function baseMoved(): ExecResult[] {
 }
 
 describe('ship: what to do about ci-red (#198)', () => {
-  it('says rebase when the base moved while CI ran, and stays ci-red', async () => {
+  // ship refuses to push a branch behind its base, so the red run tested a
+  // commit that held the base as it was then: the base's new commits did
+  // not cause the failure, and a re-run is worth trying first (#300).
+  it('offers to re-run when the base moved after the commit was tested, and stays ci-red (#300)', async () => {
     const { status } = await shipped({
       'gh pr checks 42 --json': FAILED_BUILD,
       'gh run list': runs({ workflowName: 'CI', conclusion: 'failure' }),
@@ -2859,12 +2862,52 @@ describe('ship: what to do about ci-red (#198)', () => {
     expect(status.diagnosis).toEqual({
       base: 'moved',
       rerunnable: [1],
+      advice: 'rerun-failed',
+      next:
+        'origin/main moved after this commit was tested, so its new commits ' +
+        'did not cause this. Re-run the failed jobs with guardrails ship ' +
+        '--rerun-failed; if they fail again, rebase onto origin/main and ' +
+        'ship again. A ruleset that requires an up-to-date branch still ' +
+        'needs the rebase before merge.',
+    });
+    expect(status.warnings).toEqual([]);
+  });
+
+  it('names the base the config gives when it offers a re-run after the base moved (#300)', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'gh pr checks 42 --json': FAILED_BUILD,
+      'gh run list': runs({ workflowName: 'CI', conclusion: 'failure' }),
+      'git merge-base --is-ancestor': baseMoved(),
+    });
+    const status = await ship(options(exec, { baseBranch: 'trunk' }));
+    expect(status.diagnosis?.next).toBe(
+      'origin/trunk moved after this commit was tested, so its new commits ' +
+        'did not cause this. Re-run the failed jobs with guardrails ship ' +
+        '--rerun-failed; if they fail again, rebase onto origin/trunk and ' +
+        'ship again. A ruleset that requires an up-to-date branch still ' +
+        'needs the rebase before merge.',
+    );
+  });
+
+  it('says rebase when the base moved and the only red run failed to start (#300)', async () => {
+    const { status } = await shipped({
+      'gh pr checks 42 --json': ok('[]'),
+      'gh run list': runs({
+        workflowName: 'CI',
+        conclusion: 'startup_failure',
+      }),
+      'git merge-base --is-ancestor': baseMoved(),
+    });
+    expect(status.state).toBe('ci-red');
+    expect(status.diagnosis).toEqual({
+      base: 'moved',
+      rerunnable: [],
       advice: 'rebase',
       next:
         'rebase onto origin/main, which moved after this commit was ' +
         'tested, and ship again',
     });
-    expect(status.warnings).toEqual([]);
   });
 
   it('names the base the config gives, not main', async () => {
@@ -3228,7 +3271,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
     });
   });
 
-  it('still says rebase when the base moved and a check off the list failed too', async () => {
+  it('gives the usual advice, not wait, when the base moved and a check off the list failed too', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
       'gh pr checks 42 --json': protectedPathsFailed({
@@ -3245,7 +3288,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
     const status = await ship(options(exec, { labelGatedChecks: GATED }));
     expect(status.diagnosis).toMatchObject({
       base: 'moved',
-      advice: 'rebase',
+      advice: 'rerun-failed',
     });
   });
 
@@ -3274,7 +3317,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
       'git merge-base --is-ancestor': baseMoved(),
     });
     const status = await ship(options(exec, { labelGatedChecks: GATED }));
-    expect(status.diagnosis?.advice).toBe('rebase');
+    expect(status.diagnosis?.advice).toBe('rerun-failed');
   });
 
   it('does not take a red run with no name for one a gated check explains', async () => {
@@ -3289,7 +3332,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
       'git merge-base --is-ancestor': baseMoved(),
     });
     const status = await ship(options(exec, { labelGatedChecks: GATED }));
-    expect(status.diagnosis?.advice).toBe('rebase');
+    expect(status.diagnosis?.advice).toBe('rerun-failed');
   });
 
   it('does not say wait for a required check that never reported', async () => {
@@ -3304,7 +3347,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
     expect(status.diagnosis?.advice).toBe('fix');
   });
 
-  it('says rebase, as before, when no check is listed as a gate', async () => {
+  it('gives the usual advice, not wait, when no check is listed as a gate', async () => {
     const { status } = await shipped({
       'gh pr checks 42 --json': protectedPathsFailed(),
       'gh run list': runs({
@@ -3313,7 +3356,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
       }),
       'git merge-base --is-ancestor': baseMoved(),
     });
-    expect(status.diagnosis?.advice).toBe('rebase');
+    expect(status.diagnosis?.advice).toBe('rerun-failed');
   });
 });
 
@@ -3532,23 +3575,59 @@ describe('ship --rerun-failed (#198)', () => {
     expect(wasRerun(lines)).toBe(false);
   });
 
-  it('refuses as behind when the base moved since the commit was tested', async () => {
+  it('re-runs and watches when the base moved since the commit was tested, warning that the rebase is still owed (#300)', async () => {
     const { status, lines } = await rerun(
       rerunAnswers({ 'git merge-base --is-ancestor': failed('', 1) }),
     );
     expect(status).toMatchObject({
-      state: 'behind',
+      state: 'green',
       pr: 42,
       url: 'https://github.com/o/r/pull/42',
       diagnosis: null,
     });
-    expect(status.tail).toBe(
-      'guardrails ship --rerun-failed: origin/main moved after abc123 was ' +
-        'tested, and a re-run would test it against the old base. Rebase ' +
-        'onto origin/main and ship again. Nothing was re-run.',
-    );
+    expect(status.warnings).toEqual([
+      'origin/main moved after abc123 was tested: the re-run tests the same ' +
+        'merge as before, and a ruleset that requires an up-to-date branch ' +
+        'still needs a rebase onto origin/main before merge',
+    ]);
     expect(lines).toContain('git merge-base --is-ancestor origin/main abc123');
-    expect(wasRerun(lines)).toBe(false);
+    expect(lines).toContain('gh run rerun 7 --failed');
+    expect(lines.indexOf('gh run rerun 7 --failed')).toBeLessThan(
+      lines.findIndex((line) => line.startsWith('gh pr checks 42 --watch')),
+    );
+  });
+
+  it('reports a red re-run after the base moved with its diagnosis and the warning (#300)', async () => {
+    const { status } = await rerun(
+      rerunAnswers({
+        'git merge-base --is-ancestor': failed('', 1),
+        'gh pr checks 42 --json': [FAILED_BUILD, FAILED_BUILD],
+        'gh run list': [
+          runs({ workflowName: 'CI', conclusion: 'failure', databaseId: 7 }),
+          runs({
+            workflowName: 'CI',
+            conclusion: '',
+            databaseId: 7,
+            attempt: 2,
+          }),
+          runs({
+            workflowName: 'CI',
+            conclusion: 'failure',
+            databaseId: 7,
+            attempt: 2,
+          }),
+        ],
+      }),
+    );
+    expect(status).toMatchObject({
+      state: 'ci-red',
+      diagnosis: { base: 'moved', rerunnable: [7], advice: 'rerun-failed' },
+    });
+    expect(status.warnings).toEqual([
+      'origin/main moved after abc123 was tested: the re-run tests the same ' +
+        'merge as before, and a ruleset that requires an up-to-date branch ' +
+        'still needs a rebase onto origin/main before merge',
+    ]);
   });
 
   it('re-runs with a warning when the base cannot be fetched', async () => {

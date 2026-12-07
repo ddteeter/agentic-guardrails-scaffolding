@@ -85,6 +85,10 @@ interface CloneCheck {
   The spans of `clone-reshaped` findings not raised a second time.
   */
   released: CloneSpan[];
+  /**
+  How many recorded groups were no longer reported and were given a verdict.
+  */
+  judged: number;
 }
 
 interface RecordInput extends CloneCheckInput {
@@ -282,13 +286,26 @@ function reshapedViolations(kept: readonly CloneSpan[]): Violation[] {
 }
 
 function nothing(): CloneCheck {
-  return { violations: [], remaining: [], matched: [], released: [] };
+  return {
+    violations: [],
+    remaining: [],
+    matched: [],
+    released: [],
+    judged: 0,
+  };
+}
+
+/**
+A group no longer reported, and given a verdict that needs nothing more.
+*/
+function judged(): CloneCheck {
+  return { ...nothing(), judged: 1 };
 }
 
 function reshaped(group: RecordedGroup, kept: CloneSpan[]): CloneCheck {
-  if (group.isReported) return { ...nothing(), released: kept };
+  if (group.isReported) return { ...judged(), released: kept };
   return {
-    ...nothing(),
+    ...judged(),
     violations: reshapedViolations(kept),
     remaining: [{ ...group, isReported: true }],
   };
@@ -305,14 +322,15 @@ async function checkGroup(
     return { ...nothing(), remaining: [group], matched: [verdict.group] };
   }
   if (verdict.outcome === 'reshaped') return reshaped(group, verdict.kept);
-  return nothing();
+  return judged();
 }
 
 /**
  * Check every recorded group against the current whole-tree report. A
  * present group is kept and its current group is named in `matched`; an
  * untouched or resolved one is dropped; a reshaped one raises
- * `clone-reshaped` once and is released the next time.
+ * `clone-reshaped` once and is released the next time. `judged` counts the
+ * groups no longer reported that were given one of those verdicts (#296).
  */
 export async function checkCloneRecord(
   input: CloneCheckInput,
@@ -325,6 +343,7 @@ export async function checkCloneRecord(
     remaining: checks.flatMap((check) => check.remaining),
     matched: checks.flatMap((check) => check.matched),
     released: checks.flatMap((check) => check.released),
+    judged: checks.reduce((total, check) => total + check.judged, 0),
   };
 }
 

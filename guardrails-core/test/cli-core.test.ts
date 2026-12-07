@@ -19,6 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type CliDependencies, runCommand } from '../src/cli-core.js';
 import { saveCloneRecord } from '../src/clone-check.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
+import type { Dialect } from '../src/hook-io.js';
+import { isRecord } from '../src/is-record.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
 import { gateFailures } from '../src/ship.js';
@@ -3914,6 +3916,11 @@ function reshapedCommitDependencies(
       line: 1,
     },
   ],
+  /**
+  One recorded group per entry, each already reported or not: a reported
+  group is released (#298).
+  */
+  reported: readonly boolean[] = [false],
 ): CliDependencies {
   writeFileSync(
     path.join(root, 'guardrails.config.json'),
@@ -3932,16 +3939,18 @@ function reshapedCommitDependencies(
   mkdirSync(path.join(root, 'src'), { recursive: true });
   writeFileSync(path.join(root, 'src', 'a.ts'), 'one\nTWO\nthree\n');
   writeFileSync(path.join(root, 'src', 'b.ts'), 'one\ntwo\nthree\n');
-  saveCloneRecord(stateDirectory(root), 'nosession-commit', [
-    {
+  saveCloneRecord(
+    stateDirectory(root),
+    'nosession-commit',
+    reported.map((isReported) => ({
       lineCount: 3,
-      isReported: false,
+      isReported,
       instances: [
         { file: 'src/a.ts', start: 1, end: 3, blob: 'OLD' },
         { file: 'src/b.ts', start: 1, end: 3, blob: 'SAME' },
       ],
-    },
-  ]);
+    })),
+  );
   const eslintJson = JSON.stringify([
     { filePath: path.join(root, 'src/a.ts'), messages: eslintMessages },
   ]);
@@ -4058,6 +4067,126 @@ describe('a commit block holding clone-reshaped goes to the main agent (#287)', 
     expect(out.join('')).toBe('');
     expect(errors.join('')).toContain(RESHAPED_POINTER);
     expect(errors.join('')).toContain('not blocking (enforcement: warn)');
+  });
+});
+
+/**
+What the commit gate says when it releases the reshaped group's two findings.
+*/
+const RELEASE_LINE =
+  'guardrails: released 2 clone-reshaped finding(s) reported on the ' +
+  'previous attempt: src/a.ts:1, src/b.ts:1';
+
+/**
+`gate --mode=pretooluse` in `dialect` on an agent's `git commit`.
+*/
+async function preToolUseCommit(
+  base: CliDependencies,
+  dialect: Dialect = 'claude',
+): Promise<void> {
+  await runCommand('gate', ['--mode=pretooluse', `--dialect=${dialect}`], {
+    ...base,
+    readStdin: () =>
+      Promise.resolve(
+        JSON.stringify({
+          cwd: root,
+          tool_name: 'bash',
+          tool_input: { command: 'git commit -m x' },
+        }),
+      ),
+  });
+}
+
+/**
+The deny reason in a PreToolUse payload of either shape.
+*/
+function preToolUseReason(payload: string): unknown {
+  const parsed: unknown = JSON.parse(payload);
+  if (!isRecord(parsed)) return undefined;
+  const nested = parsed.hookSpecificOutput;
+  return isRecord(nested)
+    ? nested.permissionDecisionReason
+    : parsed.permissionDecisionReason;
+}
+
+/**
+The end of `reason` as long as a blank line and the release line.
+*/
+function releaseSuffix(reason: unknown): string {
+  return String(reason).slice(-(RELEASE_LINE.length + 2));
+}
+
+describe('the clone release line reaches the agent through PreToolUse (#298)', () => {
+  beforeEach(() => {
+    // The gate also writes the line to the real stderr, for a terminal.
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('allows a Claude commit that released findings, carrying the line as context', async () => {
+    await preToolUseCommit(reshapedCommitDependencies('block', [], [true]));
+
+    expect(out.join('')).toBe(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          additionalContext: RELEASE_LINE,
+        },
+      }),
+    );
+    expect(out.join('')).not.toContain('permissionDecision');
+  });
+
+  it('stays silent on a Claude pass that released nothing', async () => {
+    await preToolUseCommit(reshapedCommitDependencies('block', [], []));
+
+    expect(out.join('')).toBe('');
+    expect(errors.join('')).toBe('');
+  });
+
+  it.each<Dialect>(['copilot', 'codex'])(
+    'stays silent on a %s pass that released findings: it has no channel',
+    async (dialect) => {
+      await preToolUseCommit(
+        reshapedCommitDependencies('block', [], [true]),
+        dialect,
+      );
+
+      expect(out.join('')).toBe('');
+    },
+  );
+
+  it.each<Dialect>(['claude', 'copilot', 'codex'])(
+    'adds the line to the reason of a %s deny for something else',
+    async (dialect) => {
+      await preToolUseCommit(
+        reshapedCommitDependencies('block', undefined, [true]),
+        dialect,
+      );
+
+      const reason = preToolUseReason(out.join(''));
+      expect(reason).toEqual(expect.stringContaining('guardrail-fixer'));
+      expect(releaseSuffix(reason)).toBe(`\n\n${RELEASE_LINE}`);
+    },
+  );
+
+  it('adds nothing to the reason of a deny that released nothing', async () => {
+    await preToolUseCommit(reshapedCommitDependencies('block'));
+
+    expect(preToolUseReason(out.join(''))).toBe(RESHAPED_POINTER);
+  });
+
+  it('adds the line to the reason of a deny that hands a reshape to the main agent', async () => {
+    await preToolUseCommit(
+      reshapedCommitDependencies('block', [], [false, true]),
+    );
+
+    const reason = preToolUseReason(out.join(''));
+    expect(reason).toEqual(expect.stringContaining('do NOT spawn a fixer'));
+    expect(releaseSuffix(reason)).toBe(`\n\n${RELEASE_LINE}`);
   });
 });
 
@@ -4738,6 +4867,24 @@ describe('runCommand — sanction (derive a grant, install nothing)', () => {
     await runCommand('sanction', [], dependencies({ exec }));
 
     expect(errors.join('')).toContain('number 3');
+  });
+
+  it('derives nothing for a suppression the config already grants (#299)', async () => {
+    // The issue's shape: the entry was approved and added to the working
+    // tree's config, and a second run must not ask for it again.
+    const exec = writeSuppressedSource();
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        sanctionedSuppressions: [{ key: DERIVED_KEY, reason: 'approved' }],
+      }),
+    );
+
+    expect(await runCommand('sanction', [], dependencies({ exec }))).toBe(0);
+    const printed = errors.join('');
+    expect(printed).toContain('1 suppression(s) in scope are already covered');
+    expect(printed).toContain('Nothing to derive');
+    expect(printed).not.toContain('would need a grant');
   });
 
   it('refuses a space-separated `--from`, rather than quietly reading the diff', async () => {
@@ -6616,13 +6763,19 @@ describe('a blocked commit while the mutation lock is busy', () => {
     expect(reason).toContain('Spawn the guardrail-fixer subagent');
   });
 
-  it('says in the deny to run the push rung before reporting done (#229)', async () => {
+  it('says in the deny that the push rung measures them when you ship (#229, #295)', async () => {
     configureBusyLockRepo({});
-    expect(await commitThroughBash(busyLockWithAnError())).toContain(
+    const reason = await commitThroughBash(busyLockWithAnError());
+    expect(reason).toContain(
       'then commit again. Also, mutation testing was deferred for 2 file(s) because the mutation ' +
-        'lock is busy, so this rung did not measure them: before you report ' +
-        'done, run `guardrails gate --mode=push` in the background.',
+        'lock is busy, so this rung did not measure them. The push rung ' +
+        'measures them when you ship (`guardrails ship`): do not report ' +
+        'the work done before that push has passed, and do not start a ' +
+        'push-rung run only for this.',
     );
+    // A lane is not told to start a push of its own, outside the schedule
+    // a coordinator keeps for the lock (#295).
+    expect(reason).not.toContain('gate --mode=push');
   });
 
   it('says it after a wait too, when a Stop-rung fixer holds the file', async () => {
@@ -6643,8 +6796,13 @@ describe('a blocked commit while the mutation lock is busy', () => {
     expect(reason).toContain('guardrails: 1 violation(s), ');
     expect(reason).toContain(
       'Wait for that guardrail-fixer to report, then commit again. Also, ' +
-        'mutation testing was deferred for 2 file(s)',
+        'mutation testing was deferred for 2 file(s) because the mutation ' +
+        'lock is busy, so this rung did not measure them. The push rung ' +
+        'measures them when you ship (`guardrails ship`): do not report ' +
+        'the work done before that push has passed, and do not start a ' +
+        'push-rung run only for this.',
     );
+    expect(reason).not.toContain('gate --mode=push');
   });
 
   it('ends a wait with no deferral on the instruction to commit again', async () => {
@@ -6691,7 +6849,7 @@ describe('a blocked commit while the mutation lock is busy', () => {
     configureBusyLockRepo({ stryker: 'off' });
     const reason = await commitThroughBash(busyLockWithAnError());
     expect(reason).toContain('1 violation(s)');
-    expect(reason).not.toContain('gate --mode=push');
+    expect(reason).not.toContain('push rung');
     expect(reason.endsWith('then commit again.')).toBe(true);
   });
 
@@ -6707,10 +6865,12 @@ describe('a blocked commit while the mutation lock is busy', () => {
     const said = errors.join('');
     expect(said).toContain(
       'guardrails: mutation testing was deferred for 2 file(s) because the ' +
-        'mutation lock is busy, so this rung did not measure them: before ' +
-        'you report done, run `guardrails gate --mode=push` in the ' +
-        'background.\n',
+        'mutation lock is busy, so this rung did not measure them. The push ' +
+        'rung measures them when you ship (`guardrails ship`): do not report ' +
+        'the work done before that push has passed, and do not start a ' +
+        'push-rung run only for this.\n',
     );
+    expect(said).not.toContain('gate --mode=push');
     // The warnings stay in a developer's terminal; only the manifest drops
     // them, and the line that names it says which part it holds.
     expect(said).toContain('[guardrails/mutation-deferred]');
@@ -6732,7 +6892,10 @@ describe('a blocked commit while the mutation lock is busy', () => {
     ).toBe(0);
     expect(errors.join('')).toContain(
       'guardrails: mutation testing was deferred for 1 file(s) because the ' +
-        'mutation lock is busy',
+        'mutation lock is busy, so this rung did not measure them. The push ' +
+        'rung measures them when you ship (`guardrails ship`): do not report ' +
+        'the work done before that push has passed, and do not start a ' +
+        'push-rung run only for this.\n',
     );
   });
 
@@ -7803,14 +7966,24 @@ describe('runCommand — ship', () => {
     );
   });
 
-  it('says what --rerun-failed does, and that behind can follow it', async () => {
+  it('says what --rerun-failed does, and that a moved base does not stop it (#300)', async () => {
     await runCommand('ship', ['--help'], dependencies());
     const printed = out.join('');
     expect(printed).toContain(
-      '  --rerun-failed     push nothing: re-run the failed jobs of the\n',
+      '  --rerun-failed     push nothing: re-run the failed jobs of the\n' +
+        "                     pushed commit's red runs, then wait for its\n" +
+        '                     checks as a ship does. A base that moved\n' +
+        '                     after the commit was tested does not stop\n' +
+        '                     it: the base was in the commit when it was\n' +
+        '                     pushed, so its new commits did not cause the\n' +
+        '                     failure. A ruleset that requires an\n' +
+        '                     up-to-date branch still needs the rebase\n' +
+        '                     before merge, and a warning says so.\n',
     );
     expect(printed).toContain(
-      'behind: the base moved -- before a push, or since the commit was\n',
+      'behind: the branch does not contain its base, found before a push.\n' +
+        'conflicting is decided before the push too. Either way: rebase,\n' +
+        'then ship.\n',
     );
   });
 
