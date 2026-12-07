@@ -109,9 +109,11 @@ describe('buildDesiredFiles — the shipped template tree', () => {
   it.each([
     '.claude/agents/guardrail-fixer.md',
     '.claude/agents/guardrail-fixer-thorough.md',
+    '.claude/agents/guardrail-refactorer.md',
     '.claude/settings.json',
     '.codex/agents/guardrail-fixer.toml',
     '.codex/agents/guardrail-fixer-thorough.toml',
+    '.codex/agents/guardrail-refactorer.toml',
     '.codex/hooks.json',
     'AGENTS.md',
     '.github/agents/guardrail-fixer.agent.md',
@@ -124,6 +126,12 @@ describe('buildDesiredFiles — the shipped template tree', () => {
     'guardrails.config.json',
   ])('includes %s', (key) => {
     expect(Object.keys(buildDesiredFiles(facts(), decisions()))).toContain(key);
+  });
+
+  it('holds no Copilot refactorer: Copilot is not offered it (#287)', () => {
+    const keys = Object.keys(buildDesiredFiles(facts(), decisions()));
+    expect(keys).toContain('.github/agents/guardrail-fixer.agent.md');
+    expect(keys).not.toContain('.github/agents/guardrail-refactorer.agent.md');
   });
 
   it('carries the template bytes verbatim for an owned file', () => {

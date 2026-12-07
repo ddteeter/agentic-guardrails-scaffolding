@@ -7,6 +7,7 @@
  * unless `--apply` was passed.
  */
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -110,9 +111,11 @@ const HOOKS_WRITE = 'git config core.hooksPath .githooks';
 const EXPECTED_WRITES = [
   '.claude/agents/guardrail-fixer.md',
   '.claude/agents/guardrail-fixer-thorough.md',
+  '.claude/agents/guardrail-refactorer.md',
   '.claude/settings.json',
   '.codex/agents/guardrail-fixer.toml',
   '.codex/agents/guardrail-fixer-thorough.toml',
+  '.codex/agents/guardrail-refactorer.toml',
   '.codex/hooks.json',
   'AGENTS.md',
   '.github/agents/guardrail-fixer.agent.md',
@@ -166,6 +169,15 @@ describe('init --apply', () => {
   it.each(EXPECTED_WRITES)('writes %s', async (relative) => {
     expect(await init('--apply')).toBe(0);
     expect(read(relative).length).toBeGreaterThan(0);
+  });
+
+  it('writes no Copilot refactorer: Copilot is not offered it (#287)', async () => {
+    expect(await init('--apply')).toBe(0);
+    expect(
+      existsSync(
+        path.join(root, '.github/agents/guardrail-refactorer.agent.md'),
+      ),
+    ).toBe(false);
   });
 
   it('writes real .gitignore content, not the SHARED-merger placeholder marker', async () => {

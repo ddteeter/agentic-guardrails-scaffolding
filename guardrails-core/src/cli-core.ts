@@ -2077,6 +2077,10 @@ function isReadTool(toolName: string | undefined): boolean {
 const FIXER_AGENT_TYPES: ReadonlySet<string> = new Set([
   'guardrail-fixer',
   'guardrail-fixer-thorough',
+  // The structural fixer (#287). It joins the set in the commit that adds it,
+  // before any routing names it: a reported type outside this set is not
+  // confined at all.
+  'guardrail-refactorer',
 ]);
 
 /**

@@ -9884,17 +9884,23 @@ function namespaced(agentType: string): Readonly<Record<string, string>> {
   return { agent_id: 'plugin-fixer', agent_type: agentType };
 }
 
-describe('a plugin-namespaced fixer is still a fixer (#313)', () => {
+describe('a fixer is confined however the host names it (#313, #287)', () => {
   // Live-loop step 10 saw Claude Code report `guardrails-plugin:guardrail-fixer`
   // for a fixer loaded with --plugin-dir. An unrecognised type with an
   // agent_id is an ordinary subagent, so the raw-string match failed OPEN:
   // no shell lock, no edit scope-lock. Only the name after the last `:` says
   // which agent it is; the namespace depends on how the plugin was installed.
+  //
+  // The structural fixer is held to the same lock, under either name, from
+  // the commit that adds it (#287): a reported type outside the set is not
+  // confined at all.
   const fixers = [
     'guardrails-plugin:guardrail-fixer',
     'guardrails-plugin:guardrail-fixer-thorough',
     'some-marketplace:guardrail-fixer-thorough',
     'a:b:guardrail-fixer',
+    'guardrail-refactorer',
+    'guardrails-plugin:guardrail-refactorer',
   ];
 
   it.each(fixers)(
@@ -9977,6 +9983,27 @@ describe('a plugin-namespaced fixer is still a fixer (#313)', () => {
     ).toBe('');
   });
 
+  it('denies the refactorer the policy file and an added suppression', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const refactorer = namespaced('guardrail-refactorer');
+    const policy = path.join(root, 'guardrails.config.json');
+    expect(
+      await runScopeCheck(
+        editStdin({ file_path: policy, content: '{}' }, refactorer, 'Write'),
+      ),
+    ).toContain('deny');
+    out = [];
+    const suppressed = await runScopeCheck(
+      editStdin(
+        { file_path: listed(), content: '// eslint-disable-next-line\n' },
+        refactorer,
+        'Write',
+      ),
+    );
+    expect(suppressed).toContain('deny');
+    expect(suppressed).toContain('eslint-disable');
+  });
+
   it('logs the type exactly as the host reported it', async () => {
     await lineCheck('ls', {
       identity: namespaced('guardrails-plugin:guardrail-fixer'),
@@ -10053,6 +10080,15 @@ describe('the commit gate stands down for a shell-locked caller (#287)', () => {
     const output = await gateOn('sleep 600');
     expect(output).toContain('capability-lock');
     expect(output).not.toContain('run_in_background');
+  });
+
+  it('denies the refactorer’s commit the same way, running no gate (#287)', async () => {
+    const output = await gateOn('git commit -m x', {
+      agent_id: 'refactorer',
+      agent_type: 'guardrail-refactorer',
+    });
+    expect(output).toContain('capability-lock');
+    expect(commands).toEqual([]);
   });
 
   it('says nothing to a fixer’s check line', async () => {

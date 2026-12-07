@@ -115,6 +115,10 @@ const TEMPLATE_FILES: readonly DesiredEntry[] = [
     'claude/agents/guardrail-fixer-thorough.md',
     '.claude/agents/guardrail-fixer-thorough.md',
   ],
+  [
+    'claude/agents/guardrail-refactorer.md',
+    '.claude/agents/guardrail-refactorer.md',
+  ],
   // SHARED: the merger splices this hooks block into the consumer's own
   // settings file rather than replacing it.
   ['claude/settings.hooks.json', '.claude/settings.json'],
@@ -123,6 +127,11 @@ const TEMPLATE_FILES: readonly DesiredEntry[] = [
     'codex/agents/guardrail-fixer-thorough.toml',
     '.codex/agents/guardrail-fixer-thorough.toml',
   ],
+  [
+    'codex/agents/guardrail-refactorer.toml',
+    '.codex/agents/guardrail-refactorer.toml',
+  ],
+  // No Copilot refactorer: Copilot is not offered one (#287, 2a decision 5).
   // SHARED: consumers can define their own Codex hooks alongside ours.
   ['codex/hooks.json', '.codex/hooks.json'],
   [

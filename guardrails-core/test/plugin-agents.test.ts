@@ -211,3 +211,61 @@ describe('fixer agents — fixer-check contract (#287)', () => {
     expect(generated).toContain('fixer-check');
   });
 });
+
+/**
+ * What the structural fixer's prompt has to say, one phrase per row of the
+ * spec's table (#287, PR 3). The refactorer's job inverts two of the fixers'
+ * rules -- it must delete the copy, and it must run its check -- so each
+ * inversion, and each limit that did not move, is pinned here.
+ */
+const REFACTORER_CONTRACT: readonly (readonly [string, string])[] = [
+  ['states the goal', 'Remove the repetition'],
+  ['names the guidance its violation carries', 'removing-duplication'],
+  [
+    'decides first whether the copies change together',
+    'should change together',
+  ],
+  ['requires deleting the copy', 'Deleting the copy is required'],
+  ['still forbids deleting anything else', 'Deleting anything else'],
+  ["confines it to the manifest's files", "the manifest's files and no others"],
+  ['requires the self-check before reporting', 'Run it before you report'],
+  ['says to run the line exactly and alone', 'exactly as given and alone'],
+  ['says to run it in the foreground', 'in the foreground'],
+  ['says to fix what it lists', 'Fix what it lists'],
+  [
+    'never reports a check that did not run',
+    'never report a check that did not run',
+  ],
+  ['never runs another command a message names', 'any other command'],
+  ['reports what was added, moved and removed', 'added, moved and removed'],
+  ['reports where, by file and symbol', 'files and symbols'],
+  ['hands back an accidental similarity', 'the similarity is accidental'],
+  ['says the sanction is the developer’s', 'the developer approves'],
+  ['hands back a fix outside its bounds', 'outside its bounds'],
+  [
+    'names the file and the change when it hands back',
+    'Name the file and the change',
+  ],
+  ['never the push rung', 'push rung'],
+  ['report, never suppress', 'reported, never suppressed'],
+  ['still forbids analyzer-ignore comments', 'fallow-ignore'],
+  ['still forbids casts', 'as any'],
+  ['still forbids weakening a test', '.skip'],
+  ['still forbids the policy files', 'guardrails.config.json'],
+  ['still forbids reshaping a copy', 'until the match breaks'],
+  ['carries the project-rules paragraph', 'same standing as'],
+  ['names the Claude Code rule files', '.claude/rules/'],
+];
+
+describe('guardrail-refactorer — the structural fixer’s contract (#287)', () => {
+  it.each(REFACTORER_CONTRACT)('%s', (_case, phrase) => {
+    expect(agentSource('guardrail-refactorer')).toContain(phrase);
+  });
+
+  it('holds the fixers’ tools and the thorough tier’s model', () => {
+    const source = agentSource('guardrail-refactorer');
+    expect(source).toContain('name: guardrail-refactorer\n');
+    expect(source).toContain('tools: Read, Grep, Glob, Edit, Write, Bash\n');
+    expect(source).toContain('model: sonnet\n');
+  });
+});
