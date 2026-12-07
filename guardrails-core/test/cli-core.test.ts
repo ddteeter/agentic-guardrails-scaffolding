@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -9797,5 +9798,133 @@ describe('scope-check allows one shell line (#287)', () => {
     } finally {
       chmodSync(directory, 0o755);
     }
+  });
+});
+
+/**
+Every file under `directory`, by relative path, with its bytes.
+*/
+function snapshotTree(directory: string): Record<string, string> {
+  const entries = readdirSync(directory, {
+    recursive: true,
+    withFileTypes: true,
+  }).filter((entry) => entry.isFile());
+  return Object.fromEntries(
+    entries.map((entry) => {
+      const full = path.join(entry.parentPath, entry.name);
+      return [path.relative(directory, full), readFileSync(full, 'base64')];
+    }),
+  );
+}
+
+describe('the commit gate stands down for a shell-locked caller (#287)', () => {
+  let commands: string[];
+
+  /**
+   * Run the PreToolUse gate on one shell call, against a repo whose commit
+   * gate would block, recording every command the gate spawns.
+   */
+  async function gateOn(
+    command: string,
+    identity: Readonly<Record<string, string>> = FIXER_IDENTITY,
+  ): Promise<string> {
+    const blocking = blockingCommitDependencies('block');
+    const stdin = JSON.stringify({
+      session_id: 'sid',
+      cwd: root,
+      tool_name: 'Bash',
+      tool_input: { command },
+      ...identity,
+    });
+    out.length = 0;
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...blocking,
+      exec: (bin, args, options) => {
+        commands.push([bin, ...args].join(' '));
+        return blocking.exec(bin, args, options);
+      },
+      readStdin: () => Promise.resolve(stdin),
+    });
+    return out.join('');
+  }
+
+  beforeEach(() => {
+    commands = [];
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+  });
+
+  it('denies a fixer’s commit with the capability reason, spawning and writing nothing', async () => {
+    const before = snapshotTree(stateDirectory(root));
+    const output = await gateOn('git commit -m x');
+    expect(output).toContain('deny');
+    expect(output).toContain('capability-lock');
+    expect(output).toContain(`The one command available is: \`${L}\``);
+    expect(commands).toEqual([]);
+    expect(snapshotTree(stateDirectory(root))).toEqual(before);
+  });
+
+  it('gives a fixer’s foreground wait the capability reason, not the wait one', async () => {
+    const output = await gateOn('sleep 600');
+    expect(output).toContain('capability-lock');
+    expect(output).not.toContain('run_in_background');
+  });
+
+  it('says nothing to a fixer’s check line', async () => {
+    expect(await gateOn(L)).toBe('');
+    expect(commands).toEqual([]);
+  });
+
+  it('runs the gate on the main thread’s commit as before', async () => {
+    const output = await gateOn('git commit -m x', {});
+    expect(output).toContain('deny');
+    expect(output).not.toContain('capability-lock');
+    expect(commands.some((line) => line.includes('eslint'))).toBe(true);
+  });
+
+  it('reads the loop from the repository the payload’s cwd sits in', async () => {
+    // The hook process may start anywhere; the payload's cwd, walked up to
+    // its checkout, is where the session's state lives.
+    mkdirSync(path.join(root, '.git'));
+    mkdirSync(path.join(root, 'packages', 'web'), { recursive: true });
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'guardrails-elsewhere-'));
+    try {
+      const stdin = JSON.stringify({
+        session_id: 'sid',
+        cwd: path.join(root, 'packages', 'web'),
+        tool_name: 'Bash',
+        tool_input: { command: 'git commit -m x' },
+        ...FIXER_IDENTITY,
+      });
+      await runCommand(
+        'gate',
+        ['--mode=pretooluse'],
+        dependencies({
+          cwd: elsewhere,
+          readStdin: () => Promise.resolve(stdin),
+        }),
+      );
+      expect(out.join('')).toContain(`The one command available is: \`${L}\``);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it('denies a Copilot commit while a loop is open, since Copilot shows no identity', async () => {
+    // The spec's stated cost: Copilot's preToolUse names no agent, so while
+    // a loop is open everyone in the session is held to the lock.
+    const blocking = blockingCommitDependencies('block');
+    const stdin = JSON.stringify({
+      sessionId: 'sid',
+      workingDirectory: root,
+      toolName: 'bash',
+      toolArgs: { command: 'git commit -m x' },
+    });
+    await runCommand('gate', ['--mode=pretooluse', '--dialect=copilot'], {
+      ...blocking,
+      readStdin: () => Promise.resolve(stdin),
+    });
+    const output = out.join('');
+    expect(output).toContain('deny');
+    expect(output).toContain('capability-lock');
   });
 });

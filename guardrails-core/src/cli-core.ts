@@ -1216,6 +1216,38 @@ function didDenyForegroundWait(
 }
 
 /**
+ * Deny a call the capability lock denies (#287), before anything else in the
+ * commit gate's hook looks at it.
+ *
+ * On Claude both `Bash` hooks run for one call, so a fixer's `git commit`
+ * denied by scope-check would still reach the commit gate, which would rewrite
+ * the session's commit manifest, open a marker, take a lease, update the clone
+ * record -- spending a block-once release -- and perhaps run stryker. It asks
+ * scope-check's question through the same read-only helper, and writes no
+ * refusal row: scope-check's row is the record. An
+ * allowed line falls through; the gate has nothing to say about it.
+ */
+function didDenyLockedCapability(
+  dependencies: CliDependencies,
+  input: HookInput,
+  dialect: Dialect,
+): boolean {
+  // A filesystem walk, as `didDenyForegroundWait` does, rather than
+  // `commandRepoRoot`: this runs on every shell call, and the git fallback
+  // would spawn in whatever directory the payload names before the gate has
+  // chosen the repository the write lands in.
+  const where = input.cwd ?? dependencies.cwd;
+  const repoRoot = findGitRoot(where) ?? where;
+  const scope = collectSessionScope([repoRoot], input.sessionId, Date.now());
+  const reason = capabilityDenial(input, dialect, repoRoot, scope);
+  if (reason === undefined) {
+    return false;
+  }
+  denyPreToolUse(dependencies, reason, dialect);
+  return true;
+}
+
+/**
  * The remedy when the write's repository cannot be told: the two literal
  * shapes `commandTarget` always resolves.
  */
@@ -1401,6 +1433,9 @@ async function gatePreToolUseCommand(
 ): Promise<void> {
   const stdin = await dependencies.readStdin();
   const input = parseHookInput(stdin);
+  if (didDenyLockedCapability(dependencies, input, dialect)) {
+    return;
+  }
   if (didDenyForegroundWait(dependencies, input, dialect)) {
     return;
   }
