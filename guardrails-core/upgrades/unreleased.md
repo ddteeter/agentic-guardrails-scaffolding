@@ -56,6 +56,14 @@ prints the line, and the Claude fixers now hold `Bash` so they can run it.
 - **The lock on a host-named fixer no longer needs an open loop.** A caller
   the host names as a fixer is denied every shell and MCP call even when no
   manifest is open. On Codex this is stricter than before.
+- **A plugin-namespaced fixer is a fixer (#313).** A host reports an agent
+  loaded from a plugin as `<namespace>:<agent>`; Claude Code reported
+  `guardrails-plugin:guardrail-fixer` for a `--plugin-dir` install. Every
+  lock (edit scope, read, suppression, capability) and the fixer heartbeat
+  now match only the name after the last `:`, whatever the namespace. Before,
+  such a fixer was treated as an ordinary subagent and was not confined at
+  all. The refusal log still records the type exactly as the host sent it.
+  `guardrails-plugin:other-agent` and `guardrail-fixer:evil` are not fixers.
 - **The Claude scope-check matcher includes `Bash`**
   (`Read|Grep|Glob|Edit|Write|Bash`), in the scaffolded
   `.claude/settings.json` and in the plugin's hooks. Both fixer agents list
