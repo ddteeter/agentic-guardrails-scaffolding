@@ -1,7 +1,7 @@
 {
-  // Declarations only. tsup bundles the JS; its dts pass cannot parse
-  // TypeScript 6 (`Error: error occurred in dts build`) and tsup 8.5.1 is the
-  // latest release, so `tsc` emits the type output instead. See
+  // Declarations only. tsup bundles the JS; its dts pass could not parse
+  // TypeScript 6 as of 8.5.1 (`Error: error occurred in dts build`), and 9.0.0's
+  // release notes do not say it can, so `tsc` emits the type output instead. See
   // docs/superpowers/specs/2026-09-05-mutation-integrity-and-stack-upgrade-design.md
   // §5.3.
   //

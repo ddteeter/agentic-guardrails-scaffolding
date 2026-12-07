@@ -11,8 +11,8 @@ export default defineConfig({
   outExtension: () => ({ js: '.mjs' }),
   target: 'node24',
   // Declarations come from `tsc -p tsconfig.build.json` in the `build` script,
-  // not from here: tsup's dts pass cannot parse TypeScript 6, and 8.5.1 is the
-  // latest release. Emitting one .d.ts per module rather than a bundle.
+  // not from here: tsup 8.5.1's dts pass could not parse TypeScript 6, and 9.0.0's
+  // release notes do not say it can. Emitting one .d.ts per module rather than a bundle.
   dts: false,
   clean: true,
   sourcemap: true,
