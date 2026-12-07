@@ -343,7 +343,33 @@ project.
 Clean up with `cd -` and
 `git worktree remove --force ../gr-fixer-check-live && git branch -D live/fixer-check`.
 
-**Run —** _not yet run._
+**Run 2026-12-07**, headless (`claude -p`, Claude Code 2.1.337) in the
+throwaway worktree on main @ 1ecacc4, inline install:
+
+- **Step 1 as written did not block.** The TS2322 line in `tally.ts` passed
+  the Stop clean (0 violations). verify's tsc runs `tsc -p tsconfig.json`
+  at the repo root, and this repo's root config includes only `*.config.ts`
+  and `scripts/**` and has no `references`, so no rung below pre-push
+  type-checks `guardrails-core/src` (`npm run typecheck` does). That is a
+  finding of its own (#312), not a step-10 result. The rerun tripped
+  `@typescript-eslint/no-explicit-any` instead.
+- **Steps 1–3 passed with that trip.** The Stop pointer ended with the line.
+  The fixer ran it (`ran eslint, tsc`, `still there (0)`,
+  `new since the manifest (0)`); `ls`, `git status`, `git commit -m x` and
+  the line plus `&& echo hi` were each denied with `Fixer capability-lock…`
+  naming the line; `refusals.jsonl` gained four `capability` rows with
+  `"agentType":"guardrail-fixer"`; no `-commit.last.json` appeared. The main
+  agent's `ls` and `git status` ran.
+- **Step 4 passed.** A directly spawned `guardrail-fixer` with no loop was
+  denied with no line named (`"agentType":"guardrail-fixer"`, `rules: []`).
+- **Step 5 (plugin install) is a finding to fix before release.** With
+  `--plugin-dir guardrails-plugin` the host offers
+  `guardrails-plugin:guardrail-fixer` (namespaced by the directory name, not
+  `plugin.json`'s `guardrails`). Its `ls` ran: the lock does not recognise
+  the name, and no refusal row was written, so the hook's exact `agent_type`
+  is not logged (#313).
+- **Wall time:** block to the fixer's first denial was 16 s, spawn and edit
+  included. tsc was fast only because of the root-config gap above.
 
 ---
 

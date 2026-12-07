@@ -1839,6 +1839,19 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
   with a restructure the fixer may not make, and all 8 held up and were
   restructured by the main agent. Every report also named a restructure that
   was smaller than writing a test would have been.
+- **Open (2026-12-07, found by live-loop step 10): #312, tsc checks only the
+  root tsconfig.** verify runs `tsc -p tsconfig.json` at the root, and this
+  repo's root config covers only `*.config.ts` and `scripts/**` with no
+  `references`. So Stop, commit and `fixer-check` never type-check
+  `guardrails-core/src`; a TS2322 passed the Stop clean. Pre-push and CI
+  still catch it. Consumers with nested source configs get the same silent
+  clean.
+- **Open (2026-12-07, same run): #313, plugin-installed fixers escape the
+  lock. Release-blocking.** A `--plugin-dir` install names the fixer
+  `guardrails-plugin:guardrail-fixer`; the raw-string `FIXER_AGENT_TYPES`
+  check misses it, and an unrecognised type with an `agentId` is not confined
+  at all, so its `ls` ran. 2a's decision 9 normaliser has to land before the
+  fixer-check release and before PR 3 adds the refactorer to the set.
 
 ## Roadmap: analyzer opt-in (pack composition, not all-or-nothing) — shipped
 
