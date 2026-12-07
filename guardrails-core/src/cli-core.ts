@@ -2099,9 +2099,12 @@ const FIXER_AGENT_TYPES: ReadonlySet<string> = new Set([
  *   `isAgentIdentityReported`); until then the session-scoped lock stands,
  *   because Codex has no per-agent tool allowlist and this hook is its only
  *   enforcement.
- * - **copilot** reports nothing on `preToolUse` -- only on
- *   `subagentStart`/`subagentStop` -- so absence is "I cannot tell you" and
- *   everyone in the session is confined.
+ * - **copilot** is read the way Codex is (#287). GitHub's hooks reference
+ *   says a hook fired inside a subagent carries `agentId` and, when known,
+ *   `agentType`, but this repo has only ever seen a `preToolUse` with
+ *   neither. So absence means "main thread" only once this session
+ *   has shown a present `agentId`; until then everyone in the session is
+ *   confined. If Copilot never sends one, nothing changes.
  */
 function isFixerCaller(
   input: HookInput,
@@ -2142,12 +2145,13 @@ function isMainThreadWhenAbsent(
   if (dialect === 'claude') {
     return true;
   }
-  return dialect === 'codex' && isAgentIdentityReported(directory, sessionId);
+  return isAgentIdentityReported(directory, sessionId);
 }
 
 /**
- * `isMainThreadWhenAbsent`, recording the proof as it goes: a Codex call that
- * carries an `agentId` settles the question for the calls after it.
+ * `isMainThreadWhenAbsent`, recording the proof as it goes: a Codex or
+ * Copilot call that carries an `agentId` settles the question for the calls
+ * after it.
  */
 function isAbsenceMainThread(
   input: HookInput,
@@ -2156,7 +2160,9 @@ function isAbsenceMainThread(
   sessionId: string,
 ): boolean {
   const isMainThread = isMainThreadWhenAbsent(dialect, directory, sessionId);
-  if (dialect === 'codex' && !isMainThread && input.agentId !== undefined) {
+  // Claude's absence is always the main thread, so only the dialects that
+  // must learn it reach the record.
+  if (!isMainThread && input.agentId !== undefined) {
     markAgentIdentityReported(directory, sessionId);
   }
   return isMainThread;

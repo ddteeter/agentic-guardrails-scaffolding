@@ -2280,6 +2280,29 @@ function codexEdit(agent: Record<string, string> = {}): string {
   });
 }
 
+/**
+A Copilot `edit` of a file outside the manifest, with any agent fields.
+*/
+function copilotEdit(agent: Record<string, string> = {}): string {
+  return JSON.stringify({
+    cwd: root,
+    sessionId: 'sid',
+    toolName: 'edit',
+    toolArgs: { path: path.join(root, 'src/other.ts') },
+    ...agent,
+  });
+}
+
+async function runCopilotScopeCheck(stdin: string): Promise<string> {
+  out.length = 0;
+  await runCommand(
+    'scope-check',
+    ['--dialect=copilot'],
+    dependencies({ readStdin: () => Promise.resolve(stdin) }),
+  );
+  return out.join('');
+}
+
 async function runCodexScopeCheck(stdin: string): Promise<string> {
   out.length = 0;
   await runCommand(
@@ -2640,22 +2663,41 @@ describe('scope-check trigger conditions', () => {
       expect(statSync(marker).mtimeMs).toBe(before);
     });
 
-    it('never records identity on a dialect that is neither claude nor codex', async () => {
+    it('records identity from a Copilot call that carries an agentId', async () => {
       writeActiveViolations('sid', [violation('src/a.ts')]);
-      await runCommand(
-        'scope-check',
-        ['--dialect=copilot'],
-        dependencies({
-          readStdin: () =>
-            Promise.resolve(
-              codexEdit({
-                agent_id: 'thread-2',
-                agent_type: 'guardrail-fixer',
-              }),
-            ),
-        }),
+      await runCopilotScopeCheck(
+        copilotEdit({ agentId: 'sub-1', agentType: 'guardrail-fixer' }),
       );
-      expect(isAgentIdentityReported(stateDirectory(root), 'sid')).toBe(false);
+      expect(isAgentIdentityReported(stateDirectory(root), 'sid')).toBe(true);
+    });
+
+    it('confines a Copilot main thread until the session shows an agentId, then frees it', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      expect(await runCopilotScopeCheck(copilotEdit())).toContain(
+        'src/other.ts',
+      );
+      await runCopilotScopeCheck(
+        copilotEdit({ agentId: 'sub-1', agentType: 'general-purpose' }),
+      );
+      expect(await runCopilotScopeCheck(copilotEdit())).toBe('');
+    });
+
+    it('confines a Copilot subagent whose type it was not told', async () => {
+      // The docs say `agentType` is sent "when known": unknown is not "not
+      // the fixer".
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      expect(
+        await runCopilotScopeCheck(copilotEdit({ agentId: 'sub-1' })),
+      ).toContain('src/other.ts');
+    });
+
+    it('does not confine a Copilot subagent of another type', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      expect(
+        await runCopilotScopeCheck(
+          copilotEdit({ agentId: 'sub-1', agentType: 'general-purpose' }),
+        ),
+      ).toBe('');
     });
   });
 
@@ -9763,14 +9805,18 @@ describe('scope-check allows one shell line (#287)', () => {
     );
   });
 
-  it('reads no identity record on a dialect that is neither claude nor codex', async () => {
-    // Copilot never writes one; one left by a Codex run in the same checkout
-    // must not free a Copilot caller that reports no identity.
+  it('locks a Copilot main thread until the session has shown identity, as on Codex', async () => {
+    // Copilot reads identity the way Codex does: absence is the main thread
+    // only once this session has shown an `agentId`.
     writeActiveViolations('sid', [violation('src/a.ts')]);
-    markAgentIdentityReported(stateDirectory(root), 'sid');
     expect(
       await lineVerdict('ls', { ...MAIN_THREAD, dialect: 'copilot' }),
     ).toEqual(DENIED);
+    markAgentIdentityReported(stateDirectory(root), 'sid');
+    clearRefusals();
+    expect(
+      await lineVerdict('ls', { ...MAIN_THREAD, dialect: 'copilot' }),
+    ).toEqual(ALLOWED);
   });
 
   it('denies the line of a manifest whose marker is gone', async () => {

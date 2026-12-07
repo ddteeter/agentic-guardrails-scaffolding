@@ -54,16 +54,18 @@ export interface HookInput {
    * `--agent` session). Codex sends it for thread-spawned subagents
    * (openai/codex#22882) and omits it on the main thread, as Claude does --
    * but so did every Codex call before that change, so its absence there
-   * proves nothing on its own (see `isFixerCaller`). Copilot's `preToolUse`
-   * carries no agent fields at all.
+   * proves nothing on its own (see `isFixerCaller`). Copilot's hooks reference
+   * says a subagent's hooks carry it; no live `preToolUse` has shown one yet,
+   * so Copilot is read the way Codex is.
    */
   agentId?: string;
   /**
    * The calling agent's type name, e.g. `guardrail-fixer`.
    *
    * Available on Claude Code's hook events, and on Codex's for thread-spawned
-   * subagents (the custom agent's name). NOT available on Copilot's
-   * `preToolUse` (only on `subagentStart`/`subagentStop`). Consumers must
+   * subagents (the custom agent's name). Copilot's hooks reference says a
+   * subagent's hooks carry it when known; no live `preToolUse` has shown it
+   * yet (`docs/copilot-live-loop-verification.md` §6). Consumers must
    * therefore treat its absence as "this host cannot tell me", never as "this
    * is not a fixer".
    */
