@@ -56,7 +56,7 @@ describe('consumer templates', () => {
         path.join(templates, 'claude', 'agents', `${agent}.md`),
         'utf8',
       );
-      expect(claude).toContain('tools: Read, Grep, Glob, Edit, Write');
+      expect(claude).toContain('tools: Read, Grep, Glob, Edit, Write, Bash');
 
       const copilot = readFileSync(
         path.join(templates, 'copilot', 'agents', `${agent}.agent.md`),
@@ -157,7 +157,7 @@ describe('consumer templates', () => {
       path.join(templates, 'claude', 'settings.hooks.json'),
       'utf8',
     );
-    expect(hooks).toContain('"matcher": "Read|Grep|Glob|Edit|Write"');
+    expect(hooks).toContain('"matcher": "Read|Grep|Glob|Edit|Write|Bash"');
     expect(hooks).toContain('scope-check');
   });
 

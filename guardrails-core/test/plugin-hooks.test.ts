@@ -85,6 +85,29 @@ describe('guardrails-plugin hook wiring', () => {
     expect(commands).toContain(cliCommand('scope-check'));
   });
 
+  it('gives scope-check the same matcher, Bash included, in the plugin and the dogfood settings (#287)', () => {
+    const settings = JSON.parse(
+      readFileSync(
+        path.join(repoDirectory, '.claude', 'settings.json'),
+        'utf8',
+      ),
+    ) as { hooks: Record<string, HookEntry[]> };
+    const scopeMatchers = (entries: readonly HookEntry[] = []): string[] =>
+      entries
+        .filter((entry) =>
+          entry.hooks.some(
+            (hook) => hook.command === cliCommand('scope-check'),
+          ),
+        )
+        .map((entry) => entry.matcher ?? '');
+    expect(scopeMatchers(wiring.hooks.PreToolUse)).toEqual([
+      'Read|Grep|Glob|Edit|Write|Bash',
+    ]);
+    expect(scopeMatchers(settings.hooks.PreToolUse)).toEqual(
+      scopeMatchers(wiring.hooks.PreToolUse),
+    );
+  });
+
   it('dispatches each event to its own guardrails command', () => {
     expect(commandsFor('PostToolUse').join(' ')).toContain('autofix');
     expect(commandsFor('PreToolUse').join(' ')).toContain('scope-check');

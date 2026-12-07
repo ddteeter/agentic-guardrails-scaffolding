@@ -57,8 +57,9 @@ import { isViolation, type Violation } from './violation.js';
  *
  * Nothing legitimate is lost: the fixer's job is to fix code, and no honest fix
  * to either violation is an edit to these files — installing a dependency is
- * not something the fixer can do at all (it has no Bash). The correct outcome
- * is that it edits nothing and the attempt escalates to the main agent.
+ * not something the fixer can do at all (its one shell command is the
+ * read-only `fixer-check`, #287). The correct outcome is that it edits nothing
+ * and the attempt escalates to the main agent.
  */
 const DENIED_FILE_NAMES: ReadonlySet<string> = new Set([
   'package.json',
