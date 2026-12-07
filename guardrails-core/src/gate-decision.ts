@@ -30,6 +30,7 @@ import {
   violationKey,
   violationKeys,
 } from './state.js';
+import { DUPLICATION_EXITS } from './structural-routing.js';
 import {
   CLONE_RESHAPED_RULE,
   DUPLICATION_RULE,
@@ -397,10 +398,9 @@ export function cloneReshapedPointer(
     `${String(count)} ${CLONE_RESHAPED_RULE} finding(s) written to ` +
     `${manifestPath}: these blocks were edited until the duplication ` +
     `detector stopped matching, and the copies are still there. Read that ` +
-    `manifest and resolve them yourself; do NOT spawn a fixer. Extract the ` +
-    `shared code and call it from every copy, make one site call the other, ` +
-    `or delete a copy. If the similarity is accidental, restore the original ` +
-    `and ask the developer for a sanction.`
+    `manifest and resolve them yourself; do NOT spawn a fixer. ` +
+    `${DUPLICATION_EXITS} If the similarity is accidental, restore the ` +
+    `original and ask the developer for a sanction.`
   );
 }
 

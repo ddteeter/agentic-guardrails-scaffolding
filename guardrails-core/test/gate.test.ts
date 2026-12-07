@@ -2269,6 +2269,34 @@ describe('runStopGate: the clone record, where dupes runs at this rung (#287)', 
     ]);
   });
 
+  it('keeps a duplication finding in the manifest beside the rest, unsequenced', async () => {
+    await runStopGate(
+      cloneStop({
+        hashes: { 'src/foo.ts': 'FOO', 'src/b.ts': 'SAME' },
+        groups: [
+          {
+            line_count: 3,
+            instances: [
+              { file: 'src/foo.ts', start_line: 1, end_line: 3 },
+              { file: 'src/b.ts', start_line: 1, end_line: 3 },
+            ],
+          },
+        ],
+        isViolating: true,
+      }),
+    );
+
+    expect(
+      readViolations(stateDirectory(root), 'sid')
+        .map((violation) => violation.ruleId)
+        .toSorted((left, right) => left.localeCompare(right)),
+    ).toEqual([
+      'fallow/code-duplication',
+      'fallow/code-duplication',
+      'no-console',
+    ]);
+  });
+
   it('escalates a reshape to the main agent and writes only it to the manifest', async () => {
     seedCloneRecord();
 

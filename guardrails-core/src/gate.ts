@@ -80,6 +80,7 @@ import {
   stateDirectory,
   writeViolations,
 } from './state-store.js';
+import { type ManifestPlan, planManifest } from './structural-routing.js';
 import { fingerprintAgainstBase, treeFingerprint } from './tree-fingerprint.js';
 import {
   findLeaseOverlap,
@@ -1176,7 +1177,11 @@ async function stopGate(
     options.stacks,
   );
 
-  writeViolations(directory, sessionId, manifestEntries(combined));
+  writeViolations(
+    directory,
+    sessionId,
+    stopManifestEntries(combined, config.structuralFixer),
+  );
 
   // Resolved BEFORE the decision, because the overlap is one of its inputs: a
   // commit-rung fixer already editing these files is the one fact that turns
@@ -1364,20 +1369,22 @@ function isRememberedPass(
   );
 }
 
-function cloneReshapedOf(violations: readonly Violation[]): Violation[] {
-  return violations.filter(
-    (violation) => violation.ruleId === CLONE_RESHAPED_RULE,
-  );
-}
-
 /**
- * What a block's manifest holds, at either rung: its `clone-reshaped`
- * findings when it has any, which go to the main agent while the rest wait
- * for the next attempt (#287); otherwise everything.
+ * What a Stop block's manifest holds: its `clone-reshaped` findings when it
+ * has any, which go to the main agent while the rest wait for the next
+ * attempt (#287); otherwise everything. Structural findings are not
+ * sequenced at this rung yet, so they stay with the rest.
  */
-function manifestEntries(combined: readonly Violation[]): readonly Violation[] {
-  const reshaped = cloneReshapedOf(combined);
-  return reshaped.length === 0 ? combined : reshaped;
+function stopManifestEntries(
+  combined: readonly Violation[],
+  structuralFixer: string | undefined,
+): readonly Violation[] {
+  const plan = planManifest({
+    violations: combined,
+    structuralFixer,
+    loop: undefined,
+  });
+  return plan.kind === 'reshaped' ? plan.entries : combined;
 }
 
 /**
@@ -1394,21 +1401,20 @@ function directBlock(
     manifestPath: string;
     owner: string;
   },
-  combined: readonly Violation[],
+  plan: ManifestPlan,
 ): CommitDirect | undefined {
-  const reshaped = cloneReshapedOf(combined);
-  if (reshaped.length === 0) return undefined;
+  if (plan.kind !== 'reshaped') return undefined;
   const { directory, manifestId, manifestPath, owner } = manifest;
-  writeViolations(directory, manifestId, reshaped);
+  writeViolations(directory, manifestId, plan.entries);
   rmSync(snapshotFile(directory, manifestId), { force: true });
   settleLeaseCycle(
-    openLeaseCycle(directory, owner, manifestPath, reshaped),
+    openLeaseCycle(directory, owner, manifestPath, plan.entries),
     undefined,
   );
   return {
     manifestPath,
-    count: reshaped.length,
-    waiting: combined.length - reshaped.length,
+    count: plan.entries.length,
+    waiting: plan.held.length,
   };
 }
 
@@ -1571,7 +1577,11 @@ async function commitGate(
   );
   const direct = directBlock(
     { directory, manifestId, manifestPath, owner },
-    combined,
+    planManifest({
+      violations: combined,
+      structuralFixer: options.config.structuralFixer,
+      loop: undefined,
+    }),
   );
   if (direct !== undefined) {
     return {
