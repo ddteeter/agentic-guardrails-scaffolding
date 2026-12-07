@@ -19,7 +19,7 @@ const manifest = JSON.parse(
 describe('guardrails-core package exports', () => {
   it('actually ships the declaration files the exports map promises', () => {
     // The build emits declarations with `tsc --emitDeclarationOnly` rather than
-    // tsup's dts pass (tsup 8.5.1's cannot parse TypeScript 6), so the type
+    // tsup's dts pass (8.5.1's could not parse TypeScript 6), so the type
     // output is one .d.ts per module instead of one bundle. `types` still has
     // to resolve, and only a build can prove it -- run `npm run build` first.
     const builtOutput = path.join(import.meta.dirname, '..', 'dist');
