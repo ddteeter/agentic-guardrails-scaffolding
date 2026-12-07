@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { fixerCheckLine } from '../src/fixer-check-line.js';
 import {
   foregroundWait,
   foregroundWaitDenial,
@@ -279,4 +280,12 @@ describe('foregroundWaitDenial: per host', () => {
       );
     },
   );
+});
+
+describe('foregroundWait: the fixer-check line (#287)', () => {
+  it('leaves the one line a confined fixer may run alone', () => {
+    const line = fixerCheckLine('.guardrails/state/abc-commit.last.json');
+    expect(line).toBeDefined();
+    expect(foregroundWait(line ?? '', 30)).toBeUndefined();
+  });
 });
