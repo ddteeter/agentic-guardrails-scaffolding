@@ -120,9 +120,13 @@ duplication unchanged, the next block hands it to the main agent.
   it names the refactorer and never hands back.
 - **A commit retried while the refactorer is still at work** is told to wait
   for it, and is not handed back, when that refactorer was given this
-  manifest and was seen in the last 5 minutes. Only a host that reports
-  agent identity records when it was seen; elsewhere an unchanged manifest
-  always reads as "changed nothing".
+  manifest and was seen in the last 5 minutes. The wait ends when the
+  refactorer runs its `fixer-check` line, which it does just before it
+  reports, so a retry after its report gets the hand-back at once. Any fixer
+  that runs its line ends a Stop's wait on it the same way. A fixer that
+  skips the line still reads as working for 5 minutes after its last tool
+  call. Only a host that reports agent identity records either; elsewhere an
+  unchanged manifest always reads as "changed nothing".
 - **Copilot sends duplication findings to the main agent.** No refactorer is
   generated for Copilot, and under `--dialect=copilot` the first block is
   already the hand-back.

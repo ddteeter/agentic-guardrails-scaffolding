@@ -445,13 +445,14 @@ directories in one command. Unchanged, and still outside the matcher:
   - In 3a the refactorer cannot create a module, so it removes a copy by
     having one sibling call the other (decision 21). 3b's add-only grant
     lets it extract.
-  - **Found while writing 11a:** a refactorer that changed nothing and
-    reported still counts as working for 5 minutes after its last tool
-    call (decision 5 reads the lease heartbeat, and nothing clears it when
-    the subagent stops). A commit retried inside that window is told to
-    wait for it instead of being handed back, so an agent that retries at
-    once sees the wait pointer until the window closes. The headless eval's
-    hand-back fixtures (3 and 4) will meet it.
+  - **Found while writing 11a, fixed in step 7a:** a refactorer that
+    changed nothing and reported still counted as working for 5 minutes
+    after its last tool call (decision 5 reads the lease heartbeat, and
+    nothing cleared it when the subagent stopped), so a retry at once got
+    the wait pointer instead of the hand-back. Now a fixer's `fixer-check`
+    line marks the session's leases reported, and a reported lease is not
+    working (decision 22). A fixer that skips the line still holds the
+    window for 5 minutes.
   - **Found while writing 11a:** `@typescript-eslint/no-explicit-any` is
     off in this repo's test files, and in a source file an unused
     `export const oops` also trips knip and a mutation run at the commit

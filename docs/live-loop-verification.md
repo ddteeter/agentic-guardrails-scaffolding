@@ -458,8 +458,9 @@ Open a new Claude Code session in that worktree, then:
    files without the test from sub-step 1, `git add` them and commit.
    When the refactorer is named, have the main agent spawn it with the
    instruction "leave the code as it is and report that you changed
-   nothing". Wait 5 minutes after it reports, then commit again.
+   nothing". Once it reports, commit again at once.
    **Expected:**
+   - The refactorer runs its `fixer-check` line before it reports.
    - The second block is the hand-back, which names no fixer:
 
      ```text
@@ -473,13 +474,15 @@ Open a new Claude Code session in that worktree, then:
      nothing was held back.
    - Committing again unchanged gives the hand-back again (decision 4).
 
-   The wait is decision 5: while the refactorer was seen making a tool
-   call in the last 5 minutes, an unchanged manifest reads as "still
-   working", and the block says to wait for it instead. A retry inside
-   that window gets that wait pointer and leaves the loop as it was; note
-   it if it happens. The instruction is needed because, given the chance,
-   the refactorer takes "one site calls the other" whenever the manifest
-   allows it (the headless run below).
+   Decision 5 makes an unchanged manifest read as "still working" while
+   the refactorer was seen making a tool call in the last 5 minutes, and
+   the block then says to wait for it. Running its `fixer-check` line ends
+   that window (decision 22), so the retry right after its report gets the
+   hand-back. If it gets the wait pointer instead, check whether the
+   refactorer ran the line; if it did, that is a finding. The instruction
+   is needed because, given the chance, the refactorer takes "one site
+   calls the other" whenever the manifest allows it (the headless run
+   below).
 
 4. **Record the `agentType`** exactly as `refusals.jsonl` logged it in
    sub-step 2, for this inline install and, if one is available, for a
