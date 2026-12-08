@@ -28,12 +28,24 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_DIRECTORY = path.resolve(here, '..', 'fixtures', 'parity');
+/**
+ * The structural fixer's eval fixtures (#287): the same format, a common base
+ * of their own, and a live guard (`drift/structural-fixtures.test.ts`) rather
+ * than goldens.
+ */
+export const STRUCTURAL_FIXTURE_DIRECTORY = path.resolve(
+  here,
+  '..',
+  'fixtures',
+  'structural',
+);
 export const GOLDEN_DIRECTORY = path.join(here, 'goldens');
 const REPO_ROOT = path.resolve(here, '..', '..', '..');
 
 /**
-The files every fixture starts from; a fixture's own `base` is laid over it.
-*/
+ * The files every fixture in a directory starts from; a fixture's own `base`
+ * is laid over it.
+ */
 const COMMON_BASE = '_base';
 
 export interface ParityFixture {
@@ -54,28 +66,31 @@ export interface ParityFixture {
   change: Record<string, string>;
 }
 
-function readFixtureFile(name: string): ParityFixture {
+function readFixtureFile(directory: string, name: string): ParityFixture {
   return JSON.parse(
-    readFileSync(path.join(FIXTURE_DIRECTORY, `${name}.json`), 'utf8'),
+    readFileSync(path.join(directory, `${name}.json`), 'utf8'),
   ) as ParityFixture;
 }
 
 /**
-Every fixture by name, the common base excluded.
+Every fixture in `directory` by name, the common base excluded.
 */
-export function fixtureNames(): string[] {
-  return readdirSync(FIXTURE_DIRECTORY)
+export function fixtureNames(directory = FIXTURE_DIRECTORY): string[] {
+  return readdirSync(directory)
     .filter((file) => file.endsWith('.json'))
     .map((file) => file.slice(0, -'.json'.length))
     .filter((name) => name !== COMMON_BASE)
     .toSorted((left, right) => left.localeCompare(right));
 }
 
-export function loadFixture(name: string): ParityFixture {
-  const fixture = readFixtureFile(name);
+export function loadFixture(
+  name: string,
+  directory = FIXTURE_DIRECTORY,
+): ParityFixture {
+  const fixture = readFixtureFile(directory, name);
   return {
     ...fixture,
-    base: { ...readFixtureFile(COMMON_BASE).base, ...fixture.base },
+    base: { ...readFixtureFile(directory, COMMON_BASE).base, ...fixture.base },
   };
 }
 

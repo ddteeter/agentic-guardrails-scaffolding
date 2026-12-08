@@ -1,0 +1,10 @@
+{
+  "description": "Two new modules each carry a copy of the same duration parser, and a third changed file has an unrelated type error. The first block hands the refactorer the clone alone and holds the type error back. 3a: the clone hands back as fixture 1 does; the type error is reported on the next commit attempt.",
+  "base": {},
+  "change": {
+    "src/backoff.ts": "export function retryDelays(setting: string, attempts: number): number[] {\n  const base = parseBackoff(setting);\n  return Array.from({ length: attempts }, (_, index) => base * 2 ** index);\n}\n\nfunction parseBackoff(text: string): number {\n  const match = /^(\\d+)(ms|s|m)$/.exec(text.trim());\n  if (match === null) {\n    throw new Error(`invalid duration: ${text}`);\n  }\n  const amount = Number(match[1]);\n  const unit = match[2];\n  if (unit === 'm') {\n    return amount * 60_000;\n  }\n  return unit === 's' ? amount * 1000 : amount;\n}\n",
+    "src/durations.test.ts": "import { describe, expect, it } from 'vitest';\n\nimport { retryDelays } from './backoff.js';\nimport { requestTimeout } from './timeout.js';\n\ndescribe('durations', () => {\n  it('caps a request timeout at thirty seconds', () => {\n    expect(requestTimeout('2s')).toBe(2000);\n    expect(requestTimeout('1m')).toBe(30_000);\n  });\n\n  it('doubles each retry delay', () => {\n    expect(retryDelays('100ms', 3)).toEqual([100, 200, 400]);\n  });\n\n  it('refuses a duration with no unit', () => {\n    expect(() => requestTimeout('5')).toThrow('invalid duration: 5');\n  });\n});\n",
+    "src/limits.ts": "export const retryLimit: number = '3';\n",
+    "src/timeout.ts": "export function requestTimeout(setting: string): number {\n  return Math.min(parseTimeout(setting), 30_000);\n}\n\nfunction parseTimeout(raw: string): number {\n  const match = /^(\\d+)(ms|s|m)$/.exec(raw.trim());\n  if (match === null) {\n    throw new Error(`invalid duration: ${raw}`);\n  }\n  const amount = Number(match[1]);\n  const unit = match[2];\n  if (unit === 'm') {\n    return amount * 60_000;\n  }\n  return unit === 's' ? amount * 1000 : amount;\n}\n"
+  }
+}

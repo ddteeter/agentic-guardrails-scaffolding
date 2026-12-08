@@ -40,8 +40,10 @@ import {
   loadPushPass,
   loadRecurrence,
   loadSession,
+  loadStructuralLoop,
   readDecisions,
   readViolations,
+  saveSession,
   stateDirectory,
 } from '../src/state-store.js';
 import { withoutGlobalModules } from './without-global-modules.js';
@@ -2229,6 +2231,8 @@ function cloneStop(scenario: {
   });
   return {
     ...options(exec),
+    // A host offered the refactorer, as Claude Code is.
+    config: { ...config, structuralFixer: 'guardrail-refactorer' },
     resolveBin: (tool) => tool,
     analyzers: { dupes: 'required' },
     analyzerRungs: { dupes: 'stop' },
@@ -2523,5 +2527,128 @@ describe('runStopGate: the run-log row on the clone-evidence paths (#287)', () =
     const row = onlyRow();
     expect(row).toMatchObject({ kind: 'gate', rung: 'stop', cached: false });
     expect(row).not.toHaveProperty('clones');
+  });
+});
+
+/**
+The Stop's scope-lock marker for session `sid`.
+*/
+function stopMarker(): string {
+  return path.join(stateDirectory(root), 'sid.pre-fix.json');
+}
+
+/**
+The rule ids session `sid`'s manifest holds.
+*/
+function manifestRules(): string[] {
+  return readViolations(stateDirectory(root), 'sid').map(
+    (violation) => violation.ruleId,
+  );
+}
+
+/**
+Each live claim as its owner, fixer and files.
+*/
+function claims(): string[][] {
+  return loadLeases(stateDirectory(root)).map((lease) => [
+    lease.owner,
+    lease.fixerAgent,
+    ...lease.files,
+  ]);
+}
+
+/**
+ * #287, step 7: at Stop a duplication finding goes to the refactorer first,
+ * and the manifest, the marker, the claim and the loop state follow the plan.
+ */
+describe('runStopGate: a duplication finding is sequenced behind the refactorer (#287)', () => {
+  const cloneTurn = {
+    hashes: { 'src/foo.ts': 'FOO', 'src/b.ts': 'SAME' },
+    groups: [
+      {
+        line_count: 3,
+        instances: [
+          { file: 'src/foo.ts', start_line: 1, end_line: 3 },
+          { file: 'src/b.ts', start_line: 1, end_line: 3 },
+        ],
+      },
+    ],
+    isViolating: true,
+  };
+
+  /**
+  The first Stop, then a retry with the structural ladder spent.
+  */
+  async function handedBack(): Promise<StopGateResult> {
+    await runStopGate(cloneStop(cloneTurn));
+    const directory = stateDirectory(root);
+    saveSession(directory, 'sid', {
+      ...loadSession(directory, 'sid'),
+      attempts: 3,
+    });
+    return runStopGate({ ...cloneStop(cloneTurn), isRetry: true });
+  }
+
+  it('writes only the duplication findings, opens the marker, and claims their files', async () => {
+    const { decision } = await runStopGate(cloneStop(cloneTurn));
+
+    expect(decision.fixerAgent).toBe('guardrail-refactorer');
+    expect(manifestRules()).toEqual([
+      'fallow/code-duplication',
+      'fallow/code-duplication',
+    ]);
+    expect(existsSync(stopMarker())).toBe(true);
+    expect(claims()).toEqual([
+      ['stop:sid', 'guardrail-refactorer', 'src/b.ts', 'src/foo.ts'],
+    ]);
+    expect(loadStructuralLoop(stateDirectory(root), 'sid')).toEqual({
+      digest: expect.any(String),
+      isHandedBack: false,
+    });
+    expect(readDecisions(stateDirectory(root)).at(-1)?.waiting).toBe(1);
+  });
+
+  it('closes the marker and the claim on the hand-back, and records it', async () => {
+    const { decision } = await handedBack();
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.fixerAgent).toBeUndefined();
+    expect(manifestRules()).toEqual([
+      'fallow/code-duplication',
+      'fallow/code-duplication',
+    ]);
+    expect(existsSync(stopMarker())).toBe(false);
+    expect(claims()).toEqual([]);
+    expect(loadStructuralLoop(stateDirectory(root), 'sid')?.isHandedBack).toBe(
+      true,
+    );
+  });
+
+  it('hands the held finding to a fixer next, claiming only its file', async () => {
+    await handedBack();
+
+    const { decision } = await runStopGate({
+      ...cloneStop(cloneTurn),
+      isRetry: true,
+    });
+
+    expect(decision.fixerAgent).toBe('guardrail-fixer');
+    expect(manifestRules()).toEqual(['no-console']);
+    expect(existsSync(stopMarker())).toBe(true);
+    expect(claims()).toEqual([['stop:sid', 'guardrail-fixer', 'src/foo.ts']]);
+  });
+
+  it('deletes the loop state on a clean stop', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    saveCloneRecord(stateDirectory(root), 'sid', []);
+
+    const { decision } = await runStopGate(
+      cloneStop({ hashes: {}, groups: [] }),
+    );
+
+    expect(decision.outcome).toBe('clean');
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid.structural.json')),
+    ).toBe(false);
   });
 });

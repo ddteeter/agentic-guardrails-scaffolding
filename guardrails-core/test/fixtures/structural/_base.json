@@ -1,0 +1,14 @@
+{
+  "description": "The files every structural fixture starts from: dupes, tsc and eslint required, the rest off.",
+  "base": {
+    ".fallowrc.json": "{\n  \"duplicates\": {\n    \"mode\": \"semantic\",\n    \"minTokens\": 50,\n    \"minLines\": 5,\n    \"minOccurrences\": 2\n  }\n}\n",
+    ".gitignore": "node_modules\nreports\n.stryker-tmp\n.guardrails\n.fallow\ncoverage\n",
+    "README.md": "# structural fixture\n",
+    "eslint.config.js": "import js from '@eslint/js';\nimport tseslint from 'typescript-eslint';\n\nexport default tseslint.config(\n  { ignores: ['node_modules/', 'reports/', '.stryker-tmp/', 'coverage/'] },\n  js.configs.recommended,\n  ...tseslint.configs.recommended,\n);\n",
+    "guardrails.config.json": "{\n  \"baseBranch\": \"main\",\n  \"enforcement\": \"block\",\n  \"analyzers\": {\n    \"eslint\": \"required\",\n    \"tsc\": \"required\",\n    \"knip\": \"off\",\n    \"npm-peers\": \"off\",\n    \"dependency-cruiser\": \"off\",\n    \"stryker\": \"off\",\n    \"dupes\": \"required\",\n    \"complexity\": \"off\"\n  }\n}\n",
+    "package.json": "{\n  \"name\": \"structural-fixture\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"@eslint/js\": \"*\",\n    \"eslint\": \"*\",\n    \"fallow\": \"*\",\n    \"typescript\": \"*\",\n    \"typescript-eslint\": \"*\",\n    \"vitest\": \"*\"\n  }\n}\n",
+    "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"strict\": true,\n    \"noEmit\": true,\n    \"skipLibCheck\": true,\n    \"types\": []\n  },\n  \"include\": [\n    \"src/**/*.ts\"\n  ]\n}\n",
+    "vitest.config.ts": "import { defineConfig } from 'vitest/config';\n\nexport default defineConfig({ test: { include: ['src/**/*.test.ts'] } });\n"
+  },
+  "change": {}
+}

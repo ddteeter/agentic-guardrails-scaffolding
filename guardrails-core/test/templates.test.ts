@@ -28,9 +28,11 @@ const templates = path.join(import.meta.dirname, '..', 'templates');
 const EXPECTED_FILES = [
   'claude/agents/guardrail-fixer.md',
   'claude/agents/guardrail-fixer-thorough.md',
+  'claude/agents/guardrail-refactorer.md',
   'claude/settings.hooks.json',
   'codex/agents/guardrail-fixer.toml',
   'codex/agents/guardrail-fixer-thorough.toml',
+  'codex/agents/guardrail-refactorer.toml',
   'codex/hooks.json',
   'copilot/agents/guardrail-fixer.agent.md',
   'copilot/agents/guardrail-fixer-thorough.agent.md',
@@ -39,6 +41,18 @@ const EXPECTED_FILES = [
   'githooks/pre-push',
   'workflows/guardrails.yml',
 ] as const;
+
+/**
+The `tools:` line of a shipped Claude agent.
+*/
+function toolsOf(agent: string): string | undefined {
+  return /^tools: (.*)$/m.exec(
+    readFileSync(
+      path.join(templates, 'claude', 'agents', `${agent}.md`),
+      'utf8',
+    ),
+  )?.[1];
+}
 
 describe('consumer templates', () => {
   it.each(EXPECTED_FILES)('ships %s', (relative) => {
@@ -150,6 +164,51 @@ describe('consumer templates', () => {
       expect(content).toContain('sandbox_mode = "workspace-write"');
       expect(content).toContain("developer_instructions = '''");
     }
+  });
+
+  it('ships the structural fixer to Claude and Codex only (#287)', () => {
+    // Copilot has never been seen to report agent identity, so it is not
+    // offered the refactorer (2a decision 5): no template, and no committed
+    // copy for the cloud agent to load.
+    const repoRoot = path.join(import.meta.dirname, '..', '..');
+    expect(
+      existsSync(
+        path.join(
+          templates,
+          'copilot',
+          'agents',
+          'guardrail-refactorer.agent.md',
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      existsSync(
+        path.join(
+          repoRoot,
+          '.github',
+          'agents',
+          'guardrail-refactorer.agent.md',
+        ),
+      ),
+    ).toBe(false);
+  });
+
+  it('ships the Codex refactorer on the thorough tier’s model', () => {
+    const content = readFileSync(
+      path.join(templates, 'codex', 'agents', 'guardrail-refactorer.toml'),
+      'utf8',
+    );
+    expect(content).toContain('name = "guardrail-refactorer"');
+    expect(content).toContain('model = "gpt-5.6-terra"');
+    expect(content).toContain('model_reasoning_effort = "high"');
+    expect(content).toContain('sandbox_mode = "workspace-write"');
+  });
+
+  it('grants the Claude refactorer exactly the fixers’ tools', () => {
+    expect(toolsOf('guardrail-refactorer')).toBe(
+      'Read, Grep, Glob, Edit, Write, Bash',
+    );
+    expect(toolsOf('guardrail-refactorer')).toBe(toolsOf('guardrail-fixer'));
   });
 
   it('ships the self-filtering Claude scope-lock hook', () => {

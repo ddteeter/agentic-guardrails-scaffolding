@@ -340,15 +340,25 @@ function toCodexAgent(source) {
   return lines.join('\n');
 }
 
+// Agents Copilot is not offered, so neither Copilot emit site writes them.
+// The refactorer's wider edit rights rest on the host reporting which agent
+// is calling, and Copilot has never been seen to (2a decision 5 parks the
+// Copilot channel until its cloud row is run). Its clone findings go where
+// they went before (#287, PR 3 decision 13).
+const COPILOT_EXCLUDED_AGENTS = ['guardrail-refactorer'];
+const copilotAgentFiles = agents.filter(
+  (file) => !COPILOT_EXCLUDED_AGENTS.includes(file.replace(/\.md$/, '')),
+);
+
 rmSync(githubAgents, { recursive: true, force: true });
 mkdirSync(githubAgents, { recursive: true });
-for (const file of agents) {
+for (const file of copilotAgentFiles) {
   const source = readFileSync(path.join(from, file), 'utf8');
   const target = file.replace(/\.md$/, '.agent.md');
   writeFileSync(path.join(githubAgents, target), toCopilotAgent(source));
 }
 console.log(
-  `synced ${agents.length} agent(s): guardrails-plugin/agents → .github/agents (.agent.md)`,
+  `synced ${copilotAgentFiles.length} agent(s): guardrails-plugin/agents → .github/agents (.agent.md)`,
 );
 
 rmSync(codexAgents, { recursive: true, force: true });
@@ -387,7 +397,7 @@ for (const file of agents) {
 
 const copilotAgents = path.join(templates, 'copilot', 'agents');
 mkdirSync(copilotAgents, { recursive: true });
-for (const file of agents) {
+for (const file of copilotAgentFiles) {
   const target = file.replace(/\.md$/, '.agent.md');
   // toCopilotAgent takes the file CONTENTS, not a path -- match the existing
   // .github/agents emitter above, which reads the file first.

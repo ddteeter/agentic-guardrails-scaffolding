@@ -16,9 +16,11 @@ import {
   violationKeys,
   findLeaseOverlap,
   isFixerLease,
+  isFixerSeenWorking,
   pruneLeases,
   withDeferral,
   withHeartbeat,
+  withReport,
   withLease,
   withoutLease,
   type FixerLease,
@@ -342,6 +344,12 @@ describe('isFixerLease', () => {
     expect(isFixerLease(lease({ lastSeenAt: 2000 }))).toBe(true);
   });
 
+  it('accepts a lease whose fixer reported', () => {
+    expect(isFixerLease(lease({ lastSeenAt: 2000, isReported: true }))).toBe(
+      true,
+    );
+  });
+
   it.each([
     ['a non-record', 'nope'],
     ['a non-string owner', { ...lease(), owner: 1 }],
@@ -352,6 +360,7 @@ describe('isFixerLease', () => {
     ['a non-numeric grantedAt', { ...lease(), grantedAt: '1000' }],
     ['a non-numeric deferrals', { ...lease(), deferrals: '0' }],
     ['a non-numeric lastSeenAt', { ...lease(), lastSeenAt: '1000' }],
+    ['a non-boolean isReported', { ...lease(), isReported: 'true' }],
   ])('rejects %s', (_label, value) => {
     expect(isFixerLease(value)).toBe(false);
   });
@@ -455,6 +464,19 @@ describe('findLeaseOverlap', () => {
     ).toBeUndefined();
   });
 
+  it('stops waiting on a lease whose fixer reported (decision 22)', () => {
+    // The fixer ran its fixer-check line and reported: a Stop waiting on it
+    // has nothing left to wait for, however recent its last tool call.
+    expect(
+      findLeaseOverlap(
+        [lease({ deferrals: 1, lastSeenAt: now, isReported: true })],
+        'stop:sid',
+        ['src/a.ts'],
+        now,
+      ),
+    ).toBeUndefined();
+  });
+
   it('lets a heartbeat extend the wait but never past the TTL', () => {
     expect(
       findLeaseOverlap(
@@ -506,6 +528,24 @@ describe('findLeaseOverlap', () => {
       now,
     );
     expect(overlap?.manifestPath).toBe('one.json');
+  });
+});
+
+describe('isFixerSeenWorking', () => {
+  it('is true for a fixer seen within the idle limit', () => {
+    expect(isFixerSeenWorking(lease({ lastSeenAt: 5000 }), 5001)).toBe(true);
+  });
+
+  it('is false for a fixer that reported, however recently seen (decision 22)', () => {
+    expect(
+      isFixerSeenWorking(lease({ lastSeenAt: 5000, isReported: true }), 5001),
+    ).toBe(false);
+  });
+
+  it('reads a cleared report as working', () => {
+    expect(
+      isFixerSeenWorking(lease({ lastSeenAt: 5000, isReported: false }), 5001),
+    ).toBe(true);
   });
 });
 
@@ -570,6 +610,38 @@ describe('lease transforms', () => {
       withHeartbeat(leases, 'sid', 5000 + FIXER_HEARTBEAT_REFRESH_MS)[0]
         ?.lastSeenAt,
     ).toBe(5000 + FIXER_HEARTBEAT_REFRESH_MS);
+  });
+
+  it('withReport marks every lease the session owns reported, and no other', () => {
+    const next = withReport(
+      [
+        lease({ owner: 'stop:sid', lastSeenAt: 5000 }),
+        lease({ owner: 'commit:sid-commit' }),
+        lease({ owner: 'commit:sid2-commit' }),
+        lease({ owner: 'stop:other' }),
+      ],
+      'sid',
+    );
+    expect(next.map((entry) => [entry.owner, entry.isReported])).toEqual([
+      ['stop:sid', true],
+      ['commit:sid-commit', true],
+      ['commit:sid2-commit', undefined],
+      ['stop:other', undefined],
+    ]);
+    expect(next[0]?.lastSeenAt).toBe(5000);
+  });
+
+  it('withHeartbeat clears a report at once, inside the refresh window (decision 22)', () => {
+    // A fixer that reports and then edits again is working again, and the
+    // throttle must not hide that for the next 30 seconds.
+    const reported = lease({
+      owner: 'stop:sid',
+      lastSeenAt: 5000,
+      isReported: true,
+    });
+    const next = withHeartbeat([reported], 'sid', 5001)[0];
+    expect(next).toEqual({ ...reported, lastSeenAt: 5001, isReported: false });
+    expect(next && isFixerSeenWorking(next, 5001)).toBe(true);
   });
 
   it('withDeferral counts the wait against the lease that was waited on', () => {

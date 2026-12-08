@@ -71,9 +71,11 @@ for (const directory of ['dist', 'guidance', 'templates', 'upgrades']) {
 for (const relative of [
   'claude/agents/guardrail-fixer.md',
   'claude/agents/guardrail-fixer-thorough.md',
+  'claude/agents/guardrail-refactorer.md',
   'claude/settings.hooks.json',
   'codex/agents/guardrail-fixer.toml',
   'codex/agents/guardrail-fixer-thorough.toml',
+  'codex/agents/guardrail-refactorer.toml',
   'codex/hooks.json',
   'copilot/agents/guardrail-fixer.agent.md',
   'copilot/agents/guardrail-fixer-thorough.agent.md',

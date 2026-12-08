@@ -58,6 +58,7 @@ import {
   type GateConfig,
   type GateDecision,
   noVerdictLogEntry,
+  sequencedLogEntry,
 } from './gate-decision.js';
 import type { AnalyzerMode, Rung } from './verify/analyzer-policy.js';
 import type { CacheInvalidation } from './verify/incremental-cache.js';
@@ -70,6 +71,7 @@ import {
   loadPushPass,
   loadRecurrence,
   loadSession,
+  loadStructuralLoop,
   manifestPointerPath,
   type PushPass,
   saveCleanTree,
@@ -77,15 +79,24 @@ import {
   savePushPass,
   saveRecurrence,
   saveSession,
+  saveStructuralLoop,
   stateDirectory,
   writeViolations,
 } from './state-store.js';
+import {
+  type ManifestPlan,
+  planManifest,
+  planStop,
+  type StructuralLoop,
+} from './structural-routing.js';
 import { fingerprintAgainstBase, treeFingerprint } from './tree-fingerprint.js';
 import {
   findLeaseOverlap,
   type FixerLease,
+  isFixerSeenWorking,
   type LeaseOverlap,
   pruneLeases,
+  violationDigest,
   violationFiles,
   withDeferral,
   withLease,
@@ -96,6 +107,7 @@ import {
   advisoryViolations,
   CLONE_RESHAPED_RULE,
   blockingViolations,
+  STAGED_DIFFERS_RULE,
   type Violation,
 } from './violation.js';
 import { parseFileList } from './verify/git.js';
@@ -338,7 +350,8 @@ export type CommitGateResult = CommitGateCommon &
 
 /**
  * A block for the MAIN agent to resolve itself (#287): its manifest holds
- * only `clone-reshaped` findings.
+ * only `clone-reshaped` findings, or only structural duplication findings
+ * the refactorer left unchanged or this host offers no refactorer for.
  *
  * Never a fixer's: the honest exits reach past the files a scope-locked
  * fixer may edit, and a false finding has no exit a fixer could take. So no
@@ -347,9 +360,13 @@ export type CommitGateResult = CommitGateCommon &
  * a restructure changes which line-level findings exist.
  */
 export interface CommitDirect {
+  /**
+  Which findings the manifest holds: `clone-reshaped` or structural ones.
+  */
+  kind: 'reshaped' | 'structural';
   manifestPath: string;
   /**
-  How many `clone-reshaped` findings the manifest holds.
+  How many findings the manifest holds.
   */
   count: number;
   /**
@@ -385,6 +402,11 @@ export interface CommitDelegation {
    * fixer-check line, so only then may the pointer print it (#287).
    */
   isLoopOpen: boolean;
+  /**
+   * How many other blocking findings were held back behind a structural one
+   * for a later attempt (#287); zero when nothing was sequenced.
+   */
+  waiting: number;
 }
 
 interface CommitGateCommon {
@@ -1060,6 +1082,7 @@ async function stopGate(
   const directory = stateDirectory(repoRoot);
   const session = loadSession(directory, sessionId);
   const recurrence = loadRecurrence(directory);
+  const structuralLoop = loadStructuralLoop(directory, sessionId);
 
   const snapshotPath = snapshotFile(directory, sessionId);
   const isHadSnapshot = existsSync(snapshotPath);
@@ -1087,6 +1110,7 @@ async function stopGate(
         message: unreadableDiffMessage(diff.unreadable),
         nextSession: session,
         nextRecurrence: recurrence,
+        nextStructuralLoop: structuralLoop,
         log,
       },
       auditFindings: [],
@@ -1176,7 +1200,14 @@ async function stopGate(
     options.stacks,
   );
 
-  writeViolations(directory, sessionId, manifestEntries(combined));
+  // Which findings this block hands over (#287); the rest wait. `decideGate`
+  // plans the same from the same input.
+  const { entries } = planStop({
+    violations: combined,
+    structuralFixer: config.structuralFixer,
+    loop: structuralLoop,
+  });
+  writeViolations(directory, sessionId, entries);
 
   // Resolved BEFORE the decision, because the overlap is one of its inputs: a
   // commit-rung fixer already editing these files is the one fact that turns
@@ -1185,7 +1216,7 @@ async function stopGate(
     directory,
     `stop:${sessionId}`,
     manifestPath,
-    combined,
+    entries,
   );
 
   const decision = decideGate({
@@ -1196,9 +1227,11 @@ async function stopGate(
     config,
     isRetry: options.isRetry,
     leaseOverlap: cycle.overlap,
+    structuralLoop,
   });
 
   saveSession(directory, sessionId, decision.nextSession);
+  saveStructuralLoop(directory, sessionId, decision.nextStructuralLoop);
   saveRecurrence(directory, decision.nextRecurrence);
   // The durable half of the memory (#83). `decideGate` computes the outcome,
   // the fixer it named and the delta and returns them; writing them is this
@@ -1364,52 +1397,306 @@ function isRememberedPass(
   );
 }
 
-function cloneReshapedOf(violations: readonly Violation[]): Violation[] {
-  return violations.filter(
-    (violation) => violation.ruleId === CLONE_RESHAPED_RULE,
+/**
+Where a blocked commit's manifest and claim live.
+*/
+interface BlockManifest {
+  directory: string;
+  manifestId: string;
+  manifestPath: string;
+  owner: string;
+}
+
+/**
+What every blocked commit result carries, whoever it is handed to.
+*/
+type BlockBase = Pick<
+  CommitGateCommon,
+  'violations' | 'findings' | 'skippedAnalyzers' | 'release'
+>;
+
+/**
+Who a delegated block names, for which entries, and what waits behind them.
+*/
+interface DelegationRoute {
+  entries: readonly Violation[];
+  fixerAgent: string;
+  waiting: number;
+  /**
+   * The claim to wait on when this block's own refactorer is still working
+   * (decision 5); absent or `undefined` means this block claims the files
+   * itself.
+   */
+  waitFor?: LeaseOverlap | undefined;
+}
+
+/**
+ * Route a blocked commit (#287): a `clone-reshaped` or handed-back block to
+ * the main agent, a structural block to the refactorer, anything else to a
+ * fixer of the tier its findings need. The structural loop is kept only for
+ * a session's commit: a git hook's block names the refactorer, but nothing
+ * follows it, so there is no hand-back to make.
+ */
+function blockedCommit(
+  manifest: BlockManifest,
+  options: CommitGateOptions,
+  combined: readonly Violation[],
+  base: BlockBase,
+): CommitGateResult {
+  // Never written without a session, so a git hook's block reads none.
+  const loop = loadStructuralLoop(manifest.directory, manifest.manifestId);
+  const plan = planManifest({
+    violations: combined,
+    structuralFixer: options.config.structuralFixer,
+    loop,
+  });
+  if (plan.kind === 'everything') {
+    forgetStructuralLoop(manifest, combined);
+    return delegatedBlock(manifest, options, base, {
+      entries: combined,
+      fixerAgent: tierFixer(combined, options.config),
+      waiting: 0,
+    });
+  }
+  if (plan.kind === 'structural') {
+    return structuralBlock(manifest, options, base, { plan, loop });
+  }
+  if (plan.kind === 'handed-back') {
+    logStructuralBlock(manifest, options, {
+      outcome: 'escalate',
+      fixer: undefined,
+      plan,
+      stalled: loop?.digest === violationDigest(plan.entries),
+    });
+  }
+  return directBlock(manifest, base, plan);
+}
+
+/**
+ * A block whose analyzers ran and found nothing structural ends the
+ * structural loop. A block that is only about the index ran none (see
+ * `withStagedGuard`), so it says nothing about the loop and leaves it be.
+ */
+function forgetStructuralLoop(
+  manifest: BlockManifest,
+  combined: readonly Violation[],
+): void {
+  if (combined.some((violation) => violation.ruleId === STAGED_DIFFERS_RULE)) {
+    return;
+  }
+  saveStructuralLoop(manifest.directory, manifest.manifestId, undefined);
+}
+
+/**
+ * Routed by the SAME loose-class rule the stop gate uses, rather than a
+ * second policy: the commit-rung analyzers (knip, dependency-cruiser,
+ * stryker) are loose by construction, so this resolves to the thorough fixer
+ * where it matters and stays honest if that classification ever changes.
+ */
+function tierFixer(combined: readonly Violation[], config: GateConfig): string {
+  return combined.some((violation) => config.isLoose?.(violation) === true)
+    ? config.thoroughFixer
+    : config.fastFixer;
+}
+
+/**
+ * The table for a structural block (#287): a new or changed set of
+ * structural findings names the refactorer; the same set again means it
+ * changed nothing, so it goes to the main agent and stays there while
+ * unchanged (decision 4) -- unless the refactorer is still seen working,
+ * when the block asks to wait for it and leaves the loop as it was
+ * (decision 5). Only a session's block keeps the loop.
+ */
+function structuralBlock(
+  manifest: BlockManifest,
+  options: CommitGateOptions,
+  base: BlockBase,
+  structural: {
+    plan: Extract<ManifestPlan, { kind: 'structural' }>;
+    loop: StructuralLoop | undefined;
+  },
+): CommitGateResult {
+  const { plan, loop } = structural;
+  const digest = violationDigest(plan.entries);
+  const isUnchanged = loop?.digest === digest;
+  const working = isUnchanged ? workingClaim(manifest) : undefined;
+  if (isUnchanged && working === undefined) {
+    saveStructuralLoop(manifest.directory, manifest.manifestId, {
+      digest,
+      isHandedBack: true,
+    });
+    logStructuralBlock(manifest, options, {
+      outcome: 'escalate',
+      fixer: undefined,
+      plan,
+      stalled: true,
+    });
+    return directBlock(manifest, base, plan);
+  }
+  if (options.sessionId !== undefined) {
+    saveStructuralLoop(manifest.directory, manifest.manifestId, {
+      digest,
+      isHandedBack: false,
+    });
+  }
+  logStructuralBlock(manifest, options, {
+    outcome: 'delegate',
+    fixer: plan.fixer,
+    plan,
+    stalled: isUnchanged,
+  });
+  return delegatedBlock(manifest, options, base, {
+    entries: plan.entries,
+    fixerAgent: plan.fixer,
+    waiting: plan.held.length,
+    waitFor: working,
+  });
+}
+
+/**
+ * This rung's own claim, when its fixer was seen working within
+ * `FIXER_IDLE_MS` (decision 5): an unchanged manifest then means "still
+ * working", not "changed nothing". Only a host that reports agent identity
+ * stamps the claim, so elsewhere this is never found.
+ */
+function workingClaim(manifest: BlockManifest): LeaseOverlap | undefined {
+  const now = Date.now();
+  const lease = loadLeases(manifest.directory).find(
+    (claim) => claim.owner === manifest.owner && isFixerSeenWorking(claim, now),
+  );
+  return (
+    lease && {
+      owner: lease.owner,
+      manifestPath: lease.manifestPath,
+      fixerAgent: lease.fixerAgent,
+      files: [...lease.files],
+    }
   );
 }
 
 /**
- * What a block's manifest holds, at either rung: its `clone-reshaped`
- * findings when it has any, which go to the main agent while the rest wait
- * for the next attempt (#287); otherwise everything.
+ * The decision row for a structural block (decision 7): the commit rung
+ * records no other block, so these rows count the extra rounds sequencing
+ * costs.
  */
-function manifestEntries(combined: readonly Violation[]): readonly Violation[] {
-  const reshaped = cloneReshapedOf(combined);
-  return reshaped.length === 0 ? combined : reshaped;
+function logStructuralBlock(
+  manifest: BlockManifest,
+  options: CommitGateOptions,
+  row: {
+    outcome: 'delegate' | 'escalate';
+    fixer: string | undefined;
+    plan: ManifestPlan;
+    stalled: boolean;
+  },
+): void {
+  appendDecision(manifest.directory, {
+    at: new Date().toISOString(),
+    rung: options.profile ?? 'commit',
+    session: options.sessionId ?? 'nosession',
+    ...sequencedLogEntry({
+      outcome: row.outcome,
+      fixer: row.fixer,
+      entries: row.plan.entries,
+      waiting: row.plan.held.length,
+      stalled: row.stalled,
+      attempt: 0,
+    }),
+  });
 }
 
 /**
- * Hand a commit-rung block holding `clone-reshaped` findings to the main
- * agent (#287): write only those to the manifest, close the scope-lock loop
- * so the agent can create the shared module, and release this rung's file
- * claim, since no fixer will be editing. `undefined` when there are none,
- * and the block is delegated as usual.
+ * Hand a commit-rung block to the main agent (#287): write only its
+ * `clone-reshaped` or structural findings to the manifest, close the
+ * scope-lock loop so the agent can create the shared module, and release
+ * this rung's file claim, since no fixer will be editing.
  */
 function directBlock(
-  manifest: {
-    directory: string;
-    manifestId: string;
-    manifestPath: string;
-    owner: string;
-  },
-  combined: readonly Violation[],
-): CommitDirect | undefined {
-  const reshaped = cloneReshapedOf(combined);
-  if (reshaped.length === 0) return undefined;
+  manifest: BlockManifest,
+  base: BlockBase,
+  plan: ManifestPlan,
+): CommitGateResult {
   const { directory, manifestId, manifestPath, owner } = manifest;
-  writeViolations(directory, manifestId, reshaped);
+  writeViolations(directory, manifestId, plan.entries);
   rmSync(snapshotFile(directory, manifestId), { force: true });
   settleLeaseCycle(
-    openLeaseCycle(directory, owner, manifestPath, reshaped),
+    openLeaseCycle(directory, owner, manifestPath, plan.entries),
     undefined,
   );
   return {
-    manifestPath,
-    count: reshaped.length,
-    waiting: combined.length - reshaped.length,
+    ...base,
+    blocked: true,
+    direct: {
+      kind: plan.kind === 'reshaped' ? 'reshaped' : 'structural',
+      manifestPath,
+      count: plan.entries.length,
+      waiting: plan.held.length,
+    },
   };
+}
+
+/**
+ * Write a block's manifest and name the fixer for it. Opens a scope-lock
+ * loop for that fixer: without the marker the lock never engaged at this
+ * rung, and a commit-rung fixer could edit anything --
+ * guardrails.config.json included. Only for an agent's commit (a hook
+ * payload carries the session): a developer's commit through
+ * `.githooks/pre-commit` spawns no fixer, and a loop opened there would
+ * confine whichever session next ran without one.
+ */
+function delegatedBlock(
+  manifest: BlockManifest,
+  options: CommitGateOptions,
+  base: BlockBase,
+  route: DelegationRoute,
+): CommitGateResult {
+  const { directory, manifestId, manifestPath } = manifest;
+  writeViolations(directory, manifestId, route.entries);
+  const isLoopOpen = options.sessionId !== undefined;
+  if (isLoopOpen) {
+    writeFileSync(snapshotFile(directory, manifestId), '[]');
+  }
+  return {
+    ...base,
+    blocked: true,
+    delegation: {
+      manifestPath,
+      fixerAgent: route.fixerAgent,
+      waitFor: route.waitFor ?? claimFiles(manifest, options, route),
+      isLoopOpen,
+      waiting: route.waiting,
+    },
+  };
+}
+
+/**
+ * The same cycle the stop gate runs, so the guard is symmetric: whichever
+ * rung fires second is the observer and is the one told to wait. Returns the
+ * claim another rung holds on these files, if any.
+ *
+ * Only a session's block claims the files (#216). A git hook's block has no
+ * session: it names a fixer for whoever reads the terminal, and nobody is
+ * known to have spawned one. Its claim used to make the session's next
+ * commit wait for a fixer that did not exist -- after the agent had fixed
+ * the findings itself, the only way through was deleting the manifest. So
+ * it settles as a rung that named nobody, which also releases any claim an
+ * earlier version left under the hook's name.
+ */
+function claimFiles(
+  manifest: BlockManifest,
+  options: CommitGateOptions,
+  route: DelegationRoute,
+): LeaseOverlap | undefined {
+  const cycle = openLeaseCycle(
+    manifest.directory,
+    manifest.owner,
+    manifest.manifestPath,
+    route.entries,
+  );
+  settleLeaseCycle(
+    cycle,
+    options.sessionId === undefined ? undefined : route.fixerAgent,
+  );
+  return cycle.overlap;
 }
 
 /**
@@ -1554,6 +1841,7 @@ async function commitGate(
     // record its blocks kept: a pass ends the loop that record measures.
     rmSync(snapshotFile(directory, manifestId), { force: true });
     saveCloneRecord(directory, manifestId, []);
+    saveStructuralLoop(directory, manifestId, undefined);
     rememberPushPass(directory, pass, skippedAnalyzers);
     return {
       violations: guided,
@@ -1569,70 +1857,12 @@ async function commitGate(
     options.repoRoot,
     options.stacks,
   );
-  const direct = directBlock(
+  return blockedCommit(
     { directory, manifestId, manifestPath, owner },
+    options,
     combined,
+    { violations: guided, findings, skippedAnalyzers, release },
   );
-  if (direct !== undefined) {
-    return {
-      violations: guided,
-      findings,
-      blocked: true,
-      skippedAnalyzers,
-      direct,
-      release,
-    };
-  }
-  writeViolations(directory, manifestId, combined);
-  // Open a scope-lock loop for the fixer this block is about to name. Without
-  // the marker the lock never engaged at this rung, and a commit-rung fixer
-  // could edit anything -- guardrails.config.json included. Only for an
-  // agent's commit (a hook payload carries the session): a developer's commit
-  // through `.githooks/pre-commit` spawns no fixer, and a loop opened there
-  // would confine whichever session next ran without one.
-  const isLoopOpen = options.sessionId !== undefined;
-  if (isLoopOpen) {
-    writeFileSync(snapshotFile(directory, manifestId), '[]');
-  }
-
-  // Routed by the SAME loose-class rule the stop gate uses, rather than a
-  // second policy: the commit-rung analyzers (knip, dependency-cruiser,
-  // stryker) are loose by construction, so this resolves to the thorough fixer
-  // where it matters and stays honest if that classification ever changes.
-  const fixerAgent = combined.some(
-    (violation) => options.config.isLoose?.(violation) === true,
-  )
-    ? options.config.thoroughFixer
-    : options.config.fastFixer;
-
-  // The same cycle the stop gate runs, so the guard is symmetric: whichever
-  // rung fires second is the observer and is the one told to wait.
-  const cycle = openLeaseCycle(directory, owner, manifestPath, combined);
-  // Only a session's block claims the files (#216). A git hook's block has no
-  // session: it names a fixer for whoever reads the terminal, and nobody is
-  // known to have spawned one. Its claim used to make the session's next
-  // commit wait for a fixer that did not exist -- after the agent had fixed
-  // the findings itself, the only way through was deleting the manifest. So
-  // it settles as a rung that named nobody, which also releases any claim an
-  // earlier version left under the hook's name.
-  settleLeaseCycle(
-    cycle,
-    options.sessionId === undefined ? undefined : fixerAgent,
-  );
-
-  return {
-    violations: guided,
-    findings,
-    blocked: true,
-    skippedAnalyzers,
-    delegation: {
-      manifestPath,
-      fixerAgent,
-      waitFor: cycle.overlap,
-      isLoopOpen,
-    },
-    release,
-  };
 }
 
 /**

@@ -381,6 +381,15 @@ export interface FixerLease {
    * which is the one thing that justifies another wait.
    */
   lastSeenAt?: number;
+  /**
+   * Whether the lease's fixer has run its `fixer-check` line since its last
+   * other tool call (decision 22), which a fixer does just before it reports.
+   * A reported fixer is not working, however recent `lastSeenAt` is: without
+   * this, a fixer that reported read as working for `FIXER_IDLE_MS` and the
+   * agent retrying after it got the wait pointer. Absent on leases written
+   * before it existed, which read as not reported.
+   */
+  isReported?: boolean;
 }
 
 /**
@@ -462,7 +471,8 @@ export function isFixerLease(value: unknown): value is FixerLease {
     isStringArray(value.files) &&
     typeof value.grantedAt === 'number' &&
     typeof value.deferrals === 'number' &&
-    (value.lastSeenAt === undefined || typeof value.lastSeenAt === 'number')
+    (value.lastSeenAt === undefined || typeof value.lastSeenAt === 'number') &&
+    (value.isReported === undefined || typeof value.isReported === 'boolean')
   );
 }
 
@@ -470,11 +480,18 @@ function isExpired(lease: FixerLease, now: number): boolean {
   return now - lease.grantedAt >= LEASE_TTL_MS;
 }
 
-function isFixerSeenWorking(lease: FixerLease, now: number): boolean {
+/**
+ * Has this lease's fixer been seen making a tool call within `FIXER_IDLE_MS`,
+ * and not reported since (decision 22)?
+ */
+export function isFixerSeenWorking(lease: FixerLease, now: number): boolean {
   // Never seen reads as seen infinitely long ago. Written without an
   // `!== undefined` guard because `now - undefined` is NaN, which already
   // compares false: the guard would be a branch no input can distinguish.
-  return now - (lease.lastSeenAt ?? -Infinity) < FIXER_IDLE_MS;
+  return (
+    lease.isReported !== true &&
+    now - (lease.lastSeenAt ?? -Infinity) < FIXER_IDLE_MS
+  );
 }
 
 function intersect(
@@ -567,9 +584,7 @@ export function withoutLease(
  * Called from the scope-check hook, on a tool call the host attributes to a
  * fixer. That call cannot say which of the session's manifests the fixer was
  * given, so both rungs' leases are stamped: either way some fixer of this
- * session is alive, and that is what a waiting gate needs to know. Owners are
- * `<rung>:<manifest id>`, and a manifest id is the session id or
- * `<session>-<rung>`.
+ * session is alive, and that is what a waiting gate needs to know.
  */
 export function withHeartbeat(
   leases: readonly FixerLease[],
@@ -577,16 +592,42 @@ export function withHeartbeat(
   now: number,
 ): FixerLease[] {
   return leases.map((lease) => {
-    const manifestId = lease.owner.slice(lease.owner.indexOf(':') + 1);
-    const isOwned =
-      manifestId === sessionId || manifestId.startsWith(`${sessionId}-`);
+    // A reported lease is restamped whatever the throttle says: the fixer is
+    // working again, and waiting out the refresh would hide that (decision 22).
     const isStale =
+      lease.isReported === true ||
       lease.lastSeenAt === undefined ||
       now - lease.lastSeenAt >= FIXER_HEARTBEAT_REFRESH_MS;
     // The SAME object when nothing changes, so a caller can tell whether
     // there is anything to write.
-    return isOwned && isStale ? { ...lease, lastSeenAt: now } : lease;
+    return isStale && isOwnedBy(lease, sessionId)
+      ? { ...lease, lastSeenAt: now, isReported: false }
+      : lease;
   });
+}
+
+/**
+ * Mark every lease `sessionId` owns as reported (decision 22): one of the
+ * session's fixers ran its `fixer-check` line, the call it makes just before
+ * it reports. Which manifest's line it ran does not narrow it, for the reason
+ * `withHeartbeat` gives.
+ */
+export function withReport(
+  leases: readonly FixerLease[],
+  sessionId: string,
+): FixerLease[] {
+  return leases.map((lease) =>
+    isOwnedBy(lease, sessionId) ? { ...lease, isReported: true } : lease,
+  );
+}
+
+/**
+ * Is `lease` one of `sessionId`'s? Owners are `<rung>:<manifest id>`, and a
+ * manifest id is the session id or `<session>-<rung>`.
+ */
+function isOwnedBy(lease: FixerLease, sessionId: string): boolean {
+  const manifestId = lease.owner.slice(lease.owner.indexOf(':') + 1);
+  return manifestId === sessionId || manifestId.startsWith(`${sessionId}-`);
 }
 
 /**

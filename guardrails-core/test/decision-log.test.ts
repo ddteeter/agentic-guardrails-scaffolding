@@ -30,6 +30,13 @@ describe('isDecisionRecord', () => {
     expect(isDecisionRecord({ ...record(), cached: 'yes' })).toBe(false);
   });
 
+  it('accepts a waiting count, and only a numeric one (#287)', () => {
+    expect(isDecisionRecord(record({ waiting: 2 }))).toBe(true);
+    // A row written before the field existed still reads.
+    expect(isDecisionRecord(record())).toBe(true);
+    expect(isDecisionRecord({ ...record(), waiting: '2' })).toBe(false);
+  });
+
   it('accepts a well-formed row', () => {
     expect(isDecisionRecord(record())).toBe(true);
   });
@@ -200,6 +207,21 @@ describe('summarizeDecisions', () => {
     expect(summary.last).toBe('2026-09-03T10:00:00.000Z');
   });
 
+  it('counts the sequenced blocks and the findings they held, per rung (#287)', () => {
+    const summary = summarizeDecisions([
+      record({ rung: 'commit', waiting: 2 }),
+      record({ rung: 'commit', outcome: 'escalate', waiting: 1 }),
+      record({ rung: 'commit' }),
+      record({ waiting: 4 }),
+    ]);
+    expect(
+      summary.rungs.map((rung) => [rung.rung, rung.sequenced, rung.held]),
+    ).toEqual([
+      ['commit', 2, 3],
+      ['stop', 1, 4],
+    ]);
+  });
+
   it('summarizes an empty log without inventing a span', () => {
     const summary = summarizeDecisions([]);
     expect(summary.total).toBe(0);
@@ -224,11 +246,11 @@ describe('formatDecisionReport', () => {
     const text = formatDecisionReport(summarizeDecisions([record()]));
     expect(text).toContain('stop');
     expect(text).toContain('only the stop rung records every decision');
-    // The commit, push and ci rungs write one kind of row (#287), and the
+    // The commit, push and ci rungs write two kinds of row (#287), and the
     // note says which, so a commit rung in the table is not read as measured.
     expect(text).toContain(
       'the commit, push and ci rungs record only the clone-reshaped findings ' +
-        'they release',
+        'they release and the blocks that hand a duplication finding on',
     );
   });
 
@@ -251,6 +273,46 @@ describe('formatDecisionReport', () => {
     );
     expect(text).not.toContain('commit rung — 2 decision(s)');
     expect(text).toContain('stop rung — 1 decision(s)');
+  });
+
+  it.each([
+    ['a stop rung', 'stop'],
+    ['a commit rung', 'commit'],
+  ])('prints the sequenced blocks of %s on one line (#287)', (_name, rung) => {
+    const text = formatDecisionReport(
+      summarizeDecisions([
+        record({ rung, waiting: 2 }),
+        record({ rung, outcome: 'escalate', waiting: 3 }),
+        record({ rung }),
+      ]),
+    );
+    expect(text).toContain(
+      '  sequenced           2  (blocks that held 5 other finding(s) back ' +
+        'for a later attempt)',
+    );
+  });
+
+  it('prints no sequenced line for a rung that sequenced nothing', () => {
+    const text = formatDecisionReport(summarizeDecisions([record()]));
+    expect(text).not.toContain('sequenced');
+    const lines = text.split('\n');
+    const cleanAt = lines.findIndex((line) => line.startsWith('  clean '));
+    expect(cleanAt).toBeGreaterThan(-1);
+    // Nothing is appended after the ladder's last line for such a rung.
+    expect(lines[cleanAt + 1]).not.toMatch(/\S/u);
+  });
+
+  it('still prints a rung of releases and sequenced blocks as a full ladder', () => {
+    const release = record({
+      rung: 'commit',
+      outcome: 'release',
+      attempt: 0,
+    });
+    const text = formatDecisionReport(
+      summarizeDecisions([release, record({ rung: 'commit', waiting: 1 })]),
+    );
+    expect(text).toContain('commit rung — 2 decision(s)');
+    expect(text).toContain('  sequenced           1');
   });
 
   it('prints the share as a percentage alongside the raw counts', () => {

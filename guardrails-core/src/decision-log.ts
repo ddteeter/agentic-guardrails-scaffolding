@@ -103,7 +103,8 @@ export function isDecisionRecord(value: unknown): value is DecisionRecord {
     typeof value.introduced === 'number' &&
     typeof value.resolved === 'number' &&
     typeof value.stalled === 'boolean' &&
-    (value.cached === undefined || typeof value.cached === 'boolean')
+    (value.cached === undefined || typeof value.cached === 'boolean') &&
+    (value.waiting === undefined || typeof value.waiting === 'number')
   );
 }
 
@@ -136,6 +137,14 @@ interface RungSummary {
   Firings whose manifest was unchanged since the previous block.
   */
   zeroProgress: number;
+  /**
+  Blocks that held other findings back behind a structural one (#287).
+  */
+  sequenced: number;
+  /**
+  The findings those blocks held back, summed.
+  */
+  held: number;
 }
 
 export interface DecisionSummary {
@@ -168,6 +177,8 @@ function emptyRung(rung: string): RungSummary {
     delegationShare: undefined,
     regressionEscalations: 0,
     zeroProgress: 0,
+    sequenced: 0,
+    held: 0,
   };
 }
 
@@ -179,6 +190,10 @@ function accumulate(rung: RungSummary, entry: DecisionRecord): void {
   }
   if (entry.outcome === 'escalate' && entry.introduced > 0) {
     rung.regressionEscalations += 1;
+  }
+  if (entry.waiting !== undefined) {
+    rung.sequenced += 1;
+    rung.held += entry.waiting;
   }
 }
 
@@ -249,8 +264,8 @@ function percent(share: number | undefined): string {
 
 function rungLines(rung: RungSummary): string[] {
   // A rung that records nothing but releases (the commit rung's clone-reshaped
-  // releases, #287) has no ladder to report: its blocks are not recorded, so
-  // "blocking 0" and "clean 0" would read as measurements.
+  // releases, #287) has no ladder to report: its other blocks are not
+  // recorded, so "blocking 0" and "clean 0" would read as measurements.
   if (rung.release === rung.total) {
     return [
       `${rung.rung} rung — ${rung.release} release(s), and no other ` +
@@ -268,7 +283,22 @@ function rungLines(rung: RungSummary): string[] {
     `  zero progress       ${rung.zeroProgress}  ` +
       `(manifest unchanged since the previous block)`,
     `  clean               ${rung.clean}  (released ${rung.release})`,
+    ...sequencedLines(rung),
   ];
+}
+
+/**
+ * The extra rounds sequencing costs (#287): how many blocks held findings
+ * back behind a structural one, and how many they held. Nothing for a rung
+ * that sequenced nothing, so a log without them reads as it did.
+ */
+function sequencedLines(rung: RungSummary): string[] {
+  return rung.sequenced === 0
+    ? []
+    : [
+        `  sequenced           ${rung.sequenced}  (blocks that held ` +
+          `${rung.held} other finding(s) back for a later attempt)`,
+      ];
 }
 
 /**
@@ -282,10 +312,11 @@ function rungLines(rung: RungSummary): string[] {
  * gate is not measured". The share above is therefore a share of STOP-rung
  * decisions, not of all gate firings.
  *
- * The one row the other rungs do write is a release of a `clone-reshaped`
- * finding not raised a second time (#287), and the note says so: a commit
- * rung appearing in the table must not read as the commit rung being
- * measured.
+ * The rows the other rungs do write are a release of a `clone-reshaped`
+ * finding not raised a second time, and a block that hands a structural
+ * duplication finding to the refactorer or back to the main agent (#287,
+ * decision 7). The note says so: a commit rung appearing in the table must
+ * not read as the commit rung being measured.
  *
  * Delete this line the day another rung records every decision, and not
  * before.
@@ -293,7 +324,8 @@ function rungLines(rung: RungSummary): string[] {
 const COVERAGE_CAVEAT =
   'note: only the stop rung records every decision (#53), so the share above ' +
   'covers stop-rung firings only — the commit, push and ci rungs record only ' +
-  'the clone-reshaped findings they release (#287).';
+  'the clone-reshaped findings they release and the blocks that hand a ' +
+  'duplication finding on (#287).';
 
 /**
 Render the summary for `guardrails report`.

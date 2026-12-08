@@ -23,7 +23,7 @@ import { saveCloneRecord } from '../src/clone-check.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import type { Dialect } from '../src/hook-io.js';
 import { isRecord } from '../src/is-record.js';
-import { fixerCheckNote } from '../src/fixer-check-line.js';
+import { fixerCheckLine, fixerCheckNote } from '../src/fixer-check-line.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { collectSessionScope } from '../src/scope.js';
 import { runLogPath } from '../src/run-log.js';
@@ -49,6 +49,7 @@ import {
   stateDirectory,
   writeViolations,
 } from '../src/state-store.js';
+import { withHeartbeat } from '../src/state.js';
 import type { Violation } from '../src/violation.js';
 import { checksum as scaffoldChecksum } from '../src/scaffold/manifest.js';
 import {
@@ -2323,6 +2324,26 @@ function claudeEdit(agent: Record<string, string>): string {
   });
 }
 
+/**
+A Claude `Bash` call in session `sid`, from the caller `agent` names.
+*/
+function claudeBash(command: string, agent: Record<string, string>): string {
+  return JSON.stringify({
+    cwd: root,
+    session_id: 'sid',
+    tool_name: 'Bash',
+    tool_input: { command },
+    ...agent,
+  });
+}
+
+/**
+The fixer-check line for session `sid`'s Stop manifest.
+*/
+function stopCheckLine(): string {
+  return fixerCheckLine('.guardrails/state/sid.last.json') ?? '';
+}
+
 describe('scope-check trigger conditions', () => {
   it('denies a multi-file Codex patch when any path is outside the manifest', async () => {
     writeActiveViolations('default', [violation('src/allowed.ts')]);
@@ -2627,6 +2648,56 @@ describe('scope-check trigger conditions', () => {
         claudeEdit({ agent_id: 'fixer', agent_type: 'guardrail-fixer' }),
       );
       expect(existsSync(leasesFile(stateDirectory(root)))).toBe(false);
+    });
+
+    it('marks the session lease reported when the fixer runs its fixer-check line (decision 22)', async () => {
+      // The refactorer must run the line before it reports, so this call is
+      // the one sign that "still working" is over.
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      saveLeases(stateDirectory(root), [{ ...lease, lastSeenAt: Date.now() }]);
+      const fixer = { agent_id: 'fixer', agent_type: 'guardrail-refactorer' };
+      expect(await runScopeCheck(claudeBash(stopCheckLine(), fixer))).toBe('');
+      const [marked] = loadLeases(stateDirectory(root));
+      expect(marked?.isReported).toBe(true);
+    });
+
+    it('never marks it for the main thread or a sibling running the line', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      saveLeases(stateDirectory(root), [lease]);
+      await runScopeCheck(claudeBash(stopCheckLine(), {}));
+      await runScopeCheck(
+        claudeBash(stopCheckLine(), {
+          agent_id: 'sib',
+          agent_type: 'general-purpose',
+        }),
+      );
+      expect(loadLeases(stateDirectory(root))).toEqual([lease]);
+    });
+
+    it('does not mark it for a fixer shell call that is not the line', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      saveLeases(stateDirectory(root), [lease]);
+      await runScopeCheck(
+        claudeBash(`${stopCheckLine()} && ls`, {
+          agent_id: 'fixer',
+          agent_type: 'guardrail-fixer',
+        }),
+      );
+      expect(loadLeases(stateDirectory(root))[0]?.isReported).not.toBe(true);
+    });
+
+    it('reads the fixer as working again after a later edit, inside the refresh window', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      const seenAt = Date.now();
+      saveLeases(stateDirectory(root), [
+        { ...lease, lastSeenAt: seenAt, isReported: true },
+      ]);
+      await runScopeCheck(
+        claudeEdit({ agent_id: 'fixer', agent_type: 'guardrail-fixer' }),
+      );
+      const [cleared] = loadLeases(stateDirectory(root));
+      expect(cleared?.isReported).toBe(false);
+      expect(cleared?.lastSeenAt).toBeGreaterThanOrEqual(seenAt);
     });
 
     it('does not rewrite the leases file when the stamp is still fresh', async () => {
@@ -4036,7 +4107,8 @@ const RESHAPED_POINTER =
   'a fixer. Extract the shared code and call it from every copy, make one ' +
   'site call the other, or delete a copy. If the similarity is accidental, ' +
   'restore the original and ask the developer for a sanction. 1 other ' +
-  'finding(s) will be reported on the next commit attempt. Then commit again.';
+  'finding(s) are held back and will be reported on the next commit ' +
+  'attempt. Then commit again.';
 
 describe('a commit block holding clone-reshaped goes to the main agent (#287)', () => {
   it('gate --mode=commit prints the direct pointer and names no fixer', async () => {
@@ -5374,6 +5446,18 @@ describe('session-start: fixer agents the build has not written', () => {
     );
   });
 
+  it('names the structural fixer when it is not built (#287)', async () => {
+    generatesFixerAgents(BOTH_FIXERS_BUILT);
+    writeFileSync(
+      path.join(root, 'guardrails-plugin', 'agents', 'guardrail-refactorer.md'),
+      '# guardrail-refactorer\n',
+    );
+    await runCommand('session-start', [], dependencies());
+    expect(errors.join('')).toContain(
+      'guardrails-plugin/agents/ (guardrail-refactorer). ',
+    );
+  });
+
   it('says nothing once they are built', async () => {
     generatesFixerAgents(BOTH_FIXERS_BUILT);
     await runCommand('session-start', [], dependencies());
@@ -5411,7 +5495,30 @@ const noDefinitionFor = (fixer: string, manifest: string): string =>
  * reads; the `dupes` analyzer's own output is `fallow-adapter.test.ts`'s.
  */
 function blockedBy(...rules: string[]): CliDependencies {
-  const base = blockingPreToolUseDependencies('block');
+  return blockedUnder('block', rules);
+}
+
+function blockedUnder(
+  enforcement: 'warn' | 'block',
+  rules: readonly string[],
+): CliDependencies {
+  const base = blockingPreToolUseDependencies(enforcement);
+  // eslint alone, so each firing finds the same: this fake tree has no
+  // TypeScript project or mutation report, and no clone for fallow to find.
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({
+      baseBranch: 'main',
+      enforcement,
+      analyzers: {
+        dupes: 'off',
+        tsc: 'off',
+        stryker: 'off',
+        knip: 'off',
+        'dependency-cruiser': 'off',
+      },
+    }),
+  );
   const eslintJson = JSON.stringify([
     {
       filePath: path.join(root, 'src/foo.ts'),
@@ -5450,6 +5557,7 @@ describe('a denied commit whose manifest holds duplication findings', () => {
     await runCommand('gate', ['--mode=pretooluse'], blockedBy('no-console'));
     expect(out.join('')).toContain('then commit again.');
     expect(out.join('')).not.toContain('duplication findings');
+    expect(out.join('')).not.toContain('held back');
   });
 
   it('says nothing about extraction while another fixer holds the file', async () => {
@@ -5476,6 +5584,173 @@ describe('a denied commit whose manifest holds duplication findings', () => {
 });
 
 /**
+A `git commit` through a shell tool, in session `sid`.
+*/
+function inSession(over: CliDependencies): CliDependencies {
+  return {
+    ...over,
+    readStdin: () =>
+      Promise.resolve(
+        JSON.stringify({
+          session_id: 'sid',
+          cwd: root,
+          tool_name: 'bash',
+          tool_input: { command: 'git commit -m x' },
+        }),
+      ),
+  };
+}
+
+/**
+A clone beside one other finding: the block the refactorer is sequenced for.
+*/
+const MIXED = ['fallow/code-duplication', 'no-console'];
+
+const SID_COMMIT = '.guardrails/state/sid-commit.last.json';
+
+const HELD_BACK =
+  ' 1 other finding(s) are held back and will be reported on the next ' +
+  'commit attempt.';
+
+/**
+The pointer for a clone the refactorer left unchanged, or this host has none.
+*/
+const HAND_BACK =
+  `guardrails: 1 duplication finding(s) written to ${SID_COMMIT}: the ` +
+  'refactorer changed nothing, or this host offers none. Read that manifest ' +
+  'and resolve them yourself; do NOT spawn a fixer. Extract the shared code ' +
+  'and call it from every copy, make one site call the other, or delete a ' +
+  'copy. If the similarity is accidental, ask the developer for a ' +
+  `sanction.${HELD_BACK} Then commit again.`;
+
+describe('a denied commit sequenced behind the refactorer (#287)', () => {
+  it('names the refactorer, says how many wait, and passes on the fixer-check line', async () => {
+    const reason = await denialOf(inSession(blockedBy(...MIXED)));
+
+    expect(reason).toContain(
+      `guardrails: 2 violation(s), 0 added suppression(s). Written to ` +
+        `${SID_COMMIT}. Do NOT read it. Spawn the guardrail-refactorer ` +
+        `subagent and give it that path to fix, then commit ` +
+        `again.${SID_COMMIT_NOTE} 1 of them are duplication findings`,
+    );
+    expect(reason.endsWith(`pointing the wrong way.${HELD_BACK}`)).toBe(true);
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
+    ).toBe(true);
+  });
+
+  it('says nothing is held back when the clone is all that blocks', async () => {
+    const reason = await denialOf(
+      inSession(blockedBy('fallow/code-duplication')),
+    );
+
+    expect(reason).toContain('Spawn the guardrail-refactorer subagent');
+    expect(reason).not.toContain('held back');
+  });
+
+  it('hands the unchanged clone back on the second deny, naming no fixer', async () => {
+    const commit = inSession(blockedBy(...MIXED));
+    await denialOf(commit);
+
+    expect(await denialOf(commit)).toBe(HAND_BACK);
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
+    ).toBe(false);
+  });
+
+  it('hands it back at once under Copilot, which is offered no refactorer', async () => {
+    const reason = await denialOf(inSession(blockedBy(...MIXED)), [
+      '--dialect=copilot',
+    ]);
+
+    expect(reason).toBe(HAND_BACK);
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
+    ).toBe(false);
+  });
+
+  it('asks to wait for the refactorer still seen working on it (decision 5)', async () => {
+    const commit = inSession(blockedBy(...MIXED));
+    await denialOf(commit);
+    const directory = stateDirectory(root);
+    saveLeases(
+      directory,
+      withHeartbeat(loadLeases(directory), 'sid', Date.now()),
+    );
+
+    expect(await denialOf(commit)).toBe(
+      `guardrails: 2 violation(s), 0 added suppression(s). The ` +
+        `guardrail-refactorer given ${SID_COMMIT} is still working on it. Do ` +
+        `NOT read it, do NOT spawn another fixer, and do NOT edit the files ` +
+        `it names yourself: wait for it to report, then commit again.`,
+    );
+  });
+
+  it('hands back on the retry after the refactorer ran its fixer-check line (decision 22)', async () => {
+    // The refactorer worked, changed nothing, ran its check and reported.
+    // Without the mark its last tool call would hold the wait pointer for
+    // FIXER_IDLE_MS, and the main agent cannot sleep through that.
+    const commit = inSession(blockedBy(...MIXED));
+    await denialOf(commit);
+    const refactorer = {
+      agent_id: 'refactorer',
+      agent_type: 'guardrail-refactorer',
+    };
+    await runScopeCheck(claudeEdit(refactorer));
+    await runScopeCheck(
+      claudeBash(fixerCheckLine(SID_COMMIT) ?? '', refactorer),
+    );
+
+    expect(await denialOf(commit)).toBe(HAND_BACK);
+  });
+
+  it('reports and allows under enforcement: warn', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      inSession(blockedUnder('warn', MIXED)),
+    );
+
+    expect(out.join('')).toBe('');
+    expect(errors.join('')).toContain(
+      'Spawn the guardrail-refactorer subagent',
+    );
+    expect(errors.join('')).toContain('not blocking (enforcement: warn)');
+  });
+
+  it('prints every finding from a git hook, and names the refactorer', async () => {
+    expect(
+      await runCommand('gate', ['--mode=commit'], blockedBy(...MIXED)),
+    ).toBe(1);
+
+    const printed = errors.join('');
+    expect(printed).toContain('src/foo.ts:1 [fallow/code-duplication] x');
+    expect(printed).toContain('src/foo.ts:2 [no-console] x');
+    expect(printed).toContain(
+      'guardrails: the duplication findings above are written to ' +
+        '.guardrails/state/nosession-commit.last.json — an agent can spawn ' +
+        'the guardrail-refactorer subagent against that path instead of ' +
+        `working through it inline.${HELD_BACK}\n`,
+    );
+  });
+
+  it('keeps the git hook’s wording for a clone that holds nothing back', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=commit'],
+      blockedBy('fallow/code-duplication'),
+    );
+
+    expect(errors.join('')).toContain(
+      'guardrails: the blocking findings above are also written to ' +
+        '.guardrails/state/nosession-commit.last.json — an agent can spawn ' +
+        'the guardrail-refactorer subagent against that path instead of ' +
+        'working through it inline.\n',
+    );
+  });
+});
+
+/**
 The reason a Stop is blocked with, on a failing verify.
 */
 async function blockedStopReason(...dialect: string[]): Promise<string> {
@@ -5494,11 +5769,18 @@ async function blockedStopReason(...dialect: string[]): Promise<string> {
 The reason a `git commit` through a shell tool is denied with.
 */
 async function deniedCommitReason(...dialect: string[]): Promise<string> {
-  await runCommand(
-    'gate',
-    ['--mode=pretooluse', ...dialect],
-    blockingPreToolUseDependencies('block'),
-  );
+  return denialOf(blockingPreToolUseDependencies('block'), dialect);
+}
+
+/**
+The reason the PreToolUse gate over `over` denies a `git commit` with.
+*/
+async function denialOf(
+  over: CliDependencies,
+  dialect: readonly string[] = [],
+): Promise<string> {
+  out = [];
+  await runCommand('gate', ['--mode=pretooluse', ...dialect], over);
   const printed = JSON.parse(out.join('')) as {
     permissionDecisionReason?: string;
     hookSpecificOutput?: { permissionDecisionReason: string };
@@ -9872,17 +10154,23 @@ function namespaced(agentType: string): Readonly<Record<string, string>> {
   return { agent_id: 'plugin-fixer', agent_type: agentType };
 }
 
-describe('a plugin-namespaced fixer is still a fixer (#313)', () => {
+describe('a fixer is confined however the host names it (#313, #287)', () => {
   // Live-loop step 10 saw Claude Code report `guardrails-plugin:guardrail-fixer`
   // for a fixer loaded with --plugin-dir. An unrecognised type with an
   // agent_id is an ordinary subagent, so the raw-string match failed OPEN:
   // no shell lock, no edit scope-lock. Only the name after the last `:` says
   // which agent it is; the namespace depends on how the plugin was installed.
+  //
+  // The structural fixer is held to the same lock, under either name, from
+  // the commit that adds it (#287): a reported type outside the set is not
+  // confined at all.
   const fixers = [
     'guardrails-plugin:guardrail-fixer',
     'guardrails-plugin:guardrail-fixer-thorough',
     'some-marketplace:guardrail-fixer-thorough',
     'a:b:guardrail-fixer',
+    'guardrail-refactorer',
+    'guardrails-plugin:guardrail-refactorer',
   ];
 
   it.each(fixers)(
@@ -9965,6 +10253,27 @@ describe('a plugin-namespaced fixer is still a fixer (#313)', () => {
     ).toBe('');
   });
 
+  it('denies the refactorer the policy file and an added suppression', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const refactorer = namespaced('guardrail-refactorer');
+    const policy = path.join(root, 'guardrails.config.json');
+    expect(
+      await runScopeCheck(
+        editStdin({ file_path: policy, content: '{}' }, refactorer, 'Write'),
+      ),
+    ).toContain('deny');
+    out = [];
+    const suppressed = await runScopeCheck(
+      editStdin(
+        { file_path: listed(), content: '// eslint-disable-next-line\n' },
+        refactorer,
+        'Write',
+      ),
+    );
+    expect(suppressed).toContain('deny');
+    expect(suppressed).toContain('eslint-disable');
+  });
+
   it('logs the type exactly as the host reported it', async () => {
     await lineCheck('ls', {
       identity: namespaced('guardrails-plugin:guardrail-fixer'),
@@ -10041,6 +10350,15 @@ describe('the commit gate stands down for a shell-locked caller (#287)', () => {
     const output = await gateOn('sleep 600');
     expect(output).toContain('capability-lock');
     expect(output).not.toContain('run_in_background');
+  });
+
+  it('denies the refactorer’s commit the same way, running no gate (#287)', async () => {
+    const output = await gateOn('git commit -m x', {
+      agent_id: 'refactorer',
+      agent_type: 'guardrail-refactorer',
+    });
+    expect(output).toContain('capability-lock');
+    expect(commands).toEqual([]);
   });
 
   it('says nothing to a fixer’s check line', async () => {

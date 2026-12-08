@@ -52,6 +52,7 @@ import {
   duplicationNote,
   leaseWaitNote,
   ruleBreakdown,
+  structuralHandBackPointer,
 } from './gate-decision.js';
 import { findGitRoot, resolveRepoRoot } from './repo-root.js';
 import { isFixerAgentMissing, unbuiltFixerAgents } from './fixer-agents.js';
@@ -153,7 +154,7 @@ import {
   runPreflight,
 } from './preflight.js';
 import { type PushGate, ship, shipSummary, writeShipStatus } from './ship.js';
-import { withHeartbeat } from './state.js';
+import { type LeaseOverlap, withHeartbeat, withReport } from './state.js';
 import {
   advisoryViolations,
   blockingViolations,
@@ -262,12 +263,16 @@ function binResolver(repoRoot: string): (tool: string) => string {
  * `runCommitGate` at one call site and not the other is a real regression, not
  * an accident of two similar-looking sites. Each caller still spreads its own
  * extra fields (`sessionId`, `profile`, `changedScope`) on top.
+ *
+ * `dialect` is the host the block will be handed to; the git hook knows none
+ * and passes `claude`, as its pointer does.
  */
 function commitGateOptionsFromConfig(
   repoRoot: string,
   config: RepoConfig,
   exec: Exec,
-  baseBranch: string = config.baseBranch,
+  baseBranch: string,
+  dialect: Dialect,
 ): Pick<
   CommitGateOptions,
   | 'repoRoot'
@@ -297,7 +302,7 @@ function commitGateOptionsFromConfig(
     sanctionedSuppressions: config.sanctionedSuppressions,
     sanctionedFiles: config.sanctionedFiles,
     ...verifySettingsOf(config),
-    config: toGateConfig(config),
+    config: toGateConfig(config, dialect),
     mutationLock: machineLock(config.mutationLock),
   };
 }
@@ -637,7 +642,7 @@ async function gateStopCommand(
     sessionId,
     baseBranch: base.base,
     exec: dependencies.exec,
-    config: toGateConfig(config),
+    config: toGateConfig(config, dialect),
     resolveBin: binResolver(repoRoot),
     ...verifySettingsOf(config),
     isRetry: input.stopHookActive,
@@ -728,38 +733,62 @@ function commitPointer(
     : '';
   const after = deferred === undefined ? '' : ` Also, ${deferred}`;
   if (delegation.waitFor !== undefined) {
-    return (
-      `${counts}Written to ${delegation.manifestPath}, but ` +
-      `${leaseWaitNote(delegation.waitFor)}. Do NOT read either manifest, and ` +
-      `do NOT spawn a fixer yet: two fixers editing one file lose each ` +
-      `other's work, and a dead-code or unused-import finding computed ` +
-      `against a file another fixer is changing is not a finding. Wait for ` +
-      `that ${delegation.waitFor.fixerAgent} to report, then commit again.` +
-      after
-    );
+    return `${counts}${waitPointer(delegation.manifestPath, delegation.waitFor)}${after}`;
   }
   return (
     `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
     `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.${checkNote}${duplicationNote(violations)}${staged}${after}`
+    `commit again.${checkNote}${duplicationNote(violations)}` +
+    `${heldNote(delegation.waiting)}${staged}${after}`
   );
 }
 
 /**
+ * What a commit pointer says while a fixer is already in these files.
+ *
+ * Its own manifest's fixer (decision 5) is still working on what this block
+ * found again: an unchanged manifest means "not done yet", not "changed
+ * nothing". Another manifest's fixer is the cross-rung collision (#76).
+ */
+function waitPointer(manifestPath: string, waitFor: LeaseOverlap): string {
+  if (waitFor.manifestPath === manifestPath) {
+    return (
+      `The ${waitFor.fixerAgent} given ${manifestPath} is still working on ` +
+      `it. Do NOT read it, do NOT spawn another fixer, and do NOT edit the ` +
+      `files it names yourself: wait for it to report, then commit again.`
+    );
+  }
+  return (
+    `Written to ${manifestPath}, but ${leaseWaitNote(waitFor)}. Do NOT read ` +
+    `either manifest, and do NOT spawn a fixer yet: two fixers editing one ` +
+    `file lose each other's work, and a dead-code or unused-import finding ` +
+    `computed against a file another fixer is changing is not a finding. ` +
+    `Wait for that ${waitFor.fixerAgent} to report, then commit again.`
+  );
+}
+
+/**
+ * How many other findings a commit block held back for the next attempt
+ * (#287), or '' when it held none, so the next block is not a surprise.
+ */
+function heldNote(waiting: number): string {
+  return waiting === 0
+    ? ''
+    : ` ${String(waiting)} other finding(s) are held back and will be ` +
+        `reported on the next commit attempt.`;
+}
+
+/**
  * The commit rung's pointer for a block handed to the main agent (#287): its
- * manifest holds only `clone-reshaped` findings, and no fixer is named. The
- * findings held back are counted, so the next block is not a surprise.
+ * manifest holds only `clone-reshaped` findings, or only structural ones the
+ * refactorer left unchanged or this host offers none for. No fixer is named.
  */
 function directPointer(direct: CommitDirect): string {
-  const waiting =
-    direct.waiting === 0
-      ? ''
-      : ` ${String(direct.waiting)} other finding(s) will be reported on the ` +
-        `next commit attempt.`;
-  return (
-    `guardrails: ${cloneReshapedPointer(direct.count, direct.manifestPath)}` +
-    `${waiting} Then commit again.`
-  );
+  const pointer =
+    direct.kind === 'reshaped'
+      ? cloneReshapedPointer(direct.count, direct.manifestPath)
+      : structuralHandBackPointer(direct.count, direct.manifestPath);
+  return `guardrails: ${pointer}${heldNote(direct.waiting)} Then commit again.`;
 }
 
 /**
@@ -858,11 +887,16 @@ function printCommitHookPointer(
 ): void {
   const { violations, delegation } = block;
   if (!isIndexOnly(violations, block.findingCount)) {
+    // Sequenced (#287): the manifest holds the duplication findings only.
+    const written =
+      delegation.waiting === 0
+        ? 'blocking findings above are also'
+        : 'duplication findings above are';
     dependencies.stderr(
-      `guardrails: the blocking findings above are also written to ` +
-        `${delegation.manifestPath} — an agent can spawn the ` +
-        `${delegation.fixerAgent} subagent against that path instead of ` +
-        `working through it inline.\n`,
+      `guardrails: the ${written} written to ${delegation.manifestPath} — ` +
+        `an agent can spawn the ${delegation.fixerAgent} subagent against ` +
+        `that path instead of working through it ` +
+        `inline.${heldNote(delegation.waiting)}\n`,
     );
     // A git hook cannot tell which host ran the commit, so it speaks to the
     // one whose agents can be missing.
@@ -907,6 +941,8 @@ async function gateCommitCommand(
       config,
       dependencies.exec,
       base.base,
+      // A git hook cannot tell which host ran the commit.
+      'claude',
     ),
     changedScope,
     profile,
@@ -1487,6 +1523,7 @@ async function gatePreToolUseCommand(
       config,
       dependencies.exec,
       base.base,
+      dialect,
     ),
     sessionId: input.sessionId,
     // Staged for a commit, as `.husky/pre-commit` asks for: under branch
@@ -2070,6 +2107,10 @@ function isReadTool(toolName: string | undefined): boolean {
 const FIXER_AGENT_TYPES: ReadonlySet<string> = new Set([
   'guardrail-fixer',
   'guardrail-fixer-thorough',
+  // The structural fixer (#287). It joins the set in the commit that adds it,
+  // before any routing names it: a reported type outside this set is not
+  // confined at all.
+  'guardrail-refactorer',
 ]);
 
 /**
@@ -2180,20 +2221,24 @@ function isAbsenceMainThread(
 
 /**
  * Stamp the session's fixer leases as seen working (see
- * `FixerLease.lastSeenAt`), in every checkout the call touches. The fixer's
- * own tool calls pass through this hook, which makes it the one place its
- * liveness is visible to the gates waiting on it.
+ * `FixerLease.lastSeenAt`), or as reported when the call is the fixer's
+ * `fixer-check` line (see `FixerLease.isReported`), in every checkout the call
+ * touches. The fixer's own tool calls pass through this hook, which makes it
+ * the one place its liveness is visible to the gates waiting on it.
  */
 function recordFixerHeartbeat(
   roots: readonly string[],
   sessionId: string,
   now: number,
+  isReport: boolean,
 ): void {
   const unique = new Set(roots.map((entry) => path.resolve(entry)));
   for (const root of unique) {
     const directory = stateDirectory(root);
     const leases = loadLeases(directory);
-    const next = withHeartbeat(leases, sessionId, now);
+    const next = isReport
+      ? withReport(leases, sessionId)
+      : withHeartbeat(leases, sessionId, now);
     if (next.some((lease, index) => lease !== leases[index])) {
       saveLeases(directory, next);
     }
@@ -2204,7 +2249,8 @@ function recordFixerHeartbeat(
  * Whether the scope-lock applies to this caller, given an open fix loop --
  * and, as a side effect, the bookkeeping that caller's identity proves: a
  * Codex `agent_id` settles how to read its absence for the rest of the
- * session, and a fixer's call is its heartbeat.
+ * session, and a fixer's call is its heartbeat, or its report when the call
+ * is its `fixer-check` line (decision 22).
  */
 function isConfinedCaller(
   input: HookInput,
@@ -2212,10 +2258,11 @@ function isConfinedCaller(
   repoRoot: string,
   roots: readonly string[],
   now: number,
+  scope: SessionScope,
 ): boolean {
   const sessionId = input.sessionId ?? 'default';
   if (isReportedFixer(input)) {
-    recordFixerHeartbeat(roots, sessionId, now);
+    recordFixerHeartbeat(roots, sessionId, now, isCheckLineCall(input, scope));
   }
   return isFixerCaller(
     input,
@@ -2283,10 +2330,22 @@ function capabilityDenial(
   if (!isCapabilityLocked(input, dialect, repoRoot, scope.active)) {
     return undefined;
   }
-  if (isShell && scope.checkLines.includes(input.command ?? '')) {
+  if (isCheckLineCall(input, scope)) {
     return undefined;
   }
   return capabilityReason(scope.checkLines);
+}
+
+/**
+ * Is this call a shell call whose command is STRICTLY one of
+ * `scope.checkLines`? The capability lock's one exemption, and the call that
+ * marks a fixer reported (decision 22).
+ */
+function isCheckLineCall(input: HookInput, scope: SessionScope): boolean {
+  return (
+    SHELL_TOOLS.test(input.toolName ?? '') &&
+    scope.checkLines.includes(input.command ?? '')
+  );
 }
 
 /**
@@ -2327,7 +2386,8 @@ async function scopeCheckCommand(
   // Every branch below is a FIXER lock, so a caller the host tells us is not
   // the fixer is left alone entirely.
   const isConfined =
-    scope.active && isConfinedCaller(input, dialect, repoRoot, roots, now);
+    scope.active &&
+    isConfinedCaller(input, dialect, repoRoot, roots, now, scope);
   const refusals: RefusalContext = {
     dependencies,
     dialect,
@@ -2891,7 +2951,7 @@ The configured fixers this checkout generates and has not built.
 function unbuiltFixersOf(repoRoot: string): string[] {
   const config = loadConfig(repoRoot);
   return unbuiltFixerAgents(
-    [config.fastFixer, config.thoroughFixer],
+    [config.fastFixer, config.thoroughFixer, config.structuralFixer],
     repoSourceReader(repoRoot),
   );
 }

@@ -25,6 +25,7 @@ import type {
 } from './base-reference.js';
 import { type DecisionRecord, isDecisionRecord } from './decision-log.js';
 import { type RefusalRecord, isRefusalRecord } from './refusal-log.js';
+import type { StructuralLoop } from './structural-routing.js';
 import {
   createSession,
   type FixerLease,
@@ -90,6 +91,48 @@ export function isAgentIdentityReported(
   sessionId: string,
 ): boolean {
   return existsSync(agentIdentityFile(directory, sessionId));
+}
+
+/**
+ * The structural loop a gate keeps beside a manifest
+ * (`<manifestId>.structural.json`, see `structural-routing.ts`). Not a
+ * session, so a sweep removes a stale one without reporting it.
+ */
+const STRUCTURAL_LOOP_SUFFIX = '.structural.json';
+
+function structuralLoopFile(directory: string, id: string): string {
+  return path.join(directory, `${id}${STRUCTURAL_LOOP_SUFFIX}`);
+}
+
+/**
+The loop kept beside manifest `id`; missing or malformed reads as absent.
+*/
+export function loadStructuralLoop(
+  directory: string,
+  id: string,
+): StructuralLoop | undefined {
+  const raw = readJson(structuralLoopFile(directory, id));
+  return isRecord(raw) &&
+    typeof raw.digest === 'string' &&
+    typeof raw.isHandedBack === 'boolean'
+    ? { digest: raw.digest, isHandedBack: raw.isHandedBack }
+    : undefined;
+}
+
+/**
+Write the loop; `undefined` deletes the file, since the loop is over.
+*/
+export function saveStructuralLoop(
+  directory: string,
+  id: string,
+  loop: StructuralLoop | undefined,
+): void {
+  const file = structuralLoopFile(directory, id);
+  if (loop === undefined) {
+    rmSync(file, { force: true });
+    return;
+  }
+  writeJson(file, loop);
 }
 
 const CLEAN_TREE_FILE = 'clean-tree.json';
@@ -579,6 +622,17 @@ const SHARED_STATE_FILES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The per-manifest files a sweep removes without reporting them as swept
+ * sessions: the manifest itself and what is kept beside it.
+ */
+const NOT_A_SESSION: readonly string[] = [
+  '.last.json',
+  AGENT_IDENTITY_SUFFIX,
+  CLONE_RECORD_SUFFIX,
+  STRUCTURAL_LOOP_SUFFIX,
+];
+
+/**
  * Delete session tallies + manifests whose backing file is older than
  * `maxAgeMs` relative to `now`. Returns the deleted tally filenames.
  * Called at SessionStart to keep the state dir from accumulating stale runs.
@@ -622,11 +676,7 @@ export function sweepStale(
       // makes that ordinary race an idempotent delete rather than an ENOENT
       // that bricks SessionStart.
       removeFile(file, { force: true });
-      if (
-        !name.endsWith('.last.json') &&
-        !name.endsWith(AGENT_IDENTITY_SUFFIX) &&
-        !name.endsWith(CLONE_RECORD_SUFFIX)
-      ) {
+      if (NOT_A_SESSION.every((suffix) => !name.endsWith(suffix))) {
         deleted.push(name);
       }
     }

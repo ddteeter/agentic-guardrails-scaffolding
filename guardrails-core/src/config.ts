@@ -12,6 +12,7 @@ import process from 'node:process';
 import { auditKinds, type AuditKind } from './audit.js';
 import { DEFAULT_STOP_GRACE_SECONDS } from './exec.js';
 import type { GateConfig } from './gate-decision.js';
+import type { Dialect } from './hook-io.js';
 import { makeIsLoose } from './loose-rules.js';
 import { parseJsonText } from './json-file.js';
 import type { StackConfig, WholeProjectTrigger } from './packs/pack.js';
@@ -220,6 +221,11 @@ export interface RepoConfig {
   fastFixer: string;
   thoroughFixer: string;
   /**
+   * The agent a structural finding (`isStructural`, a fallow clone group) is
+   * handed to: it removes the copy, where the fixers may only edit lines.
+   */
+  structuralFixer: string;
+  /**
    * Exact rule-ids to treat as loose (route to the thorough fixer from attempt
    * 1), *extending* the built-in default classification in `loose-rules.ts`.
    * For house rules the built-in set doesn't know about.
@@ -421,6 +427,7 @@ export function defaultConfig(): RepoConfig {
     graduationThreshold: 3,
     fastFixer: 'guardrail-fixer',
     thoroughFixer: 'guardrail-fixer-thorough',
+    structuralFixer: 'guardrail-refactorer',
     looseRules: [],
     analyzers: {},
     analyzerRungs: {},
@@ -1140,6 +1147,7 @@ export function loadConfig(
     ),
     fastFixer: pickString(raw.fastFixer, defaults.fastFixer),
     thoroughFixer: pickString(raw.thoroughFixer, defaults.thoroughFixer),
+    structuralFixer: pickString(raw.structuralFixer, defaults.structuralFixer),
     looseRules: pickStringArray(raw.looseRules),
     analyzers: pickAnalyzers(raw.analyzers),
     analyzerRungs: pickAnalyzerRungs(raw.analyzers),
@@ -1184,13 +1192,19 @@ export function loadConfig(
 // Note: `enforcement` and `distribution` are intentionally not projected here —
 // they steer Phase-B surfaces (CI required-check, Copilot commit-gate), not the
 // Stop-loop decision engine. See RepoConfig.enforcement.
-export function toGateConfig(config: RepoConfig): GateConfig {
+//
+// `dialect` is the host the gate answers. Copilot is not offered the
+// structural fixer: it has never been seen to report agent identity, so the
+// refactorer's wider grant could not be told from the main agent's (#287, 2a
+// decision 5). Its structural findings go where they went before.
+export function toGateConfig(config: RepoConfig, dialect: Dialect): GateConfig {
   return {
     maxAttempts: config.maxAttempts,
     recurThreshold: config.recurThreshold,
     graduationThreshold: config.graduationThreshold,
     fastFixer: config.fastFixer,
     thoroughFixer: config.thoroughFixer,
+    ...(dialect !== 'copilot' && { structuralFixer: config.structuralFixer }),
     // Built-in loose-rule defaults, extended by the repo's exact rule-ids, so
     // loose-class violations route to the thorough fixer from attempt 1 (§2.3).
     isLoose: makeIsLoose(config.looseRules),

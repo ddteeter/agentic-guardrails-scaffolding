@@ -26,16 +26,30 @@ function agentSource(name: string): string {
 }
 
 /**
+ * A prompt's paragraphs, each on one line, so a phrase wrapped across lines
+ * still matches.
+ */
+function paragraphs(source: string): string[] {
+  return source
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.replaceAll(/\s+/g, ' ').trim());
+}
+
+/**
+Text about clone findings: a clone, a duplicated block, a copy.
+*/
+const CLONE_TEXT = /\bclones?\b|duplicat/i;
+
+/**
  * What the fast fixer's prompt has to say, and why each phrase is load-bearing.
- * The two directives are named literally because the generic word
- * "suppression" demonstrably did not cover them for the agent: every observed
- * breach wrote one of these two exact comment forms.
+ * The directive is named literally because the generic word "suppression"
+ * demonstrably did not cover it for the agent: every observed mutant breach
+ * wrote this exact comment form. The clone half of the contract moved to the
+ * refactorer with the clone findings (#287, PR 3a).
  */
 const FAST_FIXER_CONTRACT: readonly (readonly [string, string])[] = [
   ['reports a mutant it cannot kill', 'reported, never suppressed'],
   ['names the directive those breaches actually wrote', 'Stryker disable'],
-  ['reports a clone it cannot extract', 'reported, never ignored'],
-  ['names the ignore-comment the clone breaches wrote', 'fallow-ignore'],
   // A prompt that forbids the suppression without naming the real escape hatch
   // leaves the agent with no modelled way out — which is how it got here.
   ['says where a real exemption lives', 'guardrails.config.json'],
@@ -53,6 +67,29 @@ describe('fixer agents — report-never-silence contract', () => {
     const thorough = agentSource('guardrail-fixer-thorough');
     expect(thorough).toContain('guardrail-fixer');
     expect(thorough).toContain('reported, never suppressed');
+  });
+
+  it('gives the fast fixer no clone text: clone findings go to the refactorer', () => {
+    // #287, PR 3a. A `fallow/code-duplication` finding is the refactorer's,
+    // or the main agent's where none is offered, so text about clones in a
+    // fixer's prompt is guidance for a finding it is never handed.
+    const clonePassages = paragraphs(agentSource('guardrail-fixer')).filter(
+      (paragraph) => CLONE_TEXT.test(paragraph),
+    );
+    expect(clonePassages).toEqual([]);
+  });
+
+  it('keeps the thorough fixer’s clone text for jscpd/code-duplication only', () => {
+    // Decision 2 of the #287 refactorer plan: Swift clones (jscpd) are not
+    // structural and still reach the thorough tier, so it keeps one reshape
+    // warning, scoped to that rule id.
+    const clonePassages = paragraphs(
+      agentSource('guardrail-fixer-thorough'),
+    ).filter((paragraph) => CLONE_TEXT.test(paragraph));
+    expect(clonePassages).toHaveLength(1);
+    expect(clonePassages[0]).toContain('`jscpd/code-duplication`');
+    expect(clonePassages[0]).toContain('until the match breaks is not a fix');
+    expect(clonePassages[0]).not.toContain('fallow/code-duplication');
   });
 
   it('carries the contract into the committed Copilot fixers', () => {
@@ -209,5 +246,67 @@ describe('fixer agents — fixer-check contract (#287)', () => {
       'utf8',
     );
     expect(generated).toContain('fixer-check');
+  });
+});
+
+/**
+ * What the structural fixer's prompt has to say, one phrase per row of the
+ * spec's table (#287, PR 3). The refactorer's job inverts two of the fixers'
+ * rules -- it must delete the copy, and it must run its check -- so each
+ * inversion, and each limit that did not move, is pinned here.
+ */
+const REFACTORER_CONTRACT: readonly (readonly [string, string])[] = [
+  ['states the goal', 'Remove the repetition'],
+  ['names the guidance its violation carries', 'removing-duplication'],
+  [
+    'decides first whether the copies change together',
+    'should change together',
+  ],
+  ['requires deleting the copy', 'Deleting the copy is required'],
+  ['still forbids deleting anything else', 'Deleting anything else'],
+  ["confines it to the manifest's files", "the manifest's files and no others"],
+  ['requires the self-check before reporting', 'Run it before you report'],
+  ['says to run the line exactly and alone', 'exactly as given and alone'],
+  ['says to run it in the foreground', 'in the foreground'],
+  ['says to fix what it lists', 'Fix what it lists'],
+  [
+    'never reports a check that did not run',
+    'never report a check that did not run',
+  ],
+  ['never runs another command a message names', 'any other command'],
+  ['reports what was added, moved and removed', 'added, moved and removed'],
+  ['reports where, by file and symbol', 'files and symbols'],
+  ['hands back an accidental similarity', 'the similarity is accidental'],
+  ['says the sanction is the developer’s', 'the developer approves'],
+  ['hands back a fix outside its bounds', 'outside its bounds'],
+  [
+    'names the file and the change when it hands back',
+    'Name the file and the change',
+  ],
+  ['never the push rung', 'push rung'],
+  ['report, never suppress', 'reported, never suppressed'],
+  // Moved from the fast fixer's contract with the clone findings (#287, PR
+  // 3a): nine of thirteen duplication findings in one run were "resolved" with
+  // a self-authored `fallow-ignore-next-line` (#77).
+  ['reports a clone it cannot extract', 'reported, never ignored'],
+  ['names the ignore-comment the clone breaches wrote', 'fallow-ignore'],
+  ['still forbids casts', 'as any'],
+  ['still forbids weakening a test', '.skip'],
+  ['still forbids the policy files', 'guardrails.config.json'],
+  ['still forbids reshaping a copy', 'until the match breaks'],
+  ['carries the project-rules paragraph', 'same standing as'],
+  ['names the Claude Code rule files', '.claude/rules/'],
+];
+
+describe('guardrail-refactorer — the structural fixer’s contract (#287)', () => {
+  it.each(REFACTORER_CONTRACT)('%s', (_case, phrase) => {
+    expect(agentSource('guardrail-refactorer')).toContain(phrase);
+  });
+
+  it('holds the fixers’ tools and the thorough tier’s model', () => {
+    const source = agentSource('guardrail-refactorer');
+    expect(source).toContain('name: guardrail-refactorer\n');
+    expect(source).toContain('tools: Read, Grep, Glob, Edit, Write, Bash\n');
+    expect(source).toContain('model: sonnet\n');
   });
 });

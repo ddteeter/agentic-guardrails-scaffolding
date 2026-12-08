@@ -61,9 +61,14 @@ function readManifests(root: string): Record<string, unknown> {
   );
 }
 
+/**
+ * `stdin` is what the hook's host would send: empty for a git hook or a
+ * terminal, a tool call's JSON for a PreToolUse rung.
+ */
 export async function runParityCommand(
   root: string,
   argv: readonly string[],
+  stdin = '',
 ): Promise<ParityOutcome> {
   let stdout = '';
   let stderr = '';
@@ -77,7 +82,7 @@ export async function runParityCommand(
   const [command, ...rest] = argv;
   const exitCode = await runCommand(command, rest, {
     exec,
-    readStdin: () => Promise.resolve(''),
+    readStdin: () => Promise.resolve(stdin),
     cwd: root,
     // Inside the fixture, as an installed copy would be.
     selfPath: path.join(root, 'node_modules', 'guardrails-core', 'cli.mjs'),

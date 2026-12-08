@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { LOOSE_SWIFTLINT_RULES } from './swift-tools/scenarios.js';
 
-import { isBuiltinLoose, makeIsLoose } from '../src/loose-rules.js';
+import {
+  isBuiltinLoose,
+  isStructural,
+  makeIsLoose,
+} from '../src/loose-rules.js';
 
 describe('isBuiltinLoose', () => {
   it('classifies test-integrity rules as loose (a green assertion is easily not good)', () => {
@@ -109,6 +113,22 @@ describe('isBuiltinLoose', () => {
     // and its shipped autofix is a destructuring rewrite that cannot change
     // behaviour at all. Common rule, rare failure -- not worth the tier.
     expect(isBuiltinLoose('unicorn/no-await-expression-member')).toBe(false);
+  });
+});
+
+describe('isStructural', () => {
+  it('is true for a fallow clone group: its fix removes a copy (#287)', () => {
+    expect(isStructural('fallow/code-duplication')).toBe(true);
+  });
+
+  it('is false for everything else, loose or not', () => {
+    // Swift's clone rule stays with the thorough fixer: the refactorer's
+    // evidence check reads fallow's clone record only.
+    expect(isStructural('jscpd/code-duplication')).toBe(false);
+    expect(isStructural('guardrails/clone-reshaped')).toBe(false);
+    expect(isStructural('stryker/survived')).toBe(false);
+    expect(isStructural('fallow/high-cyclomatic-complexity')).toBe(false);
+    expect(isStructural('code-duplication')).toBe(false);
   });
 });
 

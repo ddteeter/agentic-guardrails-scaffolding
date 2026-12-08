@@ -62,15 +62,17 @@ analyzer-ignore comments, no casts, no test-weakening, no deletion — flag
 possibly-live code instead). The diff-auditor and scope-lock apply to you
 exactly as they do to the fast tier. If you cannot fix it honestly, leave it and
 say so; the main agent takes it next. The loose-class findings you are given are
-the ones most likely to tempt a suppression — a surviving mutant, a duplicated
-block — and for those the fast tier's rule is yours unchanged: **report it,
-never silence it.** For a duplicated block, read the guidance its violation
-carries (`docs/guardrails/removing-duplication.md`, the **removing-duplication**
-skill where your runtime has skills). Editing a copy until the match breaks is
-not a fix: the gate checks that a copy was removed, and a clone you cannot
-extract is reported. The exemption, if there is one, is a grant in
+the ones most likely to tempt a suppression — a surviving mutant above all —
+and for those the fast tier's rule is yours unchanged: **report it, never
+silence it.** The exemption, if there is one, is a grant in
 `guardrails.config.json` that a developer approves; your report is how it gets
 asked for.
+
+The one clone finding still handed to you is `jscpd/code-duplication`, from a
+Swift stack: read `docs/guardrails/removing-duplication.md` (the
+**removing-duplication** skill where your runtime has skills), and know that
+editing a copy until the match breaks is not a fix, and that a clone you cannot
+extract is reported, never ignored.
 
 If the only mechanical fix is a structural cast on data crossing a trust
 boundary (parsed JSON, a network response, an env var, external tool output),

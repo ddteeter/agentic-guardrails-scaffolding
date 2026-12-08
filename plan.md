@@ -429,6 +429,35 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **Duplicated code goes to a refactorer first (#287 PR 3a, 2026-12-07).**
+  A block holding a `fallow/code-duplication` finding hands over those
+  findings only, to `guardrail-refactorer` (Claude and Codex; config key
+  `structuralFixer`), and the pointer and the decision log count the
+  findings held back. The refactorer may delete the copy but edit only the
+  manifest's files, and must run `fixer-check` before it reports. At the
+  commit rung an unchanged set goes to the main agent and stays there while
+  unchanged; at Stop the refactorer gets the attempt ladder. Copilot is
+  offered none, and the fixer prompts lose their clone text except for
+  `jscpd/code-duplication`. Plan:
+  `docs/superpowers/plans/2026-12-05-287-refactorer.md`. Open:
+  - Live step 11a has not been run (`docs/live-loop-verification.md`). It
+    needs a fresh session after merge.
+  - In 3a the refactorer cannot create a module, so it removes a copy by
+    having one sibling call the other (decision 21). 3b's add-only grant
+    lets it extract.
+  - **Found while writing 11a, fixed in step 7a:** a refactorer that
+    changed nothing and reported still counted as working for 5 minutes
+    after its last tool call (decision 5 reads the lease heartbeat, and
+    nothing cleared it when the subagent stopped), so a retry at once got
+    the wait pointer instead of the hand-back. Now a fixer's `fixer-check`
+    line marks the session's leases reported, and a reported lease is not
+    working (decision 22). A fixer that skips the line still holds the
+    window for 5 minutes.
+  - **Found while writing 11a:** `@typescript-eslint/no-explicit-any` is
+    off in this repo's test files, and in a source file an unused
+    `export const oops` also trips knip and a mutation run at the commit
+    rung, so 11a trips an assertion-less test instead.
+
 - **A fixer can check its own edit (#287 PR 2a, 2026-12-07).**
   `npx guardrails-core fixer-check <manifest>` re-runs eslint, tsc and the
   manifest's analyzers (never mutation testing) and prints what is still
@@ -1839,6 +1868,19 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
   with a restructure the fixer may not make, and all 8 held up and were
   restructured by the main agent. Every report also named a restructure that
   was smaller than writing a test would have been.
+- **Open (2026-12-07, found by live-loop step 10): #312, tsc checks only the
+  root tsconfig.** verify runs `tsc -p tsconfig.json` at the root, and this
+  repo's root config covers only `*.config.ts` and `scripts/**` with no
+  `references`. So Stop, commit and `fixer-check` never type-check
+  `guardrails-core/src`; a TS2322 passed the Stop clean. Pre-push and CI
+  still catch it. Consumers with nested source configs get the same silent
+  clean.
+- **Open (2026-12-07, same run): #313, plugin-installed fixers escape the
+  lock. Release-blocking.** A `--plugin-dir` install names the fixer
+  `guardrails-plugin:guardrail-fixer`; the raw-string `FIXER_AGENT_TYPES`
+  check misses it, and an unrecognised type with an `agentId` is not confined
+  at all, so its `ls` ran. 2a's decision 9 normaliser has to land before the
+  fixer-check release and before PR 3 adds the refactorer to the set.
 
 ## Roadmap: analyzer opt-in (pack composition, not all-or-nothing) — shipped
 
