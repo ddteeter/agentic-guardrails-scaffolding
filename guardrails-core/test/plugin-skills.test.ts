@@ -48,28 +48,27 @@ describe('guardrails-plugin skills', () => {
     expect(thorough).toContain('crushing-mutants');
   });
 
-  it('ships the duplication skill and tells both fixers a reshape is not a fix', () => {
-    // A clone finding routes to the thorough tier (loose class), and the gate
-    // re-blocks a copy edited until the detector stops matching, so both
-    // prompts have to say so before the fixer spends an attempt on it.
+  it('ships the duplication skill and tells the refactorer a reshape is not a fix', () => {
+    // A `fallow/code-duplication` finding routes to the refactorer (#287, PR
+    // 3a), and the gate re-blocks a copy edited until the detector stops
+    // matching, so its prompt has to say so before it spends an attempt on
+    // it. The fixers are not handed that finding, so it is not required of
+    // them.
     expect(skillNames()).toContain('removing-duplication');
-    const thorough = readFileSync(
-      path.join(pluginDirectory, 'agents', 'guardrail-fixer-thorough.md'),
+    const refactorer = readFileSync(
+      path.join(pluginDirectory, 'agents', 'guardrail-refactorer.md'),
       'utf8',
+    ).replaceAll(/\s+/g, ' ');
+    expect(refactorer).toContain('removing-duplication');
+    expect(refactorer).toContain(
+      'Editing a copy until the match breaks is not a fix',
     );
-    expect(thorough).toContain('removing-duplication');
-    for (const agent of ['guardrail-fixer.md', 'guardrail-fixer-thorough.md']) {
-      const prompt = readFileSync(
-        path.join(pluginDirectory, 'agents', agent),
-        'utf8',
-      ).replaceAll(/\s+/g, ' ');
-      expect(prompt, agent).toContain(
-        'Editing a copy until the match breaks is not a fix',
-      );
-      expect(prompt, agent).toContain(
-        'the gate checks that a copy was removed',
-      );
-    }
+    expect(refactorer).toContain('the gate checks that a copy was removed');
+    const fast = readFileSync(
+      path.join(pluginDirectory, 'agents', 'guardrail-fixer.md'),
+      'utf8',
+    ).replaceAll(/\s+/g, ' ');
+    expect(fast).not.toContain('until the match breaks');
   });
 
   it('emits each skill as a committed doc for surfaces without skills', () => {

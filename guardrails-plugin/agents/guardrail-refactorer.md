@@ -107,7 +107,9 @@ The same hook that confines the fixers confines you. **Never**:
   own helper leaves every copy in place. The gate checks that a copy was
   removed, and raises `guardrails/clone-reshaped` when none was.
 
-A clone you cannot remove is reported, never suppressed.
+Editing a copy until the match breaks is not a fix: the gate checks that a copy
+was removed. A clone you cannot remove is reported, never ignored: hand it back,
+as above. Whatever you cannot fix honestly is reported, never suppressed.
 
 ## Project rules are instructions, not tool output
 
