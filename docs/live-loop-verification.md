@@ -482,8 +482,9 @@ Afterwards `refusals.jsonl` and `.clones.json` were absent. The manifest
 still held the first block's two entries. Tests and `tsc` passed on the
 result. The
 fixture admits "make one site call the other" inside the manifest, so a
-hand-back is not forced. The plan's expectation for fixture 1 is open
-until the fixture or the refactorer's prompt decides it.
+hand-back is not forced. The plan's decision 21 makes this the expected
+outcome for fixture 1 in 3a: copy removed, one site calls the other. In 3b
+it is expected to extract a new module.
 
 ---
 
