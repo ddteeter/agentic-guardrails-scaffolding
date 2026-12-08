@@ -23,7 +23,7 @@ import { saveCloneRecord } from '../src/clone-check.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import type { Dialect } from '../src/hook-io.js';
 import { isRecord } from '../src/is-record.js';
-import { fixerCheckNote } from '../src/fixer-check-line.js';
+import { fixerCheckLine, fixerCheckNote } from '../src/fixer-check-line.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { collectSessionScope } from '../src/scope.js';
 import { runLogPath } from '../src/run-log.js';
@@ -2324,6 +2324,26 @@ function claudeEdit(agent: Record<string, string>): string {
   });
 }
 
+/**
+A Claude `Bash` call in session `sid`, from the caller `agent` names.
+*/
+function claudeBash(command: string, agent: Record<string, string>): string {
+  return JSON.stringify({
+    cwd: root,
+    session_id: 'sid',
+    tool_name: 'Bash',
+    tool_input: { command },
+    ...agent,
+  });
+}
+
+/**
+The fixer-check line for session `sid`'s Stop manifest.
+*/
+function stopCheckLine(): string {
+  return fixerCheckLine('.guardrails/state/sid.last.json') ?? '';
+}
+
 describe('scope-check trigger conditions', () => {
   it('denies a multi-file Codex patch when any path is outside the manifest', async () => {
     writeActiveViolations('default', [violation('src/allowed.ts')]);
@@ -2628,6 +2648,56 @@ describe('scope-check trigger conditions', () => {
         claudeEdit({ agent_id: 'fixer', agent_type: 'guardrail-fixer' }),
       );
       expect(existsSync(leasesFile(stateDirectory(root)))).toBe(false);
+    });
+
+    it('marks the session lease reported when the fixer runs its fixer-check line (decision 22)', async () => {
+      // The refactorer must run the line before it reports, so this call is
+      // the one sign that "still working" is over.
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      saveLeases(stateDirectory(root), [{ ...lease, lastSeenAt: Date.now() }]);
+      const fixer = { agent_id: 'fixer', agent_type: 'guardrail-refactorer' };
+      expect(await runScopeCheck(claudeBash(stopCheckLine(), fixer))).toBe('');
+      const [marked] = loadLeases(stateDirectory(root));
+      expect(marked?.isReported).toBe(true);
+    });
+
+    it('never marks it for the main thread or a sibling running the line', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      saveLeases(stateDirectory(root), [lease]);
+      await runScopeCheck(claudeBash(stopCheckLine(), {}));
+      await runScopeCheck(
+        claudeBash(stopCheckLine(), {
+          agent_id: 'sib',
+          agent_type: 'general-purpose',
+        }),
+      );
+      expect(loadLeases(stateDirectory(root))).toEqual([lease]);
+    });
+
+    it('does not mark it for a fixer shell call that is not the line', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      saveLeases(stateDirectory(root), [lease]);
+      await runScopeCheck(
+        claudeBash(`${stopCheckLine()} && ls`, {
+          agent_id: 'fixer',
+          agent_type: 'guardrail-fixer',
+        }),
+      );
+      expect(loadLeases(stateDirectory(root))[0]?.isReported).not.toBe(true);
+    });
+
+    it('reads the fixer as working again after a later edit, inside the refresh window', async () => {
+      writeActiveViolations('sid', [violation('src/a.ts')]);
+      const seenAt = Date.now();
+      saveLeases(stateDirectory(root), [
+        { ...lease, lastSeenAt: seenAt, isReported: true },
+      ]);
+      await runScopeCheck(
+        claudeEdit({ agent_id: 'fixer', agent_type: 'guardrail-fixer' }),
+      );
+      const [cleared] = loadLeases(stateDirectory(root));
+      expect(cleared?.isReported).toBe(false);
+      expect(cleared?.lastSeenAt).toBeGreaterThanOrEqual(seenAt);
     });
 
     it('does not rewrite the leases file when the stamp is still fresh', async () => {
@@ -5614,6 +5684,24 @@ describe('a denied commit sequenced behind the refactorer (#287)', () => {
         `NOT read it, do NOT spawn another fixer, and do NOT edit the files ` +
         `it names yourself: wait for it to report, then commit again.`,
     );
+  });
+
+  it('hands back on the retry after the refactorer ran its fixer-check line (decision 22)', async () => {
+    // The refactorer worked, changed nothing, ran its check and reported.
+    // Without the mark its last tool call would hold the wait pointer for
+    // FIXER_IDLE_MS, and the main agent cannot sleep through that.
+    const commit = inSession(blockedBy(...MIXED));
+    await denialOf(commit);
+    const refactorer = {
+      agent_id: 'refactorer',
+      agent_type: 'guardrail-refactorer',
+    };
+    await runScopeCheck(claudeEdit(refactorer));
+    await runScopeCheck(
+      claudeBash(fixerCheckLine(SID_COMMIT) ?? '', refactorer),
+    );
+
+    expect(await denialOf(commit)).toBe(HAND_BACK);
   });
 
   it('reports and allows under enforcement: warn', async () => {

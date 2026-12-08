@@ -154,7 +154,7 @@ import {
   runPreflight,
 } from './preflight.js';
 import { type PushGate, ship, shipSummary, writeShipStatus } from './ship.js';
-import { type LeaseOverlap, withHeartbeat } from './state.js';
+import { type LeaseOverlap, withHeartbeat, withReport } from './state.js';
 import {
   advisoryViolations,
   blockingViolations,
@@ -2221,20 +2221,24 @@ function isAbsenceMainThread(
 
 /**
  * Stamp the session's fixer leases as seen working (see
- * `FixerLease.lastSeenAt`), in every checkout the call touches. The fixer's
- * own tool calls pass through this hook, which makes it the one place its
- * liveness is visible to the gates waiting on it.
+ * `FixerLease.lastSeenAt`), or as reported when the call is the fixer's
+ * `fixer-check` line (see `FixerLease.isReported`), in every checkout the call
+ * touches. The fixer's own tool calls pass through this hook, which makes it
+ * the one place its liveness is visible to the gates waiting on it.
  */
 function recordFixerHeartbeat(
   roots: readonly string[],
   sessionId: string,
   now: number,
+  isReport: boolean,
 ): void {
   const unique = new Set(roots.map((entry) => path.resolve(entry)));
   for (const root of unique) {
     const directory = stateDirectory(root);
     const leases = loadLeases(directory);
-    const next = withHeartbeat(leases, sessionId, now);
+    const next = isReport
+      ? withReport(leases, sessionId)
+      : withHeartbeat(leases, sessionId, now);
     if (next.some((lease, index) => lease !== leases[index])) {
       saveLeases(directory, next);
     }
@@ -2245,7 +2249,8 @@ function recordFixerHeartbeat(
  * Whether the scope-lock applies to this caller, given an open fix loop --
  * and, as a side effect, the bookkeeping that caller's identity proves: a
  * Codex `agent_id` settles how to read its absence for the rest of the
- * session, and a fixer's call is its heartbeat.
+ * session, and a fixer's call is its heartbeat, or its report when the call
+ * is its `fixer-check` line (decision 22).
  */
 function isConfinedCaller(
   input: HookInput,
@@ -2253,10 +2258,11 @@ function isConfinedCaller(
   repoRoot: string,
   roots: readonly string[],
   now: number,
+  scope: SessionScope,
 ): boolean {
   const sessionId = input.sessionId ?? 'default';
   if (isReportedFixer(input)) {
-    recordFixerHeartbeat(roots, sessionId, now);
+    recordFixerHeartbeat(roots, sessionId, now, isCheckLineCall(input, scope));
   }
   return isFixerCaller(
     input,
@@ -2324,10 +2330,22 @@ function capabilityDenial(
   if (!isCapabilityLocked(input, dialect, repoRoot, scope.active)) {
     return undefined;
   }
-  if (isShell && scope.checkLines.includes(input.command ?? '')) {
+  if (isCheckLineCall(input, scope)) {
     return undefined;
   }
   return capabilityReason(scope.checkLines);
+}
+
+/**
+ * Is this call a shell call whose command is STRICTLY one of
+ * `scope.checkLines`? The capability lock's one exemption, and the call that
+ * marks a fixer reported (decision 22).
+ */
+function isCheckLineCall(input: HookInput, scope: SessionScope): boolean {
+  return (
+    SHELL_TOOLS.test(input.toolName ?? '') &&
+    scope.checkLines.includes(input.command ?? '')
+  );
 }
 
 /**
@@ -2368,7 +2386,8 @@ async function scopeCheckCommand(
   // Every branch below is a FIXER lock, so a caller the host tells us is not
   // the fixer is left alone entirely.
   const isConfined =
-    scope.active && isConfinedCaller(input, dialect, repoRoot, roots, now);
+    scope.active &&
+    isConfinedCaller(input, dialect, repoRoot, roots, now, scope);
   const refusals: RefusalContext = {
     dependencies,
     dialect,
