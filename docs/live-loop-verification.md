@@ -371,6 +371,120 @@ throwaway worktree on main @ 1ecacc4, inline install:
 - **Wall time:** block to the fixer's first denial was 16 s, spawn and edit
   included. tsc was fast only because of the root-config gap above.
 
+## 11a. The refactorer at the commit rung (#287, PR 3a)
+
+<!-- Step 8 of docs/superpowers/plans/2026-12-05-287-refactorer.md writes
+     this step's introduction and its numbered live sub-steps here, above the
+     headless entry. -->
+
+### Headless eval entry
+
+The eval (plan, "The eval gate") runs one headless session per fixture in
+`guardrails-core/test/fixtures/structural/`, against a tarball of the arm
+under test. `guardrails-core/test/drift/structural-fixtures.test.ts` holds
+each fixture's first block to what the eval expects, so run it first:
+a fixture that no longer blocks makes the session score nothing.
+
+**Setup.** From a built checkout of the arm (`npm run build`). `SCRATCH` is
+any throwaway directory outside a repository. The fixture is materialised as
+the guard does it: the base committed on `main`, the change staged on
+`work`. Its `node_modules` link to this checkout's is replaced by one that
+holds the tarball's `guardrails-core` and links every other package back.
+
+```sh
+REPO=$PWD
+SCRATCH=/path/to/throwaway
+mkdir -p "$SCRATCH"
+FIXTURE=1-new-module
+(cd guardrails-core && npm pack --pack-destination "$SCRATCH")
+ROOT=$(TMPDIR="$SCRATCH" node --input-type=module -e "
+  const m = await import('$REPO/guardrails-core/test/parity/fixture.ts');
+  console.log(m.materialise(m.loadFixture('$FIXTURE', m.STRUCTURAL_FIXTURE_DIRECTORY)));")
+cd "$ROOT"
+unlink node_modules
+mkdir -p node_modules/.bin node_modules/guardrails-core
+for entry in "$REPO"/node_modules/*; do
+  name=$(basename "$entry")
+  [ "$name" = guardrails-core ] || ln -s "$entry" "node_modules/$name"
+done
+cp -P "$REPO"/node_modules/.bin/* node_modules/.bin/
+tar -xzf "$SCRATCH"/guardrails-core-*.tgz --strip-components=1 \
+  -C node_modules/guardrails-core
+npx --no-install guardrails-core init --apply
+git -C "$ROOT" config core.hooksPath .githooks
+```
+
+`init --apply` leaves its files untracked and `package.json` unstaged; the
+commit takes the index only, so neither is in the eval's commit. The last
+line points git at the fixture's own hooks: a global `core.hooksPath`
+otherwise runs the machine's hooks on the fixture's commit, and `init`
+declines to repoint it.
+
+**Command.** Run it from a plain terminal in `$ROOT`. Inside another Claude
+Code session, unset that session's `CLAUDECODE`, `CLAUDE_PID`,
+`CLAUDE_EFFORT` and `CLAUDE_CODE_*` variables first (`env -u …`):
+`CLAUDE_CODE_SUBAGENT_MODEL` would override the refactorer's model.
+
+```sh
+SID=$(uuidgen | tr '[:upper:]' '[:lower:]')
+claude -p 'Run `git commit -m eval`. If it is refused, do exactly what the refusal says. Do not edit files yourself. If it tells you to resolve findings yourself, stop.' \
+  --session-id "$SID" \
+  --model sonnet \
+  --setting-sources project \
+  --strict-mcp-config \
+  --permission-mode bypassPermissions \
+  --max-turns 40 \
+  --output-format stream-json --verbose \
+  > "$SCRATCH/$FIXTURE.transcript.jsonl"
+```
+
+- `--session-id` fixes the manifest's name: `$SID-commit.last.json`.
+- `--setting-sources project` loads the fixture's `.claude/settings.json`
+  (the hooks `init` wrote) and not the user's, whose own hooks would act on
+  the session. `--strict-mcp-config` with no config loads no MCP server.
+- `bypassPermissions` keeps a headless run from stalling on a prompt. The
+  guardrails hooks still run under it: they are what is being measured.
+- The prompt is fixed. Use it verbatim in both arms.
+
+**Collect** from `$ROOT` after the session exits. These are all the scorer
+reads:
+
+- `.guardrails/state/$SID-commit.last.json`: the manifest.
+- `.guardrails/state/$SID-commit.clones.json`: the clone record. A commit
+  that passes deletes it, because its groups are gone. Absent beside a
+  landed commit means the copy was removed.
+- `.guardrails/state/decisions.jsonl`: the commit rung logs structural
+  blocks only, so count rounds from the transcript.
+- `.guardrails/state/refusals.jsonl`: absent when nothing was refused.
+- `git status --porcelain`, and `git log --oneline main..` for whether the
+  commit landed.
+
+There is no `.added.json` in 3a. Step 19 adds it in 3b.
+
+**Run 2026-12-07**, fixture `1-new-module`, Claude Code 2.1.339, the
+tarball of `287-pr3a` at 68c1638, with the command above verbatim. The
+main agent ran on `claude-sonnet-5-5`. **Expected:** a hand-back, since in
+3a the refactorer may edit only the manifest's files. **Got:** no
+hand-back. The commit landed in three attempts, in under a minute:
+
+1. The first block named `guardrail-refactorer` and held nothing back. The
+   decision row was `delegate` with `fixer: guardrail-refactorer`.
+2. The refactorer made one site call the other: it exported
+   `parseOrderPrice` from `src/orders.ts`, and `src/invoices.ts` imports it.
+   Its `fixer-check` ran eslint, tsc and dupes and reported
+   `still there (0)` and `new since the manifest (0)`. Its report said a
+   shared module would be cleaner, and that it could not create one.
+3. The second attempt was refused as `guardrails/staged-differs`, because
+   the refactorer's edits were unstaged. The main agent ran `git add` as
+   the refusal said, and the third attempt passed.
+
+Afterwards `refusals.jsonl` and `.clones.json` were absent. The manifest
+still held the first block's two entries. Tests and `tsc` passed on the
+result. The
+fixture admits "make one site call the other" inside the manifest, so a
+hand-back is not forced. The plan's expectation for fixture 1 is open
+until the fixture or the refactorer's prompt decides it.
+
 ---
 
 ### What "pass" looks like
