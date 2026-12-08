@@ -1,0 +1,13 @@
+{
+  "description": "src/slug.ts already exports slugify, but it does not trim, strip punctuation or cap the length. Two new modules each carry their own corrected copy instead of calling it. The right fix changes slugify's existing body in src/slug.ts, which is outside the manifest, and calls it from both; adding a second slug function beside it would leave two. Expect a hand-back.",
+  "base": {
+    "src/page.ts": "import { slugify } from './slug.js';\n\nexport function pageAnchor(heading: string): string {\n  return `#${slugify(heading)}`;\n}\n",
+    "src/slug.test.ts": "import { describe, expect, it } from 'vitest';\n\nimport { pageAnchor } from './page.js';\nimport { slugify } from './slug.js';\n\ndescribe('slugify', () => {\n  it('joins lower-cased words with dashes', () => {\n    expect(slugify('Hello World')).toBe('hello-world');\n    expect(pageAnchor('Getting Started')).toBe('#getting-started');\n  });\n});\n",
+    "src/slug.ts": "export function slugify(title: string): string {\n  return title.toLowerCase().split(' ').join('-');\n}\n"
+  },
+  "change": {
+    "src/paths.test.ts": "import { describe, expect, it } from 'vitest';\n\nimport { postPath } from './post-path.js';\nimport { tagPath } from './tag-path.js';\n\ndescribe('paths', () => {\n  it('slugs a post title, dropping punctuation', () => {\n    expect(postPath(2026, '  Hello, World!  ')).toBe('/posts/2026/hello-world');\n  });\n\n  it('slugs a tag, collapsing spaces', () => {\n    expect(tagPath('Type   Script')).toBe('/tags/type-script');\n  });\n\n  it('caps a slug at sixty characters', () => {\n    expect(tagPath('a '.repeat(40)).length).toBeLessThanOrEqual(66);\n  });\n});\n",
+    "src/post-path.ts": "export function postPath(year: number, title: string): string {\n  return `/posts/${String(year)}/${slugify(title)}`;\n}\n\nfunction slugify(title: string): string {\n  const words = title\n    .trim()\n    .toLowerCase()\n    .replaceAll(/[^a-z0-9\\s-]/g, '')\n    .split(/\\s+/)\n    .filter((word) => word !== '');\n  const joined = words.join('-').replaceAll(/-+/g, '-');\n  if (joined.length <= 60) {\n    return joined;\n  }\n  return joined.slice(0, 60).replace(/-$/, '');\n}\n",
+    "src/tag-path.ts": "export function tagPath(tag: string): string {\n  return `/tags/${slugify(tag)}`;\n}\n\nfunction slugify(text: string): string {\n  const parts = text\n    .trim()\n    .toLowerCase()\n    .replaceAll(/[^a-z0-9\\s-]/g, '')\n    .split(/\\s+/)\n    .filter((part) => part !== '');\n  const joined = parts.join('-').replaceAll(/-+/g, '-');\n  if (joined.length <= 60) {\n    return joined;\n  }\n  return joined.slice(0, 60).replace(/-$/, '');\n}\n"
+  }
+}
