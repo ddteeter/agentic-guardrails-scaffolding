@@ -111,3 +111,33 @@ export function planManifest(input: {
   }
   return { kind: 'structural', fixer: structuralFixer, ...structural };
 }
+
+/**
+ * - `held-over`: the structural findings were handed back and the main agent
+ *   has had them, so the findings held behind them get the ladder: `entries`
+ *   are those, and `held` the structural findings still open.
+ */
+export type StopPlan =
+  ManifestPlan | (PlanEntries & { kind: 'held-over'; fixer?: undefined });
+
+/**
+ * What a Stop block's manifest holds (#287, decision 6): as `planManifest`,
+ * except that a handed-back loop does not hold the other findings back
+ * forever. Once the hand-back has blocked, the next firing on the same
+ * structural findings works through the rest.
+ */
+export function planStop(input: {
+  violations: readonly Violation[];
+  structuralFixer: string | undefined;
+  loop: StructuralLoop | undefined;
+}): StopPlan {
+  const plan = planManifest(input);
+  if (
+    plan.kind === 'handed-back' &&
+    plan.held.length > 0 &&
+    isStillHandedBack(plan.entries, input.loop)
+  ) {
+    return { kind: 'held-over', entries: plan.held, held: plan.entries };
+  }
+  return plan;
+}

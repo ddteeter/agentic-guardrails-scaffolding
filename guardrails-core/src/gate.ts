@@ -86,6 +86,7 @@ import {
 import {
   type ManifestPlan,
   planManifest,
+  planStop,
   type StructuralLoop,
 } from './structural-routing.js';
 import { fingerprintAgainstBase, treeFingerprint } from './tree-fingerprint.js';
@@ -1081,6 +1082,7 @@ async function stopGate(
   const directory = stateDirectory(repoRoot);
   const session = loadSession(directory, sessionId);
   const recurrence = loadRecurrence(directory);
+  const structuralLoop = loadStructuralLoop(directory, sessionId);
 
   const snapshotPath = snapshotFile(directory, sessionId);
   const isHadSnapshot = existsSync(snapshotPath);
@@ -1108,6 +1110,7 @@ async function stopGate(
         message: unreadableDiffMessage(diff.unreadable),
         nextSession: session,
         nextRecurrence: recurrence,
+        nextStructuralLoop: structuralLoop,
         log,
       },
       auditFindings: [],
@@ -1197,11 +1200,14 @@ async function stopGate(
     options.stacks,
   );
 
-  writeViolations(
-    directory,
-    sessionId,
-    stopManifestEntries(combined, config.structuralFixer),
-  );
+  // Which findings this block hands over (#287); the rest wait. `decideGate`
+  // plans the same from the same input.
+  const { entries } = planStop({
+    violations: combined,
+    structuralFixer: config.structuralFixer,
+    loop: structuralLoop,
+  });
+  writeViolations(directory, sessionId, entries);
 
   // Resolved BEFORE the decision, because the overlap is one of its inputs: a
   // commit-rung fixer already editing these files is the one fact that turns
@@ -1210,7 +1216,7 @@ async function stopGate(
     directory,
     `stop:${sessionId}`,
     manifestPath,
-    combined,
+    entries,
   );
 
   const decision = decideGate({
@@ -1221,9 +1227,11 @@ async function stopGate(
     config,
     isRetry: options.isRetry,
     leaseOverlap: cycle.overlap,
+    structuralLoop,
   });
 
   saveSession(directory, sessionId, decision.nextSession);
+  saveStructuralLoop(directory, sessionId, decision.nextStructuralLoop);
   saveRecurrence(directory, decision.nextRecurrence);
   // The durable half of the memory (#83). `decideGate` computes the outcome,
   // the fixer it named and the delta and returns them; writing them is this
@@ -1387,24 +1395,6 @@ function isRememberedPass(
     remembered?.fingerprint === pass.fingerprint &&
     remembered.base === pass.base
   );
-}
-
-/**
- * What a Stop block's manifest holds: its `clone-reshaped` findings when it
- * has any, which go to the main agent while the rest wait for the next
- * attempt (#287); otherwise everything. Structural findings are not
- * sequenced at this rung yet, so they stay with the rest.
- */
-function stopManifestEntries(
-  combined: readonly Violation[],
-  structuralFixer: string | undefined,
-): readonly Violation[] {
-  const plan = planManifest({
-    violations: combined,
-    structuralFixer,
-    loop: undefined,
-  });
-  return plan.kind === 'reshaped' ? plan.entries : combined;
 }
 
 /**
@@ -1609,6 +1599,7 @@ function logStructuralBlock(
       entries: row.plan.entries,
       waiting: row.plan.held.length,
       stalled: row.stalled,
+      attempt: 0,
     }),
   });
 }

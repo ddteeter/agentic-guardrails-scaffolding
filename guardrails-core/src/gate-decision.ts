@@ -30,7 +30,12 @@ import {
   violationKey,
   violationKeys,
 } from './state.js';
-import { DUPLICATION_EXITS } from './structural-routing.js';
+import {
+  DUPLICATION_EXITS,
+  planStop,
+  type StopPlan,
+  type StructuralLoop,
+} from './structural-routing.js';
 import {
   CLONE_RESHAPED_RULE,
   DUPLICATION_RULE,
@@ -79,6 +84,12 @@ export interface GateInput {
    * invisible to it. See `FixerLease`.
    */
   leaseOverlap?: LeaseOverlap | undefined;
+  /**
+   * The structural loop this manifest is in (#287), loaded by the caller:
+   * whether its structural findings are with the refactorer or already
+   * handed back. Absent when none is open.
+   */
+  structuralLoop?: StructuralLoop | undefined;
 }
 
 export type GateOutcome = 'clean' | 'delegate' | 'escalate' | 'release';
@@ -144,6 +155,10 @@ export interface GateDecision {
   fixerAgent?: string | undefined;
   nextSession: SessionState;
   nextRecurrence: RecurrenceCounts;
+  /**
+  The structural loop to save, or `undefined` to delete it (#287).
+  */
+  nextStructuralLoop?: StructuralLoop | undefined;
   /**
   One row for the decision log — see `GateLogEntry`.
   */
@@ -588,13 +603,19 @@ interface LogEntryInput {
   fixer?: string | undefined;
   delta?: ViolationDelta | undefined;
   stalled?: boolean;
+  /**
+  How many findings were held back behind a structural one (#287).
+  */
+  waiting?: number;
 }
 
 /**
-One decision log row, built from what this firing already knows.
-*/
+ * One decision log row, built from what this firing already knows. `waiting`
+ * is written only when something was held back, so a row from before #287
+ * reads the same.
+ */
 function logEntry(input: LogEntryInput): GateLogEntry {
-  return {
+  const entry = {
     outcome: input.outcome,
     fixer: input.fixer,
     attempt: input.attempt,
@@ -604,12 +625,15 @@ function logEntry(input: LogEntryInput): GateLogEntry {
     resolved: input.delta?.resolved.length ?? 0,
     stalled: input.stalled ?? false,
   };
+  const waiting = input.waiting ?? 0;
+  return waiting > 0 ? { ...entry, waiting } : entry;
 }
 
 /**
  * The row for a block whose manifest carries a structural finding (#287):
  * delegated to the refactorer or handed to the main agent, with how many
- * other findings it held back when it held any.
+ * other findings it held back when it held any. The commit rung charges no
+ * attempt; Stop passes the one its ladder reached.
  */
 export function sequencedLogEntry(input: {
   outcome: 'delegate' | 'escalate';
@@ -617,15 +641,10 @@ export function sequencedLogEntry(input: {
   entries: readonly Violation[];
   waiting: number;
   stalled: boolean;
+  attempt: number;
+  delta?: ViolationDelta | undefined;
 }): GateLogEntry {
-  const entry = logEntry({
-    outcome: input.outcome,
-    violations: input.entries,
-    attempt: 0,
-    fixer: input.fixer,
-    stalled: input.stalled,
-  });
-  return input.waiting > 0 ? { ...entry, waiting: input.waiting } : entry;
+  return logEntry({ ...input, violations: input.entries });
 }
 
 /**
@@ -697,6 +716,7 @@ function releaseDecision(input: GateInput): GateDecision {
     }),
     nextSession: session,
     nextRecurrence: input.recurrence,
+    nextStructuralLoop: input.structuralLoop,
     log: logEntry({
       outcome: 'release',
       violations,
@@ -743,6 +763,7 @@ function cloneReshapedDecision(input: GateInput): GateDecision | undefined {
       `Then try to stop again.`,
     nextSession: { ...session, escalated: false },
     nextRecurrence: input.recurrence,
+    nextStructuralLoop: input.structuralLoop,
     log: logEntry({
       outcome: 'escalate',
       violations,
@@ -763,16 +784,156 @@ function beforeTheLadder(input: GateInput): GateDecision | undefined {
   return cloneReshapedDecision(input);
 }
 
-export function decideGate(input: GateInput): GateDecision {
+/**
+ * A fresh ladder for a new phase of the fix loop (#287, decision 6): no
+ * attempts spent, and no previous manifest to measure a delta or a stall
+ * against, since the last one held different findings.
+ */
+function freshLadder(session: SessionState): SessionState {
   const {
-    violations,
-    session,
-    recurrence,
-    manifestPath,
-    config,
-    isRetry = false,
-    leaseOverlap,
-  } = input;
+    lastViolationDigest: _digest,
+    lastViolationKeys: _keys,
+    ...fresh
+  } = resetAttempts(session);
+  return fresh;
+}
+
+/**
+ * What a Stop pointer adds for the findings a structural block held back, or
+ * '' when it held none.
+ */
+function heldNote(waiting: number): string {
+  return waiting === 0
+    ? ''
+    : ` ${String(waiting)} other finding(s) are held back and will be ` +
+        `reported on a later attempt.`;
+}
+
+/**
+What the ladder runs over this firing, and what it adds for #287.
+*/
+interface LadderRoute {
+  /**
+  What the manifest holds.
+  */
+  violations: readonly Violation[];
+  /**
+  The session the ladder starts from: a new phase starts it afresh.
+  */
+  session: SessionState;
+  /**
+  The fixer named at every attempt, instead of the tier's.
+  */
+  fixerAgent: string | undefined;
+  /**
+  Appended to the delegate pointer.
+  */
+  note: string;
+  waiting: number;
+  nextStructuralLoop: StructuralLoop | undefined;
+  /**
+  A spent ladder hands these back to the main agent, the refactorer's.
+  */
+  isStructural: boolean;
+}
+
+/**
+ * The ladder for a plan that runs one (#287): the structural findings, for
+ * the refactorer; the findings held behind a handed-back loop; or everything.
+ * A phase that opens or closes here restarts the ladder (decision 6a).
+ */
+function ladderRoute(
+  input: GateInput,
+  plan: Exclude<StopPlan, { kind: 'handed-back' }>,
+): LadderRoute {
+  const { session, structuralLoop } = input;
+  if (plan.kind === 'structural') {
+    const isOpening =
+      structuralLoop === undefined || structuralLoop.isHandedBack;
+    return {
+      violations: plan.entries,
+      session: isOpening ? freshLadder(session) : session,
+      fixerAgent: plan.fixer,
+      note: heldNote(plan.held.length),
+      waiting: plan.held.length,
+      nextStructuralLoop: {
+        digest: violationDigest(plan.entries),
+        isHandedBack: false,
+      },
+      isStructural: true,
+    };
+  }
+  if (plan.kind === 'held-over') {
+    return {
+      violations: plan.entries,
+      session,
+      fixerAgent: undefined,
+      note:
+        ` ${String(plan.held.length)} duplication finding(s) handed over ` +
+        `earlier are still open.`,
+      waiting: 0,
+      nextStructuralLoop: structuralLoop,
+      isStructural: false,
+    };
+  }
+  return {
+    violations: plan.entries,
+    session: structuralLoop === undefined ? session : freshLadder(session),
+    fixerAgent: undefined,
+    note: '',
+    waiting: 0,
+    nextStructuralLoop: undefined,
+    isStructural: false,
+  };
+}
+
+/**
+What a hand-back of structural findings to the main agent is decided from.
+*/
+interface HandBack {
+  entries: readonly Violation[];
+  held: number;
+  session: SessionState;
+  nextRecurrence: RecurrenceCounts;
+  attempt: number;
+  stalled: boolean;
+  delta?: ViolationDelta | undefined;
+}
+
+/**
+ * Structural findings go to the main agent (#287): the refactorer's ladder
+ * is spent on them, or this host offers none, or they were handed back
+ * before. No fixer is named. The held findings get a fresh ladder next
+ * (decision 6a); only when nothing is held is the session escalated, so the
+ * retry releases as a spent ladder's does (decision 6b).
+ */
+function handBackDecision(input: GateInput, hand: HandBack): GateDecision {
+  return {
+    outcome: 'escalate',
+    block: true,
+    message:
+      structuralHandBackPointer(hand.entries.length, input.manifestPath) +
+      `${heldNote(hand.held)} Then try to stop again.`,
+    nextSession: { ...freshLadder(hand.session), escalated: hand.held === 0 },
+    nextRecurrence: hand.nextRecurrence,
+    nextStructuralLoop: {
+      digest: violationDigest(hand.entries),
+      isHandedBack: true,
+    },
+    log: sequencedLogEntry({
+      outcome: 'escalate',
+      fixer: undefined,
+      entries: hand.entries,
+      waiting: hand.held,
+      stalled: hand.stalled,
+      attempt: hand.attempt,
+      delta: hand.delta,
+    }),
+  };
+}
+
+export function decideGate(input: GateInput): GateDecision {
+  const { violations, session, recurrence } = input;
 
   if (!hasErrors(violations)) {
     return {
@@ -781,6 +942,7 @@ export function decideGate(input: GateInput): GateDecision {
       message: '',
       nextSession: { ...resetAttempts(session), escalated: false },
       nextRecurrence: recurrence,
+      nextStructuralLoop: undefined,
       log: logEntry({ outcome: 'clean', violations, attempt: 0 }),
     };
   }
@@ -789,6 +951,34 @@ export function decideGate(input: GateInput): GateDecision {
   if (early !== undefined) {
     return early;
   }
+
+  const plan = planStop({
+    violations,
+    structuralFixer: input.config.structuralFixer,
+    loop: input.structuralLoop,
+  });
+  if (plan.kind === 'handed-back') {
+    return handBackDecision(input, {
+      entries: plan.entries,
+      held: plan.held.length,
+      session,
+      nextRecurrence: recurrence,
+      attempt: 0,
+      stalled: input.structuralLoop?.digest === violationDigest(plan.entries),
+    });
+  }
+  return ladderDecision(input, ladderRoute(input, plan));
+}
+
+function ladderDecision(input: GateInput, route: LadderRoute): GateDecision {
+  const {
+    recurrence,
+    manifestPath,
+    config,
+    isRetry = false,
+    leaseOverlap,
+  } = input;
+  const { violations, session } = route;
 
   // A later user turn gets a fresh bounded attempt rather than permanently
   // disabling the Stop gate after one hard case.
@@ -799,7 +989,7 @@ export function decideGate(input: GateInput): GateDecision {
   // measure separate turns, so only the host's first Stop tallies the rule.
   const tallied = isRetry
     ? activeSession
-    : recordViolations(activeSession, violations);
+    : recordViolations(activeSession, input.violations);
 
   // What the PREVIOUS attempt did, not merely that it changed something (#81).
   // Absent on a first block, and on a session written before the identities
@@ -826,20 +1016,36 @@ export function decideGate(input: GateInput): GateDecision {
   );
   const additionalContext = buildContext(crossed, corrected, graduation);
 
-  const isLoose = violations.some((violation) => config.isLoose?.(violation));
-  // A regression routes to the thorough tier immediately, whatever the attempt
-  // or the rule class: the fast tier has already damaged this tree once.
-  const fixerAgent =
-    isLoose || regression !== undefined || attempt >= config.maxAttempts
-      ? config.thoroughFixer
-      : config.fastFixer;
-
   // Identical manifest on a retry means no fixer edit has landed yet. Read by
   // BOTH exits below: `unchangedPointer` on the delegate path, and the
   // in-flight caveat on the escalate path. See `unchangedPointer` and
   // `escalationPointer`.
   const digest = violationDigest(violations);
   const isStalled = isRetry && session.lastViolationDigest === digest;
+
+  if (attempt > config.maxAttempts && route.isStructural) {
+    return withOptional(
+      handBackDecision(input, {
+        entries: violations,
+        held: route.waiting,
+        session: corrected,
+        nextRecurrence,
+        attempt,
+        stalled: isStalled,
+        delta,
+      }),
+      { additionalContext },
+    );
+  }
+
+  const isLoose = violations.some((violation) => config.isLoose?.(violation));
+  // A regression routes to the thorough tier immediately, whatever the attempt
+  // or the rule class: the fast tier has already damaged this tree once.
+  const fixerAgent =
+    route.fixerAgent ??
+    (isLoose || regression !== undefined || attempt >= config.maxAttempts
+      ? config.thoroughFixer
+      : config.fastFixer);
 
   if (attempt > config.maxAttempts) {
     return withOptional(
@@ -854,6 +1060,7 @@ export function decideGate(input: GateInput): GateDecision {
         }),
         nextSession: { ...resetAttempts(corrected), escalated: true },
         nextRecurrence,
+        nextStructuralLoop: route.nextStructuralLoop,
         log: logEntry({
           outcome: 'escalate',
           violations,
@@ -870,20 +1077,22 @@ export function decideGate(input: GateInput): GateDecision {
     {
       outcome: 'delegate',
       block: true,
-      message: delegatePointer({
-        violations,
-        manifestPath,
-        fixerAgent,
-        isStalled,
-        regression,
-        overlap: leaseOverlap,
-      }),
+      message:
+        delegatePointer({
+          violations,
+          manifestPath,
+          fixerAgent,
+          isStalled,
+          regression,
+          overlap: leaseOverlap,
+        }) + route.note,
       nextSession: {
         ...corrected,
         lastViolationDigest: digest,
         lastViolationKeys: violationKeys(violations),
       },
       nextRecurrence,
+      nextStructuralLoop: route.nextStructuralLoop,
       log: logEntry({
         outcome: 'delegate',
         violations,
@@ -891,6 +1100,7 @@ export function decideGate(input: GateInput): GateDecision {
         fixer: fixerAgent,
         delta,
         stalled: isStalled,
+        waiting: route.waiting,
       }),
     },
     { additionalContext, fixerAgent },

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { violationDigest } from '../src/state.js';
 import {
   planManifest,
+  planStop,
   type StructuralLoop,
 } from '../src/structural-routing.js';
 import {
@@ -198,5 +199,65 @@ describe('planManifest', () => {
       entries: [finding],
       held: [other],
     });
+  });
+});
+
+describe('planStop', () => {
+  it.each<{
+    name: string;
+    violations: Violation[];
+    structuralFixer: string | undefined;
+    loop: StructuralLoop | undefined;
+    kind: string;
+    entries: Violation[];
+    held: Violation[];
+  }>([
+    {
+      name: 'a handed-back loop with findings held gives the ladder those',
+      violations: [clone, other],
+      structuralFixer: refactorer,
+      loop: loopOver([clone], true),
+      kind: 'held-over',
+      entries: [other],
+      held: [clone],
+    },
+    {
+      name: 'the same with no refactorer offered',
+      violations: [clone, other],
+      structuralFixer: undefined,
+      loop: loopOver([clone], true),
+      kind: 'held-over',
+      entries: [other],
+      held: [clone],
+    },
+    {
+      name: 'a first hand-back, with no refactorer offered, stays a hand-back',
+      violations: [clone, other],
+      structuralFixer: undefined,
+      loop: undefined,
+      kind: 'handed-back',
+      entries: [clone],
+      held: [other],
+    },
+    {
+      name: 'a handed-back loop with nothing held stays a hand-back',
+      violations: [clone],
+      structuralFixer: refactorer,
+      loop: loopOver([clone], true),
+      kind: 'handed-back',
+      entries: [clone],
+      held: [],
+    },
+    {
+      name: 'a reshaped plan is never held over, whatever the loop matches',
+      violations: [reshaped, other],
+      structuralFixer: refactorer,
+      loop: loopOver([reshaped], true),
+      kind: 'reshaped',
+      entries: [reshaped],
+      held: [other],
+    },
+  ])('$name', ({ name: _name, kind, entries, held, ...input }) => {
+    expect(planStop(input)).toMatchObject({ kind, entries, held });
   });
 });

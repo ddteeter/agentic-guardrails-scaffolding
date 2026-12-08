@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decideGate,
   leaseWaitNote,
+  structuralHandBackPointer,
   type GateConfig,
   type GateDecision,
 } from '../src/gate-decision.js';
@@ -122,26 +123,40 @@ describe('decideGate — delegate', () => {
  * files the manifest names, so it put the shared helper inside one adapter:
  * green, and a dependency pointing the wrong way.
  */
-describe('decideGate — a manifest with duplication findings', () => {
-  const EXTRACTION_IS_YOURS =
-    ' 2 of them are duplication findings (fallow/code-duplication): where ' +
-    'the fix is a NEW module that both copies import, that extraction is ' +
-    "yours to do, not the fixer's. It may edit only the files the manifest " +
-    'names, so it would put the shared code inside one of them, a ' +
-    'dependency pointing the wrong way.';
+const EXTRACTION_IS_YOURS =
+  ' 2 of them are duplication findings (fallow/code-duplication): where ' +
+  'the fix is a NEW module that both copies import, that extraction is ' +
+  "yours to do, not the fixer's. It may edit only the files the manifest " +
+  'names, so it would put the shared code inside one of them, a ' +
+  'dependency pointing the wrong way.';
 
-  const duplicated = [
-    v({ ruleId: 'fallow/code-duplication', file: 'src/a.ts', line: 3 }),
-    v({ ruleId: 'no-console', file: 'src/a.ts', line: 9 }),
-    v({ ruleId: 'fallow/code-duplication', file: 'src/b.ts', line: 3 }),
-  ];
+/**
+A host offered the refactorer, as Claude Code is (#287).
+*/
+const refactoring: GateConfig = {
+  ...config,
+  structuralFixer: 'guardrail-refactorer',
+};
+
+/**
+Two copies of one block: a structural finding pair.
+*/
+const clones = [
+  v({ ruleId: 'fallow/code-duplication', file: 'src/a.ts', line: 3 }),
+  v({ ruleId: 'fallow/code-duplication', file: 'src/b.ts', line: 3 }),
+];
+
+describe('decideGate — a manifest with duplication findings', () => {
+  const duplicated = clones;
 
   it("says the extraction is the main agent's, after the pointer", () => {
-    const decision = decideGate(input({ violations: duplicated }));
+    const decision = decideGate(
+      input({ violations: duplicated, config: refactoring }),
+    );
     expect(decision.message).toBe(
-      `3 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
-        'Spawn the guardrail-fixer subagent and give it that path to fix. ' +
-        `Then try to stop again.${CHECK_NOTE}${EXTRACTION_IS_YOURS}`,
+      `2 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
+        'Spawn the guardrail-refactorer subagent and give it that path to ' +
+        `fix. Then try to stop again.${CHECK_NOTE}${EXTRACTION_IS_YOURS}`,
     );
   });
 
@@ -155,10 +170,15 @@ describe('decideGate — a manifest with duplication findings', () => {
   });
 
   it('says it after a regression pointer too, which also orders a spawn', () => {
-    const before = [v({ ruleId: 'no-console', file: 'src/a.ts', line: 9 })];
+    const before = clones.slice(0, 1);
     const decision = decideGate(
       input({
         violations: duplicated,
+        config: refactoring,
+        structuralLoop: {
+          digest: violationDigest(before),
+          isHandedBack: false,
+        },
         isRetry: true,
         session: {
           attempts: 1,
@@ -181,6 +201,11 @@ describe('decideGate — a manifest with duplication findings', () => {
     const decision = decideGate(
       input({
         violations: duplicated,
+        config: refactoring,
+        structuralLoop: {
+          digest: violationDigest(duplicated),
+          isHandedBack: false,
+        },
         isRetry: true,
         session: {
           attempts: 1,
@@ -199,6 +224,7 @@ describe('decideGate — a manifest with duplication findings', () => {
     const decision = decideGate(
       input({
         violations: duplicated,
+        config: refactoring,
         leaseOverlap: {
           owner: 'commit:sid-commit',
           manifestPath: '.guardrails/state/sid-commit.last.json',
@@ -1149,5 +1175,333 @@ describe('decideGate — the fixer-check line rides on spawn pointers (#287)', (
       input({ manifestPath: '.guardrails/state/a b.last.json' }),
     );
     expect(decision.message).toMatch(/Then try to stop again\.$/);
+  });
+});
+
+/**
+ * #287, step 7: at Stop a structural finding goes to the refactorer first,
+ * and the other findings wait (decision 6).
+ */
+describe('decideGate — a structural finding is sequenced behind the refactorer (#287)', () => {
+  const other = v({ ruleId: 'no-console', file: 'src/c.ts', line: 9 });
+  const mixed = [...clones, other];
+  const opened = { digest: violationDigest(clones), isHandedBack: false };
+  const HELD =
+    ' 1 other finding(s) are held back and will be reported on a later ' +
+    'attempt.';
+
+  function sequenced(
+    overrides: Partial<Parameters<typeof decideGate>[0]> = {},
+  ): GateDecision {
+    return decideGate(
+      input({ violations: mixed, config: refactoring, ...overrides }),
+    );
+  }
+
+  /**
+  The structural ladder spent on `violations`: the firing past the last attempt.
+  */
+  function spent(violations: Violation[] = mixed): GateDecision {
+    return sequenced({
+      violations,
+      isRetry: true,
+      structuralLoop: opened,
+      session: {
+        ...createSession(),
+        attempts: 3,
+        lastViolationDigest: violationDigest(clones),
+        lastViolationKeys: violationKeys(clones),
+      },
+    });
+  }
+
+  it('names the refactorer on attempt 1 for the structural findings only', () => {
+    const decision = sequenced();
+
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.fixerAgent).toBe('guardrail-refactorer');
+    expect(decision.message).toBe(
+      `2 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
+        'Spawn the guardrail-refactorer subagent and give it that path to ' +
+        `fix. Then try to stop again.${CHECK_NOTE}${EXTRACTION_IS_YOURS}` +
+        HELD,
+    );
+    expect(decision.log).toEqual({
+      outcome: 'delegate',
+      fixer: 'guardrail-refactorer',
+      attempt: 1,
+      violations: 2,
+      rules: { 'fallow/code-duplication': 2 },
+      introduced: 0,
+      resolved: 0,
+      stalled: false,
+      waiting: 1,
+    });
+    expect(decision.nextSession.lastViolationKeys).toEqual(
+      violationKeys(clones),
+    );
+    expect(decision.nextStructuralLoop).toEqual(opened);
+  });
+
+  it.each([1, 2])(
+    'names the refactorer at attempt %i + 1, past the fast tier',
+    (attempts) => {
+      const decision = sequenced({
+        structuralLoop: opened,
+        session: { ...createSession(), attempts },
+      });
+
+      expect(decision.fixerAgent).toBe('guardrail-refactorer');
+      expect(decision.log.attempt).toBe(attempts + 1);
+    },
+  );
+
+  it('says nothing is held back when the structural findings are all there is', () => {
+    const decision = sequenced({ violations: clones });
+
+    expect(decision.message).not.toContain('held back');
+    expect(decision.log.waiting).toBeUndefined();
+  });
+
+  it('asks an unchanged retry to wait for the refactorer', () => {
+    const first = sequenced();
+
+    const retry = sequenced({
+      isRetry: true,
+      session: first.nextSession,
+      structuralLoop: first.nextStructuralLoop,
+    });
+
+    expect(retry.message).toBe(
+      `2 guardrail violation(s) in ${manifestPath} — UNCHANGED since the ` +
+        'last block. Do NOT read it, and do NOT spawn another fixer yet: a ' +
+        'guardrail-refactorer you already spawned is most likely still ' +
+        'running. Wait for it to report, then try to stop again. Only if it ' +
+        'has already finished and changed nothing should you spawn a fresh ' +
+        `guardrail-refactorer against that path.${HELD}`,
+    );
+    expect(retry.log.stalled).toBe(true);
+    expect(retry.log.attempt).toBe(2);
+  });
+
+  it('restarts the ladder when the structural phase opens mid-loop', () => {
+    const decision = sequenced({
+      isRetry: true,
+      session: {
+        ...createSession(),
+        attempts: 2,
+        lastViolationDigest: violationDigest([other]),
+        lastViolationKeys: violationKeys([other]),
+      },
+    });
+
+    expect(decision.log.attempt).toBe(1);
+    expect(decision.log.introduced).toBe(0);
+    expect(decision.log.resolved).toBe(0);
+  });
+
+  it('restarts the ladder for changed findings after a hand-back', () => {
+    const decision = sequenced({
+      structuralLoop: { digest: 'an earlier set', isHandedBack: true },
+      session: { ...createSession(), attempts: 2 },
+    });
+
+    expect(decision.fixerAgent).toBe('guardrail-refactorer');
+    expect(decision.log.attempt).toBe(1);
+  });
+
+  it('hands a spent ladder back with no fixer, holding the others', () => {
+    const decision = spent();
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.block).toBe(true);
+    expect(decision.fixerAgent).toBeUndefined();
+    expect(decision.message).toBe(
+      `${structuralHandBackPointer(2, manifestPath)}${HELD} Then try to ` +
+        'stop again.',
+    );
+    expect(decision.nextStructuralLoop).toEqual({
+      ...opened,
+      isHandedBack: true,
+    });
+    expect(decision.nextSession).toEqual({
+      ...createSession(),
+      attempts: 0,
+      forgivenAttempts: 0,
+      escalated: false,
+      lastViolationDigest: undefined,
+      lastViolationKeys: undefined,
+    });
+    expect(decision.log).toEqual({
+      outcome: 'escalate',
+      fixer: undefined,
+      attempt: 4,
+      violations: 2,
+      rules: { 'fallow/code-duplication': 2 },
+      introduced: 0,
+      resolved: 0,
+      stalled: true,
+      waiting: 1,
+    });
+  });
+
+  it('keeps the recurrence correction on the hand-back', () => {
+    // A first Stop of the turn tallies the rule: 2 prior turns + this one.
+    const decision = sequenced({
+      structuralLoop: opened,
+      session: {
+        ...createSession(),
+        attempts: 3,
+        ruleCounts: { 'fallow/code-duplication': 2 },
+      },
+    });
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.fixerAgent).toBeUndefined();
+    expect(decision.additionalContext).toContain('fallow/code-duplication');
+    expect(decision.additionalContext).toContain('3 separate turns');
+  });
+
+  it('marks the session escalated when nothing is held', () => {
+    expect(spent(clones).nextSession.escalated).toBe(true);
+  });
+
+  it('delegates the held findings next, at attempt 1, and does not release', () => {
+    const handBack = spent();
+
+    const retry = sequenced({
+      isRetry: true,
+      session: handBack.nextSession,
+      structuralLoop: handBack.nextStructuralLoop,
+    });
+
+    expect(retry.outcome).toBe('delegate');
+    expect(retry.fixerAgent).toBe('guardrail-fixer');
+    expect(retry.message).toBe(
+      `1 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
+        'Spawn the guardrail-fixer subagent and give it that path to fix. ' +
+        `Then try to stop again.${CHECK_NOTE} 2 duplication finding(s) ` +
+        'handed over earlier are still open.',
+    );
+    expect(retry.log).toMatchObject({
+      attempt: 1,
+      violations: 1,
+      introduced: 0,
+      resolved: 0,
+    });
+    expect(retry.log.waiting).toBeUndefined();
+    expect(retry.nextStructuralLoop).toEqual(handBack.nextStructuralLoop);
+  });
+
+  it('escalates the held findings as usual once their own ladder is spent', () => {
+    const handBack = spent();
+
+    const decision = sequenced({
+      isRetry: true,
+      session: { ...handBack.nextSession, attempts: 3 },
+      structuralLoop: handBack.nextStructuralLoop,
+    });
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message).toContain('1 violation(s) survived the fix loop');
+    expect(decision.nextSession.escalated).toBe(true);
+    expect(decision.nextStructuralLoop).toEqual(handBack.nextStructuralLoop);
+  });
+
+  it('releases the retry after a hand-back that held nothing', () => {
+    const handBack = spent(clones);
+
+    const retry = sequenced({
+      violations: clones,
+      isRetry: true,
+      session: handBack.nextSession,
+      structuralLoop: handBack.nextStructuralLoop,
+    });
+
+    expect(retry.outcome).toBe('release');
+    expect(retry.block).toBe(false);
+    expect(retry.nextStructuralLoop).toEqual(handBack.nextStructuralLoop);
+  });
+
+  it('blocks a later turn once more on a hand-back that held nothing', () => {
+    const handBack = spent(clones);
+
+    const later = sequenced({
+      violations: clones,
+      session: handBack.nextSession,
+      structuralLoop: handBack.nextStructuralLoop,
+    });
+
+    expect(later.outcome).toBe('escalate');
+    expect(later.message).toBe(
+      `${structuralHandBackPointer(2, manifestPath)} Then try to stop again.`,
+    );
+    expect(later.nextSession.escalated).toBe(true);
+    expect(later.log.stalled).toBe(true);
+  });
+
+  it('ends the phase when the structural findings are gone: no delta, a fresh count', () => {
+    const decision = sequenced({
+      violations: [other],
+      isRetry: true,
+      structuralLoop: opened,
+      session: {
+        ...createSession(),
+        attempts: 2,
+        lastViolationDigest: violationDigest(clones),
+        lastViolationKeys: violationKeys(clones),
+      },
+    });
+
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.fixerAgent).toBe('guardrail-fixer');
+    expect(decision.log).toMatchObject({
+      attempt: 1,
+      introduced: 0,
+      resolved: 0,
+      stalled: false,
+    });
+    expect(decision.nextStructuralLoop).toBeUndefined();
+  });
+
+  it('forgets the loop on a clean stop', () => {
+    expect(
+      sequenced({ violations: [], structuralLoop: opened }).nextStructuralLoop,
+    ).toBeUndefined();
+  });
+
+  it('lets clone-reshaped go first, leaving the loop as it was', () => {
+    const decision = sequenced({
+      violations: [
+        v({ ruleId: 'guardrails/clone-reshaped', tool: 'dupes' }),
+        ...clones,
+      ],
+      structuralLoop: opened,
+    });
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message).toContain('guardrails/clone-reshaped finding(s)');
+    expect(decision.nextStructuralLoop).toEqual(opened);
+  });
+
+  it('hands back at once, charging no attempt, where no refactorer is offered', () => {
+    const decision = sequenced({
+      config,
+      session: { ...createSession(), attempts: 2 },
+    });
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.fixerAgent).toBeUndefined();
+    expect(decision.message).toBe(
+      `${structuralHandBackPointer(2, manifestPath)}${HELD} Then try to ` +
+        'stop again.',
+    );
+    expect(decision.log.attempt).toBe(0);
+    expect(decision.log.stalled).toBe(false);
+    expect(decision.nextSession.attempts).toBe(0);
+    expect(decision.nextStructuralLoop).toEqual({
+      ...opened,
+      isHandedBack: true,
+    });
   });
 });
