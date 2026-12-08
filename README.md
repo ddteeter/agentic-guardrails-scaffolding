@@ -98,6 +98,7 @@ main agent finishes turn
         6. else          → block with TERSE pointer: "N violations at <path>.
                             Do NOT read it. Spawn the guardrail-fixer subagent."
         7. rule crossed recurrence threshold → attach a behavioral correction
+        (duplicated code goes first, alone, to guardrail-refactorer; the rest wait)
    └─ main agent spawns guardrail-fixer (restricted: Read/Edit/Write, no fan-out)
         reads the manifest, fixes, returns one line
    └─ main agent tries to stop again → gate re-runs verify (never trusts the fixer)

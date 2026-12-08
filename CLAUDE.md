@@ -17,8 +17,10 @@ this before editing.
 When the Stop-gate blocks you:
 
 - **Do NOT read the manifest file.** Follow the pointer: spawn the named fixer
-  subagent (`guardrail-fixer` / `guardrail-fixer-thorough`) and give it the
-  manifest path, then try to stop again. The gate re-verifies the fix.
+  subagent (`guardrail-fixer` / `guardrail-fixer-thorough`, or
+  `guardrail-refactorer` for duplicated code) and give it the manifest path,
+  then try to stop again. The gate re-verifies the fix. When a pointer hands
+  findings back to you instead, resolve them yourself and spawn no fixer.
 - Never satisfy the gate by weakening it (suppressions, casts, `.skip`, removing
   assertions) — the diff-auditor and re-verify will catch it.
 

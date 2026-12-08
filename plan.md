@@ -429,6 +429,34 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **Duplicated code goes to a refactorer first (#287 PR 3a, 2026-12-07).**
+  A block holding a `fallow/code-duplication` finding hands over those
+  findings only, to `guardrail-refactorer` (Claude and Codex; config key
+  `structuralFixer`), and the pointer and the decision log count the
+  findings held back. The refactorer may delete the copy but edit only the
+  manifest's files, and must run `fixer-check` before it reports. At the
+  commit rung an unchanged set goes to the main agent and stays there while
+  unchanged; at Stop the refactorer gets the attempt ladder. Copilot is
+  offered none, and the fixer prompts lose their clone text except for
+  `jscpd/code-duplication`. Plan:
+  `docs/superpowers/plans/2026-12-05-287-refactorer.md`. Open:
+  - Live step 11a has not been run (`docs/live-loop-verification.md`). It
+    needs a fresh session after merge.
+  - In 3a the refactorer cannot create a module, so it removes a copy by
+    having one sibling call the other (decision 21). 3b's add-only grant
+    lets it extract.
+  - **Found while writing 11a:** a refactorer that changed nothing and
+    reported still counts as working for 5 minutes after its last tool
+    call (decision 5 reads the lease heartbeat, and nothing clears it when
+    the subagent stops). A commit retried inside that window is told to
+    wait for it instead of being handed back, so an agent that retries at
+    once sees the wait pointer until the window closes. The headless eval's
+    hand-back fixtures (3 and 4) will meet it.
+  - **Found while writing 11a:** `@typescript-eslint/no-explicit-any` is
+    off in this repo's test files, and in a source file an unused
+    `export const oops` also trips knip and a mutation run at the commit
+    rung, so 11a trips an assertion-less test instead.
+
 - **A fixer can check its own edit (#287 PR 2a, 2026-12-07).**
   `npx guardrails-core fixer-check <manifest>` re-runs eslint, tsc and the
   manifest's analyzers (never mutation testing) and prints what is still
