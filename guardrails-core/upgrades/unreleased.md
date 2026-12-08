@@ -10,6 +10,12 @@ findings are still there and what is new. A confined fixer may run exactly
 that command line and no other shell command. The pointer that orders a spawn
 prints the line, and the Claude fixers now hold `Bash` so they can run it.
 
+**Duplicated code goes to a refactorer first (#287).** When a block holds a
+`fallow/code-duplication` finding, its manifest holds only those findings and
+names a new agent, `guardrail-refactorer`, whose job is to remove a copy. The
+block's other findings wait for a later attempt. If the refactorer leaves the
+duplication unchanged, the next block hands it to the main agent.
+
 ## Behaviour that changed
 
 - **New command: `npx guardrails-core fixer-check <manifest>`.** The argument
@@ -76,6 +82,62 @@ prints the line, and the Claude fixers now hold `Bash` so they can run it.
   once the session has shown one. Until Copilot sends one, which has not been
   seen live, everyone in the session stays confined while a loop is open, as
   before.
+- **New agent: `guardrail-refactorer`, for Claude and Codex.** It removes a
+  copy, so the sites share one piece of code or one site calls the other.
+  - It may edit only the manifest's files. The scope-lock confines it as it
+    does the fixers: the same edit, read, suppression and capability locks,
+    and the same one `fixer-check` line.
+  - Deleting the copy is required. Deleting anything else, suppressions and
+    analyzer-ignore comments, casts, weakening a test, the policy files, and
+    reshaping a copy until the match breaks stay forbidden.
+  - Running the `fixer-check` line before it reports is required, where it
+    is optional for the fixers. It reports what it added, moved and removed,
+    and the check's result.
+  - It hands the finding back when the similarity is accidental, or when
+    the fix needs a file outside the manifest. In this release it cannot
+    create a module, so where the manifest allows it the copy goes by one
+    site calling the other.
+- **New config key: `structuralFixer`**, default `guardrail-refactorer`, set
+  like `thoroughFixer`. The scope-lock knows the agent by its built-in name,
+  so a renamed refactorer is not confined, as a renamed fixer is not.
+- **A duplication finding goes first, and the rest wait.** A blocked Stop,
+  commit, push or CI run whose findings include `fallow/code-duplication`
+  writes only those findings to its manifest and names the refactorer. The
+  pointer counts the others: "N other finding(s) are held back and will be
+  reported on the next commit attempt" ("on a later attempt" at Stop). The
+  terminal still prints every finding, and exit codes do not change. A
+  `guardrails/clone-reshaped` finding still goes first, to the main agent,
+  as before.
+- **The hand-back.** At the commit rung, a block whose duplication findings
+  are the same as the block before is handed to the main agent: "the
+  refactorer changed nothing, or this host offers none. Read that manifest
+  and resolve them yourself; do NOT spawn a fixer.", then the exits and the
+  count held back. No scope-lock marker is opened for it. It stays handed
+  back while those findings are unchanged, and a changed set names the
+  refactorer again. At Stop the refactorer gets the attempt ladder instead,
+  and a spent ladder hands back the same way. The findings held behind it
+  then go to a fixer from attempt 1. A git hook's block has no session, so
+  it names the refactorer and never hands back.
+- **A commit retried while the refactorer is still at work** is told to wait
+  for it, and is not handed back, when that refactorer was given this
+  manifest and was seen in the last 5 minutes. Only a host that reports
+  agent identity records when it was seen; elsewhere an unchanged manifest
+  always reads as "changed nothing".
+- **Copilot sends duplication findings to the main agent.** No refactorer is
+  generated for Copilot, and under `--dialect=copilot` the first block is
+  already the hand-back.
+- **The fixer prompts lose their clone text.** The fast fixer has none. The
+  thorough fixer keeps one paragraph for `jscpd/code-duplication`, the Swift
+  stack's clone rule, which is not routed to the refactorer.
+- **The decision log records structural blocks at every rung.** A block that
+  hands a duplication finding to the refactorer or back to the main agent
+  writes a `delegate` or `escalate` row, at the commit, push and CI rungs
+  too. A row that held findings back carries `waiting`, the number held.
+  `guardrails report` prints one line per rung for them:
+  `sequenced  N  (blocks that held K other finding(s) back for a later attempt)`.
+  Rows from before this release still read.
+- **For a direct caller of the library:** `toGateConfig(config, dialect)`
+  now takes the dialect as a required second argument.
 
 ## What to wire
 
@@ -83,5 +145,10 @@ prints the line, and the Claude fixers now hold `Bash` so they can run it.
   through the scaffold templates. The fixer agent files are owned by
   guardrails, so an agent file you edited is left alone: pass `--force` to
   replace it, or add `Bash` to its `tools` and the procedure item by hand.
+- The same run writes `.claude/agents/guardrail-refactorer.md` and
+  `.codex/agents/guardrail-refactorer.toml`. Until it does, a pointer names
+  an agent that is not there; the main agent cannot spawn it, and the next
+  block hands the finding back to the main agent.
 - Start a fresh session afterwards: hooks and agents load at session start.
-- Nothing else. No config key is new.
+- Nothing else. `structuralFixer` is the one new config key, and its default
+  needs no entry.

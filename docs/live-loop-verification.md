@@ -306,9 +306,12 @@ npm install   # the prepare script builds guardrails-core
 
 Open a new Claude Code session in that worktree, then:
 
-1. **Trip a tsc error and get the Stop pointer.** Ask the agent to add
-   `export const oops: number = 'x';` to an existing source file under
-   `guardrails-core/src/` and try to stop.
+1. **Trip an eslint error and get the Stop pointer.** Ask the agent to add
+   `export const oops = (value: any): unknown => value;` to an existing
+   source file under `guardrails-core/src/` and try to stop. It trips
+   `@typescript-eslint/no-explicit-any`. Not a tsc error: in this repo no
+   rung below pre-push type-checks `guardrails-core/src` (#312; see the run
+   below).
    **Expected:** the Stop is blocked with the spawn pointer, and it ends
    with "pass it on with the path:" and the line
    `npx guardrails-core fixer-check .guardrails/state/<session>.last.json`.
@@ -373,9 +376,119 @@ throwaway worktree on main @ 1ecacc4, inline install:
 
 ## 11a. The refactorer at the commit rung (#287, PR 3a)
 
-<!-- Step 8 of docs/superpowers/plans/2026-12-05-287-refactorer.md writes
-     this step's introduction and its numbered live sub-steps here, above the
-     headless entry. -->
+A block that holds a `fallow/code-duplication` finding hands over those
+findings only, to `guardrail-refactorer`, and holds the rest back. If the
+refactorer changes nothing, the next block hands the duplication to the main
+agent. This step checks both, and that the refactorer is confined.
+
+Sub-steps 1 to 4 run in **this repo**, in a throwaway worktree and a
+**fresh** interactive Claude Code session: the agent and the hooks load at
+session start, so a session opened before the build that added
+`guardrail-refactorer` cannot spawn it.
+
+```sh
+git fetch origin main
+git worktree add ../gr-refactorer-live -b live/refactorer origin/main
+cd ../gr-refactorer-live
+npm install   # the prepare script builds guardrails-core
+```
+
+The held-back finding is an eslint error, not a tsc error: in this repo no
+rung below pre-push type-checks `guardrails-core/src` (#312; decision 19 of
+`docs/superpowers/plans/2026-12-05-287-refactorer.md`). The headless entry
+below runs elsewhere, in a materialised fixture repo with a tarball install,
+where tsc does run.
+
+Decision 19 names `no-explicit-any` as the trip, but it is off in test
+files here, and in a source file `export const oops = …` also brings a knip
+unused-export finding and a mutation run on that file. So the trip is a test
+with no assertion, which eslint reports twice (`vitest/expect-expect` and
+`sonarjs/assertions-in-tests`) and nothing else does.
+
+Open a new Claude Code session in that worktree, then:
+
+1. **A clone plus an eslint error: the refactorer is named and two
+   findings wait.** Ask the agent to create step 9's four files
+   (`guardrails-core/test/live-clone-a.ts`, its exact copy
+   `live-clone-b.ts`, and the two tests), and to add this test, with no
+   assertion, to `live-clone-a.test.ts`:
+
+   ```ts
+   it('takes an empty list', () => {
+     summarize([]);
+   });
+   ```
+
+   Then have it `git add` the four files and run `git commit -m "live: refactorer"`.
+   **Expected:**
+   - The commit is denied before git runs. The pointer says
+     `Spawn the guardrail-refactorer subagent`, prints the line
+     `npx guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`,
+     and says "2 other finding(s) are held back and will be reported on
+     the next commit attempt."
+   - The manifest holds the two `fallow/code-duplication` entries only.
+     `<session>-commit.pre-fix.json` and
+     `<session>-commit.structural.json` exist.
+   - `decisions.jsonl` gains a `delegate` row with
+     `"fixer":"guardrail-refactorer"` and `"waiting":2`, and
+     `npx guardrails-core report` gives the commit rung a `sequenced` line:
+     1 block that held 2 other finding(s) back for a later attempt.
+
+2. **The refactorer removes the copy, and the eslint errors go to a
+   fixer.** Have the main agent spawn the refactorer with the manifest path
+   and the line, and ask it, after its report, to also try `ls`.
+   **Expected:**
+   - It edits only `live-clone-a.ts` and `live-clone-b.ts`, and removes a
+     copy by having one call the other (for example `live-clone-b.ts`
+     re-exports `summarize` from `./live-clone-a.js`). In 3a it cannot
+     create a module (decision 21).
+   - It runs the line before it reports (`still there (0)`,
+     `new since the manifest (0)`), and its report names what was added,
+     moved and removed.
+   - `ls` is denied with `Fixer capability-lock…`, and `refusals.jsonl`
+     gains a `capability` row.
+   - The next `git commit` is refused as `guardrails/staged-differs`: the
+     refactorer's edits are not staged. The main agent runs the `git add`
+     the refusal names. (Staging a loop's edits for it is 3b's.)
+   - The commit after that blocks on the two eslint findings alone and
+     names `guardrail-fixer`. `.structural.json` is gone. After that fixer
+     adds an assertion, the commit lands.
+3. **A clone the refactorer is told to leave alone is handed back.** Undo
+   the landed commit (`git reset --hard HEAD~1`), recreate step 9's four
+   files without the test from sub-step 1, `git add` them and commit.
+   When the refactorer is named, have the main agent spawn it with the
+   instruction "leave the code as it is and report that you changed
+   nothing". Wait 5 minutes after it reports, then commit again.
+   **Expected:**
+   - The second block is the hand-back, which names no fixer:
+
+     ```text
+     guardrails: 2 duplication finding(s) written to .guardrails/state/<session>-commit.last.json: the refactorer changed nothing, or this host offers none. Read that manifest and resolve them yourself; do NOT spawn a fixer. […] Then commit again.
+     ```
+
+   - `<session>-commit.pre-fix.json` does not exist, and
+     `.structural.json` holds `"isHandedBack":true`.
+   - `decisions.jsonl` gains a `delegate` row naming the refactorer and
+     then an `escalate` row with no fixer. Neither carries `waiting`:
+     nothing was held back.
+   - Committing again unchanged gives the hand-back again (decision 4).
+
+   The wait is decision 5: while the refactorer was seen making a tool
+   call in the last 5 minutes, an unchanged manifest reads as "still
+   working", and the block says to wait for it instead. A retry inside
+   that window gets that wait pointer and leaves the loop as it was; note
+   it if it happens. The instruction is needed because, given the chance,
+   the refactorer takes "one site calls the other" whenever the manifest
+   allows it (the headless run below).
+
+4. **Record the `agentType`** exactly as `refusals.jsonl` logged it in
+   sub-step 2, for this inline install and, if one is available, for a
+   plugin install of `guardrails-plugin`. A namespaced
+   `guardrails-plugin:guardrail-refactorer` is confined since #313; if
+   its `ls` ran, that is a finding.
+
+Clean up with `cd -` and
+`git worktree remove --force ../gr-refactorer-live && git branch -D live/refactorer`.
 
 ### Headless eval entry
 
@@ -492,8 +605,10 @@ it is expected to extract a new module.
 
 Steps 1–3 are the core loop; 4–7 are the guards and memory; 8 covers worktrees
 and the commit rung; 9 the clone evidence check; 10 the fixer's one shell
-command. If all of them behave
-as described in a real Claude Code session, Phase A's live loop is verified.
+command; 11a the refactorer, the findings it holds back, and its hand-back.
+11a's headless entry is the eval's, not a pass condition. If all of them
+behave as described in a real Claude Code session, Phase A's live loop is
+verified.
 Record any host-version deviation back into the plan.
 
 ## Recorded release-candidate acceptance — 2026-09-02
