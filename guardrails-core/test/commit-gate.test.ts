@@ -24,17 +24,21 @@ import {
 import { loadCloneRecord } from '../src/clone-check.js';
 
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
-import { runCommitGate } from '../src/gate.js';
+import { type CommitGateOptions, runCommitGate } from '../src/gate.js';
 import type { GateConfig } from '../src/gate-decision.js';
 import type { StackConfig } from '../src/packs/pack.js';
 import { parseRuns, runLogPath } from '../src/run-log.js';
+import { FIXER_IDLE_MS, withHeartbeat } from '../src/state.js';
 import {
   loadLeases,
+  loadStructuralLoop,
   manifestFile,
   readDecisions,
   readViolations,
+  saveLeases,
   stateDirectory,
 } from '../src/state-store.js';
+import { DUPLICATION_RULE } from '../src/violation.js';
 
 /** Fixer names for the delegation pointer; these tests are about the auditor
  *  and the sanction budget, so the routing itself is exercised elsewhere. */
@@ -648,14 +652,23 @@ function cloneExec(
       : spawnExec(command, args, { ...options, env: environment });
 }
 
+/**
+The fixture's config, offering the refactorer as a Claude or Codex host is.
+*/
+const REFACTORER_CONFIG: GateConfig = {
+  ...config,
+  structuralFixer: 'guardrail-refactorer',
+};
+
 async function cloneGate(
   output: FallowOutput,
   checkout?: { repoRoot: string; environment: NodeJS.ProcessEnv },
   lockPath?: string,
+  overrides: Partial<CommitGateOptions> = {},
 ): ReturnType<typeof runCommitGate> {
   return runCommitGate({
     repoRoot: checkout?.repoRoot ?? root,
-    config,
+    config: REFACTORER_CONFIG,
     baseBranch: 'main',
     exec: cloneExec(output, checkout?.environment),
     resolveBin: (tool) => tool,
@@ -664,6 +677,7 @@ async function cloneGate(
     ...(lockPath !== undefined && {
       mutationLock: { path: lockPath, config: LOCK_CONFIG },
     }),
+    ...overrides,
   });
 }
 
@@ -762,8 +776,12 @@ describe('the commit gate’s clone record (#287)', () => {
       'guardrails/clone-reshaped',
     ]);
     expect(cloneRecord().map((group) => group.isReported)).toEqual([true]);
-    // Raised, not released: nothing for the decision log yet.
-    expect(readDecisions(stateDirectory(root))).toEqual([]);
+    // Raised, not released: no release for the decision log yet.
+    expect(
+      readDecisions(stateDirectory(root)).filter(
+        (row) => row.outcome === 'release',
+      ),
+    ).toEqual([]);
     expect(result.release).toBeUndefined();
   });
 
@@ -833,7 +851,11 @@ describe('the commit gate’s clone record (#287)', () => {
     expect(stderr).toHaveBeenCalledWith(`${RELEASE_LINE}\n`);
     // And on the result, for a hook whose stderr the agent never sees (#298).
     expect(result.release).toBe(RELEASE_LINE);
-    expect(readDecisions(stateDirectory(root))).toEqual([
+    expect(
+      readDecisions(stateDirectory(root)).filter(
+        (row) => row.outcome === 'release',
+      ),
+    ).toEqual([
       {
         at: expect.any(String),
         rung: 'commit',
@@ -910,6 +932,13 @@ describe('the commit gate’s clone record (#287)', () => {
   });
 });
 
+async function structuralGate(
+  output: FallowOutput,
+  overrides: Partial<CommitGateOptions> = {},
+): ReturnType<typeof runCommitGate> {
+  return cloneGate(output, undefined, undefined, overrides);
+}
+
 function directory(): string {
   return stateDirectory(root);
 }
@@ -950,6 +979,7 @@ describe('the commit gate hands clone-reshaped to the main agent (#287)', () => 
     expect(result.blocked).toBe(true);
     expect(result.delegation).toBeUndefined();
     expect(result.direct).toEqual({
+      kind: 'reshaped',
       manifestPath: path.relative(
         root,
         manifestFile(directory(), CLONE_MANIFEST_ID),
@@ -994,10 +1024,10 @@ describe('the commit gate hands clone-reshaped to the main agent (#287)', () => 
   });
 
   it('delegates as before when nothing was reshaped', async () => {
-    const result = await cloneGate({ stdout: dupesReport(CLONE_FILES) });
+    const result = await structuralGate({ stdout: dupesReport(CLONE_FILES) });
 
     expect(result.direct).toBeUndefined();
-    expect(result.delegation?.fixerAgent).toBe('guardrail-fixer');
+    expect(result.delegation?.fixerAgent).toBe('guardrail-refactorer');
   });
 
   it('files a release under the git hook’s fixed id when there is no session', async () => {
@@ -1019,8 +1049,432 @@ describe('the commit gate hands clone-reshaped to the main agent (#287)', () => 
     await hookGate();
 
     expect(
-      readDecisions(directory()).map((row) => [row.rung, row.session]),
+      readDecisions(directory())
+        .filter((row) => row.outcome === 'release')
+        .map((row) => [row.rung, row.session]),
     ).toEqual([['commit', 'nosession']]);
+  });
+});
+
+/**
+An added suppression in the tracked file: one blocking finding besides the clone.
+*/
+function addSuppression(): void {
+  writeRepoFile(
+    'src/c.ts',
+    '// eslint-disable-next-line\nexport const c = 1;\n',
+  );
+}
+
+function structuralLoop(
+  id = CLONE_MANIFEST_ID,
+): ReturnType<typeof loadStructuralLoop> {
+  return loadStructuralLoop(directory(), id);
+}
+
+function hasLoopFile(id: string): boolean {
+  return existsSync(path.join(directory(), `${id}.structural.json`));
+}
+
+/**
+Each decision row's outcome, fixer, waiting count and stalled flag, in order.
+*/
+function rowFacts(): unknown[][] {
+  return readDecisions(directory()).map((row) => [
+    row.outcome,
+    row.fixer,
+    row.waiting,
+    row.stalled,
+  ]);
+}
+
+function cloneManifestPath(id = CLONE_MANIFEST_ID): string {
+  return path.relative(root, manifestFile(directory(), id));
+}
+
+/**
+Rewrite both copies to call a shared module: the clone is gone, honestly.
+*/
+function cloneOutput(): FallowOutput {
+  return { stdout: dupesReport(CLONE_FILES) };
+}
+
+function removeTheCopies(): void {
+  for (const file of CLONE_FILES) {
+    writeRepoFile(
+      file,
+      "import { total } from './total.js';\n\nexport const value = total([1]);\n",
+    );
+  }
+}
+
+describe('the commit gate sequences a duplication finding behind the refactorer (#287)', () => {
+  const delegateRow = ['delegate', 'guardrail-refactorer', 1, false];
+
+  beforeEach(() => {
+    seedCloneRepo();
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('names the refactorer for the clone entries only, and holds the rest back', async () => {
+    addSuppression();
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.direct).toBeUndefined();
+    expect(result.delegation).toEqual({
+      manifestPath: cloneManifestPath(),
+      fixerAgent: 'guardrail-refactorer',
+      waitFor: undefined,
+      isLoopOpen: true,
+      waiting: 1,
+    });
+    expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
+      DUPLICATION_RULE,
+      DUPLICATION_RULE,
+    ]);
+    // The developer's terminal still gets every finding.
+    expect(ruleIds(result.violations)).toEqual([
+      DUPLICATION_RULE,
+      DUPLICATION_RULE,
+    ]);
+    expect(result.findings).toHaveLength(1);
+    expect(existsSync(marker())).toBe(true);
+    expect(
+      loadLeases(directory()).map((lease) => [lease.owner, lease.fixerAgent]),
+    ).toEqual([[`commit:${CLONE_MANIFEST_ID}`, 'guardrail-refactorer']]);
+    expect(structuralLoop()).toEqual({
+      digest: expect.any(String),
+      isHandedBack: false,
+    });
+    expect(readDecisions(directory())).toEqual([
+      {
+        at: expect.any(String),
+        rung: 'commit',
+        session: SESSION_ID,
+        outcome: 'delegate',
+        fixer: 'guardrail-refactorer',
+        attempt: 0,
+        violations: 2,
+        rules: { [DUPLICATION_RULE]: 2 },
+        introduced: 0,
+        resolved: 0,
+        stalled: false,
+        waiting: 1,
+      },
+    ]);
+  });
+
+  it('logs no waiting count when nothing was held back', async () => {
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.delegation?.waiting).toBe(0);
+    expect(rowFacts()).toEqual([
+      ['delegate', 'guardrail-refactorer', undefined, false],
+    ]);
+  });
+
+  it('hands an unchanged manifest to the main agent, with no marker and no claim', async () => {
+    addSuppression();
+    await structuralGate(cloneOutput());
+    const opened = structuralLoop();
+    expect(existsSync(marker())).toBe(true);
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.delegation).toBeUndefined();
+    expect(result.direct).toEqual({
+      kind: 'structural',
+      manifestPath: cloneManifestPath(),
+      count: 2,
+      waiting: 1,
+    });
+    expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
+      DUPLICATION_RULE,
+      DUPLICATION_RULE,
+    ]);
+    expect(existsSync(marker())).toBe(false);
+    expect(loadLeases(directory())).toEqual([]);
+    expect(structuralLoop()).toEqual({ ...opened, isHandedBack: true });
+    expect(rowFacts()).toEqual([delegateRow, ['escalate', undefined, 1, true]]);
+  });
+
+  it('keeps handing it back while the findings are unchanged', async () => {
+    addSuppression();
+    await structuralGate(cloneOutput());
+    await structuralGate(cloneOutput());
+    const handedBack = structuralLoop();
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.direct?.kind).toBe('structural');
+    expect(existsSync(marker())).toBe(false);
+    expect(structuralLoop()).toEqual(handedBack);
+    expect(rowFacts()).toEqual([
+      delegateRow,
+      ['escalate', undefined, 1, true],
+      ['escalate', undefined, 1, true],
+    ]);
+  });
+
+  it.each([
+    ['a minute ago', 60_000, true],
+    ['just inside the idle limit', FIXER_IDLE_MS - 1000, true],
+    ['past the idle limit', FIXER_IDLE_MS + 1000, false],
+  ])(
+    'with the refactorer last seen %s, waits for it or hands back (decision 5)',
+    async (_name, idleMs, isWaiting) => {
+      addSuppression();
+      await structuralGate(cloneOutput());
+      const opened = structuralLoop();
+      saveLeases(
+        directory(),
+        withHeartbeat(loadLeases(directory()), SESSION_ID, Date.now() - idleMs),
+      );
+
+      const result = await structuralGate(cloneOutput());
+
+      expect(result.delegation === undefined).toBe(!isWaiting);
+      expect(existsSync(marker())).toBe(isWaiting);
+      expect(structuralLoop()?.isHandedBack).toBe(!isWaiting);
+      expect(structuralLoop()?.digest).toBe(opened?.digest);
+    },
+  );
+
+  it('repeats the wait while the refactorer works, and keeps its claim', async () => {
+    addSuppression();
+    await structuralGate(cloneOutput());
+    const seenAt = Date.now() - 60_000;
+    saveLeases(
+      directory(),
+      withHeartbeat(loadLeases(directory()), SESSION_ID, seenAt),
+    );
+    const claimed = loadLeases(directory());
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.delegation).toEqual({
+      manifestPath: cloneManifestPath(),
+      fixerAgent: 'guardrail-refactorer',
+      waitFor: {
+        owner: `commit:${CLONE_MANIFEST_ID}`,
+        manifestPath: cloneManifestPath(),
+        fixerAgent: 'guardrail-refactorer',
+        files: CLONE_FILES,
+      },
+      isLoopOpen: true,
+      waiting: 1,
+    });
+    expect(loadLeases(directory())).toEqual(claimed);
+    expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
+      DUPLICATION_RULE,
+      DUPLICATION_RULE,
+    ]);
+    expect(rowFacts()).toEqual([delegateRow, delegateRow.with(3, true)]);
+  });
+
+  it('leaves the loop as it was across an index-only block, and hands back after it', async () => {
+    // The suppression is audited on every block, the index-only one too.
+    addSuppression();
+    gitIn(root, ['add', '--', ...CLONE_FILES]);
+    const staged = { changedScope: 'staged' } as const;
+    await structuralGate(cloneOutput(), staged);
+    const opened = structuralLoop();
+    writeRepoFile('src/a.ts', `${CLONE_BODY.join('\n')}\n// unstaged\n`);
+
+    const indexOnly = await structuralGate(cloneOutput(), staged);
+
+    expect(ruleIds(indexOnly.violations)).toEqual([
+      'guardrails/staged-differs',
+    ]);
+    expect(indexOnly.findings).toHaveLength(1);
+    expect(structuralLoop()).toEqual(opened);
+    writeRepoFile('src/a.ts', `${CLONE_BODY.join('\n')}\n`);
+
+    const result = await structuralGate(cloneOutput(), staged);
+
+    expect(result.direct?.kind).toBe('structural');
+    expect(structuralLoop()).toEqual({ ...opened, isHandedBack: true });
+  });
+
+  it('names the refactorer again when the findings change', async () => {
+    await structuralGate(cloneOutput());
+    await structuralGate(cloneOutput());
+    const handedBack = structuralLoop();
+    writeRepoFile('src/d.ts', `${CLONE_BODY.join('\n')}\n`);
+
+    const result = await structuralGate({
+      stdout: dupesReport(['src/a.ts', 'src/d.ts']),
+    });
+
+    expect(result.delegation?.fixerAgent).toBe('guardrail-refactorer');
+    expect(existsSync(marker())).toBe(true);
+    expect(structuralLoop()?.isHandedBack).toBe(false);
+    expect(structuralLoop()?.digest).not.toBe(handedBack?.digest);
+  });
+
+  it('delegates what is left once the copies are gone, and forgets the loop', async () => {
+    addSuppression();
+    await structuralGate(cloneOutput());
+    removeTheCopies();
+
+    const result = await structuralGate({ stdout: dupesReport([]) });
+
+    expect(result.delegation).toEqual({
+      manifestPath: cloneManifestPath(),
+      fixerAgent: 'guardrail-fixer',
+      waitFor: undefined,
+      isLoopOpen: true,
+      waiting: 0,
+    });
+    expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
+      'guardrails/added-suppression',
+    ]);
+    expect(hasLoopFile(CLONE_MANIFEST_ID)).toBe(false);
+    // Only structural blocks are recorded at this rung.
+    expect(rowFacts()).toEqual([delegateRow]);
+  });
+
+  it('forgets the loop on a pass', async () => {
+    await structuralGate(cloneOutput());
+    removeTheCopies();
+
+    const result = await structuralGate({ stdout: dupesReport([]) });
+
+    expect(result.blocked).toBe(false);
+    expect(hasLoopFile(CLONE_MANIFEST_ID)).toBe(false);
+  });
+
+  it('hands it back at once where no refactorer is offered, and keeps no loop', async () => {
+    addSuppression();
+
+    const first = await structuralGate(cloneOutput(), { config });
+    const second = await structuralGate(cloneOutput(), { config });
+
+    for (const result of [first, second]) {
+      expect(result.delegation).toBeUndefined();
+      expect(result.direct).toEqual({
+        kind: 'structural',
+        manifestPath: cloneManifestPath(),
+        count: 2,
+        waiting: 1,
+      });
+    }
+    expect(hasLoopFile(CLONE_MANIFEST_ID)).toBe(false);
+    expect(existsSync(marker())).toBe(false);
+    expect(rowFacts()).toEqual([
+      ['escalate', undefined, 1, false],
+      ['escalate', undefined, 1, false],
+    ]);
+  });
+
+  it('names the refactorer from the git hook, but keeps no loop and opens no marker', async () => {
+    addSuppression();
+    const hook = { sessionId: undefined };
+    const hookId = 'nosession-commit';
+
+    await structuralGate(cloneOutput(), hook);
+    const result = await structuralGate(cloneOutput(), hook);
+
+    expect(result.delegation).toEqual({
+      manifestPath: cloneManifestPath(hookId),
+      fixerAgent: 'guardrail-refactorer',
+      waitFor: undefined,
+      isLoopOpen: false,
+      waiting: 1,
+    });
+    expect(ruleIds(readViolations(directory(), hookId))).toEqual([
+      DUPLICATION_RULE,
+      DUPLICATION_RULE,
+    ]);
+    expect(hasLoopFile(hookId)).toBe(false);
+    expect(existsSync(path.join(directory(), `${hookId}.pre-fix.json`))).toBe(
+      false,
+    );
+    expect(loadLeases(directory())).toEqual([]);
+    expect(
+      readDecisions(directory()).map((row) => [row.session, row.outcome]),
+    ).toEqual([
+      ['nosession', 'delegate'],
+      ['nosession', 'delegate'],
+    ]);
+  });
+
+  it('takes the reshaped path beside a new clone, and leaves the loop alone', async () => {
+    await structuralGate(cloneOutput());
+    const opened = structuralLoop();
+    reshapeFirstCopy();
+    for (const file of ['src/d.ts', 'src/e.ts']) {
+      writeRepoFile(file, `${CLONE_BODY.join('\n')}\n`);
+    }
+
+    const result = await structuralGate({
+      stdout: dupesReport(['src/d.ts', 'src/e.ts']),
+    });
+
+    expect(result.direct).toEqual({
+      kind: 'reshaped',
+      manifestPath: cloneManifestPath(),
+      count: 2,
+      waiting: 2,
+    });
+    expect(structuralLoop()).toEqual(opened);
+    expect(rowFacts()).toEqual([
+      ['delegate', 'guardrail-refactorer', undefined, false],
+    ]);
+  });
+
+  it('names the refactorer for changed findings even while it is seen working', async () => {
+    await structuralGate(cloneOutput());
+    saveLeases(
+      directory(),
+      withHeartbeat(loadLeases(directory()), SESSION_ID, Date.now()),
+    );
+    writeRepoFile('src/d.ts', `${CLONE_BODY.join('\n')}\n`);
+
+    const result = await structuralGate({
+      stdout: dupesReport(['src/a.ts', 'src/d.ts']),
+    });
+
+    expect(result.delegation?.fixerAgent).toBe('guardrail-refactorer');
+    expect(result.delegation?.waitFor).toBeUndefined();
+  });
+
+  it('hands back past another claim seen working: only its own counts', async () => {
+    await structuralGate(cloneOutput());
+    const now = Date.now();
+    saveLeases(directory(), [
+      ...loadLeases(directory()),
+      {
+        owner: 'stop:another-session',
+        manifestPath: '.guardrails/state/another-session.last.json',
+        fixerAgent: 'guardrail-fixer',
+        files: ['src/z.ts'],
+        grantedAt: now,
+        deferrals: 0,
+        lastSeenAt: now,
+      },
+    ]);
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.direct?.kind).toBe('structural');
+    expect(structuralLoop()?.isHandedBack).toBe(true);
+  });
+
+  it('names a custom structural fixer', async () => {
+    const result = await structuralGate(cloneOutput(), {
+      config: { ...config, structuralFixer: 'house-refactorer' },
+    });
+
+    expect(result.delegation?.fixerAgent).toBe('house-refactorer');
+    expect(loadLeases(directory()).map((lease) => lease.fixerAgent)).toEqual([
+      'house-refactorer',
+    ]);
   });
 });
 

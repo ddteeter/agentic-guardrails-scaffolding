@@ -47,6 +47,7 @@ describe('planManifest', () => {
     kind: string;
     entries: Violation[];
     held: Violation[];
+    fixer?: string;
   }>([
     {
       name: 'clone-reshaped findings go first, and everything else is held',
@@ -90,6 +91,7 @@ describe('planManifest', () => {
       structuralFixer: refactorer,
       loop: undefined,
       kind: 'structural',
+      fixer: refactorer,
       entries: [clone, secondClone],
       held: [other],
     },
@@ -99,6 +101,7 @@ describe('planManifest', () => {
       structuralFixer: refactorer,
       loop: undefined,
       kind: 'structural',
+      fixer: refactorer,
       entries: [clone],
       held: [],
     },
@@ -108,6 +111,7 @@ describe('planManifest', () => {
       structuralFixer: refactorer,
       loop: loopOver([clone], false),
       kind: 'structural',
+      fixer: refactorer,
       entries: [clone],
       held: [],
     },
@@ -117,6 +121,7 @@ describe('planManifest', () => {
       structuralFixer: refactorer,
       loop: loopOver([clone], true),
       kind: 'structural',
+      fixer: refactorer,
       entries: [clone, secondClone],
       held: [other],
     },
@@ -126,6 +131,7 @@ describe('planManifest', () => {
       structuralFixer: refactorer,
       loop: loopOver([clone, other], true),
       kind: 'structural',
+      fixer: refactorer,
       entries: [clone],
       held: [other],
     },
@@ -147,11 +153,30 @@ describe('planManifest', () => {
       entries: [],
       held: [],
     },
-  ])('$name', ({ violations, structuralFixer, loop, kind, entries, held }) => {
-    expect(planManifest({ violations, structuralFixer, loop })).toEqual({
-      kind,
-      entries,
-      held,
+  ])(
+    '$name',
+    ({ violations, structuralFixer, loop, kind, entries, held, fixer }) => {
+      expect(planManifest({ violations, structuralFixer, loop })).toEqual({
+        kind,
+        entries,
+        held,
+        ...(fixer !== undefined && { fixer }),
+      });
+    },
+  );
+
+  it('names whichever structural fixer it is given', () => {
+    expect(
+      planManifest({
+        violations: [clone],
+        structuralFixer: 'house-refactorer',
+        loop: undefined,
+      }),
+    ).toEqual({
+      kind: 'structural',
+      fixer: 'house-refactorer',
+      entries: [clone],
+      held: [],
     });
   });
 
@@ -167,6 +192,11 @@ describe('planManifest', () => {
         structuralFixer: refactorer,
         loop: undefined,
       }),
-    ).toEqual({ kind: 'structural', entries: [finding], held: [other] });
+    ).toEqual({
+      kind: 'structural',
+      fixer: refactorer,
+      entries: [finding],
+      held: [other],
+    });
   });
 });

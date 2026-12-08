@@ -22,15 +22,7 @@ export interface StructuralLoop {
   isHandedBack: boolean;
 }
 
-export interface ManifestPlan {
-  /**
-   * - `reshaped`: the `clone-reshaped` findings, for the main agent;
-   * - `structural`: the structural findings, for the refactorer;
-   * - `handed-back`: the structural findings, for the main agent, because no
-   *   refactorer is offered here or it already left them unchanged;
-   * - `everything`: no sequencing.
-   */
-  kind: 'reshaped' | 'structural' | 'handed-back' | 'everything';
+interface PlanEntries {
   /**
   What the manifest holds.
   */
@@ -40,6 +32,19 @@ export interface ManifestPlan {
   */
   held: readonly Violation[];
 }
+
+/**
+ * - `reshaped`: the `clone-reshaped` findings, for the main agent;
+ * - `structural`: the structural findings, for `fixer`, the refactorer;
+ * - `handed-back`: the structural findings, for the main agent, because no
+ *   refactorer is offered here or it already left them unchanged;
+ * - `everything`: no sequencing.
+ */
+export type ManifestPlan = PlanEntries &
+  (
+    | { kind: 'reshaped' | 'handed-back' | 'everything'; fixer?: undefined }
+    | { kind: 'structural'; fixer: string }
+  );
 
 /**
  * The exits every pointer gives for a duplication finding addressed to the
@@ -52,7 +57,7 @@ export const DUPLICATION_EXITS =
 function split(
   violations: readonly Violation[],
   isEntry: (violation: Violation) => boolean,
-): Pick<ManifestPlan, 'entries' | 'held'> {
+): PlanEntries {
   return {
     entries: violations.filter((violation) => isEntry(violation)),
     held: violations.filter((violation) => !isEntry(violation)),
@@ -98,8 +103,11 @@ export function planManifest(input: {
   if (structural.entries.length === 0) {
     return { kind: 'everything', entries: violations, held: [] };
   }
-  const isHandedBack =
+  if (
     structuralFixer === undefined ||
-    isStillHandedBack(structural.entries, loop);
-  return { kind: isHandedBack ? 'handed-back' : 'structural', ...structural };
+    isStillHandedBack(structural.entries, loop)
+  ) {
+    return { kind: 'handed-back', ...structural };
+  }
+  return { kind: 'structural', fixer: structuralFixer, ...structural };
 }

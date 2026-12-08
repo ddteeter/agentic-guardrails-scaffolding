@@ -470,7 +470,10 @@ function isExpired(lease: FixerLease, now: number): boolean {
   return now - lease.grantedAt >= LEASE_TTL_MS;
 }
 
-function isFixerSeenWorking(lease: FixerLease, now: number): boolean {
+/**
+Has this lease's fixer been seen making a tool call within `FIXER_IDLE_MS`?
+*/
+export function isFixerSeenWorking(lease: FixerLease, now: number): boolean {
   // Never seen reads as seen infinitely long ago. Written without an
   // `!== undefined` guard because `now - undefined` is NaN, which already
   // compares false: the guard would be a branch no input can distinguish.

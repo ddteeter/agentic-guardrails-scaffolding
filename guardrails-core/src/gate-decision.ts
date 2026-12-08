@@ -585,6 +585,28 @@ function logEntry(input: LogEntryInput): GateLogEntry {
 }
 
 /**
+ * The row for a block whose manifest carries a structural finding (#287):
+ * delegated to the refactorer or handed to the main agent, with how many
+ * other findings it held back when it held any.
+ */
+export function sequencedLogEntry(input: {
+  outcome: 'delegate' | 'escalate';
+  fixer: string | undefined;
+  entries: readonly Violation[];
+  waiting: number;
+  stalled: boolean;
+}): GateLogEntry {
+  const entry = logEntry({
+    outcome: input.outcome,
+    violations: input.entries,
+    attempt: 0,
+    fixer: input.fixer,
+    stalled: input.stalled,
+  });
+  return input.waiting > 0 ? { ...entry, waiting: input.waiting } : entry;
+}
+
+/**
  * The row for a firing that produced NO VERDICT: the working diff could not be
  * read, so nothing was audited and verify never ran.
  *
