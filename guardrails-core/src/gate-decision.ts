@@ -411,6 +411,28 @@ export function cloneReshapedPointer(
 }
 
 /**
+ * What every pointer says about a manifest of structural findings handed to
+ * the main agent (#287), at either rung; the caller adds what waits and that
+ * rung's next move.
+ *
+ * Handed over because the refactorer left them unchanged, or because this
+ * host is offered none. Either way no fixer is named: a scope-locked fixer
+ * cannot create the module the honest exit usually needs.
+ */
+export function structuralHandBackPointer(
+  count: number,
+  manifestPath: string,
+): string {
+  return (
+    `${String(count)} duplication finding(s) written to ${manifestPath}: ` +
+    `the refactorer changed nothing, or this host offers none. Read that ` +
+    `manifest and resolve them yourself; do NOT spawn a fixer. ` +
+    `${DUPLICATION_EXITS} If the similarity is accidental, ask the developer ` +
+    `for a sanction.`
+  );
+}
+
+/**
  * How many distinct rule-ids the escalation names before it stops enumerating.
  *
  * A bound rather than the full set, because the set is what this message must

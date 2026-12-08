@@ -52,6 +52,7 @@ import {
   duplicationNote,
   leaseWaitNote,
   ruleBreakdown,
+  structuralHandBackPointer,
 } from './gate-decision.js';
 import { findGitRoot, resolveRepoRoot } from './repo-root.js';
 import { isFixerAgentMissing, unbuiltFixerAgents } from './fixer-agents.js';
@@ -153,7 +154,7 @@ import {
   runPreflight,
 } from './preflight.js';
 import { type PushGate, ship, shipSummary, writeShipStatus } from './ship.js';
-import { withHeartbeat } from './state.js';
+import { type LeaseOverlap, withHeartbeat } from './state.js';
 import {
   advisoryViolations,
   blockingViolations,
@@ -732,38 +733,62 @@ function commitPointer(
     : '';
   const after = deferred === undefined ? '' : ` Also, ${deferred}`;
   if (delegation.waitFor !== undefined) {
-    return (
-      `${counts}Written to ${delegation.manifestPath}, but ` +
-      `${leaseWaitNote(delegation.waitFor)}. Do NOT read either manifest, and ` +
-      `do NOT spawn a fixer yet: two fixers editing one file lose each ` +
-      `other's work, and a dead-code or unused-import finding computed ` +
-      `against a file another fixer is changing is not a finding. Wait for ` +
-      `that ${delegation.waitFor.fixerAgent} to report, then commit again.` +
-      after
-    );
+    return `${counts}${waitPointer(delegation.manifestPath, delegation.waitFor)}${after}`;
   }
   return (
     `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
     `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.${checkNote}${duplicationNote(violations)}${staged}${after}`
+    `commit again.${checkNote}${duplicationNote(violations)}` +
+    `${heldNote(delegation.waiting)}${staged}${after}`
   );
 }
 
 /**
+ * What a commit pointer says while a fixer is already in these files.
+ *
+ * Its own manifest's fixer (decision 5) is still working on what this block
+ * found again: an unchanged manifest means "not done yet", not "changed
+ * nothing". Another manifest's fixer is the cross-rung collision (#76).
+ */
+function waitPointer(manifestPath: string, waitFor: LeaseOverlap): string {
+  if (waitFor.manifestPath === manifestPath) {
+    return (
+      `The ${waitFor.fixerAgent} given ${manifestPath} is still working on ` +
+      `it. Do NOT read it, do NOT spawn another fixer, and do NOT edit the ` +
+      `files it names yourself: wait for it to report, then commit again.`
+    );
+  }
+  return (
+    `Written to ${manifestPath}, but ${leaseWaitNote(waitFor)}. Do NOT read ` +
+    `either manifest, and do NOT spawn a fixer yet: two fixers editing one ` +
+    `file lose each other's work, and a dead-code or unused-import finding ` +
+    `computed against a file another fixer is changing is not a finding. ` +
+    `Wait for that ${waitFor.fixerAgent} to report, then commit again.`
+  );
+}
+
+/**
+ * How many other findings a commit block held back for the next attempt
+ * (#287), or '' when it held none, so the next block is not a surprise.
+ */
+function heldNote(waiting: number): string {
+  return waiting === 0
+    ? ''
+    : ` ${String(waiting)} other finding(s) are held back and will be ` +
+        `reported on the next commit attempt.`;
+}
+
+/**
  * The commit rung's pointer for a block handed to the main agent (#287): its
- * manifest holds only `clone-reshaped` findings, and no fixer is named. The
- * findings held back are counted, so the next block is not a surprise.
+ * manifest holds only `clone-reshaped` findings, or only structural ones the
+ * refactorer left unchanged or this host offers none for. No fixer is named.
  */
 function directPointer(direct: CommitDirect): string {
-  const waiting =
-    direct.waiting === 0
-      ? ''
-      : ` ${String(direct.waiting)} other finding(s) will be reported on the ` +
-        `next commit attempt.`;
-  return (
-    `guardrails: ${cloneReshapedPointer(direct.count, direct.manifestPath)}` +
-    `${waiting} Then commit again.`
-  );
+  const pointer =
+    direct.kind === 'reshaped'
+      ? cloneReshapedPointer(direct.count, direct.manifestPath)
+      : structuralHandBackPointer(direct.count, direct.manifestPath);
+  return `guardrails: ${pointer}${heldNote(direct.waiting)} Then commit again.`;
 }
 
 /**
@@ -862,11 +887,16 @@ function printCommitHookPointer(
 ): void {
   const { violations, delegation } = block;
   if (!isIndexOnly(violations, block.findingCount)) {
+    // Sequenced (#287): the manifest holds the duplication findings only.
+    const written =
+      delegation.waiting === 0
+        ? 'blocking findings above are also'
+        : 'duplication findings above are';
     dependencies.stderr(
-      `guardrails: the blocking findings above are also written to ` +
-        `${delegation.manifestPath} — an agent can spawn the ` +
-        `${delegation.fixerAgent} subagent against that path instead of ` +
-        `working through it inline.\n`,
+      `guardrails: the ${written} written to ${delegation.manifestPath} — ` +
+        `an agent can spawn the ${delegation.fixerAgent} subagent against ` +
+        `that path instead of working through it ` +
+        `inline.${heldNote(delegation.waiting)}\n`,
     );
     // A git hook cannot tell which host ran the commit, so it speaks to the
     // one whose agents can be missing.

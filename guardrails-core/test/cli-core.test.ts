@@ -49,6 +49,7 @@ import {
   stateDirectory,
   writeViolations,
 } from '../src/state-store.js';
+import { withHeartbeat } from '../src/state.js';
 import type { Violation } from '../src/violation.js';
 import { checksum as scaffoldChecksum } from '../src/scaffold/manifest.js';
 import {
@@ -4036,7 +4037,8 @@ const RESHAPED_POINTER =
   'a fixer. Extract the shared code and call it from every copy, make one ' +
   'site call the other, or delete a copy. If the similarity is accidental, ' +
   'restore the original and ask the developer for a sanction. 1 other ' +
-  'finding(s) will be reported on the next commit attempt. Then commit again.';
+  'finding(s) are held back and will be reported on the next commit ' +
+  'attempt. Then commit again.';
 
 describe('a commit block holding clone-reshaped goes to the main agent (#287)', () => {
   it('gate --mode=commit prints the direct pointer and names no fixer', async () => {
@@ -5423,7 +5425,30 @@ const noDefinitionFor = (fixer: string, manifest: string): string =>
  * reads; the `dupes` analyzer's own output is `fallow-adapter.test.ts`'s.
  */
 function blockedBy(...rules: string[]): CliDependencies {
-  const base = blockingPreToolUseDependencies('block');
+  return blockedUnder('block', rules);
+}
+
+function blockedUnder(
+  enforcement: 'warn' | 'block',
+  rules: readonly string[],
+): CliDependencies {
+  const base = blockingPreToolUseDependencies(enforcement);
+  // eslint alone, so each firing finds the same: this fake tree has no
+  // TypeScript project or mutation report, and no clone for fallow to find.
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({
+      baseBranch: 'main',
+      enforcement,
+      analyzers: {
+        dupes: 'off',
+        tsc: 'off',
+        stryker: 'off',
+        knip: 'off',
+        'dependency-cruiser': 'off',
+      },
+    }),
+  );
   const eslintJson = JSON.stringify([
     {
       filePath: path.join(root, 'src/foo.ts'),
@@ -5462,6 +5487,7 @@ describe('a denied commit whose manifest holds duplication findings', () => {
     await runCommand('gate', ['--mode=pretooluse'], blockedBy('no-console'));
     expect(out.join('')).toContain('then commit again.');
     expect(out.join('')).not.toContain('duplication findings');
+    expect(out.join('')).not.toContain('held back');
   });
 
   it('says nothing about extraction while another fixer holds the file', async () => {
@@ -5488,6 +5514,155 @@ describe('a denied commit whose manifest holds duplication findings', () => {
 });
 
 /**
+A `git commit` through a shell tool, in session `sid`.
+*/
+function inSession(over: CliDependencies): CliDependencies {
+  return {
+    ...over,
+    readStdin: () =>
+      Promise.resolve(
+        JSON.stringify({
+          session_id: 'sid',
+          cwd: root,
+          tool_name: 'bash',
+          tool_input: { command: 'git commit -m x' },
+        }),
+      ),
+  };
+}
+
+/**
+A clone beside one other finding: the block the refactorer is sequenced for.
+*/
+const MIXED = ['fallow/code-duplication', 'no-console'];
+
+const SID_COMMIT = '.guardrails/state/sid-commit.last.json';
+
+const HELD_BACK =
+  ' 1 other finding(s) are held back and will be reported on the next ' +
+  'commit attempt.';
+
+/**
+The pointer for a clone the refactorer left unchanged, or this host has none.
+*/
+const HAND_BACK =
+  `guardrails: 1 duplication finding(s) written to ${SID_COMMIT}: the ` +
+  'refactorer changed nothing, or this host offers none. Read that manifest ' +
+  'and resolve them yourself; do NOT spawn a fixer. Extract the shared code ' +
+  'and call it from every copy, make one site call the other, or delete a ' +
+  'copy. If the similarity is accidental, ask the developer for a ' +
+  `sanction.${HELD_BACK} Then commit again.`;
+
+describe('a denied commit sequenced behind the refactorer (#287)', () => {
+  it('names the refactorer, says how many wait, and passes on the fixer-check line', async () => {
+    const reason = await denialOf(inSession(blockedBy(...MIXED)));
+
+    expect(reason).toContain(
+      `guardrails: 2 violation(s), 0 added suppression(s). Written to ` +
+        `${SID_COMMIT}. Do NOT read it. Spawn the guardrail-refactorer ` +
+        `subagent and give it that path to fix, then commit ` +
+        `again.${SID_COMMIT_NOTE} 1 of them are duplication findings`,
+    );
+    expect(reason.endsWith(`pointing the wrong way.${HELD_BACK}`)).toBe(true);
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
+    ).toBe(true);
+  });
+
+  it('says nothing is held back when the clone is all that blocks', async () => {
+    const reason = await denialOf(
+      inSession(blockedBy('fallow/code-duplication')),
+    );
+
+    expect(reason).toContain('Spawn the guardrail-refactorer subagent');
+    expect(reason).not.toContain('held back');
+  });
+
+  it('hands the unchanged clone back on the second deny, naming no fixer', async () => {
+    const commit = inSession(blockedBy(...MIXED));
+    await denialOf(commit);
+
+    expect(await denialOf(commit)).toBe(HAND_BACK);
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
+    ).toBe(false);
+  });
+
+  it('hands it back at once under Copilot, which is offered no refactorer', async () => {
+    const reason = await denialOf(inSession(blockedBy(...MIXED)), [
+      '--dialect=copilot',
+    ]);
+
+    expect(reason).toBe(HAND_BACK);
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
+    ).toBe(false);
+  });
+
+  it('asks to wait for the refactorer still seen working on it (decision 5)', async () => {
+    const commit = inSession(blockedBy(...MIXED));
+    await denialOf(commit);
+    const directory = stateDirectory(root);
+    saveLeases(
+      directory,
+      withHeartbeat(loadLeases(directory), 'sid', Date.now()),
+    );
+
+    expect(await denialOf(commit)).toBe(
+      `guardrails: 2 violation(s), 0 added suppression(s). The ` +
+        `guardrail-refactorer given ${SID_COMMIT} is still working on it. Do ` +
+        `NOT read it, do NOT spawn another fixer, and do NOT edit the files ` +
+        `it names yourself: wait for it to report, then commit again.`,
+    );
+  });
+
+  it('reports and allows under enforcement: warn', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      inSession(blockedUnder('warn', MIXED)),
+    );
+
+    expect(out.join('')).toBe('');
+    expect(errors.join('')).toContain(
+      'Spawn the guardrail-refactorer subagent',
+    );
+    expect(errors.join('')).toContain('not blocking (enforcement: warn)');
+  });
+
+  it('prints every finding from a git hook, and names the refactorer', async () => {
+    expect(
+      await runCommand('gate', ['--mode=commit'], blockedBy(...MIXED)),
+    ).toBe(1);
+
+    const printed = errors.join('');
+    expect(printed).toContain('src/foo.ts:1 [fallow/code-duplication] x');
+    expect(printed).toContain('src/foo.ts:2 [no-console] x');
+    expect(printed).toContain(
+      'guardrails: the duplication findings above are written to ' +
+        '.guardrails/state/nosession-commit.last.json — an agent can spawn ' +
+        'the guardrail-refactorer subagent against that path instead of ' +
+        `working through it inline.${HELD_BACK}\n`,
+    );
+  });
+
+  it('keeps the git hook’s wording for a clone that holds nothing back', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=commit'],
+      blockedBy('fallow/code-duplication'),
+    );
+
+    expect(errors.join('')).toContain(
+      'guardrails: the blocking findings above are also written to ' +
+        '.guardrails/state/nosession-commit.last.json — an agent can spawn ' +
+        'the guardrail-refactorer subagent against that path instead of ' +
+        'working through it inline.\n',
+    );
+  });
+});
+
+/**
 The reason a Stop is blocked with, on a failing verify.
 */
 async function blockedStopReason(...dialect: string[]): Promise<string> {
@@ -5506,11 +5681,18 @@ async function blockedStopReason(...dialect: string[]): Promise<string> {
 The reason a `git commit` through a shell tool is denied with.
 */
 async function deniedCommitReason(...dialect: string[]): Promise<string> {
-  await runCommand(
-    'gate',
-    ['--mode=pretooluse', ...dialect],
-    blockingPreToolUseDependencies('block'),
-  );
+  return denialOf(blockingPreToolUseDependencies('block'), dialect);
+}
+
+/**
+The reason the PreToolUse gate over `over` denies a `git commit` with.
+*/
+async function denialOf(
+  over: CliDependencies,
+  dialect: readonly string[] = [],
+): Promise<string> {
+  out = [];
+  await runCommand('gate', ['--mode=pretooluse', ...dialect], over);
   const printed = JSON.parse(out.join('')) as {
     permissionDecisionReason?: string;
     hookSpecificOutput?: { permissionDecisionReason: string };
