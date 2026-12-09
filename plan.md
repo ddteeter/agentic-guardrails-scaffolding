@@ -440,8 +440,18 @@ directories in one command. Unchanged, and still outside the matcher:
   offered none, and the fixer prompts lose their clone text except for
   `jscpd/code-duplication`. Plan:
   `docs/superpowers/plans/2026-12-05-287-refactorer.md`. Open:
-  - Live step 11a has not been run (`docs/live-loop-verification.md`). It
-    needs a fresh session after merge.
+  - Live step 11a ran on 2026-12-09 (its Run paragraph is in
+    `docs/live-loop-verification.md`). Findings:
+    - A re-export (`export { x } from './copy.js'`) reads as
+      `clone-reshaped`. It blocks the cheapest fix for a whole-file copy
+      (#321).
+    - The Stop rung delegates the findings the commit rung held back, in
+      the same turn, so sequencing holds only at the commit rung.
+    - A Stop `UNCHANGED` block says a fixer "you already spawned is most
+      likely still running" even when none was spawned.
+    - Decision 22, where running the line ends decision 5's window, is
+      still not exercised live: the refactorer that was told to change
+      nothing made no tool call.
   - In 3a the refactorer cannot create a module, so it removes a copy by
     having one sibling call the other (decision 21). 3b's add-only grant
     lets it extract.
