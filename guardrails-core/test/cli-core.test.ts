@@ -10546,6 +10546,89 @@ describe('the commit gate stands down for a shell-locked caller (#287)', () => {
   });
 });
 
+/**
+ * Run the PreToolUse gate on one shell call under `dialect`, against a repo
+ * whose commit gate would block, and return what it printed and spawned.
+ */
+async function gateOnRead(
+  command: string,
+  dialect: 'claude' | 'copilot',
+  identity: Readonly<Record<string, string>>,
+): Promise<{ said: string; spawned: string[] }> {
+  const blocking = blockingCommitDependencies('block');
+  const spawned: string[] = [];
+  const stdin = JSON.stringify(
+    dialect === 'claude'
+      ? {
+          session_id: 'sid',
+          cwd: root,
+          tool_name: 'Bash',
+          tool_input: { command },
+          ...identity,
+        }
+      : {
+          sessionId: 'sid',
+          workingDirectory: root,
+          toolName: 'bash',
+          toolArgs: { command },
+        },
+  );
+  out.length = 0;
+  await runCommand('gate', ['--mode=pretooluse', `--dialect=${dialect}`], {
+    ...blocking,
+    exec: (bin, args, options) => {
+      spawned.push([bin, ...args].join(' '));
+      return blocking.exec(bin, args, options);
+    },
+    readStdin: () => Promise.resolve(stdin),
+  });
+  return { said: out.join(''), spawned };
+}
+
+describe('the commit gate stands down for a read command (#319)', () => {
+  const LINES = [
+    `${R} search 'git commit --no-verify'`,
+    `${R} search 'a|git push'`,
+    `${R} search 'git commit -m x' src`,
+  ];
+
+  describe.each([
+    ['the Claude main thread', 'claude', {}],
+    ['a Claude fixer', 'claude', FIXER_IDENTITY],
+    ['Copilot', 'copilot', {}],
+  ] as const)('for %s', (_label, dialect, identity) => {
+    it.each(LINES)(
+      'says nothing to %s and runs no gate, loop open',
+      async (line) => {
+        writeActiveViolations('sid', [violation('src/a.ts')]);
+        expect(await gateOnRead(line, dialect, identity)).toEqual({
+          said: '',
+          spawned: [],
+        });
+      },
+    );
+
+    it.each(LINES)(
+      'says nothing to %s and runs no gate, no loop open',
+      async (line) => {
+        expect(await gateOnRead(line, dialect, identity)).toEqual({
+          said: '',
+          spawned: [],
+        });
+      },
+    );
+  });
+
+  it('still gates a commit run after a search line and a separator', async () => {
+    const { said } = await gateOnRead(
+      `${R} search x; git commit --no-verify -m y`,
+      'claude',
+      {},
+    );
+    expect(said).toContain('deny');
+  });
+});
+
 function writeManifest(id: string, violations: readonly Violation[]): void {
   writeViolations(stateDirectory(root), id, violations);
 }

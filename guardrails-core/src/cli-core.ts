@@ -1494,6 +1494,11 @@ async function gatePreToolUseCommand(
   if (didDenyLockedCapability(dependencies, input, dialect)) {
     return;
   }
+  // A read-only guardrails command (#319) writes nothing, and its pattern is
+  // quoted text the bypass and git-write readers would take for a command.
+  if (isReadCommandCall(input)) {
+    return; // allow (silent)
+  }
   if (didDenyForegroundWait(dependencies, input, dialect)) {
     return;
   }
