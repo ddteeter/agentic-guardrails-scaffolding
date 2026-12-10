@@ -10155,6 +10155,122 @@ describe('scope-check allows one shell line (#287)', () => {
   });
 });
 
+const R = 'npx --no-install guardrails-core';
+
+/**
+The read-only lines a confined fixer may run beside its check line (#319).
+*/
+const READ_LINES = [
+  `${R} search 'a|b$' src`,
+  `${R} list '**/*.ts'`,
+  `${R} read src/a.ts 10 40`,
+];
+
+describe('scope-check allows the read-only commands (#319)', () => {
+  it.each(READ_LINES)('allows a fixer %s with no loop open', async (line) => {
+    expect(await lineVerdict(line)).toEqual(ALLOWED);
+  });
+
+  it.each(READ_LINES)('allows a fixer %s with a loop open', async (line) => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    expect(await lineVerdict(line)).toEqual(ALLOWED);
+  });
+
+  it.each([
+    ['ls', 'ls'],
+    ['git grep', 'git grep -n x'],
+    ['cat', 'cat src/a.ts'],
+    ['a second command after a search', `${R} search 'x' ; ls`],
+    ['a search piped on', `${R} search x | sh`],
+    ['the plain npx launcher', "npx guardrails-core search 'x'"],
+    ['another guardrails command', `${R} verify`],
+  ])('still denies %s, logging a capability row', async (_label, command) => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    expect(await lineVerdict(command)).toEqual(DENIED);
+  });
+
+  it('never exempts an MCP tool carrying a read line', async () => {
+    expect(
+      await lineVerdict(READ_LINES[0], { toolName: 'mcp__x__run' }),
+    ).toEqual(DENIED);
+  });
+
+  it('names the read-only commands after the check line in the denial', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    expect(await lineCheck('ls')).toContain(
+      `The one command available is: \`${L}\`. ` +
+        `Read-only, also allowed: \`${R} search '<regex>' [path]\`, ` +
+        `\`${R} list ['<glob>']\`, \`${R} read <file> [from] [to]\``,
+    );
+  });
+
+  it('names the read-only commands when no loop is open', async () => {
+    expect(await lineCheck('ls')).toContain(
+      'guardrail fixer is active. Read-only, also allowed: ' +
+        `\`${R} search '<regex>' [path]\``,
+    );
+  });
+
+  it('stamps the fixer’s heartbeat for a search, not its report', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    saveLeases(stateDirectory(root), [
+      {
+        owner: 'stop:sid',
+        manifestPath: STOP_PATH,
+        fixerAgent: 'guardrail-fixer',
+        files: ['src/a.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+    const before = Date.now();
+    await lineCheck(READ_LINES[0] ?? '');
+    const [lease] = loadLeases(stateDirectory(root));
+    expect(lease?.lastSeenAt).toBeGreaterThanOrEqual(before);
+    expect(lease?.isReported).not.toBe(true);
+  });
+
+  it('lets a Copilot search through the commit gate’s lock while a loop is open', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const spawned: string[] = [];
+    const stdin = JSON.stringify({
+      sessionId: 'sid',
+      workingDirectory: root,
+      toolName: 'bash',
+      toolArgs: { command: READ_LINES[0] },
+    });
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse', '--dialect=copilot'],
+      dependencies({
+        exec: (command, args) => {
+          spawned.push([command, ...args].join(' '));
+          return Promise.resolve(ok(''));
+        },
+        readStdin: () => Promise.resolve(stdin),
+      }),
+    );
+    expect(out.join('')).toBe('');
+    expect(spawned).toEqual([]);
+  });
+
+  it('still denies Copilot a plain command through the commit gate’s lock', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const stdin = JSON.stringify({
+      sessionId: 'sid',
+      workingDirectory: root,
+      toolName: 'bash',
+      toolArgs: { command: 'ls' },
+    });
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse', '--dialect=copilot'],
+      dependencies({ readStdin: () => Promise.resolve(stdin) }),
+    );
+    expect(out.join('')).toContain('capability-lock');
+  });
+});
+
 /**
  * The identity a host reports for a fixer it loaded from a plugin: the type
  * namespaced by the plugin (or its marketplace) as `<namespace>:<agent>`.

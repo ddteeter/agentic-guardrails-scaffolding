@@ -73,7 +73,12 @@ import {
   proposeSanctions,
 } from './sanction-proposal.js';
 import { readJsonFile } from './json-file.js';
-import { FIXER_CHECK_COMMAND, fixerCheckNote } from './fixer-check-line.js';
+import {
+  FIXER_CHECK_COMMAND,
+  FIXER_LAUNCHER,
+  fixerCheckNote,
+} from './fixer-check-line.js';
+import { isFixerReadLine } from './fixer-command.js';
 import { runFixerCheck } from './fixer-check.js';
 import {
   type FixerReadRequest,
@@ -2337,10 +2342,22 @@ function capabilityDenial(
   if (!isCapabilityLocked(input, dialect, repoRoot, scope.active)) {
     return undefined;
   }
-  if (isCheckLineCall(input, scope)) {
+  if (isCheckLineCall(input, scope) || isReadCommandCall(input)) {
     return undefined;
   }
   return capabilityReason(scope.checkLines);
+}
+
+/**
+ * Is this a shell call running one of the read-only commands (#319)? Allowed
+ * on its shape, whatever loop is open: the command confines its own paths.
+ * Not a report (decision 5), so it stays out of `isCheckLineCall`.
+ */
+function isReadCommandCall(input: HookInput): boolean {
+  return (
+    SHELL_TOOLS.test(input.toolName ?? '') &&
+    isFixerReadLine(input.command ?? '')
+  );
 }
 
 /**
@@ -2356,6 +2373,14 @@ function isCheckLineCall(input: HookInput, scope: SessionScope): boolean {
 }
 
 /**
+The read-only commands, as the denial names them (#319).
+*/
+const READ_COMMANDS_NOTE =
+  ` Read-only, also allowed: \`${FIXER_LAUNCHER} search '<regex>' [path]\`, ` +
+  `\`${FIXER_LAUNCHER} list ['<glob>']\`, ` +
+  `\`${FIXER_LAUNCHER} read <file> [from] [to]\``;
+
+/**
 The capability lock's denial, naming the lines a fixer may still run.
 */
 function capabilityReason(lines: readonly string[]): string {
@@ -2363,12 +2388,14 @@ function capabilityReason(lines: readonly string[]): string {
     'Fixer capability-lock: shell and MCP tools are unavailable while a ' +
     'guardrail fixer is active.';
   if (lines.length === 0) {
-    return reason;
+    return `${reason}${READ_COMMANDS_NOTE}`;
   }
   const quoted = lines.map((line) => `\`${line}\``);
-  return lines.length === 1
-    ? `${reason} The one command available is: ${quoted.join('')}`
-    : `${reason} The one command available is one of: ${quoted.join(', ')}`;
+  const available =
+    lines.length === 1
+      ? ` The one command available is: ${quoted.join('')}`
+      : ` The one command available is one of: ${quoted.join(', ')}`;
+  return `${reason}${available}.${READ_COMMANDS_NOTE}`;
 }
 
 async function scopeCheckCommand(
