@@ -6,9 +6,15 @@ version: unreleased
 
 **A fixer can now check its own edit (#287).** A new read-only command,
 `fixer-check`, re-runs the checks behind one manifest and says which of its
-findings are still there and what is new. A confined fixer may run exactly
-that command line and no other shell command. The pointer that orders a spawn
+findings are still there and what is new. The pointer that orders a spawn
 prints the line, and the Claude fixers now hold `Bash` so they can run it.
+
+**A fixer can search, list and read again (#319).** Three read-only commands,
+`search`, `list` and `read`, run beside the `fixer-check` line. A confined
+fixer's shell runs those four lines and nothing else. Codex has no file tool,
+so `read` is its fixer's only reader; on Claude Code they replace `Grep` and
+`Glob`, which declaring `Bash` had taken away. A developer can also grant
+fixers named MCP tools with the new `fixerTools` config key.
 
 **Duplicated code goes to a refactorer first (#287).** When a block holds a
 `fallow/code-duplication` finding, its manifest holds only those findings and
@@ -50,13 +56,67 @@ duplication unchanged, the next block hands it to the main agent.
   wait, escalation and `clone-reshaped` pointers do not, nor does the git
   hook's pointer, nor a commit block that carries no session: none of those
   has an open loop, so the line would be denied.
-- **A confined fixer gets one shell command.** The scope-check hook allows a
-  confined caller's shell call only when its command is exactly the line for
-  one of the session's open manifests in the caller's own checkout. Anything
-  else, including the same line with a `cd`, a pipe, an extra flag, other
-  quoting or other spacing, is denied with "Fixer capability-lock…" and the
-  line, and logged as a `capability` row in
-  `.guardrails/state/refusals.jsonl`. MCP calls are never allowed.
+- **A confined fixer gets four shell commands.** The scope-check hook allows
+  a confined caller's shell call only when its command is exactly the
+  `fixer-check` line for one of the session's open manifests in the caller's
+  own checkout, or one of the read commands below. Anything else, including
+  the same line with a `cd`, a pipe, an extra flag, other quoting or other
+  spacing, is denied with "Fixer capability-lock…" and the lines it may run,
+  and logged as a `capability` row in `.guardrails/state/refusals.jsonl`. MCP
+  calls are allowed only for tools granted in `fixerTools`.
+- **New commands: `search`, `list` and `read` (#319).**
+
+  ```text
+  npx --no-install guardrails-core search '<regex>' [path]
+  npx --no-install guardrails-core list ['<glob>']
+  npx --no-install guardrails-core read <file> [from] [to]
+  ```
+
+  - `search` runs `git grep` for an extended regex, untracked files included,
+    and prints `file:line:text`. The path defaults to the checkout root.
+  - `list` prints the checkout's files, tracked and untracked but not
+    ignored, sorted, filtered by the glob when one is given.
+  - `read` prints a file's lines, numbered, at most 400 a call. `from` and
+    `to` page through it, and a cut ends with
+    `… lines a-b of n; next: read <file> <line>`. A binary file is refused.
+  - Paths resolve against the checkout root. A path outside the checkout or
+    inside `.git` is refused after symlinks are resolved.
+  - Output stops at 200 lines (400 for `read`) or 64 KiB, and a cut search
+    or list ends with `… truncated: narrow the path or pattern`.
+  - Exit codes: **0** found, **1** nothing found (`search`, `list`), **2** bad
+    input or a refused path.
+  - The hook allows a line by its shape. A line is words separated by single
+    spaces; a word is a bare word from `[A-Za-z0-9_./:=-]` or one
+    single-quoted string. A quoted string may not hold a `'`, a newline, or a
+    curly or low-9 single quote (U+2018 to U+201B), on which PowerShell also
+    closes a string. A double quote, a tab, a backslash or any of
+    ``; & | < > $ ` ( ) * ? [ ] { } ~ , @ % # !`` outside quotes denies the
+    call, so a glob, or a regex with any of those, goes in single quotes.
+  - Running a read command does not end a fixer's "still working" window.
+    Only its `fixer-check` line does.
+  - The commit gate stands down for a read command, so
+    `search 'git commit'` is a search, not a commit.
+
+- **Every fixer line launches with `npx --no-install` (#319).** A plain `npx`
+  can stop at an install prompt, and Codex answers that prompt through a tool
+  that raises no hook. The old `npx guardrails-core fixer-check <path>` line
+  is now denied. Fixers copy the line from the pointer, which changed with it.
+- **New config key: `fixerTools` (#319).** A developer grants confined fixers
+  named MCP tools:
+  `fixerTools: [{ "name": "mcp__<server>__<tool>", "reason": "…" }]`.
+  - The hook allows a confined fixer's call to a granted tool.
+  - An entry with no name, a name not of that form, no reason, or a repeated
+    name is dropped, and `sanctions-check` and the rungs report it as
+    `guardrails/malformed-sanction`.
+  - `init` writes the grant into the fixer files: each Claude fixer's `tools:`
+    line gains the name, and each Copilot fixer's `tools:` list gains
+    `<server>/<tool>`. Copilot ignores a tool name it does not know, so
+    `<server>` must match its MCP server's configured name. Codex files do not
+    change; Codex has no tool list.
+  - It is a grant like a sanction: the developer gives it, and an agent never
+    adds one on its own.
+  - For a direct caller of the library: `RepoConfig.fixerTools` and the
+    `FixerTool` type are new.
 - **The commit gate stands down for a shell-locked caller.** A confined
   fixer's `git commit` is denied with the same capability reason, and the
   gate does not run for it: no manifest, lease, clone record or analyzer run.
@@ -73,12 +133,18 @@ duplication unchanged, the next block hands it to the main agent.
   `guardrails-plugin:other-agent` and `guardrail-fixer:evil` are not fixers.
 - **The Claude scope-check matcher includes `Bash`**
   (`Read|Grep|Glob|Edit|Write|Bash`), in the scaffolded
-  `.claude/settings.json` and in the plugin's hooks. Both fixer agents list
-  `Bash`, and the fast fixer's procedure says how to use the line: typed
-  exactly, alone, in the foreground, optional, and never the push rung or any
-  other command.
+  `.claude/settings.json` and in the plugin's hooks. The fast fixer's
+  procedure says how to use the `fixer-check` line: typed exactly, alone, in
+  the foreground, optional, and never the push rung or any other command.
+- **The Claude fixers' tools line is `Read, Edit, Write, Bash` (#319).** It
+  was `Read, Grep, Glob, Edit, Write, Bash`, and on macOS, Linux and WSL
+  declaring `Bash` removes `Grep` and `Glob`, so the fixers had been told to
+  search with tools they did not hold. The fixer and refactorer prompts now
+  teach `search`, `list` and `read` instead. The Codex fixers are taught them
+  too. The Copilot fixers keep `[read, edit, search]` and are told to use
+  their `search` tool.
 - **Copilot is unchanged in this release.** Its fixers hold no shell tool,
-  so they have no self-check. Inside the hook, Copilot now reads agent
+  so they have no self-check and no read commands. Inside the hook, Copilot now reads agent
   identity the way Codex does: a missing `agentId` means the main thread only
   once the session has shown one. Until Copilot sends one, which has not been
   seen live, everyone in the session stays confined while a loop is open, as
@@ -149,11 +215,17 @@ duplication unchanged, the next block hands it to the main agent.
 - Re-run `npx guardrails-core init --apply`. The hook matcher reaches you
   through the scaffold templates. The fixer agent files are owned by
   guardrails, so an agent file you edited is left alone: pass `--force` to
-  replace it, or add `Bash` to its `tools` and the procedure item by hand.
+  replace it, or set its `tools` to `Read, Edit, Write, Bash` and copy the
+  procedure items by hand.
 - The same run writes `.claude/agents/guardrail-refactorer.md` and
   `.codex/agents/guardrail-refactorer.toml`. Until it does, a pointer names
   an agent that is not there; the main agent cannot spawn it, and the next
   block hands the finding back to the main agent.
 - Start a fresh session afterwards: hooks and agents load at session start.
-- Nothing else. `structuralFixer` is the one new config key, and its default
-  needs no entry.
+- If your fixers need an MCP tool, ask the developer to add it to
+  `fixerTools` with a reason, then re-run `init --apply` so the fixer files
+  carry it.
+- Codex trusts hooks per path, by hash: run `/hooks` again in every new
+  worktree or clone, or Codex skips the hooks without a word.
+- Nothing else. `structuralFixer` and `fixerTools` are the new config keys,
+  and neither needs an entry.
