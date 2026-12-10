@@ -10271,6 +10271,88 @@ describe('scope-check allows the read-only commands (#319)', () => {
   });
 });
 
+describe('scope-check honours the fixerTools grant (#319)', () => {
+  const GRANTED = 'mcp__code-search__find_symbol';
+
+  beforeEach(() => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        fixerTools: [{ name: GRANTED, reason: 'Read-only symbol index.' }],
+      }),
+    );
+  });
+
+  it('allows a locked fixer a granted MCP tool with no loop open', async () => {
+    expect(await lineVerdict(undefined, { toolName: GRANTED })).toEqual(
+      ALLOWED,
+    );
+  });
+
+  it('allows a locked fixer a granted MCP tool with a loop open', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    expect(await lineVerdict(undefined, { toolName: GRANTED })).toEqual(
+      ALLOWED,
+    );
+  });
+
+  it.each([
+    ['another tool on the granted server', 'mcp__code-search__write_file'],
+    ['the granted name with a suffix', `${GRANTED}_all`],
+  ])('still denies %s', async (_label, toolName) => {
+    expect(await lineVerdict(undefined, { toolName })).toEqual(DENIED);
+  });
+
+  it('never lets the grant name a shell tool', async () => {
+    // The parser drops a non-MCP name, so a grant can never open the shell.
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({ fixerTools: [{ name: 'Bash', reason: 'r' }] }),
+    );
+    expect(await lineVerdict('ls')).toEqual(DENIED);
+  });
+
+  it('denies every MCP tool when the grant is malformed', async () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({ fixerTools: [{ name: GRANTED, reason: ' ' }] }),
+    );
+    expect(await lineVerdict(undefined, { toolName: GRANTED })).toEqual(DENIED);
+  });
+
+  it('lets a granted MCP call through the Copilot commit gate’s lock', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const stdin = JSON.stringify({
+      sessionId: 'sid',
+      workingDirectory: root,
+      toolName: GRANTED,
+      toolArgs: {},
+    });
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse', '--dialect=copilot'],
+      dependencies({ readStdin: () => Promise.resolve(stdin) }),
+    );
+    expect(out.join('')).toBe('');
+  });
+
+  it('still denies an ungranted MCP call through the Copilot commit gate’s lock', async () => {
+    writeActiveViolations('sid', [violation('src/a.ts')]);
+    const stdin = JSON.stringify({
+      sessionId: 'sid',
+      workingDirectory: root,
+      toolName: 'mcp__code-search__write_file',
+      toolArgs: {},
+    });
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse', '--dialect=copilot'],
+      dependencies({ readStdin: () => Promise.resolve(stdin) }),
+    );
+    expect(out.join('')).toContain('capability-lock');
+  });
+});
+
 /**
  * The identity a host reports for a fixer it loaded from a plugin: the type
  * namespaced by the plugin (or its marketplace) as `<namespace>:<agent>`.

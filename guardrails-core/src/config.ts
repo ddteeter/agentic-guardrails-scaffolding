@@ -279,6 +279,12 @@ export interface RepoConfig {
    * `SanctionedFile`. Empty by default.
    */
   sanctionedFiles: SanctionedFile[];
+  /**
+   * MCP tools a capability-locked fixer may call (#319); see `FixerTool`.
+   * Malformed and duplicated entries are dropped, failing closed. Empty by
+   * default.
+   */
+  fixerTools: FixerTool[];
   distribution: 'solo' | 'team';
   /**
    * Consumed by exactly two commands in `cli-core.ts`: `gateCommitCommand`
@@ -433,6 +439,7 @@ export function defaultConfig(): RepoConfig {
     analyzerRungs: {},
     sanctionedSuppressions: [],
     sanctionedFiles: [],
+    fixerTools: [],
     distribution: 'solo',
     enforcement: 'warn',
     hookDeadlineSeconds: 240,
@@ -477,12 +484,13 @@ export function parseSanctionsJson(text: string): SanctionParseResult {
   }
   const keyed = pickSanctions(raw.sanctionedSuppressions);
   const paths = pickSanctionedFiles(raw.sanctionedFiles);
+  const tools = pickFixerTools(raw.fixerTools);
   return {
     valid: keyed.valid,
     files: paths.files,
-    // Both lists of complaints reach the CI check together: a malformed path
-    // grant is as invisible-but-broken as a malformed keyed one.
-    malformed: [...keyed.malformed, ...paths.malformed],
+    // Every list of complaints reaches the CI check together: a malformed path
+    // grant or tool grant is as invisible-but-broken as a malformed keyed one.
+    malformed: [...keyed.malformed, ...paths.malformed, ...tools.malformed],
   };
 }
 
@@ -623,6 +631,105 @@ function pickSanctionedFiles(value: unknown): {
 } {
   const { values, malformed } = parseEntryList(value, parseSanctionedFile);
   return { files: values, malformed };
+}
+
+/**
+ * One MCP tool the developer lets a capability-locked fixer call (#319). The
+ * lock denies a fixer every MCP tool; this is the grant that opens one, and
+ * `init` writes the name into each generated fixer's tool list.
+ *
+ * A grant of the same nature as a sanction: the developer gives it, nobody
+ * self-grants it, and the fixer scope-lock denies edits to the policy file.
+ */
+interface FixerTool {
+  /**
+  The host's full tool name, `mcp__<server>__<tool>`.
+  */
+  name: string;
+  /**
+  Why a fixer needs it; blank or missing drops the entry.
+  */
+  reason: string;
+}
+
+/**
+ * An MCP tool's full name as Claude and Codex spell it, as one run of word
+ * characters and hyphens. Anchored at both ends so a newline cannot carry a
+ * second name past the check.
+ */
+const MCP_TOOL_CHARACTERS = /^mcp__[\w-]+$/;
+
+/**
+ * Split `mcp__<server>__<tool>` into its server and tool, or `undefined` when
+ * the name is not that shape. The server ends at the first `__` after its
+ * first character, the way the host joins the two.
+ *
+ * A scan rather than one `^mcp__[\w-]+__[\w-]+$` pattern: `\w` holds `_`, so
+ * that pattern backtracks over every way to place the separator.
+ */
+export function mcpToolParts(
+  name: string,
+): { server: string; tool: string } | undefined {
+  if (!MCP_TOOL_CHARACTERS.test(name)) {
+    return undefined;
+  }
+  const rest = name.slice('mcp__'.length);
+  const separator = rest.indexOf('__', 1);
+  if (separator === -1 || separator + 2 === rest.length) {
+    return undefined;
+  }
+  return { server: rest.slice(0, separator), tool: rest.slice(separator + 2) };
+}
+
+/**
+ * Parse one `fixerTools` entry. `granted` holds the names already accepted, so
+ * a second entry for one name is reported rather than kept: two reasons for
+ * one grant leave a reviewer unsure which was agreed.
+ */
+function parseFixerTool(
+  entry: unknown,
+  position: number,
+  granted: ReadonlySet<string>,
+): ParsedEntry<FixerTool> {
+  if (!isRecord(entry)) {
+    return { malformed: `fixerTools ${position}: not an object` };
+  }
+  const { name, reason } = entry;
+  if (!isNonBlankString(name)) {
+    return { malformed: `fixerTools ${position}: missing name` };
+  }
+  if (mcpToolParts(name) === undefined) {
+    return {
+      malformed:
+        `fixerTools ${position}: ${name} is not an MCP tool name ` +
+        `(mcp__<server>__<tool>)`,
+    };
+  }
+  if (!isNonBlankString(reason)) {
+    return { malformed: `fixerTools ${position}: missing reason` };
+  }
+  if (granted.has(name)) {
+    return { malformed: `fixerTools ${position}: duplicate name ${name}` };
+  }
+  return { value: { name, reason } };
+}
+
+/**
+The valid `fixerTools` entries, and a complaint for each dropped one.
+*/
+function pickFixerTools(value: unknown): {
+  tools: FixerTool[];
+  malformed: string[];
+} {
+  const granted = new Set<string>();
+  const { values, malformed } = parseEntryList(value, (entry, position) => {
+    const parsed = parseFixerTool(entry, position, granted);
+    if ('value' in parsed) {
+      granted.add(parsed.value.name);
+    }
+    return parsed;
+  });
+  return { tools: values, malformed };
 }
 
 function pickSanctions(value: unknown): Omit<SanctionParseResult, 'files'> {
@@ -1153,6 +1260,7 @@ export function loadConfig(
     analyzerRungs: pickAnalyzerRungs(raw.analyzers),
     sanctionedSuppressions: pickSanctions(raw.sanctionedSuppressions).valid,
     sanctionedFiles: pickSanctionedFiles(raw.sanctionedFiles).files,
+    fixerTools: pickFixerTools(raw.fixerTools).tools,
     distribution: pickString(raw.distribution, defaults.distribution, [
       'solo',
       'team',

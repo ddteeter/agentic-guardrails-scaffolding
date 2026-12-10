@@ -2324,10 +2324,11 @@ function isCapabilityLocked(
  * The capability lock's reason for denying this call, or `undefined` when it
  * allows it (#287).
  *
- * A locked caller gets no shell and no MCP, with one exemption: a shell call
- * whose command is STRICTLY equal to one of `scope.checkLines`. No trimming and
- * no normalising -- anything that is not the line is not the line. MCP is
- * never exempt. The reason names the allowed lines, so the fixer learns the
+ * A locked caller gets no shell and no MCP, with three exemptions: a shell call
+ * whose command is STRICTLY equal to one of `scope.checkLines` (no trimming and
+ * no normalising -- anything that is not the line is not the line); a shell
+ * call running a read-only command (#319); and an MCP tool the developer named
+ * in `fixerTools`. The reason names the allowed lines, so the fixer learns the
  * exact spelling from the hook even if the main agent never passed it on.
  *
  * Shared by `scope-check` and the commit gate's PreToolUse hook, which both see
@@ -2347,10 +2348,27 @@ function capabilityDenial(
   if (!isCapabilityLocked(input, dialect, repoRoot, scope.active)) {
     return undefined;
   }
-  if (isCheckLineCall(input, scope) || isReadCommandCall(input)) {
+  if (
+    isCheckLineCall(input, scope) ||
+    isReadCommandCall(input) ||
+    isGrantedMcpCall(toolName, repoRoot)
+  ) {
     return undefined;
   }
   return capabilityReason(scope.checkLines);
+}
+
+/**
+ * Is this an MCP call the developer granted fixers in `fixerTools` (#319)?
+ *
+ * The config is read only here, last, so only a locked caller's otherwise
+ * denied call pays for the file read. No `mcp__` test first: the parser drops
+ * every name that is not an MCP tool, so a shell tool can never match, and the
+ * test would be a mutant no case can kill. A malformed entry was dropped too,
+ * failing closed.
+ */
+function isGrantedMcpCall(toolName: string, repoRoot: string): boolean {
+  return loadConfig(repoRoot).fixerTools.some((tool) => tool.name === toolName);
 }
 
 /**
