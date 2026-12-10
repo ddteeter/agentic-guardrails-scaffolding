@@ -10720,6 +10720,114 @@ describe('runCommand — fixer-check (#287)', () => {
  * from `manifestPointerPath` and `fixerCheckLine`; this is the guard that
  * they have not drifted apart.
  */
+describe('runCommand — search, list and read (#319)', () => {
+  let calls: string[][];
+
+  /**
+  An exec that records each call and answers `result`.
+  */
+  function cannedExec(result: ExecResult): Exec {
+    return (command, args) => {
+      calls.push([command, ...args]);
+      return Promise.resolve(result);
+    };
+  }
+
+  beforeEach(() => {
+    calls = [];
+    mkdirSync(path.join(root, '.git'));
+    mkdirSync(path.join(root, 'src'));
+    writeFileSync(path.join(root, 'src', 'a.ts'), 'one\ntwo\n');
+  });
+
+  it('lists the three commands in the usage', async () => {
+    await runCommand('nope', [], dependencies());
+    expect(errors.join('')).toContain(
+      '  search <regex> [path] | list [glob] | read <file> [from] [to]\n',
+    );
+  });
+
+  it('read prints the file and exits 0', async () => {
+    expect(await runCommand('read', ['src/a.ts'], dependencies())).toBe(0);
+    expect(out.join('')).toBe('     1\tone\n     2\ttwo\n');
+    expect(errors.join('')).toBe('');
+  });
+
+  it('read resolves its path against the checkout, wherever it runs', async () => {
+    const code = await runCommand(
+      'read',
+      ['src/a.ts', '2'],
+      dependencies({ cwd: path.join(root, 'src') }),
+    );
+    expect(code).toBe(0);
+    expect(out.join('')).toBe('     2\ttwo\n');
+  });
+
+  it('read exits 2 with one line for a path outside the checkout', async () => {
+    expect(await runCommand('read', ['../x'], dependencies())).toBe(2);
+    expect(errors.join('')).toBe(
+      'guardrails: ../x is not a path in this checkout ' +
+        '(outside it, inside .git, or missing).\n',
+    );
+    expect(out.join('')).toBe('');
+  });
+
+  it('search prints what git grep found and exits 0', async () => {
+    const exec = cannedExec(ok('src/a.ts:1:one\n'));
+    expect(
+      await runCommand('search', ['one', 'src'], dependencies({ exec })),
+    ).toBe(0);
+    expect(out.join('')).toBe('src/a.ts:1:one\n');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('grep');
+    expect(calls[0]?.at(-1)).toBe('src');
+  });
+
+  it('search exits 1 when nothing matches', async () => {
+    const exec = cannedExec({ stdout: '', stderr: '', code: 1 });
+    expect(await runCommand('search', ['x'], dependencies({ exec }))).toBe(1);
+    expect(out.join('')).toBe('');
+  });
+
+  it('search exits 2 with the reason when git fails', async () => {
+    const exec = cannedExec({ stdout: '', stderr: 'fatal: bad\n', code: 128 });
+    expect(await runCommand('search', ['x'], dependencies({ exec }))).toBe(2);
+    expect(errors.join('')).toBe('fatal: bad\n');
+  });
+
+  it('list prints the files, sorted, and exits 0', async () => {
+    const exec = cannedExec(ok('src/b.ts\0src/a.ts\0'));
+    expect(await runCommand('list', [], dependencies({ exec }))).toBe(0);
+    expect(out.join('')).toBe('src/a.ts\nsrc/b.ts\n');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('ls-files');
+  });
+
+  it('list exits 2 on a second argument, running nothing', async () => {
+    const exec = cannedExec(ok(''));
+    expect(await runCommand('list', ['a', 'b'], dependencies({ exec }))).toBe(
+      2,
+    );
+    expect(errors.join('')).toBe('guardrails: list takes at most one glob.\n');
+    expect(calls).toEqual([]);
+  });
+
+  it.each(['search', 'list', 'read'])(
+    '%s refuses to run from a copy outside the repository',
+    async (command) => {
+      const exec = cannedExec(ok(''));
+      const code = await runCommand(
+        command,
+        ['src/a.ts'],
+        dependencies({ exec, selfPath: path.join(tmpdir(), 'elsewhere.mjs') }),
+      );
+      expect(code).not.toBe(0);
+      expect(errors.join('')).toContain('outside');
+      expect(out.join('')).toBe('');
+    },
+  );
+});
+
 describe('spawn pointers print the line scope-check allows (#287)', () => {
   it('a Stop block prints the line, and the hook allows it', async () => {
     const stdin = JSON.stringify({ cwd: root, session_id: 'sid' });

@@ -76,6 +76,13 @@ import { readJsonFile } from './json-file.js';
 import { FIXER_CHECK_COMMAND, fixerCheckNote } from './fixer-check-line.js';
 import { runFixerCheck } from './fixer-check.js';
 import {
+  type FixerReadRequest,
+  type FixerReadResult,
+  runList,
+  runRead,
+  runSearch,
+} from './fixer-read.js';
+import {
   type Dialect,
   formatCopilotStopOutput,
   formatPreToolUseContext,
@@ -3478,6 +3485,26 @@ type PlainCommand = (
   rest: string[],
 ) => number | Promise<number>;
 
+/**
+ * `search`, `list` or `read` (#319) as a CLI command: run in the checkout the
+ * cwd sits in, its answer printed as it is.
+ */
+function fixerReadCommand(
+  run: (request: FixerReadRequest) => Promise<FixerReadResult>,
+): PlainCommand {
+  return async (dependencies, rest) => {
+    const root = await commandRepoRoot(dependencies);
+    const result = await run({
+      exec: dependencies.exec,
+      root,
+      arguments: rest,
+    });
+    dependencies.stdout(result.stdout);
+    dependencies.stderr(result.stderr);
+    return result.code;
+  };
+}
+
 const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   string,
   PlainCommand
@@ -3494,6 +3521,9 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['preflight', preflightCommand],
   ['swift-mutate', swiftMutateCommand],
   [FIXER_CHECK_COMMAND, fixerCheckCommand],
+  ['search', fixerReadCommand(runSearch)],
+  ['list', fixerReadCommand(runList)],
+  ['read', fixerReadCommand(runRead)],
 ]);
 
 export async function runCommand(
@@ -3559,6 +3589,7 @@ export async function runCommand(
           '  verify [--base=<ref>]\n' +
           '  sanction [--from=<violations manifest>]\n' +
           '  fixer-check <manifest>\n' +
+          '  search <regex> [path] | list [glob] | read <file> [from] [to]\n' +
           `  ${SHIP_USAGE}\n` +
           '  preflight [--mode=hook]\n' +
           '  lock [--timeout=<seconds>] -- <cmd> [args…]\n' +
