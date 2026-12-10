@@ -9878,8 +9878,8 @@ describe('runCommand — report prints the refusal log (#287)', () => {
 
 const STOP_PATH = '.guardrails/state/sid.last.json';
 const COMMIT_PATH = '.guardrails/state/sid-commit.last.json';
-const L = `npx guardrails-core fixer-check ${STOP_PATH}`;
-const LC = `npx guardrails-core fixer-check ${COMMIT_PATH}`;
+const L = `npx --no-install guardrails-core fixer-check ${STOP_PATH}`;
+const LC = `npx --no-install guardrails-core fixer-check ${COMMIT_PATH}`;
 
 /**
 How a shell-shaped call reaches scope-check: the fixer's `Bash` by default.
@@ -9976,18 +9976,21 @@ describe('scope-check allows one shell line (#287)', () => {
       ['timeout', `timeout 60 ${L}`],
       ['cd into a subdirectory', `cd sub && ${L}`],
       ['cd elsewhere', `cd /elsewhere && ${L}`],
-      ['a ./ path', `npx guardrails-core fixer-check ./${STOP_PATH}`],
+      [
+        'a ./ path',
+        `npx --no-install guardrails-core fixer-check ./${STOP_PATH}`,
+      ],
       [
         'a double-quoted path',
-        `npx guardrails-core fixer-check "${STOP_PATH}"`,
+        `npx --no-install guardrails-core fixer-check "${STOP_PATH}"`,
       ],
       [
         'a single-quoted path',
-        `npx guardrails-core fixer-check '${STOP_PATH}'`,
+        `npx --no-install guardrails-core fixer-check '${STOP_PATH}'`,
       ],
       [
         'a doubled separator',
-        'npx guardrails-core fixer-check .guardrails//state/sid.last.json',
+        'npx --no-install guardrails-core fixer-check .guardrails//state/sid.last.json',
       ],
       ['another case', L.toUpperCase()],
       ['--json', `${L} --json`],
@@ -10003,12 +10006,16 @@ describe('scope-check allows one shell line (#287)', () => {
       ['a guardrails bin', `guardrails fixer-check ${STOP_PATH}`],
       ['npx --yes', `npx --yes guardrails-core fixer-check ${STOP_PATH}`],
       [
+        'the plain npx launcher, which can stop at an install prompt',
+        `npx guardrails-core fixer-check ${STOP_PATH}`,
+      ],
+      [
         'a path outside the state directory',
-        'npx guardrails-core fixer-check src/sid.last.json',
+        'npx --no-install guardrails-core fixer-check src/sid.last.json',
       ],
       [
         'a path into another checkout',
-        'npx guardrails-core fixer-check ../other/.guardrails/state/sid.last.json',
+        'npx --no-install guardrails-core fixer-check ../other/.guardrails/state/sid.last.json',
       ],
       ['the commit line, whose loop is not open', LC],
       ['missing', undefined],
@@ -10021,7 +10028,9 @@ describe('scope-check allows one shell line (#287)', () => {
     it('denies the line with an absolute path', async () => {
       const absolute = path.join(root, STOP_PATH);
       expect(
-        await lineVerdict(`npx guardrails-core fixer-check ${absolute}`),
+        await lineVerdict(
+          `npx --no-install guardrails-core fixer-check ${absolute}`,
+        ),
       ).toEqual(DENIED);
     });
 
@@ -10030,13 +10039,13 @@ describe('scope-check allows one shell line (#287)', () => {
       writeActiveViolations('other-commit', [violation('src/a.ts')]);
       expect(
         await lineVerdict(
-          'npx guardrails-core fixer-check .guardrails/state/other.last.json',
+          'npx --no-install guardrails-core fixer-check .guardrails/state/other.last.json',
         ),
       ).toEqual(DENIED);
       clearRefusals();
       expect(
         await lineVerdict(
-          'npx guardrails-core fixer-check .guardrails/state/other-commit.last.json',
+          'npx --no-install guardrails-core fixer-check .guardrails/state/other-commit.last.json',
         ),
       ).toEqual(DENIED);
     });

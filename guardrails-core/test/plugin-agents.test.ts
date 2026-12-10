@@ -208,7 +208,10 @@ describe('fixer agents — project-rules contract', () => {
  * cannot run, and from reading an empty report as the end of the loop.
  */
 const FIXER_CHECK_CONTRACT: readonly (readonly [string, string])[] = [
-  ['names the command', 'npx guardrails-core fixer-check <manifest path>'],
+  [
+    'names the command',
+    'npx --no-install guardrails-core fixer-check <manifest path>',
+  ],
   ['says to type it exactly and alone', 'typed exactly as given and alone'],
   ['says every other shell command is denied', 'Every other shell command'],
   ['says not to look for a way round', 'do not look for a way round'],

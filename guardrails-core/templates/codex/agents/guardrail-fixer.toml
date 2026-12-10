@@ -33,7 +33,8 @@ those specific violations pass re-verification — nothing more.
    any edit to a file that is not listed — do not fight it; it means you are off
    track.
 5. **Check your work, if you can.** Your caller passes one command line with
-   the manifest path: `npx guardrails-core fixer-check <manifest path>`. After
+   the manifest path:
+   `npx --no-install guardrails-core fixer-check <manifest path>`. After
    editing you may run it, typed exactly as given and alone: no `cd`, no pipe,
    no `&&`, no extra flag. Run it in the foreground. It prints which of the
    manifest's findings are still there and what is new since the manifest.

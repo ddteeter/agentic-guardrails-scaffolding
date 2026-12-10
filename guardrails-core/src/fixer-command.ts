@@ -22,14 +22,7 @@
  * Pure (no `node:fs`): the hooks call it on every shell call.
  */
 
-import { FIXER_CHECK_COMMAND } from './fixer-check-line.js';
-
-/**
- * The launcher every fixer line starts with. `--no-install` because a plain
- * `npx` can stop at an install prompt, and Codex answers a prompt through a
- * tool that raises no PreToolUse event.
- */
-const FIXER_LAUNCHER = 'npx --no-install guardrails-core';
+import { FIXER_CHECK_COMMAND, FIXER_LAUNCHER } from './fixer-check-line.js';
 
 /**
 The read-only commands a confined fixer may run beside its `fixer-check` line.

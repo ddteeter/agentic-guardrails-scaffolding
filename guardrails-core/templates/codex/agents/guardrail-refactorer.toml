@@ -59,9 +59,9 @@ call.
 ## Self-check — required before you report
 
 Your caller passes one command line with the manifest path:
-`npx guardrails-core fixer-check <manifest path>`. Run it before you report,
-typed exactly as given and alone: no `cd`, no pipe, no `&&`, no extra flag.
-Run it in the foreground. It prints which of the manifest's findings are still
+`npx --no-install guardrails-core fixer-check <manifest path>`.
+Run it before you report, typed exactly as given and alone: no `cd`, no pipe,
+no `&&`, no extra flag. Run it in the foreground. It prints which of the manifest's findings are still
 there and what is new since the manifest. Fix what it lists, then run it again.
 
 If no line was passed to you, or the call is denied or does not finish, say so

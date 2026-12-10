@@ -18,8 +18,8 @@ duplication unchanged, the next block hands it to the main agent.
 
 ## Behaviour that changed
 
-- **New command: `npx guardrails-core fixer-check <manifest>`.** The argument
-  is the manifest path as a pointer prints it,
+- **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
+  The argument is the manifest path as a pointer prints it,
   `.guardrails/state/<id>.last.json`, resolved against the git root.
   - It re-runs `eslint`, `tsc`, every analyzer the manifest names, and, when
     a clone record exists for the manifest, `dupes` with the clone evidence
@@ -45,7 +45,8 @@ duplication unchanged, the next block hands it to the main agent.
 - **The spawn pointers print the line.** The Stop pointer that orders a
   spawn, the regression pointer, and the commit rung's spawn pointer end with:
   "To check its own edit the fixer may run exactly this and nothing else;
-  pass it on with the path: `npx guardrails-core fixer-check <path>`". The
+  pass it on with the path:
+  `npx --no-install guardrails-core fixer-check <path>`". The
   wait, escalation and `clone-reshaped` pointers do not, nor does the git
   hook's pointer, nor a commit block that carries no session: none of those
   has an open loop, so the line would be denied.

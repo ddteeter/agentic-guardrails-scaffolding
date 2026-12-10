@@ -45,7 +45,7 @@ The sentence a spawn pointer appends for `manifestPath` (#287).
 const CHECK_NOTE =
   ' To check its own edit the fixer may run exactly this and nothing else; ' +
   'pass it on with the path: ' +
-  '`npx guardrails-core fixer-check .guardrails/state/sid.last.json`';
+  '`npx --no-install guardrails-core fixer-check .guardrails/state/sid.last.json`';
 
 function input(overrides: Partial<Parameters<typeof decideGate>[0]> = {}) {
   return {

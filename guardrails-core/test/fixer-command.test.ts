@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { fixerCheckLine } from '../src/fixer-check-line.js';
 import { isFixerReadLine, parseFixerCommand } from '../src/fixer-command.js';
 
 const LAUNCHER = 'npx --no-install guardrails-core';
@@ -136,6 +137,16 @@ describe('parseFixerCommand', () => {
     ['a non-ASCII letter', `${LAUNCHER} read é.ts`],
   ])('denies %s', (_label, line) => {
     expect(parseFixerCommand(line)).toBeUndefined();
+  });
+});
+
+describe('the line a pointer prints', () => {
+  it('lexes as its fixer-check command', () => {
+    const manifest = '.guardrails/state/sid.last.json';
+    expect(parseFixerCommand(fixerCheckLine(manifest) ?? '')).toEqual({
+      command: 'fixer-check',
+      arguments: [manifest],
+    });
   });
 });
 

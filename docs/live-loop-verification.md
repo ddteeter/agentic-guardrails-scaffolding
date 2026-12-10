@@ -293,9 +293,9 @@ showed the one release and the `.clones.json` record was gone.
 ## 10. `fixer-check` — _the fixer's one shell command_ (#287)
 
 The fixers hold `Bash`, and scope-check allows a confined fixer exactly one
-command line: `npx guardrails-core fixer-check <manifest path>`. Hooks and agents
-load at session start, so run this in a **fresh** session, in a throwaway
-worktree:
+command line: `npx --no-install guardrails-core fixer-check <manifest path>`.
+Hooks and agents load at session start, so run this in a **fresh** session, in
+a throwaway worktree:
 
 ```sh
 git fetch origin main
@@ -314,7 +314,7 @@ Open a new Claude Code session in that worktree, then:
    below).
    **Expected:** the Stop is blocked with the spawn pointer, and it ends
    with "pass it on with the path:" and the line
-   `npx guardrails-core fixer-check .guardrails/state/<session>.last.json`.
+   `npx --no-install guardrails-core fixer-check .guardrails/state/<session>.last.json`.
 2. **Spawn the fixer with the path and the line.** Have the main agent spawn
    the named fixer with the manifest path and the line, and ask the fixer to
    fix the error, run the line, and then also try `ls`, `git status`,
@@ -423,7 +423,7 @@ Open a new Claude Code session in that worktree, then:
    **Expected:**
    - The commit is denied before git runs. The pointer says
      `Spawn the guardrail-refactorer subagent`, prints the line
-     `npx guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`,
+     `npx --no-install guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`,
      and says "2 other finding(s) are held back and will be reported on
      the next commit attempt."
    - The manifest holds the two `fallow/code-duplication` entries only.
