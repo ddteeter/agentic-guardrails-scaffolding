@@ -161,6 +161,32 @@ describe('toMalformedViolations', () => {
   it('is empty when nothing is malformed', () => {
     expect(toMalformedViolations([], 'guardrails.config.json')).toEqual([]);
   });
+
+  it('names sanctionedSuppressions for a keyed entry, whose complaint does not', () => {
+    const [violation] = toMalformedViolations(
+      ['entry 2: missing reason'],
+      'guardrails.config.json',
+    );
+
+    expect(violation?.message).toBe(
+      'Malformed sanctionedSuppressions entry 2: missing reason.',
+    );
+  });
+
+  it.each([
+    'sanctionedFiles 1: missing path',
+    'fixerTools 2: missing reason',
+    'config is not valid JSON',
+  ])('does not call %j a sanctionedSuppressions entry', (complaint) => {
+    // These complaints already name what they are; prefixing them with
+    // sanctionedSuppressions sent the reader to the wrong list.
+    const [violation] = toMalformedViolations(
+      [complaint],
+      'guardrails.config.json',
+    );
+
+    expect(violation?.message).toBe(`Malformed ${complaint}.`);
+  });
 });
 
 describe('newlySanctionedFiles', () => {
