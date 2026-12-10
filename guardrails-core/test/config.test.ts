@@ -726,6 +726,10 @@ describe('fixerTools (#319)', () => {
     name: 'mcp__code-search__find_symbol',
     reason: 'Read-only symbol index; the fixer needs it to find callers.',
   };
+  /**
+  The grant as `loadConfig` holds it: split for the hosts that need the parts.
+  */
+  const loaded = { ...search, server: 'code-search', tool: 'find_symbol' };
 
   it('grants no MCP tool by default', () => {
     // A seeded grant would be an MCP tool nobody asked a fixer to have.
@@ -734,7 +738,7 @@ describe('fixerTools (#319)', () => {
 
   it('loads a well-formed grant', () => {
     writeFixerTools([search]);
-    expect(loadConfig(root).fixerTools).toEqual([search]);
+    expect(loadConfig(root).fixerTools).toEqual([loaded]);
   });
 
   it('reports no complaint for a well-formed grant', () => {
@@ -767,7 +771,7 @@ describe('fixerTools (#319)', () => {
     ['an entry that is not an object', 'mcp__a__b', 'not an object'],
   ])('drops and reports an entry with %s', (_label, entry, complaint) => {
     writeFixerTools([entry, search]);
-    expect(loadConfig(root).fixerTools).toEqual([search]);
+    expect(loadConfig(root).fixerTools).toEqual([loaded]);
     const { malformed } = parseSanctionsJson(
       JSON.stringify({ fixerTools: [entry, search] }),
     );
@@ -780,7 +784,7 @@ describe('fixerTools (#319)', () => {
     // Two reasons for one grant leave a reviewer unsure which one was agreed.
     const again = { ...search, reason: 'Some other reason.' };
     writeFixerTools([search, again]);
-    expect(loadConfig(root).fixerTools).toEqual([search]);
+    expect(loadConfig(root).fixerTools).toEqual([loaded]);
     const { malformed } = parseSanctionsJson(
       JSON.stringify({ fixerTools: [search, again] }),
     );

@@ -47,6 +47,7 @@ function facts(swift: RepoFacts['swift']): RepoFacts {
     manifest: undefined,
     hooksPath: undefined,
     swift,
+    fixerTools: [],
   };
 }
 

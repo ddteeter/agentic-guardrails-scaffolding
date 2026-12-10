@@ -641,7 +641,7 @@ function pickSanctionedFiles(value: unknown): {
  * A grant of the same nature as a sanction: the developer gives it, nobody
  * self-grants it, and the fixer scope-lock denies edits to the policy file.
  */
-interface FixerTool {
+export interface FixerTool {
   /**
   The host's full tool name, `mcp__<server>__<tool>`.
   */
@@ -650,6 +650,12 @@ interface FixerTool {
   Why a fixer needs it; blank or missing drops the entry.
   */
   reason: string;
+  /**
+   * `name` split by `mcpToolParts`, for a host that spells the tool
+   * `<server>/<tool>` (Copilot). Derived, never read from the file.
+   */
+  server: string;
+  tool: string;
 }
 
 /**
@@ -698,7 +704,8 @@ function parseFixerTool(
   if (!isNonBlankString(name)) {
     return { malformed: `fixerTools ${position}: missing name` };
   }
-  if (mcpToolParts(name) === undefined) {
+  const parts = mcpToolParts(name);
+  if (parts === undefined) {
     return {
       malformed:
         `fixerTools ${position}: ${name} is not an MCP tool name ` +
@@ -711,13 +718,14 @@ function parseFixerTool(
   if (granted.has(name)) {
     return { malformed: `fixerTools ${position}: duplicate name ${name}` };
   }
-  return { value: { name, reason } };
+  return { value: { name, reason, ...parts } };
 }
 
 /**
-The valid `fixerTools` entries, and a complaint for each dropped one.
-*/
-function pickFixerTools(value: unknown): {
+ * The valid `fixerTools` entries, and a complaint for each dropped one.
+ * Exported for `init`, which writes the granted tools into the fixer files.
+ */
+export function pickFixerTools(value: unknown): {
   tools: FixerTool[];
   malformed: string[];
 } {

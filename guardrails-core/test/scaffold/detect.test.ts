@@ -185,6 +185,40 @@ describe('detect', () => {
     expect(result.existingAnalyzers).toBeUndefined();
   });
 
+  it('reads the fixerTools grant out of an existing guardrails.config.json (#319)', async () => {
+    const result = await facts({
+      '/repo/guardrails.config.json': {
+        fixerTools: [
+          { name: 'mcp__docs__read_page', reason: 'Vendored API docs.' },
+          { name: 'Bash', reason: 'Dropped: not an MCP tool.' },
+        ],
+      },
+    });
+    expect(result.fixerTools).toEqual([
+      {
+        name: 'mcp__docs__read_page',
+        reason: 'Vendored API docs.',
+        server: 'docs',
+        tool: 'read_page',
+      },
+    ]);
+  });
+
+  it.each([
+    ['no config yet', {}],
+    [
+      'a config that is not an object',
+      { '/repo/guardrails.config.json': null },
+    ],
+    [
+      'a config with no grant',
+      { '/repo/guardrails.config.json': { baseBranch: 'main' } },
+    ],
+  ])('grants no fixer tool with %s', async (_label, files) => {
+    const result = await facts(files);
+    expect(result.fixerTools).toEqual([]);
+  });
+
   it('collects declared providers from package.json', async () => {
     const result = await facts({
       '/repo/package.json': { devDependencies: { eslint: '^9', knip: '^6' } },

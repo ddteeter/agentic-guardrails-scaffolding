@@ -11,7 +11,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { pickAnalyzers } from '../config.js';
+import { type FixerTool, pickAnalyzers, pickFixerTools } from '../config.js';
 import { isRecord } from '../is-record.js';
 import type { Exec } from '../exec.js';
 import { readJsonFile } from '../json-file.js';
@@ -61,7 +61,12 @@ export interface RepoFacts {
   /**
   What the repository holds of Swift (GR-11).
   */
-  readonly swift: SwiftFacts;
+  readonly swift: SwiftFacts; /**
+   * The MCP tools `guardrails.config.json` grants fixers (#319), valid entries
+   * only. Read by `templates.ts`, which writes them into each fixer's tools
+   * list. Empty when the repo has no config yet.
+   */
+  readonly fixerTools: readonly FixerTool[];
 }
 
 interface SwiftFacts {
@@ -107,14 +112,15 @@ export interface DetectOptions {
 }
 
 /**
- * The `analyzers` field of a parsed `guardrails.config.json`, narrowed rather
+ * One field of a parsed `guardrails.config.json`, narrowed rather
  * than cast. The file is consumer-authored JSON -- a trust boundary -- so an
  * `as` here would assert a shape nothing checked. `isRecord` is `config.ts`'s
- * own predicate, reused rather than restated: `pickAnalyzers` is already total
- * over `unknown`, so all this has to do is reach the field.
+ * own predicate, reused rather than restated: `pickAnalyzers` and
+ * `pickFixerTools` are already total over `unknown`, so all this has to do is
+ * reach the field.
  */
-function analyzersField(config: unknown): unknown {
-  return isRecord(config) ? config.analyzers : undefined;
+function configField(config: unknown, key: string): unknown {
+  return isRecord(config) ? config[key] : undefined;
 }
 
 /**
@@ -260,12 +266,14 @@ export async function detect(options: DetectOptions): Promise<RepoFacts> {
       isFilePresent,
     ),
     existingAnalyzers: isFilePresent(configPath)
-      ? pickAnalyzers(analyzersField(readJson(configPath)))
+      ? pickAnalyzers(configField(readJson(configPath), 'analyzers'))
       : undefined,
     manifest,
     swift: {
       roots: swiftRoots,
       hasStack: hasSwiftStack(readJson(configPath)),
     },
+    fixerTools: pickFixerTools(configField(readJson(configPath), 'fixerTools'))
+      .tools,
   };
 }

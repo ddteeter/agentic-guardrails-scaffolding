@@ -121,6 +121,7 @@ function factsWithManifest(manifestRaw: string | undefined): RepoFacts {
     hooksPath: undefined,
     existingAnalyzers: undefined,
     swift: { roots: [], hasStack: false },
+    fixerTools: [],
   };
 }
 

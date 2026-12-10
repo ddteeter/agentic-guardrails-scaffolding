@@ -49,6 +49,7 @@ function facts(over: Partial<RepoFacts> = {}): RepoFacts {
     manifest: undefined,
     hooksPath: undefined,
     swift: { roots: [], hasStack: false },
+    fixerTools: [],
     ...over,
   };
 }
@@ -959,5 +960,117 @@ describe('SEED_ONCE_ANALYZERS', () => {
     expect(excluded.test('.claude/worktrees/wt/src/a.ts')).toBe(true);
     expect(excluded.test('packages/web/dist/a.js')).toBe(true);
     expect(excluded.test('src/a.ts')).toBe(false);
+  });
+});
+
+/**
+The frontmatter `tools:` line of a generated agent file.
+*/
+function toolsLine(content: string): string {
+  return /^tools: .*$/m.exec(content)?.[0] ?? '';
+}
+
+describe('buildDesiredFiles — the fixerTools grant (#319)', () => {
+  const CLAUDE_FIXERS = [
+    '.claude/agents/guardrail-fixer.md',
+    '.claude/agents/guardrail-fixer-thorough.md',
+    '.claude/agents/guardrail-refactorer.md',
+  ];
+  const COPILOT_FIXERS = [
+    '.github/agents/guardrail-fixer.agent.md',
+    '.github/agents/guardrail-fixer-thorough.agent.md',
+  ];
+  const CODEX_FIXERS = [
+    '.codex/agents/guardrail-fixer.toml',
+    '.codex/agents/guardrail-fixer-thorough.toml',
+    '.codex/agents/guardrail-refactorer.toml',
+  ];
+  const GRANT = [
+    {
+      name: 'mcp__code-search__find_symbol',
+      reason: 'Read-only symbol index.',
+      server: 'code-search',
+      tool: 'find_symbol',
+    },
+    {
+      name: 'mcp__docs__read_page',
+      reason: 'Reads the vendored API docs.',
+      server: 'docs',
+      tool: 'read_page',
+    },
+  ];
+
+  it.each([
+    ['.claude/agents/guardrail-fixer.md', 'claude/agents/guardrail-fixer.md'],
+    [
+      '.claude/agents/guardrail-refactorer.md',
+      'claude/agents/guardrail-refactorer.md',
+    ],
+    [
+      '.github/agents/guardrail-fixer.agent.md',
+      'copilot/agents/guardrail-fixer.agent.md',
+    ],
+    ['.codex/agents/guardrail-fixer.toml', 'codex/agents/guardrail-fixer.toml'],
+  ])(
+    'writes %s byte-identical to its template with no grant',
+    (key, source) => {
+      expect(contentOf(buildDesiredFiles(facts(), decisions()), key)).toBe(
+        readFileSync(path.join(templatesRoot(), source), 'utf8'),
+      );
+    },
+  );
+
+  it.each(CLAUDE_FIXERS)('appends the granted names to %s', (key) => {
+    const plain = contentOf(buildDesiredFiles(facts(), decisions()), key);
+    const granted = contentOf(
+      buildDesiredFiles(facts({ fixerTools: GRANT }), decisions()),
+      key,
+    );
+    expect(toolsLine(granted)).toBe(
+      `${toolsLine(plain)}, mcp__code-search__find_symbol, mcp__docs__read_page`,
+    );
+    // Only the tools line moves: the prompt is the template's.
+    expect(granted.replace(toolsLine(granted), '')).toBe(
+      plain.replace(toolsLine(plain), ''),
+    );
+  });
+
+  it.each(COPILOT_FIXERS)(
+    'appends the granted tools to %s as <server>/<tool>',
+    (key) => {
+      const plain = contentOf(buildDesiredFiles(facts(), decisions()), key);
+      const granted = contentOf(
+        buildDesiredFiles(facts({ fixerTools: GRANT }), decisions()),
+        key,
+      );
+      expect(toolsLine(granted)).toBe(
+        toolsLine(plain).replace(
+          /\]$/,
+          ', code-search/find_symbol, docs/read_page]',
+        ),
+      );
+      expect(granted.replace(toolsLine(granted), '')).toBe(
+        plain.replace(toolsLine(plain), ''),
+      );
+    },
+  );
+
+  it.each([...CLAUDE_FIXERS, ...COPILOT_FIXERS])(
+    'gives %s exactly one tools line, the one the grant extends',
+    (key) => {
+      const content = contentOf(buildDesiredFiles(facts(), decisions()), key);
+      expect(
+        content.split('\n').filter((line) => line.startsWith('tools: ')),
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each(CODEX_FIXERS)('leaves %s unchanged: Codex has no list', (key) => {
+    expect(
+      contentOf(
+        buildDesiredFiles(facts({ fixerTools: GRANT }), decisions()),
+        key,
+      ),
+    ).toBe(contentOf(buildDesiredFiles(facts(), decisions()), key));
   });
 });
