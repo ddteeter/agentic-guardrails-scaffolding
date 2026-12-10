@@ -213,7 +213,8 @@ const FIXER_CHECK_CONTRACT: readonly (readonly [string, string])[] = [
     'npx --no-install guardrails-core fixer-check <manifest path>',
   ],
   ['says to type it exactly and alone', 'typed exactly as given and alone'],
-  ['says every other shell command is denied', 'Every other shell command'],
+  // #319: the shell runs the check and the three read commands, nothing else.
+  ['names the four commands its shell runs', 'four commands and nothing else'],
   ['says not to look for a way round', 'do not look for a way round'],
   ['says it is optional', 'The check is optional'],
   ['says to carry on without a shell tool', 'no shell tool'],
@@ -236,9 +237,11 @@ describe('fixer agents — fixer-check contract (#287)', () => {
   });
 
   it('grants both Claude fixers Bash, which the scope-check hook confines', () => {
+    // No Grep or Glob (#319, decision 9): declaring Bash removes them on
+    // macOS, Linux and WSL, so the fixers search with the read commands.
     for (const name of ['guardrail-fixer', 'guardrail-fixer-thorough']) {
       expect(agentSource(name), name).toContain(
-        'tools: Read, Grep, Glob, Edit, Write, Bash\n',
+        'tools: Read, Edit, Write, Bash\n',
       );
     }
   });
@@ -249,6 +252,104 @@ describe('fixer agents — fixer-check contract (#287)', () => {
       'utf8',
     );
     expect(generated).toContain('fixer-check');
+  });
+});
+
+/**
+ * What the fixers' prompts have to say about the read-only commands (#319).
+ *
+ * A live Codex run found a locked fixer that could not read a file at all:
+ * Codex has no file tool, and the lock denied every shell command but
+ * `fixer-check`. The three commands are its reader and every shell host's
+ * search. Copilot's fixer has no shell, so its prompt names its `search`
+ * tool and does not teach the commands (decision 9); the build drops the
+ * shell hosts' text from its copy.
+ */
+const READ_COMMAND_LINES = [
+  "npx --no-install guardrails-core search '<regex>' [path]",
+  "npx --no-install guardrails-core list ['<glob>']",
+  'npx --no-install guardrails-core read <file> [from] [to]',
+] as const;
+
+const READ_COMMAND_RULES: readonly (readonly [string, string])[] = [
+  ['says to quote a regex or a glob', 'single quotes'],
+  ['says what exit 1 means', 'Exit 1 means nothing was found'],
+];
+
+/**
+A generated agent file, by its path under the repository.
+*/
+function generatedAgent(...segments: readonly string[]): string {
+  return readFileSync(path.join(repoDirectory, ...segments), 'utf8');
+}
+
+const AGENTS = [
+  'guardrail-fixer',
+  'guardrail-fixer-thorough',
+  'guardrail-refactorer',
+] as const;
+
+const COPILOT_AGENTS = ['guardrail-fixer', 'guardrail-fixer-thorough'] as const;
+
+describe('fixer agents — read commands (#319)', () => {
+  it.each(AGENTS)('teaches %s the three command lines', (name) => {
+    const source = paragraphs(agentSource(name)).join('\n');
+    for (const line of READ_COMMAND_LINES) {
+      expect(source, line).toContain(line);
+    }
+  });
+
+  it.each(READ_COMMAND_RULES)('fast tier %s', (_case, phrase) => {
+    expect(paragraphs(agentSource('guardrail-fixer')).join('\n')).toContain(
+      phrase,
+    );
+  });
+
+  it.each(AGENTS)('ships the command lines to the Codex %s', (name) => {
+    const codex = generatedAgent(
+      'guardrails-core',
+      'templates',
+      'codex',
+      'agents',
+      `${name}.toml`,
+    );
+    expect(codex).toContain(READ_COMMAND_LINES[0]);
+    expect(codex).not.toContain('<!-- hosts');
+    expect(codex).not.toContain('On Copilot');
+  });
+
+  it.each(COPILOT_AGENTS)(
+    'names the search tool, not the commands, to the Copilot %s',
+    (name) => {
+      for (const generated of [
+        generatedAgent('.github', 'agents', `${name}.agent.md`),
+        generatedAgent(
+          'guardrails-core',
+          'templates',
+          'copilot',
+          'agents',
+          `${name}.agent.md`,
+        ),
+      ]) {
+        expect(generated).toContain('`search` tool');
+        expect(generated).not.toContain('guardrails-core search');
+        expect(generated).not.toContain('<!-- hosts');
+      }
+    },
+  );
+
+  it.each(AGENTS)('ships the Claude %s byte for byte', (name) => {
+    // `.claude/agents/` is compared with the source byte for byte
+    // (`fixer-agents.ts`), so the Claude copies are never rendered.
+    expect(
+      generatedAgent(
+        'guardrails-core',
+        'templates',
+        'claude',
+        'agents',
+        `${name}.md`,
+      ),
+    ).toBe(agentSource(name));
   });
 });
 
@@ -309,7 +410,7 @@ describe('guardrail-refactorer — the structural fixer’s contract (#287)', ()
   it('holds the fixers’ tools and the thorough tier’s model', () => {
     const source = agentSource('guardrail-refactorer');
     expect(source).toContain('name: guardrail-refactorer\n');
-    expect(source).toContain('tools: Read, Grep, Glob, Edit, Write, Bash\n');
+    expect(source).toContain('tools: Read, Edit, Write, Bash\n');
     expect(source).toContain('model: sonnet\n');
   });
 });

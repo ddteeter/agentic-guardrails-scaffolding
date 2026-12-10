@@ -236,9 +236,12 @@ console.log(
 // single-manifest task).
 //
 // `search` is Copilot's name for what Claude Code calls `Grep`/`Glob` — both
-// are listed as its aliases — so the Claude-side grant does not carry over and
-// has to be named here, or the Copilot fixer keeps the bug the Claude one had:
-// no way to find the test for a violated file except guessing at names.
+// are listed as its aliases — and it has to be named here, or the Copilot
+// fixer keeps the bug the Claude one had: no way to find the test for a
+// violated file except guessing at names. (A Claude fixer no longer declares
+// `Grep`/`Glob`, because declaring `Bash` removes them; it searches with the
+// guardrails `search` command instead, #319. Copilot has no `execute` grant,
+// so its fixer keeps the `search` tool.)
 const COPILOT_TOOLS = ['read', 'edit', 'search'];
 
 // Map the CC model tier keyword → a Copilot model id from guardrails.config.json.
@@ -299,6 +302,46 @@ function parseAgentSource(source) {
   };
 }
 
+// Per-host text in an agent source (#319). A block between
+// `<!-- hosts: <names> -->` and `<!-- /hosts -->`, each on a line of its own,
+// is kept (without its markers) for the hosts it names, and dropped for the
+// rest. The Copilot fixer has no shell, so the read-only commands a shell host
+// runs are named to Claude Code and Codex only, and Copilot's `search` tool to
+// Copilot only (decision 9 of the #319 plan).
+//
+// Claude Code's copies are NOT rendered: `.claude/agents/` must stay a byte
+// copy of the source (fixer-agents.ts compares the two to say whether a build
+// is due), and so must the consumer template beside it. So a Claude fixer
+// reads every block, markers included, and a block for another host has to
+// say which host it is for in its own words ("On Copilot, ...").
+const HOSTS_START = /^\s*<!-- hosts: ([a-z ]+) -->$/;
+const HOSTS_END = /^\s*<!-- \/hosts -->$/;
+
+/**
+ * The agent body as `host` reads it: its own blocks kept, other hosts' blocks
+ * dropped, every marker line removed, and the blank lines a dropped block
+ * leaves behind collapsed to one. An unbalanced marker throws, so a typo
+ * fails the build instead of silently dropping the rest of a prompt.
+ */
+function forHost(body, host) {
+  const kept = [];
+  let hosts;
+  for (const line of body.split('\n')) {
+    const start = line.match(HOSTS_START);
+    if (start) {
+      if (hosts) throw new Error(`nested <!-- hosts --> block: ${line}`);
+      hosts = start[1].split(' ');
+    } else if (HOSTS_END.test(line)) {
+      if (!hosts) throw new Error('<!-- /hosts --> with no open block');
+      hosts = undefined;
+    } else if (!hosts || hosts.includes(host)) {
+      kept.push(line);
+    }
+  }
+  if (hosts) throw new Error('unclosed <!-- hosts --> block');
+  return kept.join('\n').replaceAll(/\n(?:[ \t]*\n){2,}/g, '\n\n');
+}
+
 function toCopilotAgent(source) {
   const { fm, body, name, description } = parseAgentSource(source);
   // Strip ALL leading newlines (not just one): the source has a blank line
@@ -313,14 +356,14 @@ function toCopilotAgent(source) {
   lines.push(`tools: [${COPILOT_TOOLS.join(', ')}]`);
   lines.push('agents: []');
   if (model) lines.push(`model: ${model}`);
-  lines.push('---', '', body.trimEnd(), '');
+  lines.push('---', '', forHost(body, 'copilot').trimEnd(), '');
   return lines.join('\n');
 }
 
 function toCodexAgent(source) {
   const parsed = parseAgentSource(source);
   const { fm, name, description } = parsed;
-  const body = parsed.body.trimEnd();
+  const body = forHost(parsed.body, 'codex').trimEnd();
   const shape = CODEX_SHAPE_FOR[frontmatterField(fm, 'model')];
   const lines = [
     `name = ${JSON.stringify(name)}`,

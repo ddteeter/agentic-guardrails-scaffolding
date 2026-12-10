@@ -61,16 +61,19 @@ describe('consumer templates', () => {
 
   it('grants every fixer surface a way to SEARCH, under its own tool name', () => {
     // The two surfaces name the same capability differently, and a grant
-    // written for one silently does not apply to the other: Claude Code takes
-    // `Grep`/`Glob`, while Copilot takes `search` (with those two as
-    // documented aliases). Two fixer runs made no edit at all for want of
-    // this, so a surface shipping without it is a regression worth failing on.
+    // written for one silently does not apply to the other: Copilot takes
+    // `search` (with `Grep`/`Glob` as documented aliases), while a Claude
+    // fixer searches through Bash with the guardrails `search` command,
+    // because declaring Bash removes Grep and Glob there (#319). Two fixer
+    // runs made no edit at all for want of a search, so a surface shipping
+    // without one is a regression worth failing on.
     for (const agent of ['guardrail-fixer', 'guardrail-fixer-thorough']) {
       const claude = readFileSync(
         path.join(templates, 'claude', 'agents', `${agent}.md`),
         'utf8',
       );
-      expect(claude).toContain('tools: Read, Grep, Glob, Edit, Write, Bash');
+      expect(claude).toContain('tools: Read, Edit, Write, Bash\n');
+      expect(claude).toContain('guardrails-core search');
 
       const copilot = readFileSync(
         path.join(templates, 'copilot', 'agents', `${agent}.agent.md`),
@@ -205,9 +208,7 @@ describe('consumer templates', () => {
   });
 
   it('grants the Claude refactorer exactly the fixers’ tools', () => {
-    expect(toolsOf('guardrail-refactorer')).toBe(
-      'Read, Grep, Glob, Edit, Write, Bash',
-    );
+    expect(toolsOf('guardrail-refactorer')).toBe('Read, Edit, Write, Bash');
     expect(toolsOf('guardrail-refactorer')).toBe(toolsOf('guardrail-fixer'));
   });
 
