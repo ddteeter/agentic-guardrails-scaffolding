@@ -526,6 +526,7 @@ describe('parseSanctionsJson', () => {
     expect(parseSanctionsJson('not json')).toEqual({
       valid: [],
       files: [],
+      tools: [],
       malformed: ['config is not valid JSON'],
     });
   });
@@ -536,11 +537,31 @@ describe('parseSanctionsJson', () => {
     expect(parseSanctionsJson('null')).toEqual({
       valid: [],
       files: [],
+      tools: [],
       malformed: [],
     });
     expect(
       parseSanctionsJson(JSON.stringify({ sanctionedSuppressions: 'nope' })),
-    ).toEqual({ valid: [], files: [], malformed: [] });
+    ).toEqual({ valid: [], files: [], tools: [], malformed: [] });
+  });
+});
+
+describe('parseSanctionsJson fixerTools', () => {
+  it('returns the granted tools, for the CI check to diff against the base', () => {
+    const result = parseSanctionsJson(
+      JSON.stringify({
+        fixerTools: [{ name: 'mcp__docs__read_page', reason: 'Read-only.' }],
+      }),
+    );
+
+    expect(result.tools).toEqual([
+      {
+        name: 'mcp__docs__read_page',
+        reason: 'Read-only.',
+        server: 'docs',
+        tool: 'read_page',
+      },
+    ]);
   });
 });
 

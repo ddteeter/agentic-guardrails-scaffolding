@@ -5,6 +5,7 @@ import {
   formatGrantReport,
   newlySanctioned,
   newlySanctionedFiles,
+  newlyGrantedFixerTools,
   sanctionCountDrift,
   sanctionPlacementIssues,
   toMalformedViolations,
@@ -214,6 +215,47 @@ describe('newlySanctionedFiles', () => {
     expect(newlySanctionedFiles([], [routeTree, { ...routeTree }])).toEqual([
       routeTree,
     ]);
+  });
+});
+
+describe('newlyGrantedFixerTools', () => {
+  const readPage = {
+    name: 'mcp__docs__read_page',
+    reason: 'The fixers look up our API docs; the server is read-only.',
+    server: 'docs',
+    tool: 'read_page',
+  };
+
+  it('reports a tool grant this branch introduces', () => {
+    // A fixerTools grant lets a confined fixer call the tool with any input,
+    // so it is a decision a reviewer must see, like a sanction (#319).
+    expect(newlyGrantedFixerTools([], [readPage])).toEqual([readPage]);
+  });
+
+  it('reports nothing when the grant already existed on the base', () => {
+    expect(newlyGrantedFixerTools([readPage], [readPage])).toEqual([]);
+  });
+
+  it('treats another tool as a new grant', () => {
+    const search = {
+      ...readPage,
+      name: 'mcp__docs__search',
+      tool: 'search',
+    };
+
+    expect(newlyGrantedFixerTools([readPage], [readPage, search])).toEqual([
+      search,
+    ]);
+  });
+
+  it('does not report a grant merely reworded', () => {
+    const reworded = { ...readPage, reason: 'Same grant, clearer wording.' };
+
+    expect(newlyGrantedFixerTools([readPage], [reworded])).toEqual([]);
+  });
+
+  it('reports removal as nothing, since removing a grant needs no approval', () => {
+    expect(newlyGrantedFixerTools([readPage], [])).toEqual([]);
   });
 });
 

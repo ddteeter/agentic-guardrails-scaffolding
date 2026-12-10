@@ -29,6 +29,7 @@ import {
 import { addedSuppressions } from './edit-suppressions.js';
 import {
   CONFIG_FILE_NAME,
+  type FixerTool,
   loadConfig,
   type RepoConfig,
   type SanctionedFile,
@@ -59,6 +60,7 @@ import { isFixerAgentMissing, unbuiltFixerAgents } from './fixer-agents.js';
 import { repoSourceReader } from './repo-source.js';
 import {
   formatGrantReport,
+  newlyGrantedFixerTools,
   newlySanctioned,
   newlySanctionedFiles,
   type SanctionCountDrift,
@@ -1625,52 +1627,100 @@ const CONFIG_FILE = CONFIG_FILE_NAME;
  * reality: an occurrence beyond the declared count still blocks the commit
  * regardless of what this check reports. See src/sanctions.ts. */
 /**
+ * The grants a branch introduces, one list per form, for `reportNewGrants`.
+ */
+interface NewGrants {
+  keyed: readonly SanctionGrant[];
+  files: readonly SanctionedFile[];
+  tools: readonly FixerTool[];
+}
+
+/**
  * Print the exemptions this branch introduces, for the reviewer whose merge IS
  * the approval.
  *
- * The two forms get SEPARATE headings on purpose. A path grant covers every
+ * Each form gets its OWN heading on purpose. A path grant covers every
  * occurrence of one kind in one file, with no count bounding it and nothing
- * re-deriving it afterwards; a keyed grant is exact and verified every run.
+ * re-deriving it afterwards; a keyed grant is exact and verified every run; a
+ * tool grant lets a confined fixer call an MCP tool with any input (#319).
  * Someone skimming this output should never have to work out which kind they
  * are being asked to approve.
  *
  * Extracted from `sanctionsCheckCommand` because adding the second form pushed
  * that function to cyclomatic 15, which `fallow health` caught at the pre-push
- * gate.
+ * gate; each form's section is its own function for the same reason.
  */
 function reportNewGrants(
   dependencies: CliDependencies,
-  grants: readonly SanctionGrant[],
-  fileGrants: readonly SanctionedFile[],
+  grants: NewGrants,
 ): void {
-  if (grants.length === 0 && fileGrants.length === 0) {
+  const total = grants.keyed.length + grants.files.length + grants.tools.length;
+  if (total === 0) {
     dependencies.stderr(
       'guardrails: no new diff-auditor exemptions granted.\n',
     );
     return;
   }
-  if (grants.length > 0) {
-    dependencies.stderr(
-      `guardrails: ${grants.length} new diff-auditor exemption(s) granted on ` +
-        `this branch (reviewed by merging this pull request):\n`,
-    );
-    for (const line of formatGrantReport(grants)) {
-      dependencies.stderr(`${line}\n`);
-    }
+  reportKeyedGrants(dependencies, grants.keyed);
+  reportFileGrants(dependencies, grants.files);
+  reportToolGrants(dependencies, grants.tools);
+}
+
+function reportKeyedGrants(
+  dependencies: CliDependencies,
+  grants: readonly SanctionGrant[],
+): void {
+  if (grants.length === 0) {
+    return;
   }
-  // Reported separately and labelled, because a path grant is the broader of
-  // the two: it covers every occurrence of one kind in one file, with no count
-  // bounding it, and review is its only safeguard. A reviewer skimming this
-  // output should not have to work out which kind of grant they are approving.
-  if (fileGrants.length > 0) {
-    dependencies.stderr(
-      `guardrails: ${fileGrants.length} new WHOLE-FILE exemption(s) granted ` +
-        `on this branch. These cover every occurrence of a kind in a file, ` +
-        `with no count to bound them:\n`,
-    );
-    for (const file of fileGrants) {
-      dependencies.stderr(`  - ${file.path} [${file.kind}]: ${file.reason}\n`);
-    }
+  dependencies.stderr(
+    `guardrails: ${grants.length} new diff-auditor exemption(s) granted on ` +
+      `this branch (reviewed by merging this pull request):\n`,
+  );
+  for (const line of formatGrantReport(grants)) {
+    dependencies.stderr(`${line}\n`);
+  }
+}
+
+/**
+ * Labelled apart from the keyed grants, because a path grant is the broader of
+ * the two: it covers every occurrence of one kind in one file, with no count
+ * bounding it, and review is its only safeguard.
+ */
+function reportFileGrants(
+  dependencies: CliDependencies,
+  fileGrants: readonly SanctionedFile[],
+): void {
+  if (fileGrants.length === 0) {
+    return;
+  }
+  dependencies.stderr(
+    `guardrails: ${fileGrants.length} new WHOLE-FILE exemption(s) granted ` +
+      `on this branch. These cover every occurrence of a kind in a file, ` +
+      `with no count to bound them:\n`,
+  );
+  for (const file of fileGrants) {
+    dependencies.stderr(`  - ${file.path} [${file.kind}]: ${file.reason}\n`);
+  }
+}
+
+/**
+ * `fixerTools` grants are not diff-auditor exemptions, but they are the same
+ * kind of decision: the developer gives one, and review is what approves it.
+ */
+function reportToolGrants(
+  dependencies: CliDependencies,
+  tools: readonly FixerTool[],
+): void {
+  if (tools.length === 0) {
+    return;
+  }
+  dependencies.stderr(
+    `guardrails: ${tools.length} new fixerTools grant(s) on this branch. A ` +
+      `confined fixer may call each tool with any input:\n`,
+  );
+  for (const tool of tools) {
+    dependencies.stderr(`  - ${tool.name}: ${tool.reason}\n`);
   }
 }
 
@@ -1752,9 +1802,11 @@ async function sanctionsCheckCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
   const headText = readConfigText(dependencies.cwd);
-  const { valid: headSanctions, files: headFiles } = parseSanctionsJson(
-    headText ?? '',
-  );
+  const {
+    valid: headSanctions,
+    files: headFiles,
+    tools: headTools,
+  } = parseSanctionsJson(headText ?? '');
   const readSource = repoSourceReader(dependencies.cwd);
   // The three FACTUAL failures, in one precedence, shared with the local rungs
   // (#103). Each is rendered here with its own remediation paragraph; the rungs
@@ -1825,11 +1877,11 @@ async function sanctionsCheckCommand(
   // the literal introduces no mutant of its own.)
   const baseText = base.code === 0 ? base.stdout : '{}';
   const baseParsed = parseSanctionsJson(baseText);
-  const known = baseParsed.valid;
-  const knownFiles = baseParsed.files;
-  const grants = newlySanctioned(known, headSanctions);
-  const fileGrants = newlySanctionedFiles(knownFiles, headFiles);
-  reportNewGrants(dependencies, grants, fileGrants);
+  reportNewGrants(dependencies, {
+    keyed: newlySanctioned(baseParsed.valid, headSanctions),
+    files: newlySanctionedFiles(baseParsed.files, headFiles),
+    tools: newlyGrantedFixerTools(baseParsed.tools, headTools),
+  });
   // What the branch did to a Swift stack that the diff auditor cannot see
   // as an added line. Printed like a grant, and for the same reader.
   const changes = stackChangeReport(parseStacksJson(baseText), stacks);

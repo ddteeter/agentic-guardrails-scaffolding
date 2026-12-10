@@ -1112,7 +1112,9 @@ A `fixerTools` entry is a grant of the same kind as a sanction. The developer
 gives it; an agent asks for it and never writes it. The fixer scope-lock
 denies edits to `guardrails.config.json`, so a fixer cannot grant itself a
 tool. What a grant costs: the fixer can call that tool with any input, and
-whatever the tool can reach, the fixer can reach.
+whatever the tool can reach, the fixer can reach. `sanctions-check` lists each
+tool a branch newly grants, with its reason, under its own "fixerTools
+grant(s)" heading, so the reviewer whose merge approves it sees it.
 
 ## Agents and slow work
 

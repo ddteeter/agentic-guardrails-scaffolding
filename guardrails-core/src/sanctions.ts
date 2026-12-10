@@ -33,6 +33,7 @@
 
 import { type AuditFinding, auditSource, findingKey } from './audit.js';
 import {
+  type FixerTool,
   parseSanctionsJson,
   type SanctionedFile,
   type SanctionedSuppression,
@@ -149,6 +150,24 @@ export function newlySanctionedFiles(
     grants.push(file);
   }
   return grants;
+}
+
+/**
+ * `fixerTools` grants this branch introduces: a tool name absent from the base
+ * config (#319).
+ *
+ * Reported for the reviewer like a sanction, because a confined fixer can call
+ * a granted tool with any input. Rewording a `reason` is not a new grant, and
+ * removing one is not either: narrowing a grant needs no approval.
+ * `pickFixerTools` already drops a repeated name, so nothing is de-duplicated
+ * here.
+ */
+export function newlyGrantedFixerTools(
+  base: readonly FixerTool[],
+  head: readonly FixerTool[],
+): FixerTool[] {
+  const known = new Set(base.map((tool) => tool.name));
+  return head.filter((tool) => !known.has(tool.name));
 }
 
 /** Render newly-granted exemptions as report lines for the CI sanctions-check

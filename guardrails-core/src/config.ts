@@ -99,6 +99,11 @@ export interface SanctionParseResult {
   Path-scoped grants (`sanctionedFiles`), kept apart from the keyed ones.
   */
   files: SanctionedFile[];
+  /**
+  The developer's `fixerTools` grants, so the CI check can show a reviewer the
+  new ones.
+  */
+  tools: FixerTool[];
   malformed: string[];
 }
 
@@ -477,10 +482,15 @@ export function parseSanctionsJson(text: string): SanctionParseResult {
   try {
     raw = JSON.parse(text);
   } catch {
-    return { valid: [], files: [], malformed: ['config is not valid JSON'] };
+    return {
+      valid: [],
+      files: [],
+      tools: [],
+      malformed: ['config is not valid JSON'],
+    };
   }
   if (!isRecord(raw)) {
-    return { valid: [], files: [], malformed: [] };
+    return { valid: [], files: [], tools: [], malformed: [] };
   }
   const keyed = pickSanctions(raw.sanctionedSuppressions);
   const paths = pickSanctionedFiles(raw.sanctionedFiles);
@@ -488,6 +498,7 @@ export function parseSanctionsJson(text: string): SanctionParseResult {
   return {
     valid: keyed.valid,
     files: paths.files,
+    tools: tools.tools,
     // Every list of complaints reaches the CI check together: a malformed path
     // grant or tool grant is as invisible-but-broken as a malformed keyed one.
     malformed: [...keyed.malformed, ...paths.malformed, ...tools.malformed],
@@ -740,7 +751,9 @@ export function pickFixerTools(value: unknown): {
   return { tools: values, malformed };
 }
 
-function pickSanctions(value: unknown): Omit<SanctionParseResult, 'files'> {
+function pickSanctions(
+  value: unknown,
+): Pick<SanctionParseResult, 'valid' | 'malformed'> {
   const { values, malformed } = parseEntryList(value, parseSanctionEntry);
   return { valid: values, malformed };
 }
