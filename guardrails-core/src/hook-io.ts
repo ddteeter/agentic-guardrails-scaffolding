@@ -83,19 +83,58 @@ export interface HookInput {
  * operations intentionally return both paths: the source is deleted and the
  * destination is written, so both must pass the fixer's manifest scope. */
 export function parseApplyPatchFilePaths(command: string): string[] {
+  return patchHeaderPaths(command, ALL_PATCH_OPERATIONS);
+}
+
+/**
+ * The paths a Codex `apply_patch` deletes (`Delete File`) or moves a file to
+ * (`Move to`). Neither carries an edit entry, so the add-only grant (#287)
+ * reads this to tell such a path from one whose change it can see -- even
+ * when the same path also has an entry, as a move onto an updated file does.
+ */
+export function parseApplyPatchEntrylessPaths(command: string): string[] {
+  return patchHeaderPaths(command, ENTRYLESS_PATCH_OPERATIONS);
+}
+
+const ALL_PATCH_OPERATIONS: ReadonlySet<string> = new Set([
+  'Add File',
+  'Delete File',
+  'Update File',
+  'Move to',
+]);
+
+/**
+The operations that write a path no edit entry describes.
+*/
+const ENTRYLESS_PATCH_OPERATIONS: ReadonlySet<string> = new Set([
+  'Delete File',
+  'Move to',
+]);
+
+/**
+The paths named by a patch's headers for `operations`, once each, in order.
+*/
+function patchHeaderPaths(
+  command: string,
+  operations: ReadonlySet<string>,
+): string[] {
   const paths: string[] = [];
   // The `^` anchor is load-bearing: patch BODY lines are prefixed (`+`/`-`), so
   // anchoring is what stops patch content that merely looks like a header from
   // smuggling an extra path past the fixer's manifest scope. No `$` anchor —
   // `.` never matches a newline, so the greedy `(.+)` already stops at the end
   // of the line and a `$` would be an untestable no-op.
-  const header = /^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)/gm;
-  // Destructured with a default rather than `match[1]?.` — group 1 always
-  // participates in a successful match, so an optional access here would be
+  const header = /^\*\*\* (Add File|Delete File|Update File|Move to): (.+)/gm;
+  // Destructured with defaults rather than `match[1]?.` — both groups always
+  // participate in a successful match, so an optional access here would be
   // unreachable defence that no test can distinguish.
-  for (const [, captured = ''] of command.matchAll(header)) {
+  for (const [, operation = '', captured = ''] of command.matchAll(header)) {
     const candidate = captured.trim();
-    if (candidate !== '' && !paths.includes(candidate)) {
+    if (
+      candidate !== '' &&
+      operations.has(operation) &&
+      !paths.includes(candidate)
+    ) {
       paths.push(candidate);
     }
   }
@@ -114,6 +153,15 @@ interface HookEdit {
   file: string;
   before?: string;
   after: string;
+  /**
+   * `after` is the file's whole new text: Claude's Write, Copilot's create, a
+   * Codex `Add File`. Otherwise `before`/`after` are fragments of it.
+   */
+  isWholeFile: boolean;
+  /**
+  A replacement of every occurrence of `before` (Claude's `replace_all`).
+  */
+  isReplaceAll: boolean;
 }
 
 /**
@@ -123,7 +171,12 @@ interface HookEdit {
  * keeps the hunks with the file being updated.
  */
 function parseApplyPatchEdits(command: string): HookEdit[] {
-  const edits: { file: string; before: string[]; after: string[] }[] = [];
+  const edits: {
+    file: string;
+    before: string[];
+    after: string[];
+    isWholeFile: boolean;
+  }[] = [];
   let current: { before: string[]; after: string[] } | undefined;
   for (const line of command.split('\n')) {
     const header = PATCH_FILE_HEADER.exec(line);
@@ -138,15 +191,21 @@ function parseApplyPatchEdits(command: string): HookEdit[] {
     const [, operation, file = ''] = header;
     if (operation === 'Add File' || operation === 'Update File') {
       current = { before: [], after: [] };
-      edits.push({ file: file.trim(), ...current });
+      edits.push({
+        file: file.trim(),
+        isWholeFile: operation === 'Add File',
+        ...current,
+      });
     } else if (operation === 'Delete File') {
       current = undefined;
     }
   }
-  return edits.map(({ file, before, after }) => ({
+  return edits.map(({ file, before, after, isWholeFile }) => ({
     file,
     before: before.join('\n'),
     after: after.join('\n'),
+    isWholeFile,
+    isReplaceAll: false,
   }));
 }
 
@@ -158,7 +217,15 @@ function replacement(file: string, args: Record<string, unknown>): HookEdit[] {
   const after = firstString(args.new_string, args.new_str);
   return before === undefined || after === undefined
     ? []
-    : [{ file, before, after }];
+    : [
+        {
+          file,
+          before,
+          after,
+          isWholeFile: false,
+          isReplaceAll: args.replace_all === true,
+        },
+      ];
 }
 
 /**
@@ -175,7 +242,9 @@ function textEdits(file: string, args: Record<string, unknown>): HookEdit[] {
     return replaced;
   }
   const content = firstString(args.content, args.file_text);
-  return content === undefined ? [] : [{ file, after: content }];
+  return content === undefined
+    ? []
+    : [{ file, after: content, isWholeFile: true, isReplaceAll: false }];
 }
 
 /** The files a hook payload names: Codex's multi-path `apply_patch` list when
