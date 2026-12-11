@@ -138,6 +138,7 @@ import {
   withoutQuotedHeredocBodies,
   withoutInertStrings,
 } from './shell-command.js';
+import { judgeAddOnlyGrant, recordAdditions } from './add-only-grant.js';
 import {
   collectSessionScope,
   isWithinRepo,
@@ -2550,21 +2551,51 @@ async function scopeCheckCommand(
   // fixer IS running, and reading that as "no fixer" would hand it the whole
   // repo. Such a fixer has nothing it may legitimately edit, so every write is
   // denied and the attempt escalates to the main agent.
-  const denied = targets.find(
+  if (isConfined) {
+    await enforceEditScope(refusals, targets, scope);
+  }
+}
+
+/**
+ * The confined caller's edit: the manifest's files, plus what the add-only
+ * grant covers outside them (#287), and never an added suppression. The
+ * grant's record is written last, once nothing else refuses the call.
+ */
+async function enforceEditScope(
+  refusals: RefusalContext,
+  targets: readonly { file: string; absolute: string }[],
+  scope: SessionScope,
+): Promise<void> {
+  const request = {
+    input: refusals.input,
+    repoRoot: refusals.repoRoot,
+    exec: refusals.dependencies.exec,
+    sessionId: refusals.input.sessionId ?? 'default',
+  };
+  const outside = targets.filter(
     (target) => !scope.allowsEdit(target.absolute),
-  )?.file;
-  if (isConfined && denied !== undefined) {
+  );
+  const verdict = await judgeAddOnlyGrant(request, outside, scope.grants);
+  if (verdict.kind === 'not-applicable') {
     refuse(
       refusals,
-      { kind: 'scope', path: denied },
-      `Fixer scope-lock: ${denied} is not editable. The fixer may ` +
+      { kind: 'scope', path: verdict.path },
+      `Fixer scope-lock: ${verdict.path} is not editable. The fixer may ` +
         `only edit files named in the violations manifest, and never ` +
         `package.json or guardrails.config.json.`,
     );
     return;
   }
-  if (isConfined) {
-    refuseAddedSuppressions(refusals);
+  if (verdict.kind === 'denied') {
+    refuse(refusals, { kind: 'scope', path: verdict.path }, verdict.reason);
+    return;
+  }
+  if (didRefuseAddedSuppressions(refusals)) {
+    return;
+  }
+  const failure = recordAdditions(request, verdict.additions);
+  if (failure !== undefined) {
+    refuse(refusals, { kind: 'scope', path: outside[0]?.file }, failure);
   }
 }
 
@@ -2633,7 +2664,7 @@ function currentText(file: string): string {
  * one rework cycle later at the next gate. The message carries the route the
  * contract asks for instead, because "you were caught" is not an instruction.
  */
-function refuseAddedSuppressions(context: RefusalContext): void {
+function didRefuseAddedSuppressions(context: RefusalContext): boolean {
   const { input, repoRoot } = context;
   const proposed = (input.edits ?? []).map((edit) => ({
     file: edit.file,
@@ -2642,7 +2673,7 @@ function refuseAddedSuppressions(context: RefusalContext): void {
   }));
   const [first, ...rest] = addedSuppressions(proposed);
   if (first === undefined) {
-    return;
+    return false;
   }
   const more = rest.length > 0 ? ` and ${rest.length} more` : '';
   refuse(
@@ -2654,6 +2685,7 @@ function refuseAddedSuppressions(context: RefusalContext): void {
       `as it is and report it as unfixable with your reason; the main agent ` +
       `decides whether it earns a grant.`,
   );
+  return true;
 }
 
 async function sessionEndCommand(

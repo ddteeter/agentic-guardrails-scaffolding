@@ -622,6 +622,31 @@ export function withReport(
 }
 
 /**
+ * Add `files` to every lease `sessionId` owns (#287): a file the refactorer
+ * created under the add-only grant is the loop's work as much as the
+ * manifest's files are, and a lease that did not cover it would let another
+ * fixer start on it. A lease that already covers them is returned as the same
+ * object, so a caller can tell whether to write.
+ */
+export function withAddedFiles(
+  leases: readonly FixerLease[],
+  sessionId: string,
+  files: readonly string[],
+): FixerLease[] {
+  return leases.map((lease) => {
+    const missing = files.filter((file) => !lease.files.includes(file));
+    return isOwnedBy(lease, sessionId) && missing.length > 0
+      ? {
+          ...lease,
+          files: [...lease.files, ...new Set(missing)].toSorted((left, right) =>
+            left.localeCompare(right),
+          ),
+        }
+      : lease;
+  });
+}
+
+/**
  * Is `lease` one of `sessionId`'s? Owners are `<rung>:<manifest id>`, and a
  * manifest id is the session id or `<session>-<rung>`.
  */

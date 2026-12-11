@@ -20,6 +20,7 @@ import {
   hookFilePaths,
   parseApplyPatchEntrylessPaths,
   parseApplyPatchFilePaths,
+  parseApplyPatchRemovingPaths,
   parseHookInput,
   resolveLocalBin,
 } from '../src/hook-io.js';
@@ -857,5 +858,31 @@ describe('parseApplyPatchEntrylessPaths (#287)', () => {
         '*** Delete File:  src/a.ts \n*** Delete File: src/a.ts\n*** Delete File:   ',
       ),
     ).toEqual(['src/a.ts']);
+  });
+});
+
+describe('parseApplyPatchRemovingPaths (#287)', () => {
+  it('lists each updated file with a removed line, a blank one included', () => {
+    expect(
+      parseApplyPatchRemovingPaths(
+        [
+          '*** Update File: src/a.ts',
+          '+x',
+          '*** Update File: src/b.ts',
+          '-',
+          '+x',
+          '*** Update File: src/c.ts',
+          '-old',
+          '*** Add File: src/d.ts',
+          '+y',
+        ].join('\n'),
+      ),
+    ).toEqual(['src/b.ts', 'src/c.ts']);
+  });
+
+  it('lists nothing for a deleted file or lines before any header', () => {
+    expect(
+      parseApplyPatchRemovingPaths('-stray\n*** Delete File: src/a.ts\n-gone'),
+    ).toEqual([]);
   });
 });
