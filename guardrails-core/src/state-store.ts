@@ -218,6 +218,26 @@ export function saveLoopAdditions(
   writeJson(loopAdditionsFile(directory, id), record);
 }
 
+/**
+ * Every loop record in `directory`, by manifest id, for `guardrails report`;
+ * none when the directory cannot be listed.
+ */
+export function listLoopAdditions(
+  directory: string,
+): { id: string; read: LoopAdditionsRead }[] {
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.endsWith(LOOP_ADDITIONS_SUFFIX))
+    .map((name) => name.slice(0, -LOOP_ADDITIONS_SUFFIX.length))
+    .toSorted((left, right) => left.localeCompare(right))
+    .map((id) => ({ id, read: loadLoopAdditions(directory, id) }));
+}
+
 const CLEAN_TREE_FILE = 'clean-tree.json';
 
 /**
