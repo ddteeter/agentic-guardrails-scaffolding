@@ -115,6 +115,11 @@ import type { TracingLimits } from './verify/importing-tests.js';
 import { runVerify, stackPacks } from './verify/index.js';
 import type { MutationLock } from './mutation-lock.js';
 import { withPackages } from './workspaces.js';
+import {
+  type LoopEvent,
+  openLoopAdditions,
+  settleLoopAdditions,
+} from './loop-additions.js';
 import { diffStat } from './diff-stat.js';
 import { type GateChecked, logGateRun, startRun } from './gate-run-log.js';
 import type { ClonesPart } from './run-log.js';
@@ -429,6 +434,12 @@ interface CommitGateCommon {
    * terminal; this copy is for a hook, whose stderr the agent may never see.
    */
   release?: string | undefined;
+  /**
+   * What the session's fix loop added outside its manifest (#287), said by a
+   * blocked commit's pointer while the loop's record is open or this
+   * hand-back closed it (see `settleLoopAdditions`). Absent otherwise.
+   */
+  loopAdditions?: string | undefined;
 }
 
 /**
@@ -751,15 +762,27 @@ interface LeaseCycle {
   overlap: LeaseOverlap | undefined;
 }
 
+/**
+ * The cycle for one rung's claim on its manifest's files, and on the files
+ * its open fix loop created outside it (#287): a claim rewritten from the
+ * manifest alone would drop them, and let another fixer start on a module
+ * the refactorer is still writing.
+ */
 function openLeaseCycle(
   directory: string,
-  owner: string,
+  claim: { owner: string; manifestId: string },
   manifestPath: string,
   violations: readonly Violation[],
 ): LeaseCycle {
+  const { owner } = claim;
   const now = Date.now();
   const leases = pruneLeases(loadLeases(directory), now);
-  const files = violationFiles(violations);
+  const files = [
+    ...new Set([
+      ...violationFiles(violations),
+      ...openLoopAdditions(directory, claim.manifestId).created,
+    ]),
+  ].toSorted((left, right) => left.localeCompare(right));
   return {
     directory,
     owner,
@@ -1214,21 +1237,24 @@ async function stopGate(
   // "spawn a fixer" into "wait for the one already in there" (#76).
   const cycle = openLeaseCycle(
     directory,
-    `stop:${sessionId}`,
+    { owner: `stop:${sessionId}`, manifestId: sessionId },
     manifestPath,
     entries,
   );
 
-  const decision = decideGate({
-    violations: combined,
-    session,
-    recurrence,
-    manifestPath,
-    config,
-    isRetry: options.isRetry,
-    leaseOverlap: cycle.overlap,
-    structuralLoop,
-  });
+  const decision = withStopLoopAdditions(
+    decideGate({
+      violations: combined,
+      session,
+      recurrence,
+      manifestPath,
+      config,
+      isRetry: options.isRetry,
+      leaseOverlap: cycle.overlap,
+      structuralLoop,
+    }),
+    options,
+  );
 
   saveSession(directory, sessionId, decision.nextSession);
   saveStructuralLoop(directory, sessionId, decision.nextStructuralLoop);
@@ -1275,6 +1301,39 @@ async function stopGate(
     waitFor: cycle.overlap,
     manifestPath,
   };
+}
+
+/**
+ * Move the session's Stop fix-loop record for this decision (#287), and add
+ * what it lists to the pointer. Only a blocking Stop prints its message, and
+ * a clean one closes the record and says nothing.
+ */
+function withStopLoopAdditions(
+  decision: GateDecision,
+  options: StopGateOptions,
+): GateDecision {
+  const note = settleLoopAdditions(
+    options.repoRoot,
+    options.sessionId,
+    stopLoopEvent(decision),
+  );
+  return { ...decision, message: `${decision.message}${note}` };
+}
+
+/**
+ * What a Stop decision does to its fix loop's record, read off the
+ * structural loop it leaves: a clean Stop closes it, a loop with the
+ * refactorer opens one, a loop handed back closes it, and no loop keeps it.
+ */
+function stopLoopEvent(decision: GateDecision): LoopEvent {
+  if (decision.outcome === 'clean') {
+    return 'close';
+  }
+  const loop = decision.nextStructuralLoop;
+  if (loop === undefined) {
+    return 'keep';
+  }
+  return loop.isHandedBack ? 'hand-back' : 'open';
 }
 
 /** Diff of the branch vs its merge-base with the base branch, so suppressions
@@ -1615,11 +1674,11 @@ function directBlock(
   base: BlockBase,
   plan: ManifestPlan,
 ): CommitGateResult {
-  const { directory, manifestId, manifestPath, owner } = manifest;
+  const { directory, manifestId, manifestPath } = manifest;
   writeViolations(directory, manifestId, plan.entries);
   rmSync(snapshotFile(directory, manifestId), { force: true });
   settleLeaseCycle(
-    openLeaseCycle(directory, owner, manifestPath, plan.entries),
+    openLeaseCycle(directory, manifest, manifestPath, plan.entries),
     undefined,
   );
   return {
@@ -1688,7 +1747,7 @@ function claimFiles(
 ): LeaseOverlap | undefined {
   const cycle = openLeaseCycle(
     manifest.directory,
-    manifest.owner,
+    manifest,
     manifest.manifestPath,
     route.entries,
   );
@@ -1758,6 +1817,12 @@ async function commitGate(
       cached: true,
     };
   }
+  // Taken before the analyzers run: the clone record and the fix loop's
+  // record are kept beside the manifest.
+  const manifestId = commitManifestId(
+    options.sessionId,
+    options.profile ?? 'commit',
+  );
   let cloneReport: CloneGroup[] | undefined;
   const { violations, skippedAnalyzers, analyzers } = await runVerify({
     repoRoot: options.repoRoot,
@@ -1768,6 +1833,7 @@ async function commitGate(
     ...(options.analyzers && { analyzers: options.analyzers }),
     ...forwardedMutationSettings(options),
     ...(options.changedScope && { changedScope: options.changedScope }),
+    loopFiles: openLoopFiles(directory, manifestId),
     mutationLock: options.mutationLock,
     onMutationRun: recorder.onMutationRun,
     onCloneReport: (groups) => {
@@ -1808,11 +1874,6 @@ async function commitGate(
   // Delegation for the commit rung (#49). The manifest carries the same shape
   // the stop rung writes -- violations plus the audit findings, guidance
   // attached -- so `guardrail-fixer` needs no second format to understand.
-  // Taken before the clone check, whose record is kept beside the manifest.
-  const manifestId = commitManifestId(
-    options.sessionId,
-    options.profile ?? 'commit',
-  );
   const { reshaped, release } = await commitCloneEvidence(
     options,
     { id: manifestId, groups: cloneReport, onClones: recorder.onClones },
@@ -1834,7 +1895,7 @@ async function commitGate(
     // a claim nobody is editing behind would make the Stop gate wait for a
     // fixer with nothing left to do.
     settleLeaseCycle(
-      openLeaseCycle(directory, owner, manifestPath, guided),
+      openLeaseCycle(directory, { owner, manifestId }, manifestPath, guided),
       undefined,
     );
     // And the scope-lock loop it opened, for the same reason, and the clone
@@ -1842,6 +1903,7 @@ async function commitGate(
     rmSync(snapshotFile(directory, manifestId), { force: true });
     saveCloneRecord(directory, manifestId, []);
     saveStructuralLoop(directory, manifestId, undefined);
+    settleLoopAdditions(options.repoRoot, manifestId, 'close');
     rememberPushPass(directory, pass, skippedAnalyzers);
     return {
       violations: guided,
@@ -1857,12 +1919,62 @@ async function commitGate(
     options.repoRoot,
     options.stacks,
   );
-  return blockedCommit(
-    { directory, manifestId, manifestPath, owner },
+  return withLoopAdditions(
+    blockedCommit(
+      { directory, manifestId, manifestPath, owner },
+      options,
+      combined,
+      { violations: guided, findings, skippedAnalyzers, release },
+    ),
     options,
-    combined,
-    { violations: guided, findings, skippedAnalyzers, release },
+    manifestId,
   );
+}
+
+/**
+ * The files the open fix loop of manifest `id` created or added lines to
+ * (#287), which the commit must hold as they are on disk.
+ */
+function openLoopFiles(directory: string, id: string): string[] {
+  const { created, addedTo } = openLoopAdditions(directory, id);
+  return [...created, ...addedTo];
+}
+
+/**
+ * Move the session's fix-loop record for a blocked commit (#287), and carry
+ * the note its pointer says. A git hook's block opens no loop, so it has no
+ * record to move.
+ */
+function withLoopAdditions(
+  result: CommitGateResult,
+  options: CommitGateOptions,
+  manifestId: string,
+): CommitGateResult {
+  if (options.sessionId === undefined) {
+    return result;
+  }
+  const note = settleLoopAdditions(
+    options.repoRoot,
+    manifestId,
+    commitLoopEvent(result, options.config),
+  );
+  return note === '' ? result : { ...result, loopAdditions: note };
+}
+
+/**
+ * What a blocked commit does to its fix loop's record: a hand-back closes
+ * it, a block naming the refactorer opens one, and the rest keep it.
+ */
+function commitLoopEvent(
+  result: CommitGateResult,
+  config: GateConfig,
+): LoopEvent {
+  if (result.direct?.kind === 'structural') {
+    return 'hand-back';
+  }
+  return result.delegation?.fixerAgent === config.structuralFixer
+    ? 'open'
+    : 'keep';
 }
 
 /**

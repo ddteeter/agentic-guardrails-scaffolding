@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decideGate,
   leaseWaitNote,
+  loopAdditionsNote,
   structuralHandBackPointer,
   type GateConfig,
   type GateDecision,
@@ -1503,5 +1504,32 @@ describe('decideGate — a structural finding is sequenced behind the refactorer
       ...opened,
       isHandedBack: true,
     });
+  });
+});
+
+describe('loopAdditionsNote (#287)', () => {
+  it('says nothing when the loop added nothing', () => {
+    expect(loopAdditionsNote({ created: [], addedTo: [] })).toBe('');
+  });
+
+  it('names each group it has, in order', () => {
+    expect(loopAdditionsNote({ created: ['a.ts'], addedTo: [] })).toBe(
+      ' This fix loop created: a.ts.',
+    );
+    expect(loopAdditionsNote({ created: [], addedTo: ['b.ts'] })).toBe(
+      ' This fix loop added lines to: b.ts.',
+    );
+  });
+
+  it('caps each list as the wait note caps its files', () => {
+    expect(
+      loopAdditionsNote({
+        created: ['a.ts'],
+        addedTo: ['1.ts', '2.ts', '3.ts', '4.ts', '5.ts', '6.ts'],
+      }),
+    ).toBe(
+      ' This fix loop created: a.ts; added lines to: 1.ts, 2.ts, 3.ts, ' +
+        '4.ts, +2 more file(s).',
+    );
   });
 });

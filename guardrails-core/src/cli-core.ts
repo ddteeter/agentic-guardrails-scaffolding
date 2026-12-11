@@ -139,6 +139,7 @@ import {
   withoutInertStrings,
 } from './shell-command.js';
 import { judgeAddOnlyGrant, recordAdditions } from './add-only-grant.js';
+import { formatLoopAdditionsReport } from './loop-additions.js';
 import {
   collectSessionScope,
   isWithinRepo,
@@ -797,13 +798,21 @@ function heldNote(waiting: number): string {
  * The commit rung's pointer for a block handed to the main agent (#287): its
  * manifest holds only `clone-reshaped` findings, or only structural ones the
  * refactorer left unchanged or this host offers none for. No fixer is named.
+ * `loopAdditions` names what the refactorer added outside the manifest, which
+ * is the main agent's from here on.
  */
-function directPointer(direct: CommitDirect): string {
+function directPointer(
+  direct: CommitDirect,
+  loopAdditions: string | undefined = '',
+): string {
   const pointer =
     direct.kind === 'reshaped'
       ? cloneReshapedPointer(direct.count, direct.manifestPath)
       : structuralHandBackPointer(direct.count, direct.manifestPath);
-  return `guardrails: ${pointer}${heldNote(direct.waiting)} Then commit again.`;
+  return (
+    `guardrails: ${pointer}${heldNote(direct.waiting)} Then commit ` +
+    `again.${loopAdditions}`
+  );
 }
 
 /**
@@ -1042,10 +1051,15 @@ function delegatedCommitReason(block: {
   delegation: CommitDelegation;
   repoRoot: string;
   dialect: Dialect;
+  /**
+  What the session's fix loop added outside its manifest (#287).
+  */
+  loopAdditions: string | undefined;
 }): string {
   const { violations, findingCount, delegation } = block;
   return (
     commitPointer(violations, findingCount, delegation) +
+    (block.loopAdditions ?? '') +
     advisoryNote(advisoryViolations(violations)) +
     (isIndexOnly(violations, findingCount)
       ? ''
@@ -1537,6 +1551,7 @@ async function gatePreToolUseCommand(
     unreadable,
     direct,
     release,
+    loopAdditions,
   } = await runCommitGate({
     ...commitGateOptionsFromConfig(
       repoRoot,
@@ -1575,8 +1590,10 @@ async function gatePreToolUseCommand(
           delegation,
           repoRoot,
           dialect,
+          loopAdditions,
         })
-      : directPointer(direct) + advisoryNote(advisoryViolations(violations));
+      : directPointer(direct, loopAdditions) +
+        advisoryNote(advisoryViolations(violations));
   // Under `warn` the gate reports and allows. stderr rather than a deny payload,
   // because both hook dialects treat a deny payload as the block itself — there
   // is no "allow, but say this" channel — and stderr still surfaces in the
@@ -2130,7 +2147,9 @@ function reportCommand(dependencies: CliDependencies): number {
   const decisions = summarizeDecisions(readDecisions(directory));
   const refusals = summarizeRefusals(readRefusals(directory));
   dependencies.stdout(
-    formatDecisionReport(decisions) + formatRefusalReport(refusals),
+    formatDecisionReport(decisions) +
+      formatRefusalReport(refusals) +
+      formatLoopAdditionsReport(directory),
   );
   return 0;
 }

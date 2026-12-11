@@ -275,6 +275,27 @@ function namedFiles(files: readonly string[]): string {
 }
 
 /**
+ * What a fix loop added outside its manifest under the add-only grant
+ * (#287), for every blocking pointer of that manifest: the main agent owns
+ * those files once the loop ends, and the refactorer's own report is not
+ * checked. '' when it added nothing. The caller passes only the files that
+ * still exist.
+ */
+export function loopAdditionsNote(added: {
+  readonly created: readonly string[];
+  readonly addedTo: readonly string[];
+}): string {
+  const groups = [
+    ['created', added.created],
+    ['added lines to', added.addedTo],
+  ] as const;
+  const named = groups
+    .filter(([, files]) => files.length > 0)
+    .map(([verb, files]) => `${verb}: ${namedFiles(files)}`);
+  return named.length === 0 ? '' : ` This fix loop ${named.join('; ')}.`;
+}
+
+/**
  * The factual half of every "somebody else is in these files" message: who
  * holds them, which fixer is working them, and which files they are.
  *

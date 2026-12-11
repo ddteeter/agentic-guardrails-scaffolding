@@ -7469,6 +7469,42 @@ describe('a commit refused for a partly staged file (guardrails/staged-differs)'
     );
   });
 
+  it('names what the fix loop added, and stages its files in the same command (#287)', async () => {
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    mkdirSync(path.join(root, 'src'), { recursive: true });
+    writeFileSync(path.join(root, 'src', 'shared.ts'), 'export {};\n');
+    writeFileSync(path.join(root, 'src', 'util.ts'), 'export {};\n');
+    // Created, then deleted: there is nothing of it to stage or to name.
+    saveLoopAdditions(directory, 'sid-commit', {
+      created: ['src/shared.ts', 'src/gone.ts'],
+      addedTo: ['src/util.ts'],
+      isClosed: false,
+    });
+    const inner = partlyStagedExec('src/feature.ts', ['src/feature.ts\n']);
+    const exec: Exec = (command, args, options) =>
+      [command, ...args].join(' ') ===
+      'git ls-files --modified --others --exclude-standard -- ' +
+        'src/shared.ts src/gone.ts src/util.ts'
+        ? Promise.resolve(ok('src/shared.ts\nsrc/util.ts\n'))
+        : inner(command, args, options);
+
+    const reason = await deniedThroughBash(exec, 'git commit -m x');
+
+    expect(reason).toContain(
+      '(guardrails/staged-differs): src/feature.ts, src/shared.ts, ' +
+        'src/util.ts. ',
+    );
+    expect(reason).toContain(
+      '`git add src/feature.ts src/shared.ts src/util.ts`',
+    );
+    expect(reason).toContain(
+      `${HOOK_ORDER_NOTE} This fix loop created: src/shared.ts; added ` +
+        'lines to: src/util.ts.',
+    );
+    expect(reason).not.toContain('src/gone.ts');
+  });
+
   it('names every partly staged file, and stages them in one command', async () => {
     const reason = await deniedThroughBash(
       partlyStagedExec('src/feature.ts\nsrc/other.ts', [
@@ -9946,6 +9982,37 @@ describe('runCommand — report prints the refusal log (#287)', () => {
   it('prints no refusal section when nothing was refused', async () => {
     expect(await runCommand('report', [], dependencies())).toBe(0);
     expect(out.join('')).not.toContain('refusal');
+  });
+
+  it('prints no fix-loop section when no loop added anything', async () => {
+    expect(await runCommand('report', [], dependencies())).toBe(0);
+    expect(out.join('')).not.toContain('fix loop');
+  });
+
+  it('prints what each fix loop added, after the refusals', async () => {
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    saveLoopAdditions(directory, 'sid-commit', {
+      created: ['src/shared.ts'],
+      addedTo: ['src/util.ts', 'src/other.ts'],
+      isClosed: true,
+    });
+    saveLoopAdditions(directory, 'sid', {
+      created: [],
+      addedTo: [],
+      isClosed: false,
+    });
+    writeFileSync(path.join(directory, 'broken.added.json'), '{');
+
+    expect(await runCommand('report', [], dependencies())).toBe(0);
+    const text = out.join('');
+    expect(text.slice(text.indexOf('guardrails fix loops'))).toBe(
+      'guardrails fix loops — what each added outside its manifest\n' +
+        '  broken  (unreadable)\n' +
+        '  sid  (open)  nothing\n' +
+        '  sid-commit  (closed)  created: src/shared.ts; added lines to: ' +
+        'src/util.ts, src/other.ts\n',
+    );
   });
 
   it('prints the refusals by kind and by rule id after the decision report', async () => {
