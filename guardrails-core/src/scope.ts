@@ -29,6 +29,7 @@ import { LEASE_TTL_MS } from './state.js';
 import {
   loadLoopAdditions,
   type LoopAdditionsRead,
+  manifestFile,
   manifestPointerPath,
   stateDirectory,
 } from './state-store.js';
@@ -361,6 +362,13 @@ export interface SessionScope {
    */
   readonly checkLines: readonly string[];
   /**
+   * The line for each open manifest of EVERY checkout, naming it by its
+   * absolute path (decision 11), which means the same from any cwd. What a
+   * refactorer's pointer prints, and how it runs its check from the parent
+   * checkout while its manifest lives in a nested worktree.
+   */
+  readonly absoluteCheckLines: readonly string[];
+  /**
   The add-only grant's view of each checkout with an open loop (#287).
   */
   readonly grants: readonly RootGrant[];
@@ -413,7 +421,14 @@ export function collectSessionScope(
     ruleIds: [...ruleIds].toSorted((left, right) => left.localeCompare(right)),
     checkLines: open
       .filter((entry) => entry.root === unique[0])
-      .flatMap(({ root, scope }) => checkLinesOf(root, scope.manifestIds)),
+      .flatMap(({ root, scope }) =>
+        checkLinesOf(scope.manifestIds, (id) => manifestPointerPath(root, id)),
+      ),
+    absoluteCheckLines: open.flatMap(({ root, scope }) =>
+      checkLinesOf(scope.manifestIds, (id) =>
+        manifestFile(stateDirectory(root), id),
+      ),
+    ),
     grants: open.map(({ root, scope }) => rootGrant(root, scope)),
     allowsEdit: (file) => editable.has(path.resolve(file)),
     allowsRead: (file) => readable.some((root) => isWithinRepo(root, file)),
@@ -421,11 +436,15 @@ export function collectSessionScope(
 }
 
 /**
-The check lines for `ids` in `root`, leaving out an id no line can carry.
-*/
-function checkLinesOf(root: string, ids: readonly string[]): string[] {
+ * The check lines for `ids`, each naming its manifest by `pathOf`, leaving
+ * out an id no line can carry.
+ */
+function checkLinesOf(
+  ids: readonly string[],
+  pathOf: (id: string) => string,
+): string[] {
   return ids
-    .map((id) => fixerCheckLine(manifestPointerPath(root, id)))
+    .map((id) => fixerCheckLine(pathOf(id)))
     .filter((line) => line !== undefined);
 }
 

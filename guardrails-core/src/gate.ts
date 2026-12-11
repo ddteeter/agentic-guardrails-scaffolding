@@ -72,6 +72,7 @@ import {
   loadRecurrence,
   loadSession,
   loadStructuralLoop,
+  manifestFile,
   manifestPointerPath,
   type PushPass,
   saveCleanTree,
@@ -407,6 +408,12 @@ export interface CommitDelegation {
    * fixer-check line, so only then may the pointer print it (#287).
    */
   isLoopOpen: boolean;
+  /**
+   * The path the pointer's fixer-check line names: the manifest's absolute
+   * path when the block names the refactorer (decision 11), which may run
+   * from the parent checkout of a nested worktree; else `manifestPath`.
+   */
+  checkPath: string;
   /**
    * How many other blocking findings were held back behind a structural one
    * for a later attempt (#287); zero when nothing was sequenced.
@@ -1248,6 +1255,7 @@ async function stopGate(
       session,
       recurrence,
       manifestPath,
+      manifestFile: manifestFile(directory, sessionId),
       config,
       isRetry: options.isRetry,
       leaseOverlap: cycle.overlap,
@@ -1722,6 +1730,10 @@ function delegatedBlock(
       fixerAgent: route.fixerAgent,
       waitFor: route.waitFor ?? claimFiles(manifest, options, route),
       isLoopOpen,
+      checkPath:
+        route.fixerAgent === options.config.structuralFixer
+          ? manifestFile(directory, manifestId)
+          : manifestPath,
       waiting: route.waiting,
     },
   };

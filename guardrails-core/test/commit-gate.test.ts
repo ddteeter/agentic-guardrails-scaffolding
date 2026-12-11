@@ -1133,6 +1133,8 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
       fixerAgent: 'guardrail-refactorer',
       waitFor: undefined,
       isLoopOpen: true,
+      // The refactorer's line names its manifest absolutely (decision 11).
+      checkPath: manifestFile(directory(), CLONE_MANIFEST_ID),
       waiting: 1,
     });
     expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
@@ -1269,6 +1271,7 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
         files: CLONE_FILES,
       },
       isLoopOpen: true,
+      checkPath: manifestFile(directory(), CLONE_MANIFEST_ID),
       waiting: 1,
     });
     expect(loadLeases(directory())).toEqual(claimed);
@@ -1331,6 +1334,7 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
       fixerAgent: 'guardrail-fixer',
       waitFor: undefined,
       isLoopOpen: true,
+      checkPath: cloneManifestPath(),
       waiting: 0,
     });
     expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
@@ -1387,6 +1391,7 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
       fixerAgent: 'guardrail-refactorer',
       waitFor: undefined,
       isLoopOpen: false,
+      checkPath: manifestFile(directory(), hookId),
       waiting: 1,
     });
     expect(ruleIds(readViolations(directory(), hookId))).toEqual([

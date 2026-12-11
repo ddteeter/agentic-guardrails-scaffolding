@@ -617,6 +617,51 @@ describe('the check lines of the open manifests (#287)', () => {
   });
 });
 
+/**
+The line naming manifest `id` of checkout `checkout` by its absolute path.
+*/
+function absoluteLineFor(checkout: string, id: string): string | undefined {
+  return fixerCheckLine(
+    path.join(checkout, '.guardrails', 'state', `${id}.last.json`),
+  );
+}
+
+describe('the absolute check lines (#287, decision 11)', () => {
+  it('names each open manifest of every root by its absolute path', () => {
+    const nested = path.join(root, '.claude', 'worktrees', 'agent-1');
+    mkdirSync(stateDirectory(nested), { recursive: true });
+    activateIn(nested, 's1-commit', ['src/a.ts']);
+    activateIn(root, 's1', ['src/b.ts']);
+    const scope = collectSessionScope([root, nested], 's1', Date.now());
+    expect(scope.absoluteCheckLines).toEqual([
+      absoluteLineFor(root, 's1'),
+      absoluteLineFor(nested, 's1-commit'),
+    ]);
+    expect(scope.checkLines).toEqual([lineFor('s1')]);
+  });
+
+  it('does not list another session’s open manifest', () => {
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    writeActiveViolations('s2-commit', [v('src/b.ts')]);
+    expect(
+      collectSessionScope([root], 's1', Date.now()).absoluteCheckLines,
+    ).toEqual([absoluteLineFor(root, 's1')]);
+  });
+
+  it('gives none for an id holding an unsafe character', () => {
+    writeActiveViolations('s 1', [v('src/a.ts')]);
+    expect(
+      collectSessionScope([root], 's 1', Date.now()).absoluteCheckLines,
+    ).toEqual([]);
+  });
+
+  it('gives none when no loop is open', () => {
+    expect(
+      collectSessionScope([root], 's1', Date.now()).absoluteCheckLines,
+    ).toEqual([]);
+  });
+});
+
 describe('manifestRung (#287)', () => {
   it.each([
     ['s1-commit', 'commit'],

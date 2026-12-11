@@ -147,6 +147,42 @@ const clones = [
   v({ ruleId: 'fallow/code-duplication', file: 'src/b.ts', line: 3 }),
 ];
 
+/**
+The manifest at `manifestPath`, named absolutely, as the gate passes it.
+*/
+const MANIFEST_FILE =
+  '/repo/.claude/worktrees/lane/.guardrails/state/sid.last.json';
+
+describe('decideGate — the refactorer’s check line (#287, decision 11)', () => {
+  it('names the manifest by its absolute path, which runs from any checkout', () => {
+    const decision = decideGate(
+      input({
+        violations: clones,
+        config: refactoring,
+        manifestFile: MANIFEST_FILE,
+      }),
+    );
+    expect(decision.fixerAgent).toBe('guardrail-refactorer');
+    expect(decision.message).toBe(
+      `2 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
+        'Spawn the guardrail-refactorer subagent and give it that path to ' +
+        'fix. Then try to stop again. To check its own edit the fixer may ' +
+        'run exactly this and nothing else; pass it on with the path: ' +
+        `\`npx --no-install guardrails-core fixer-check ${MANIFEST_FILE}\`` +
+        EXTRACTION_IS_YOURS,
+    );
+  });
+
+  it('keeps the relative line for a fixer that is not the refactorer', () => {
+    const decision = decideGate(input({ manifestFile: MANIFEST_FILE }));
+    expect(decision.message).toBe(
+      `1 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
+        'Spawn the guardrail-fixer subagent and give it that path to fix. ' +
+        `Then try to stop again.${CHECK_NOTE}`,
+    );
+  });
+});
+
 describe('decideGate — a manifest with duplication findings', () => {
   const duplicated = clones;
 

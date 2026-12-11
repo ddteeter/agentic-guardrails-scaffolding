@@ -16,6 +16,7 @@ import {
 } from './clone-check.js';
 import type { CloneGroup } from './clone-evidence.js';
 import type { Exec } from './exec.js';
+import { openLoopAdditions } from './loop-additions.js';
 import { violationKey } from './state.js';
 import { stateDirectory } from './state-store.js';
 import type { AnalyzerMode, Rung } from './verify/analyzer-policy.js';
@@ -110,12 +111,21 @@ export interface FixerCheckReport {
 }
 
 /**
- * The files the fixer loop added since the manifest was written. PR 3 fills
- * this from `<manifestId>.added.json`; until then a loop adds none.
+ * The files the fixer loop added since the manifest was written, under the
+ * add-only grant (#287): the open record's created and added-to files. A
+ * closed or unreadable record adds none.
  */
-function loopAddedFiles(_directory: string, _manifestId: string): string[] {
-  return [];
+function loopAddedFiles(directory: string, manifestId: string): string[] {
+  const { created, addedTo } = openLoopAdditions(directory, manifestId);
+  return [...created, ...addedTo];
 }
+
+/**
+ * What a new module trips (decision 14): an export nobody imports, an import
+ * pointing the wrong way. Run once a loop has added a file, at the
+ * repository's own modes.
+ */
+const AFTER_ADDING = ['knip', 'dependency-cruiser'];
 
 /**
  * Every analyzer of every pack passed as `off` unless it is in the run set,
@@ -125,10 +135,12 @@ function loopAddedFiles(_directory: string, _manifestId: string): string[] {
 function analyzerModes(
   input: FixerCheckInput,
   hasCloneRecord: boolean,
+  added: readonly string[],
 ): Record<string, AnalyzerMode> {
   const runSet = new Set([
     ...ALWAYS_RUN,
     ...input.manifest.map((violation) => analyzerOf(violation)),
+    ...(added.length > 0 ? AFTER_ADDING : []),
   ]);
   if (hasCloneRecord) runSet.add('dupes');
   const modes: Record<string, AnalyzerMode> = {
@@ -298,7 +310,7 @@ export async function runFixerCheck(
     profile: input.rung,
     changedScope: input.rung === 'commit' ? 'staged' : 'branch',
     workingTreeFiles: judgedFiles(input.manifest, added),
-    analyzers: analyzerModes(input, record.length > 0),
+    analyzers: analyzerModes(input, record.length > 0, added),
     onCloneReport: (groups) => {
       cloneReport.groups = groups;
     },

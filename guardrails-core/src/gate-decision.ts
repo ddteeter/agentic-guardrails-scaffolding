@@ -68,6 +68,12 @@ export interface GateInput {
   session: SessionState;
   recurrence: RecurrenceCounts;
   manifestPath: string;
+  /**
+   * The manifest's absolute path, which the refactorer's check line names
+   * (decision 11): it may run from the parent checkout while the manifest
+   * lives in a nested worktree. Absent, every line names `manifestPath`.
+   */
+  manifestFile?: string | undefined;
   config: GateConfig;
   /** True when the host is retrying because this Stop hook already blocked the
    * turn. Retry cycles spend attempts but are not separate recurring mistakes. */
@@ -350,6 +356,10 @@ function leasedPointer(
 interface DelegatePointerInput {
   violations: readonly Violation[];
   manifestPath: string;
+  /**
+  The path the check line names: see `checkLinePath`.
+  */
+  checkPath: string;
   fixerAgent: string;
   /**
   The manifest is identical to the previous block's.
@@ -389,7 +399,18 @@ function delegatePointer(input: DelegatePointerInput): string {
     regression === undefined
       ? tersePointer(violations.length, manifestPath, fixerAgent)
       : regressionPointer(violations, manifestPath, fixerAgent, regression);
-  return spawn + fixerCheckNote(manifestPath) + duplicationNote(violations);
+  return spawn + fixerCheckNote(input.checkPath) + duplicationNote(violations);
+}
+
+/**
+ * The path a spawn pointer's check line names: the manifest's absolute path
+ * when it names the refactorer (decision 11), else the path the pointer
+ * prints.
+ */
+function checkLinePath(input: GateInput, route: LadderRoute): string {
+  return route.isStructural
+    ? (input.manifestFile ?? input.manifestPath)
+    : input.manifestPath;
 }
 
 /**
@@ -1102,6 +1123,7 @@ function ladderDecision(input: GateInput, route: LadderRoute): GateDecision {
         delegatePointer({
           violations,
           manifestPath,
+          checkPath: checkLinePath(input, route),
           fixerAgent,
           isStalled,
           regression,
