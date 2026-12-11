@@ -24,8 +24,14 @@ import path from 'node:path';
 
 import { fixerCheckLine } from './fixer-check-line.js';
 import { readJsonFile } from './json-file.js';
+import { isStructural } from './loose-rules.js';
 import { LEASE_TTL_MS } from './state.js';
-import { manifestPointerPath, stateDirectory } from './state-store.js';
+import {
+  loadLoopAdditions,
+  type LoopAdditionsRead,
+  manifestPointerPath,
+  stateDirectory,
+} from './state-store.js';
 import type { Rung } from './verify/analyzer-policy.js';
 import { isViolation, type Violation } from './violation.js';
 
@@ -102,6 +108,11 @@ export interface ManifestScope {
    * fixer may run is built from (#287).
    */
   readonly manifestIds: readonly string[];
+  /**
+   * Whether every selected manifest holds at least one finding and only
+   * structural ones (#287): the condition for the add-only grant.
+   */
+  readonly isStructuralOnly: boolean;
 }
 
 const MANIFEST_SUFFIX = '.last.json';
@@ -207,6 +218,7 @@ export function collectManifestScope(
       ruleIds: new Set(),
       active: false,
       manifestIds: [],
+      isStructuralOnly: false,
     };
   }
   const open = entries
@@ -223,14 +235,17 @@ export function collectManifestScope(
       ruleIds: new Set(),
       active: sessionId === undefined && open.length > 0,
       manifestIds: [],
+      isStructuralOnly: false,
     };
   }
   const files = new Set<string>();
   const ruleIds = new Set<string>();
+  let isStructuralOnly = true;
   for (const id of selected) {
     const manifested = readManifest(
       path.join(directory, `${id}${MANIFEST_SUFFIX}`),
     );
+    isStructuralOnly &&= isStructuralManifest(manifested);
     for (const violation of manifested) {
       ruleIds.add(violation.ruleId);
     }
@@ -253,7 +268,73 @@ export function collectManifestScope(
     ruleIds,
     active: true,
     manifestIds: selected.toSorted((left, right) => left.localeCompare(right)),
+    isStructuralOnly,
   };
+}
+
+/**
+A manifest with at least one finding, every one of them structural.
+*/
+function isStructuralManifest(violations: readonly Violation[]): boolean {
+  return (
+    violations.length > 0 &&
+    violations.every((violation) => isStructural(violation.ruleId))
+  );
+}
+
+/**
+ * What the add-only grant (#287) may use in one checkout with an open loop
+ * of the session.
+ */
+interface RootGrant {
+  /**
+  The checkout, resolved.
+  */
+  readonly root: string;
+  /**
+  See `ManifestScope.isStructuralOnly`.
+  */
+  readonly isStructuralOnly: boolean;
+  readonly manifestIds: readonly string[];
+  /**
+   * The lowercased extensions of the files the manifests name: the only
+   * kinds of file the grant may add.
+   */
+  readonly extensions: ReadonlySet<string>;
+  /**
+   * The loop's record, read only where the grant can apply: structural-only,
+   * with exactly ONE open manifest, since a record belongs to one loop. A
+   * closed record is an earlier loop's, so it reads as an empty open one: it
+   * grants nothing and counts nothing. `undefined` means no grant here.
+   */
+  readonly record: LoopAdditionsRead | undefined;
+}
+
+function rootGrant(root: string, scope: ManifestScope): RootGrant {
+  const [only, ...others] = scope.manifestIds;
+  const record =
+    only !== undefined && scope.isStructuralOnly && others.length === 0
+      ? currentLoopRecord(stateDirectory(root), only)
+      : undefined;
+  return {
+    root,
+    isStructuralOnly: scope.isStructuralOnly,
+    manifestIds: scope.manifestIds,
+    extensions: new Set(
+      [...scope.files].map((file) => path.extname(file).toLowerCase()),
+    ),
+    record,
+  };
+}
+
+/**
+The record of the loop now open on manifest `id`; a closed one is past.
+*/
+function currentLoopRecord(directory: string, id: string): LoopAdditionsRead {
+  const read = loadLoopAdditions(directory, id);
+  return read.kind === 'record' && read.record.isClosed
+    ? { kind: 'record', record: { created: [], addedTo: [], isClosed: false } }
+    : read;
 }
 
 /**
@@ -275,6 +356,10 @@ export interface SessionScope {
    * would be wrong when run from this cwd.
    */
   readonly checkLines: readonly string[];
+  /**
+  The add-only grant's view of each checkout with an open loop (#287).
+  */
+  readonly grants: readonly RootGrant[];
   /**
   May the fixer write this ABSOLUTE path?
   */
@@ -325,6 +410,7 @@ export function collectSessionScope(
     checkLines: open
       .filter((entry) => entry.root === unique[0])
       .flatMap(({ root, scope }) => checkLinesOf(root, scope.manifestIds)),
+    grants: open.map(({ root, scope }) => rootGrant(root, scope)),
     allowsEdit: (file) => editable.has(path.resolve(file)),
     allowsRead: (file) => readable.some((root) => isWithinRepo(root, file)),
   };
