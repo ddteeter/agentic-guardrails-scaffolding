@@ -423,6 +423,44 @@ describe('init --apply — drift on a consumer-edited owned file', () => {
   });
 });
 
+/**
+Grant fixers these MCP tools in the repo's own config.
+*/
+function grant(names: readonly string[]): void {
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({
+      fixerTools: names.map((name) => ({ name, reason: 'Read-only.' })),
+    }),
+  );
+}
+
+describe('init --apply — the fixerTools grant (#319)', () => {
+  const FIXER = '.claude/agents/guardrail-fixer.md';
+  const COPILOT_FIXER = '.github/agents/guardrail-fixer.agent.md';
+
+  it('writes a granted tool into both hosts’ fixer files', async () => {
+    grant(['mcp__docs__read_page']);
+    expect(await init('--apply')).toBe(0);
+    expect(read(FIXER)).toMatch(/^tools: .*, mcp__docs__read_page$/m);
+    expect(read(COPILOT_FIXER)).toMatch(/^tools: \[.*, docs\/read_page\]$/m);
+  });
+
+  it('rewrites the fixer files when the grant changes, with no drift', async () => {
+    // The recorded checksum is of the file as written, grant included, so a
+    // later init sees it unmodified and follows the new grant.
+    grant(['mcp__docs__read_page']);
+    await init('--apply');
+    grant([]);
+    errors = [];
+
+    expect(await init('--apply')).toBe(0);
+    expect(read(FIXER)).not.toContain('mcp__docs__read_page');
+    expect(read(COPILOT_FIXER)).not.toContain('docs/read_page');
+    expect(errors.join('')).not.toContain('drifted');
+  });
+});
+
 describe("init --apply — a scaffolded file the consumer's formatter reformatted", () => {
   it('upgrades it instead of reporting drift', async () => {
     // dialed.run, 2026-10-24: lint-staged Prettier rewrote the fixer prompt's

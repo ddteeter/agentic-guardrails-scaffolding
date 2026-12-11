@@ -8,7 +8,7 @@ import {
 
 const MANIFEST = '.guardrails/state/abc-commit.last.json';
 const LINE =
-  'npx guardrails-core fixer-check .guardrails/state/abc-commit.last.json';
+  'npx --no-install guardrails-core fixer-check .guardrails/state/abc-commit.last.json';
 
 describe('fixerCheckLine', () => {
   it('is the one command line for a manifest path', () => {
@@ -17,7 +17,7 @@ describe('fixerCheckLine', () => {
 
   it('runs the subcommand the CLI registers', () => {
     expect(FIXER_CHECK_COMMAND).toBe('fixer-check');
-    expect(fixerCheckLine(MANIFEST)?.split(' ', 3)[2]).toBe(
+    expect(fixerCheckLine(MANIFEST)?.split(' ', 4)[3]).toBe(
       FIXER_CHECK_COMMAND,
     );
   });
@@ -26,7 +26,7 @@ describe('fixerCheckLine', () => {
     expect(
       fixerCheckLine(String.raw`.guardrails\state\A-z_0.9-commit.last.json`),
     ).toBe(
-      String.raw`npx guardrails-core fixer-check .guardrails\state\A-z_0.9-commit.last.json`,
+      String.raw`npx --no-install guardrails-core fixer-check .guardrails\state\A-z_0.9-commit.last.json`,
     );
   });
 

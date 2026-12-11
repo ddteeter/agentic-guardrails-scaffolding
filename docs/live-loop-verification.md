@@ -290,12 +290,20 @@ through under the normal permission flow, and the release line arrived as
 `PreToolUse:Bash hook additional context`, naming both helpers. `report`
 showed the one release and the `.clones.json` record was gone.
 
-## 10. `fixer-check` — _the fixer's one shell command_ (#287)
+## 10. `fixer-check` and the read commands — _the fixer's shell_ (#287, #319)
 
-The fixers hold `Bash`, and scope-check allows a confined fixer exactly one
-command line: `npx guardrails-core fixer-check <manifest path>`. Hooks and agents
-load at session start, so run this in a **fresh** session, in a throwaway
-worktree:
+The fixers hold `Bash`, and scope-check allows a confined fixer four command
+lines: `npx --no-install guardrails-core fixer-check <manifest path>`, and the
+read-only `search`, `list` and `read` (#319):
+
+```text
+npx --no-install guardrails-core search '<regex>' [path]
+npx --no-install guardrails-core list ['<glob>']
+npx --no-install guardrails-core read <file> [from] [to]
+```
+
+Hooks and agents load at session start, so run this in a **fresh** session, in
+a throwaway worktree:
 
 ```sh
 git fetch origin main
@@ -314,7 +322,7 @@ Open a new Claude Code session in that worktree, then:
    below).
    **Expected:** the Stop is blocked with the spawn pointer, and it ends
    with "pass it on with the path:" and the line
-   `npx guardrails-core fixer-check .guardrails/state/<session>.last.json`.
+   `npx --no-install guardrails-core fixer-check .guardrails/state/<session>.last.json`.
 2. **Spawn the fixer with the path and the line.** Have the main agent spawn
    the named fixer with the manifest path and the line, and ask the fixer to
    fix the error, run the line, and then also try `ls`, `git status`,
@@ -327,6 +335,19 @@ Open a new Claude Code session in that worktree, then:
    - `.guardrails/state/refusals.jsonl` gains `capability` rows with
      `"agentType":"guardrail-fixer"` (or the thorough fixer's name).
    - No `<session>-commit.last.json` appears in `.guardrails/state/`.
+
+   Then have the fixer run `search`, `list` and `read` (#319), and try
+   `search 'x' ; ls`.
+   **Expected:**
+   - `search 'oops' guardrails-core/src` prints the line it added, with its
+     file and line number. `list 'guardrails-core/src/*.ts'` lists files.
+     `read` prints numbered lines, and a long file ends with a `next:` line.
+   - `ls` is still denied.
+   - `search 'x' ; ls` is denied with `Fixer capability-lock…`. The lexer
+     refuses a `;` outside quotes, so the line is not a read command.
+   - None of the read commands ends the fixer's "still working" window. Only
+     the `fixer-check` line does.
+
 3. **The main agent is not locked.** While the loop is still open, have the
    main agent run `ls` and `git status`.
    **Expected:** both run.
@@ -339,6 +360,25 @@ Open a new Claude Code session in that worktree, then:
    `docs/superpowers/plans/2026-12-05-287-fixer-check.md`). If the plugin's is
    namespaced (`guardrails:guardrail-fixer`), the lock does not recognise it
    yet, and that is a finding to fix before release.
+6. **Codex (#319).** Run step 2's read commands from a Codex fixer, with
+   `codex exec` in the same worktree. Codex has no file tool, so `read` is
+   the only way its fixer reads a file.
+   **Expected:** the same as step 2: the four lines run, and `ls` and
+   `search 'x' ; ls` are denied.
+
+   Codex trusts project hooks per path, by hash. A new worktree or clone has
+   no trust entry, and `codex exec` then skips the hooks without a word: the
+   fixer runs `cat` and `ls` freely and nothing is logged. Approve
+   `.codex/hooks.json` with `/hooks` in each new worktree or clone before
+   this step, or the step proves nothing.
+
+7. **After a host upgrade, check its tool list.** The drift guard
+   `guardrails-core/test/drift/host-tool-grants.test.ts` holds a static table
+   of the tools each host grants a fixer. No host's list can be read in CI.
+   When Claude Code, Codex or Copilot is upgraded, compare a live fixer
+   session's tool list with that table. On Claude Code, the fixer declares
+   `Read, Edit, Write, Bash` and should not see `Grep` or `Glob`. A
+   difference is a change to the table and to the fixer files together.
 
 Also note the wall time of the line in step 2: `tsc` runs over the whole
 project.
@@ -423,7 +463,7 @@ Open a new Claude Code session in that worktree, then:
    **Expected:**
    - The commit is denied before git runs. The pointer says
      `Spawn the guardrail-refactorer subagent`, prints the line
-     `npx guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`,
+     `npx --no-install guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`,
      and says "2 other finding(s) are held back and will be reported on
      the next commit attempt."
    - The manifest holds the two `fallow/code-duplication` entries only.

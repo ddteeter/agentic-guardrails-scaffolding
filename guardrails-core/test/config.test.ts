@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   defaultConfig,
   loadConfig,
+  mcpToolParts,
   seedSettingsOf,
   parseSanctionsJson,
   readConfigText,
@@ -525,6 +526,7 @@ describe('parseSanctionsJson', () => {
     expect(parseSanctionsJson('not json')).toEqual({
       valid: [],
       files: [],
+      tools: [],
       malformed: ['config is not valid JSON'],
     });
   });
@@ -535,11 +537,31 @@ describe('parseSanctionsJson', () => {
     expect(parseSanctionsJson('null')).toEqual({
       valid: [],
       files: [],
+      tools: [],
       malformed: [],
     });
     expect(
       parseSanctionsJson(JSON.stringify({ sanctionedSuppressions: 'nope' })),
-    ).toEqual({ valid: [], files: [], malformed: [] });
+    ).toEqual({ valid: [], files: [], tools: [], malformed: [] });
+  });
+});
+
+describe('parseSanctionsJson fixerTools', () => {
+  it('returns the granted tools, for the CI check to diff against the base', () => {
+    const result = parseSanctionsJson(
+      JSON.stringify({
+        fixerTools: [{ name: 'mcp__docs__read_page', reason: 'Read-only.' }],
+      }),
+    );
+
+    expect(result.tools).toEqual([
+      {
+        name: 'mcp__docs__read_page',
+        reason: 'Read-only.',
+        server: 'docs',
+        tool: 'read_page',
+      },
+    ]);
   });
 });
 
@@ -684,6 +706,130 @@ describe('sanctionedFiles', () => {
 
   it('ignores a non-array field', () => {
     expect(parseSanctionsJson('{"sanctionedFiles":"nope"}').files).toEqual([]);
+  });
+});
+
+/**
+Write a config holding only a `fixerTools` field.
+*/
+function writeFixerTools(value: unknown): void {
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({ fixerTools: value }),
+  );
+}
+
+describe('mcpToolParts', () => {
+  it.each([
+    ['mcp__github__create_issue', { server: 'github', tool: 'create_issue' }],
+    ['mcp__code-search__find', { server: 'code-search', tool: 'find' }],
+    ['mcp__a___b', { server: 'a', tool: '_b' }],
+    ['mcp___a__b', { server: '_a', tool: 'b' }],
+  ])('splits %s', (name, parts) => {
+    expect(mcpToolParts(name)).toEqual(parts);
+  });
+
+  it.each([
+    'Bash',
+    'mcp__a',
+    'mcp__ab',
+    'mcp__a__',
+    'mcp____b',
+    'mcp__a b__c',
+    'x_mcp__a__b',
+  ])('rejects %s', (name) => {
+    expect(mcpToolParts(name)).toBeUndefined();
+  });
+});
+
+describe('fixerTools (#319)', () => {
+  const search = {
+    name: 'mcp__code-search__find_symbol',
+    reason: 'Read-only symbol index; the fixer needs it to find callers.',
+  };
+  /**
+  The grant as `loadConfig` holds it: split for the hosts that need the parts.
+  */
+  const loaded = { ...search, server: 'code-search', tool: 'find_symbol' };
+
+  it('grants no MCP tool by default', () => {
+    // A seeded grant would be an MCP tool nobody asked a fixer to have.
+    expect(defaultConfig().fixerTools).toEqual([]);
+  });
+
+  it('loads a well-formed grant', () => {
+    writeFixerTools([search]);
+    expect(loadConfig(root).fixerTools).toEqual([loaded]);
+  });
+
+  it('reports no complaint for a well-formed grant', () => {
+    expect(
+      parseSanctionsJson(JSON.stringify({ fixerTools: [search] })).malformed,
+    ).toEqual([]);
+  });
+
+  it.each([
+    ['a blank reason', { ...search, reason: ' '.repeat(3) }, 'missing reason'],
+    ['a missing reason', { name: search.name }, 'missing reason'],
+    ['a non-MCP name', { ...search, name: 'Bash' }, 'is not an MCP tool name'],
+    [
+      'a name with no tool part',
+      { ...search, name: 'mcp__server' },
+      'is not an MCP tool name',
+    ],
+    [
+      'a name with a space',
+      { ...search, name: 'mcp__a b__c' },
+      'is not an MCP tool name',
+    ],
+    [
+      'a name with text after it',
+      { ...search, name: `${search.name}\nx` },
+      'is not an MCP tool name',
+    ],
+    ['a name that is not a string', { ...search, name: 7 }, 'missing name'],
+    ['a blank name', { ...search, name: ' ' }, 'missing name'],
+    ['an entry that is not an object', 'mcp__a__b', 'not an object'],
+  ])('drops and reports an entry with %s', (_label, entry, complaint) => {
+    writeFixerTools([entry, search]);
+    expect(loadConfig(root).fixerTools).toEqual([loaded]);
+    const { malformed } = parseSanctionsJson(
+      JSON.stringify({ fixerTools: [entry, search] }),
+    );
+    expect(malformed).toHaveLength(1);
+    expect(malformed[0]).toContain('fixerTools 1');
+    expect(malformed[0]).toContain(complaint);
+  });
+
+  it('keeps the first of a duplicated name and reports the second', () => {
+    // Two reasons for one grant leave a reviewer unsure which one was agreed.
+    const again = { ...search, reason: 'Some other reason.' };
+    writeFixerTools([search, again]);
+    expect(loadConfig(root).fixerTools).toEqual([loaded]);
+    const { malformed } = parseSanctionsJson(
+      JSON.stringify({ fixerTools: [search, again] }),
+    );
+    expect(malformed).toEqual([`fixerTools 2: duplicate name ${search.name}`]);
+  });
+
+  it('ignores a non-array field', () => {
+    writeFixerTools('mcp__a__b');
+    expect(loadConfig(root).fixerTools).toEqual([]);
+    expect(
+      parseSanctionsJson(JSON.stringify({ fixerTools: 'mcp__a__b' })).malformed,
+    ).toEqual([]);
+  });
+
+  it('reports fixerTools complaints after the sanction ones', () => {
+    const { malformed } = parseSanctionsJson(
+      JSON.stringify({
+        sanctionedSuppressions: [{ key: 'k' }],
+        sanctionedFiles: [{ path: 'x.ts' }],
+        fixerTools: [{ name: 'Bash', reason: 'r' }],
+      }),
+    );
+    expect(malformed).toHaveLength(3);
+    expect(malformed[2]).toContain('fixerTools 1');
   });
 });
 

@@ -19,6 +19,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import type { FixerTool } from '../config.js';
 import { readJsonFile } from '../json-file.js';
 import { packageRoot } from '../package-root.js';
 import { analyzerMode, decideAnalyzer } from '../verify/analyzer-policy.js';
@@ -248,11 +249,97 @@ function readTemplate(relative: string): string {
   return readFileSync(path.join(templatesRoot(), relative), 'utf8');
 }
 
-function templateEntries(): DesiredEntry[] {
+function templateEntries(tools: readonly FixerTool[]): DesiredEntry[] {
   return TEMPLATE_FILES.map(([source, destination]) => [
     destination,
-    readTemplate(source),
+    withFixerTools(destination, readTemplate(source), tools),
   ]);
+}
+
+/**
+ * Rewrite a fixer file's `tools:` line. A fixer file holds one, its
+ * frontmatter's (a test holds that), so every line is read rather than the
+ * first found.
+ */
+function onToolsLine(
+  content: string,
+  render: (line: string) => string,
+): string {
+  return content
+    .split('\n')
+    .map((line) => (line.startsWith('tools: ') ? render(line) : line))
+    .join('\n');
+}
+
+/**
+How a scaffolded file carries the `fixerTools` grant.
+*/
+type ToolSpelling = (content: string, tools: readonly FixerTool[]) => string;
+
+/**
+ * Copilot's spelling of a granted MCP tool: "Tool names from specific MCP
+ * servers can be prefixed with the server name followed by a `/`", for
+ * servers configured in the agent profile or the repository settings.
+ * https://docs.github.com/en/copilot/reference/custom-agents-configuration
+ */
+function copilotToolName(tool: FixerTool): string {
+  return `${tool.server}/${tool.tool}`;
+}
+
+/**
+ * How each host spells the `fixerTools` grant (#319) on a fixer's `tools:`
+ * line, keyed by the directory its fixer files land in.
+ *
+ * - Claude names an MCP tool `mcp__<server>__<tool>`, in a comma list.
+ * - Copilot names it `<server>/<tool>` (`copilotToolName`), in a YAML flow
+ *   list.
+ * - Codex declares no tool list, so it is absent here; its lock is the hook
+ *   alone, which reads the grant from `guardrails.config.json` itself.
+ */
+const TOOL_SPELLINGS: ReadonlyMap<string, ToolSpelling> = new Map<
+  string,
+  ToolSpelling
+>([
+  [
+    '.claude/agents',
+    (content, tools) =>
+      onToolsLine(
+        content,
+        (line) => `${line}, ${tools.map((tool) => tool.name).join(', ')}`,
+      ),
+  ],
+  [
+    '.github/agents',
+    (content, tools) =>
+      onToolsLine(
+        content,
+        (line) =>
+          `${line.slice(0, -1)}, ` +
+          `${tools.map((tool) => copilotToolName(tool)).join(', ')}]`,
+      ),
+  ],
+]);
+
+/**
+Every other scaffolded file: the grant does not touch it.
+*/
+const AS_TEMPLATED: ToolSpelling = (content) => content;
+
+/**
+ * A scaffolded file with the `fixerTools` grant written in its host's
+ * spelling; byte-identical to the template when nothing is granted.
+ */
+function withFixerTools(
+  destination: string,
+  content: string,
+  tools: readonly FixerTool[],
+): string {
+  if (tools.length === 0) {
+    return content;
+  }
+  const spelling =
+    TOOL_SPELLINGS.get(path.posix.dirname(destination)) ?? AS_TEMPLATED;
+  return spelling(content, tools);
 }
 
 /**
@@ -570,7 +657,7 @@ export function buildDesiredFiles(
 ): Record<string, string> {
   const desired: Record<string, string> = {};
   for (const [key, content] of [
-    ...templateEntries(),
+    ...templateEntries(facts.fixerTools),
     ...guidanceEntries(guidanceRoot()),
     ...claudeSkillEntries(guidanceRoot()),
     [

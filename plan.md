@@ -457,6 +457,10 @@ directories in one command. Unchanged, and still outside the matcher:
     off in this repo's test files, and in a source file an unused
     `export const oops` also trips knip and a mutation run at the commit
     rung, so 11a trips an assertion-less test instead.
+  - **Found while building #319:** the diff-auditor still flags `fit (`
+    inside a block comment as a skipped test (#323). And a run of
+    doc-commented interface fields tripped a fallow clone of 71 lines,
+    `config.ts` against `swift-pack/manifest.ts`; related to #266.
 
 - **A fixer can check its own edit (#287 PR 2a, 2026-12-07).**
   `npx guardrails-core fixer-check <manifest>` re-runs eslint, tsc and the

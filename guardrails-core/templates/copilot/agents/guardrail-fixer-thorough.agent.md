@@ -41,10 +41,11 @@ suppressed?" section is written for exactly that handoff.
 
 **Find, do not guess.** For a surviving mutant the test to strengthen is
 usually named in the violation's `relatedTests` — open those first. When it is
-not, search for the symbol with whatever your runtime provides (`Grep`/`Glob`
-on Claude Code, `search` on Copilot); never probe candidate filenames or page a
-long file looking for a definition. Two recorded runs of this agent spent five
-and eight minutes doing exactly that and made no edit at all.
+not, search for the symbol; never probe candidate filenames or page a long
+file looking for a definition. Two recorded runs of this agent spent five and
+eight minutes doing exactly that and made no edit at all.
+
+On Copilot, search with the `search` tool.
 
 Project rule files your host attaches when you read or edit a file —
 `.claude/rules/*.md`, a subdirectory `CLAUDE.md` or `AGENTS.md`,

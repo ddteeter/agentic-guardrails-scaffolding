@@ -864,6 +864,65 @@ will not execute newly added or changed repository hooks until they are trusted.
 The generated commands resolve `guardrails-core` from the Git top-level, so a
 session launched in a subdirectory still uses the repository's pinned package.
 
+Codex trusts hooks per path, by hash. A new worktree or a fresh clone has no
+trust entry, and `codex exec` then skips the hooks without a word: nothing is
+gated and nothing is logged. Run `/hooks` again in each new worktree or clone.
+
+## What a confined fixer can run
+
+A fixer is confined while it works: the scope-lock limits its edits to the
+manifest's files, and the capability lock limits its shell and MCP calls. Its
+shell may run four guardrails command lines and nothing else:
+
+```text
+npx --no-install guardrails-core fixer-check <manifest path>
+npx --no-install guardrails-core search '<regex>' [path]
+npx --no-install guardrails-core list ['<glob>']
+npx --no-install guardrails-core read <file> [from] [to]
+```
+
+`fixer-check` re-runs the manifest's checks; the pointer that orders the spawn
+prints its line. `search`, `list` and `read` are read-only:
+
+- `search` prints each line that matches an extended regex, with its file and
+  line number (`git grep`, untracked files included).
+- `list` lists the checkout's files, tracked and untracked but not ignored,
+  filtered by the glob when one is given.
+- `read` prints a file's lines, numbered, at most 400 a call; `from` and `to`
+  page through it, and the last line names the next page.
+
+Paths resolve against the checkout root. A path outside the checkout or
+inside `.git` is refused, symlinks included. Output stops at 200 lines (400
+for `read`) or 64 KiB. `search` and `list` exit 1 when nothing is found,
+and every command exits 2 on bad input or a refused path.
+
+| host            | the fixer declares        | it reads files with | it searches with  | its shell runs                   |
+| --------------- | ------------------------- | ------------------- | ----------------- | -------------------------------- |
+| **Claude Code** | `Read, Edit, Write, Bash` | `Read`, or `read`   | `search`, `list`  | the four lines                   |
+| **Codex**       | no tool list              | `read`              | `search`, `list`  | the four lines                   |
+| **Copilot**     | `[read, edit, search]`    | its `read` tool     | its `search` tool | nothing: it has no `execute` yet |
+
+A Claude fixer does not declare `Grep` or `Glob`. On macOS, Linux and WSL,
+declaring `Bash` removes them, so the fixer searches through `Bash` instead.
+Codex agent files have no tool list, so the hook is Codex's only
+enforcement. The drift guard `test/drift/host-tool-grants.test.ts` holds each
+host's rules, with their sources.
+
+The lock reads a line with a small lexer that fails closed, so the line means
+the same words to `sh` and to PowerShell:
+
+- A line is words separated by single spaces.
+- A word is a bare word from `[A-Za-z0-9_./:=-]`, or one single-quoted string.
+- A quoted string may not hold a `'`, a newline, or a curly or low-9 single
+  quote (U+2018 to U+201B): PowerShell closes a string on those too.
+- Everything else denies the call: a tab, a double quote, a backslash, any of
+  ``; & | < > $ ` ( ) * ? [ ] { } ~ , @ % # !`` outside quotes, and a quoted
+  string with text attached, such as `'a'b`.
+
+So a glob, or a regex with any of those characters, goes in single quotes, and
+nothing can be chained onto a line. A fixer that needs more than these four
+lines can be granted named MCP tools with `fixerTools`, below.
+
 ## The kill-switch
 
 To turn off the Claude Code Stop loop specifically: edit `.claude/settings.json`
@@ -1009,6 +1068,53 @@ therefore costs a paragraph you skip past, rather than steering you toward an
 un-counted exemption that was pre-justified for you. (There is deliberately no
 config list of generated paths: `sanctionedFiles` is already the human-entered
 list, and a second list that has to agree with it fails worse than a heuristic.)
+
+## Granting fixers MCP tools (`fixerTools`)
+
+The capability lock denies a confined fixer every MCP call. If your fixers
+need one, for a docs server or a code-search server, grant it by name:
+
+```jsonc
+"fixerTools": [
+  {
+    "name": "mcp__docs__read_page",
+    "reason": "The fixers look up our internal API docs; the server is read-only."
+  }
+]
+```
+
+- `name` is the tool's full name as Claude Code and Codex spell it,
+  `mcp__<server>__<tool>`. Nothing else is accepted: no wildcard, no shell
+  command.
+- `reason` says why a fixer needs it. Write it for a reviewer.
+- An entry with no name, a malformed name, no reason or a repeated name is
+  dropped, and the lock stays closed for it. `sanctions-check` and every rung
+  report it as `guardrails/malformed-sanction`.
+
+The hook allows a confined fixer's call to a granted tool on every host. `init`
+also writes the grant into the fixer files, because a host only offers a
+subagent the tools its file names:
+
+- each Claude fixer's `tools:` line gains `mcp__<server>__<tool>`;
+- each Copilot fixer's `tools:` list gains `<server>/<tool>`. GitHub's
+  [custom agent reference](https://docs.github.com/en/copilot/reference/custom-agents-configuration)
+  documents that form for MCP tools. `<server>` must match the name of the
+  MCP server as your Copilot configuration declares it, and Copilot ignores
+  a tool name it does not know without a word.
+- Codex files do not change: Codex has no tool list, so the hook alone
+  decides.
+
+`init` reads the grant from an existing `guardrails.config.json`, so add the
+entry and re-run `init --apply`. A changed grant updates every fixer file you
+have not edited; an edited one is reported as `drift`, as usual.
+
+A `fixerTools` entry is a grant of the same kind as a sanction. The developer
+gives it; an agent asks for it and never writes it. The fixer scope-lock
+denies edits to `guardrails.config.json`, so a fixer cannot grant itself a
+tool. What a grant costs: the fixer can call that tool with any input, and
+whatever the tool can reach, the fixer can reach. `sanctions-check` lists each
+tool a branch newly grants, with its reason, under its own "fixerTools
+grant(s)" heading, so the reviewer whose merge approves it sees it.
 
 ## Agents and slow work
 

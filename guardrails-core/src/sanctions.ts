@@ -33,6 +33,7 @@
 
 import { type AuditFinding, auditSource, findingKey } from './audit.js';
 import {
+  type FixerTool,
   parseSanctionsJson,
   type SanctionedFile,
   type SanctionedSuppression,
@@ -151,6 +152,24 @@ export function newlySanctionedFiles(
   return grants;
 }
 
+/**
+ * `fixerTools` grants this branch introduces: a tool name absent from the base
+ * config (#319).
+ *
+ * Reported for the reviewer like a sanction, because a confined fixer can call
+ * a granted tool with any input. Rewording a `reason` is not a new grant, and
+ * removing one is not either: narrowing a grant needs no approval.
+ * `pickFixerTools` already drops a repeated name, so nothing is de-duplicated
+ * here.
+ */
+export function newlyGrantedFixerTools(
+  base: readonly FixerTool[],
+  head: readonly FixerTool[],
+): FixerTool[] {
+  const known = new Set(base.map((tool) => tool.name));
+  return head.filter((tool) => !known.has(tool.name));
+}
+
 /** Render newly-granted exemptions as report lines for the CI sanctions-check
  * to print — informational, never a blocking `Violation`: the human review
  * that approves a grant IS the pull-request merge, not this check. */
@@ -161,16 +180,28 @@ export function formatGrantReport(grants: readonly SanctionGrant[]): string[] {
   );
 }
 
-/** Map malformed `sanctionedSuppressions` entries in the head config to
- * blocking violations — the ONLY failure mode of the CI sanctions check. */
+/**
+ * Name the list a complaint came from. A `sanctionedSuppressions` complaint
+ * reads `entry <n>: …`; every other one (`sanctionedFiles <n>: …`,
+ * `fixerTools <n>: …`, the whole file not parsing) already says what it is,
+ * and prefixing it with the keyed list's name would misdirect the reader.
+ */
+function malformedMessage(complaint: string): string {
+  return complaint.startsWith('entry ')
+    ? `Malformed sanctionedSuppressions ${complaint}.`
+    : `Malformed ${complaint}.`;
+}
+
+/** Map malformed sanction and grant entries in the head config to blocking
+ * violations — the ONLY failure mode of the CI sanctions check. */
 export function toMalformedViolations(
   malformed: readonly string[],
   configPath: string,
 ): Violation[] {
-  return malformed.map((message) => ({
+  return malformed.map((complaint) => ({
     ruleId: 'guardrails/malformed-sanction',
     file: configPath,
-    message: `Malformed sanctionedSuppressions ${message}.`,
+    message: malformedMessage(complaint),
     severity: 'error' as const,
     fixable: false,
     tool: 'guardrails',

@@ -29,6 +29,7 @@ import {
 import { addedSuppressions } from './edit-suppressions.js';
 import {
   CONFIG_FILE_NAME,
+  type FixerTool,
   loadConfig,
   type RepoConfig,
   type SanctionedFile,
@@ -59,6 +60,7 @@ import { isFixerAgentMissing, unbuiltFixerAgents } from './fixer-agents.js';
 import { repoSourceReader } from './repo-source.js';
 import {
   formatGrantReport,
+  newlyGrantedFixerTools,
   newlySanctioned,
   newlySanctionedFiles,
   type SanctionCountDrift,
@@ -73,8 +75,20 @@ import {
   proposeSanctions,
 } from './sanction-proposal.js';
 import { readJsonFile } from './json-file.js';
-import { FIXER_CHECK_COMMAND, fixerCheckNote } from './fixer-check-line.js';
+import {
+  FIXER_CHECK_COMMAND,
+  FIXER_LAUNCHER,
+  fixerCheckNote,
+} from './fixer-check-line.js';
+import { isFixerReadLine } from './fixer-command.js';
 import { runFixerCheck } from './fixer-check.js';
+import {
+  type FixerReadRequest,
+  type FixerReadResult,
+  runList,
+  runRead,
+  runSearch,
+} from './fixer-read.js';
 import {
   type Dialect,
   formatCopilotStopOutput,
@@ -1482,6 +1496,11 @@ async function gatePreToolUseCommand(
   if (didDenyLockedCapability(dependencies, input, dialect)) {
     return;
   }
+  // A read-only guardrails command (#319) writes nothing, and its pattern is
+  // quoted text the bypass and git-write readers would take for a command.
+  if (isReadCommandCall(input)) {
+    return; // allow (silent)
+  }
   if (didDenyForegroundWait(dependencies, input, dialect)) {
     return;
   }
@@ -1608,52 +1627,100 @@ const CONFIG_FILE = CONFIG_FILE_NAME;
  * reality: an occurrence beyond the declared count still blocks the commit
  * regardless of what this check reports. See src/sanctions.ts. */
 /**
+ * The grants a branch introduces, one list per form, for `reportNewGrants`.
+ */
+interface NewGrants {
+  keyed: readonly SanctionGrant[];
+  files: readonly SanctionedFile[];
+  tools: readonly FixerTool[];
+}
+
+/**
  * Print the exemptions this branch introduces, for the reviewer whose merge IS
  * the approval.
  *
- * The two forms get SEPARATE headings on purpose. A path grant covers every
+ * Each form gets its OWN heading on purpose. A path grant covers every
  * occurrence of one kind in one file, with no count bounding it and nothing
- * re-deriving it afterwards; a keyed grant is exact and verified every run.
+ * re-deriving it afterwards; a keyed grant is exact and verified every run; a
+ * tool grant lets a confined fixer call an MCP tool with any input (#319).
  * Someone skimming this output should never have to work out which kind they
  * are being asked to approve.
  *
  * Extracted from `sanctionsCheckCommand` because adding the second form pushed
  * that function to cyclomatic 15, which `fallow health` caught at the pre-push
- * gate.
+ * gate; each form's section is its own function for the same reason.
  */
 function reportNewGrants(
   dependencies: CliDependencies,
-  grants: readonly SanctionGrant[],
-  fileGrants: readonly SanctionedFile[],
+  grants: NewGrants,
 ): void {
-  if (grants.length === 0 && fileGrants.length === 0) {
+  const total = grants.keyed.length + grants.files.length + grants.tools.length;
+  if (total === 0) {
     dependencies.stderr(
       'guardrails: no new diff-auditor exemptions granted.\n',
     );
     return;
   }
-  if (grants.length > 0) {
-    dependencies.stderr(
-      `guardrails: ${grants.length} new diff-auditor exemption(s) granted on ` +
-        `this branch (reviewed by merging this pull request):\n`,
-    );
-    for (const line of formatGrantReport(grants)) {
-      dependencies.stderr(`${line}\n`);
-    }
+  reportKeyedGrants(dependencies, grants.keyed);
+  reportFileGrants(dependencies, grants.files);
+  reportToolGrants(dependencies, grants.tools);
+}
+
+function reportKeyedGrants(
+  dependencies: CliDependencies,
+  grants: readonly SanctionGrant[],
+): void {
+  if (grants.length === 0) {
+    return;
   }
-  // Reported separately and labelled, because a path grant is the broader of
-  // the two: it covers every occurrence of one kind in one file, with no count
-  // bounding it, and review is its only safeguard. A reviewer skimming this
-  // output should not have to work out which kind of grant they are approving.
-  if (fileGrants.length > 0) {
-    dependencies.stderr(
-      `guardrails: ${fileGrants.length} new WHOLE-FILE exemption(s) granted ` +
-        `on this branch. These cover every occurrence of a kind in a file, ` +
-        `with no count to bound them:\n`,
-    );
-    for (const file of fileGrants) {
-      dependencies.stderr(`  - ${file.path} [${file.kind}]: ${file.reason}\n`);
-    }
+  dependencies.stderr(
+    `guardrails: ${grants.length} new diff-auditor exemption(s) granted on ` +
+      `this branch (reviewed by merging this pull request):\n`,
+  );
+  for (const line of formatGrantReport(grants)) {
+    dependencies.stderr(`${line}\n`);
+  }
+}
+
+/**
+ * Labelled apart from the keyed grants, because a path grant is the broader of
+ * the two: it covers every occurrence of one kind in one file, with no count
+ * bounding it, and review is its only safeguard.
+ */
+function reportFileGrants(
+  dependencies: CliDependencies,
+  fileGrants: readonly SanctionedFile[],
+): void {
+  if (fileGrants.length === 0) {
+    return;
+  }
+  dependencies.stderr(
+    `guardrails: ${fileGrants.length} new WHOLE-FILE exemption(s) granted ` +
+      `on this branch. These cover every occurrence of a kind in a file, ` +
+      `with no count to bound them:\n`,
+  );
+  for (const file of fileGrants) {
+    dependencies.stderr(`  - ${file.path} [${file.kind}]: ${file.reason}\n`);
+  }
+}
+
+/**
+ * `fixerTools` grants are not diff-auditor exemptions, but they are the same
+ * kind of decision: the developer gives one, and review is what approves it.
+ */
+function reportToolGrants(
+  dependencies: CliDependencies,
+  tools: readonly FixerTool[],
+): void {
+  if (tools.length === 0) {
+    return;
+  }
+  dependencies.stderr(
+    `guardrails: ${tools.length} new fixerTools grant(s) on this branch. A ` +
+      `confined fixer may call each tool with any input:\n`,
+  );
+  for (const tool of tools) {
+    dependencies.stderr(`  - ${tool.name}: ${tool.reason}\n`);
   }
 }
 
@@ -1735,9 +1802,11 @@ async function sanctionsCheckCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
   const headText = readConfigText(dependencies.cwd);
-  const { valid: headSanctions, files: headFiles } = parseSanctionsJson(
-    headText ?? '',
-  );
+  const {
+    valid: headSanctions,
+    files: headFiles,
+    tools: headTools,
+  } = parseSanctionsJson(headText ?? '');
   const readSource = repoSourceReader(dependencies.cwd);
   // The three FACTUAL failures, in one precedence, shared with the local rungs
   // (#103). Each is rendered here with its own remediation paragraph; the rungs
@@ -1808,11 +1877,11 @@ async function sanctionsCheckCommand(
   // the literal introduces no mutant of its own.)
   const baseText = base.code === 0 ? base.stdout : '{}';
   const baseParsed = parseSanctionsJson(baseText);
-  const known = baseParsed.valid;
-  const knownFiles = baseParsed.files;
-  const grants = newlySanctioned(known, headSanctions);
-  const fileGrants = newlySanctionedFiles(knownFiles, headFiles);
-  reportNewGrants(dependencies, grants, fileGrants);
+  reportNewGrants(dependencies, {
+    keyed: newlySanctioned(baseParsed.valid, headSanctions),
+    files: newlySanctionedFiles(baseParsed.files, headFiles),
+    tools: newlyGrantedFixerTools(baseParsed.tools, headTools),
+  });
   // What the branch did to a Swift stack that the diff auditor cannot see
   // as an added line. Printed like a grant, and for the same reader.
   const changes = stackChangeReport(parseStacksJson(baseText), stacks);
@@ -2307,10 +2376,11 @@ function isCapabilityLocked(
  * The capability lock's reason for denying this call, or `undefined` when it
  * allows it (#287).
  *
- * A locked caller gets no shell and no MCP, with one exemption: a shell call
- * whose command is STRICTLY equal to one of `scope.checkLines`. No trimming and
- * no normalising -- anything that is not the line is not the line. MCP is
- * never exempt. The reason names the allowed lines, so the fixer learns the
+ * A locked caller gets no shell and no MCP, with three exemptions: a shell call
+ * whose command is STRICTLY equal to one of `scope.checkLines` (no trimming and
+ * no normalising -- anything that is not the line is not the line); a shell
+ * call running a read-only command (#319); and an MCP tool the developer named
+ * in `fixerTools`. The reason names the allowed lines, so the fixer learns the
  * exact spelling from the hook even if the main agent never passed it on.
  *
  * Shared by `scope-check` and the commit gate's PreToolUse hook, which both see
@@ -2330,10 +2400,39 @@ function capabilityDenial(
   if (!isCapabilityLocked(input, dialect, repoRoot, scope.active)) {
     return undefined;
   }
-  if (isCheckLineCall(input, scope)) {
+  if (
+    isCheckLineCall(input, scope) ||
+    isReadCommandCall(input) ||
+    isGrantedMcpCall(toolName, repoRoot)
+  ) {
     return undefined;
   }
   return capabilityReason(scope.checkLines);
+}
+
+/**
+ * Is this an MCP call the developer granted fixers in `fixerTools` (#319)?
+ *
+ * The config is read only here, last, so only a locked caller's otherwise
+ * denied call pays for the file read. No `mcp__` test first: the parser drops
+ * every name that is not an MCP tool, so a shell tool can never match, and the
+ * test would be a mutant no case can kill. A malformed entry was dropped too,
+ * failing closed.
+ */
+function isGrantedMcpCall(toolName: string, repoRoot: string): boolean {
+  return loadConfig(repoRoot).fixerTools.some((tool) => tool.name === toolName);
+}
+
+/**
+ * Is this a shell call running one of the read-only commands (#319)? Allowed
+ * on its shape, whatever loop is open: the command confines its own paths.
+ * Not a report (decision 5), so it stays out of `isCheckLineCall`.
+ */
+function isReadCommandCall(input: HookInput): boolean {
+  return (
+    SHELL_TOOLS.test(input.toolName ?? '') &&
+    isFixerReadLine(input.command ?? '')
+  );
 }
 
 /**
@@ -2349,6 +2448,14 @@ function isCheckLineCall(input: HookInput, scope: SessionScope): boolean {
 }
 
 /**
+The read-only commands, as the denial names them (#319).
+*/
+const READ_COMMANDS_NOTE =
+  ` Read-only, also allowed: \`${FIXER_LAUNCHER} search '<regex>' [path]\`, ` +
+  `\`${FIXER_LAUNCHER} list ['<glob>']\`, ` +
+  `\`${FIXER_LAUNCHER} read <file> [from] [to]\``;
+
+/**
 The capability lock's denial, naming the lines a fixer may still run.
 */
 function capabilityReason(lines: readonly string[]): string {
@@ -2356,12 +2463,14 @@ function capabilityReason(lines: readonly string[]): string {
     'Fixer capability-lock: shell and MCP tools are unavailable while a ' +
     'guardrail fixer is active.';
   if (lines.length === 0) {
-    return reason;
+    return `${reason}${READ_COMMANDS_NOTE}`;
   }
   const quoted = lines.map((line) => `\`${line}\``);
-  return lines.length === 1
-    ? `${reason} The one command available is: ${quoted.join('')}`
-    : `${reason} The one command available is one of: ${quoted.join(', ')}`;
+  const available =
+    lines.length === 1
+      ? ` The one command available is: ${quoted.join('')}`
+      : ` The one command available is one of: ${quoted.join(', ')}`;
+  return `${reason}${available}.${READ_COMMANDS_NOTE}`;
 }
 
 async function scopeCheckCommand(
@@ -3478,6 +3587,26 @@ type PlainCommand = (
   rest: string[],
 ) => number | Promise<number>;
 
+/**
+ * `search`, `list` or `read` (#319) as a CLI command: run in the checkout the
+ * cwd sits in, its answer printed as it is.
+ */
+function fixerReadCommand(
+  run: (request: FixerReadRequest) => Promise<FixerReadResult>,
+): PlainCommand {
+  return async (dependencies, rest) => {
+    const root = await commandRepoRoot(dependencies);
+    const result = await run({
+      exec: dependencies.exec,
+      root,
+      arguments: rest,
+    });
+    dependencies.stdout(result.stdout);
+    dependencies.stderr(result.stderr);
+    return result.code;
+  };
+}
+
 const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   string,
   PlainCommand
@@ -3494,6 +3623,9 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['preflight', preflightCommand],
   ['swift-mutate', swiftMutateCommand],
   [FIXER_CHECK_COMMAND, fixerCheckCommand],
+  ['search', fixerReadCommand(runSearch)],
+  ['list', fixerReadCommand(runList)],
+  ['read', fixerReadCommand(runRead)],
 ]);
 
 export async function runCommand(
@@ -3559,6 +3691,7 @@ export async function runCommand(
           '  verify [--base=<ref>]\n' +
           '  sanction [--from=<violations manifest>]\n' +
           '  fixer-check <manifest>\n' +
+          '  search <regex> [path] | list [glob] | read <file> [from] [to]\n' +
           `  ${SHIP_USAGE}\n` +
           '  preflight [--mode=hook]\n' +
           '  lock [--timeout=<seconds>] -- <cmd> [args…]\n' +

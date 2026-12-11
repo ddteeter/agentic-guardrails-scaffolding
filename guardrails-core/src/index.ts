@@ -37,6 +37,7 @@ export {
 export { runAutofix, type AutofixOptions } from './autofix.js';
 export {
   defaultConfig,
+  type FixerTool,
   loadConfig,
   toGateConfig,
   type RepoConfig,

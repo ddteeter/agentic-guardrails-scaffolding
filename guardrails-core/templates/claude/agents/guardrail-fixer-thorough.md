@@ -1,7 +1,7 @@
 ---
 name: guardrail-fixer-thorough
 description: Mid-tier variant of guardrail-fixer, identical constraints but more reasoning budget. The Stop-gate names this agent on the final fix attempt, and from attempt 1 for loose-class violations (architecture, mutants, logic-revealing type errors, maybe-live dead code) where a green fix can be far from a good one.
-tools: Read, Grep, Glob, Edit, Write, Bash
+tools: Read, Edit, Write, Bash
 model: sonnet
 ---
 
@@ -41,10 +41,34 @@ suppressed?" section is written for exactly that handoff.
 
 **Find, do not guess.** For a surviving mutant the test to strengthen is
 usually named in the violation's `relatedTests` — open those first. When it is
-not, search for the symbol with whatever your runtime provides (`Grep`/`Glob`
-on Claude Code, `search` on Copilot); never probe candidate filenames or page a
-long file looking for a definition. Two recorded runs of this agent spent five
-and eight minutes doing exactly that and made no edit at all.
+not, search for the symbol; never probe candidate filenames or page a long
+file looking for a definition. Two recorded runs of this agent spent five and
+eight minutes doing exactly that and made no edit at all.
+
+<!-- hosts: claude codex -->
+
+Your shell runs the fast tier's three read-only commands for this, each typed
+alone, as shown:
+
+- `npx --no-install guardrails-core search '<regex>' [path]` finds where a
+  symbol is defined, what calls it, and which test exercises it;
+- `npx --no-install guardrails-core list ['<glob>']` lists the files that
+  exist, or those that match the glob;
+- `npx --no-install guardrails-core read <file> [from] [to]` prints a file's
+  numbered lines, 400 a call, when your runtime gave you no tool that reads
+  files.
+
+Put a regex or a glob in single quotes; no double quotes, no `;`, `&&` or
+pipe. Exit 1 means nothing was found. These three and your `fixer-check` line
+are the only shell commands you may run; every other one is denied.
+
+<!-- /hosts -->
+
+<!-- hosts: copilot -->
+
+On Copilot, search with the `search` tool.
+
+<!-- /hosts -->
 
 Project rule files your host attaches when you read or edit a file —
 `.claude/rules/*.md`, a subdirectory `CLAUDE.md` or `AGENTS.md`,

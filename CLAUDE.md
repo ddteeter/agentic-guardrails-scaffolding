@@ -77,6 +77,14 @@ hard-block hook, kept on disk if you want it back.
   such a change, **tell the developer to start a fresh Claude Code session** for
   it to load — and, if the change affects fixer behavior, to re-run the relevant
   step of `docs/live-loop-verification.md`.
+- **`fixerTools` is the developer's grant, like a sanction.** It lets a
+  confined fixer call named MCP tools, and `init` writes them into the fixer
+  files. Never add an entry on your own initiative. Ask the developer first,
+  using your interactive question ability, and bring them what the tool does,
+  why the fixer needs it, and what it exposes: whatever the tool can reach, a
+  fixer can then reach. If they approve, put the argument they accepted into
+  `reason`, written for the PR reviewer. See "Asking before you sanction a
+  suppression" below for the same contract.
 
 ## Upgrading leveraged tools (eslint plugins, sonarjs, etc.)
 
