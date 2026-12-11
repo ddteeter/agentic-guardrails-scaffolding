@@ -50,7 +50,6 @@ import {
 } from './gate.js';
 import {
   cloneReshapedPointer,
-  duplicationNote,
   leaseWaitNote,
   ruleBreakdown,
   structuralHandBackPointer,
@@ -754,7 +753,7 @@ function commitPointer(
   return (
     `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
     `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.${checkNote}${duplicationNote(violations)}` +
+    `commit again.${checkNote}` +
     `${heldNote(delegation.waiting)}${staged}${after}`
   );
 }
