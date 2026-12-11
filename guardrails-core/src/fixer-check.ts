@@ -158,9 +158,11 @@ function analyzerModes(
   const runSet = new Set([
     ...ALWAYS_RUN,
     ...input.manifest.map((violation) => analyzerOf(violation)),
-    ...(added.length > 0 ? AFTER_ADDING : []),
   ]);
   if (hasCloneRecord) runSet.add('dupes');
+  if (added.length > 0) {
+    for (const tool of AFTER_ADDING) runSet.add(tool);
+  }
   const modes: Record<string, AnalyzerMode> = {
     ...input.settings.analyzers,
   };
