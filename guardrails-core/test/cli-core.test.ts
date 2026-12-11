@@ -5724,7 +5724,9 @@ describe('a denied commit sequenced behind the refactorer (#287)', () => {
       `guardrails: 2 violation(s), 0 added suppression(s). Written to ` +
         `${SID_COMMIT}. Do NOT read it. Spawn the guardrail-refactorer ` +
         `subagent and give it that path to fix, then commit ` +
-        `again.${SID_COMMIT_NOTE} 1 of them are duplication findings`,
+        // The refactorer's line names its manifest absolutely (decision 11).
+        `again.${fixerCheckNote(path.join(root, SID_COMMIT))} 1 of them are ` +
+        'duplication findings',
     );
     expect(reason.endsWith(`pointing the wrong way.${HELD_BACK}`)).toBe(true);
     expect(
@@ -10185,8 +10187,19 @@ describe('scope-check allows one shell line (#287)', () => {
       expect(await lineVerdict(command)).toEqual(DENIED);
     });
 
-    it('denies the line with an absolute path', async () => {
+    it('allows the line naming the manifest by its absolute path (decision 11)', async () => {
       const absolute = path.join(root, STOP_PATH);
+      expect(
+        await lineVerdict(
+          `npx --no-install guardrails-core fixer-check ${absolute}`,
+        ),
+      ).toEqual(ALLOWED);
+    });
+
+    it('denies the absolute line with a doubled separator', async () => {
+      const absolute = path
+        .join(root, STOP_PATH)
+        .replace('/state/', '//state/');
       expect(
         await lineVerdict(
           `npx --no-install guardrails-core fixer-check ${absolute}`,
@@ -11126,6 +11139,12 @@ describe('runCommand — fixer-check (#287)', () => {
         ],
       },
     ]);
+    // What the refactorer added under the grant (#287): read, never moved.
+    saveLoopAdditions(directory, 'sid-commit', {
+      created: ['src/shared.ts'],
+      addedTo: ['src/bar.ts'],
+      isClosed: false,
+    });
     const lock = path.join(root, 'gate.lock');
     const before = snapshotTree(directory);
 
@@ -12298,5 +12317,462 @@ describe('scope-check add-only grant (#287)', () => {
     });
     expect(output.rows).toEqual([`suppression:${inRoot('src/util.ts')}`]);
     expect(additions()).toEqual({ kind: 'absent' });
+  });
+});
+
+function isLockDenial(output: string): boolean {
+  return output.includes('deny') && output.includes('capability-lock');
+}
+
+/**
+A config that leaves eslint alone to decide, in checkout `checkout`.
+*/
+function eslintOnly(checkout: string): void {
+  writeFileSync(
+    path.join(checkout, 'guardrails.config.json'),
+    JSON.stringify({
+      baseBranch: 'main',
+      enforcement: 'block',
+      analyzers: {
+        dupes: 'off',
+        tsc: 'off',
+        stryker: 'off',
+        knip: 'off',
+        'dependency-cruiser': 'off',
+      },
+    }),
+  );
+}
+
+/**
+The fixer-check line a pointer passes on.
+*/
+function passedLine(pointer: string): string | undefined {
+  return /pass it on with the path: `([^`]+)`/u.exec(pointer)?.[1];
+}
+
+/**
+An exec whose delegate answers `reply`; every call is recorded.
+*/
+function delegateExec(
+  reply: ExecResult,
+  spawned: { command: string; args: string[]; options?: unknown }[],
+): Exec {
+  return (command, args, options) => {
+    spawned.push({ command, args, options });
+    return Promise.resolve(command === process.execPath ? reply : ok(''));
+  };
+}
+
+describe('a refactorer runs its check line from the parent checkout (#287, decision 11)', () => {
+  let nested: string;
+  let calls: string[];
+
+  beforeEach(() => {
+    calls = [];
+    mkdirSync(path.join(root, '.git'));
+    nested = path.join(root, '.claude', 'worktrees', 'lane');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(path.join(nested, '.git'), 'gitdir: elsewhere\n');
+  });
+
+  /**
+  Manifest `id` of the nested worktree, named by its absolute path.
+  */
+  function nestedManifest(id: string): string {
+    return path.join(stateDirectory(nested), `${id}.last.json`);
+  }
+
+  function nestedLine(id: string): string {
+    return `npx --no-install guardrails-core fixer-check ${nestedManifest(id)}`;
+  }
+
+  /**
+  Open session loop `id` in checkout `checkout` (the nested worktree's default).
+  */
+  function openLoop(id: string, checkout = nested): void {
+    const state = stateDirectory(checkout);
+    writeViolations(state, id, [violation('src/a.ts')]);
+    writeFileSync(path.join(state, `${id}.pre-fix.json`), '[]');
+  }
+
+  /**
+  git as the parent checkout answers it: `listing` for its worktree list.
+  */
+  function worktreeExec(
+    listing = `worktree ${root}\nHEAD a\n\nworktree ${nested}\nHEAD b\n`,
+  ): Exec {
+    return (command, args) => {
+      calls.push([command, ...args].join(' '));
+      return Promise.resolve(
+        ok(
+          command === 'git' && args.join(' ') === 'worktree list --porcelain'
+            ? listing
+            : '',
+        ),
+      );
+    };
+  }
+
+  const SCOPE_CHECK = ['scope-check'];
+  const COMMIT_HOOK = ['gate', '--mode=pretooluse'];
+
+  /**
+  What hook `hook` prints for the refactorer's `Bash` call, its cwd the parent.
+  */
+  async function hookSaid(
+    command: string,
+    hook: readonly string[],
+    exec: Exec = worktreeExec(),
+    toolName = 'Bash',
+  ): Promise<string> {
+    out.length = 0;
+    const [name, ...rest] = hook;
+    const stdin = JSON.stringify({
+      session_id: 'sid',
+      cwd: root,
+      tool_name: toolName,
+      tool_input: { command },
+      ...REFACTORER,
+    });
+    await runCommand(
+      name,
+      rest,
+      dependencies({ exec, readStdin: () => Promise.resolve(stdin) }),
+    );
+    return out.join('');
+  }
+
+  const HOOKS = [
+    ['scope-check', SCOPE_CHECK],
+    ['the commit gate’s hook', COMMIT_HOOK],
+  ] as const;
+
+  it.each(HOOKS)(
+    'lets %s allow the absolute line for a nested worktree’s manifest',
+    async (_label, hook) => {
+      openLoop('sid-commit');
+      expect(await hookSaid(nestedLine('sid-commit'), hook)).toBe('');
+      expect(calls).toContain('git worktree list --porcelain');
+    },
+  );
+
+  it.each(HOOKS)(
+    'lets %s deny the relative line, which names no manifest from here',
+    async (_label, hook) => {
+      openLoop('sid-commit');
+      expect(
+        isLockDenial(
+          await hookSaid(
+            'npx --no-install guardrails-core fixer-check .guardrails/state/sid-commit.last.json',
+            hook,
+          ),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.each(HOOKS)(
+    'lets %s deny the absolute line for another session’s manifest',
+    async (_label, hook) => {
+      openLoop('other-commit');
+      expect(
+        isLockDenial(await hookSaid(nestedLine('other-commit'), hook)),
+      ).toBe(true);
+    },
+  );
+
+  it('denies the line of a worktree git does not list', async () => {
+    openLoop('sid-commit');
+    const output = await hookSaid(
+      nestedLine('sid-commit'),
+      SCOPE_CHECK,
+      worktreeExec(`worktree ${root}\nHEAD a\n`),
+    );
+    expect(isLockDenial(output)).toBe(true);
+  });
+
+  it('denies the line of a worktree outside the checkout, though git lists it', async () => {
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'guardrails-sibling-'));
+    try {
+      mkdirSync(path.join(elsewhere, '.git'));
+      openLoop('sid-commit', elsewhere);
+      const line =
+        'npx --no-install guardrails-core fixer-check ' +
+        path.join(stateDirectory(elsewhere), 'sid-commit.last.json');
+      const output = await hookSaid(
+        line,
+        SCOPE_CHECK,
+        worktreeExec(`worktree ${root}\n\nworktree ${elsewhere}\n`),
+      );
+      expect(isLockDenial(output)).toBe(true);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it('marks the nested worktree’s lease reported when the line runs (decision 22)', async () => {
+    openLoop('sid-commit');
+    const state = stateDirectory(nested);
+    saveLeases(state, [
+      {
+        owner: 'commit:sid-commit',
+        manifestPath: '.guardrails/state/sid-commit.last.json',
+        fixerAgent: 'guardrail-refactorer',
+        files: ['src/a.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+        lastSeenAt: Date.now(),
+      },
+    ]);
+    expect(await hookSaid(nestedLine('sid-commit'), SCOPE_CHECK)).toBe('');
+    expect(loadLeases(state)[0]?.isReported).toBe(true);
+  });
+
+  it('marks only the lane the line names, when two nested lanes share the session', async () => {
+    const other = path.join(root, '.claude', 'worktrees', 'lane-2');
+    mkdirSync(other, { recursive: true });
+    writeFileSync(path.join(other, '.git'), 'gitdir: elsewhere\n');
+    openLoop('sid-commit');
+    openLoop('sid-commit', other);
+    const lease = {
+      owner: 'commit:sid-commit',
+      manifestPath: '.guardrails/state/sid-commit.last.json',
+      fixerAgent: 'guardrail-refactorer',
+      files: ['src/a.ts'],
+      grantedAt: Date.now(),
+      deferrals: 0,
+      lastSeenAt: Date.now(),
+    };
+    saveLeases(stateDirectory(nested), [lease]);
+    saveLeases(stateDirectory(other), [lease]);
+    const listing = `worktree ${root}\n\nworktree ${nested}\n\nworktree ${other}\n`;
+    expect(
+      await hookSaid(
+        nestedLine('sid-commit'),
+        SCOPE_CHECK,
+        worktreeExec(listing),
+      ),
+    ).toBe('');
+    expect(loadLeases(stateDirectory(nested))[0]?.isReported).toBe(true);
+    expect(loadLeases(stateDirectory(other))).toEqual([lease]);
+  });
+
+  it('asks git nothing for a line the cwd’s own loop already allows', async () => {
+    openLoop('sid', root);
+    expect(await hookSaid(L, SCOPE_CHECK)).toBe('');
+    expect(
+      await hookSaid(
+        `npx --no-install guardrails-core fixer-check ${path.join(root, STOP_PATH)}`,
+        SCOPE_CHECK,
+      ),
+    ).toBe('');
+    expect(calls).not.toContain('git worktree list --porcelain');
+  });
+
+  it('asks git nothing for a shell call that is not a fixer-check line', async () => {
+    openLoop('sid-commit');
+    expect(isLockDenial(await hookSaid('ls', SCOPE_CHECK))).toBe(true);
+    expect(
+      isLockDenial(
+        await hookSaid(`${nestedLine('sid-commit')} && ls`, SCOPE_CHECK),
+      ),
+    ).toBe(true);
+    expect(
+      isLockDenial(
+        await hookSaid(
+          nestedLine('sid-commit'),
+          SCOPE_CHECK,
+          worktreeExec(),
+          'mcp__x__run',
+        ),
+      ),
+    ).toBe(true);
+    expect(calls).not.toContain('git worktree list --porcelain');
+  });
+
+  /**
+  A verify over the nested worktree that finds one clone pair in src/foo.ts.
+  */
+  function cloneExec(): Exec {
+    const eslintJson = JSON.stringify([
+      {
+        filePath: path.join(nested, 'src/foo.ts'),
+        messages: [1, 9].map((line) => ({
+          ruleId: 'fallow/code-duplication',
+          severity: 2,
+          message: 'x',
+          line,
+        })),
+      },
+    ]);
+    return (command, args) => {
+      const line = [command, ...args].join(' ');
+      if (line.includes('--name-only'))
+        return Promise.resolve(ok('src/foo.ts'));
+      if (line.includes('eslint')) return Promise.resolve(ok(eslintJson));
+      return Promise.resolve(ok(''));
+    };
+  }
+
+  it('prints a Stop block’s absolute line in the nested worktree, and both hooks allow it from the parent', async () => {
+    eslintOnly(nested);
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      dependencies({
+        exec: cloneExec(),
+        readStdin: () =>
+          Promise.resolve(JSON.stringify({ cwd: nested, session_id: 'sid' })),
+      }),
+    );
+    const { reason } = JSON.parse(out.join('')) as { reason: string };
+    expect(reason).toContain('Spawn the guardrail-refactorer subagent');
+    const line = passedLine(reason) ?? '';
+    expect(line).toBe(nestedLine('sid'));
+
+    expect(await hookSaid(line, SCOPE_CHECK)).toBe('');
+    expect(await hookSaid(line, COMMIT_HOOK)).toBe('');
+  });
+
+  it('prints a commit block’s absolute line in the nested worktree, and both hooks allow it from the parent', async () => {
+    eslintOnly(nested);
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      dependencies({
+        cwd: nested,
+        selfPath: path.join(
+          nested,
+          'node_modules',
+          'guardrails-core',
+          'dist',
+          'cli.mjs',
+        ),
+        exec: cloneExec(),
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              session_id: 'sid',
+              cwd: nested,
+              tool_name: 'Bash',
+              tool_input: { command: 'git commit -m x' },
+            }),
+          ),
+      }),
+    );
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { permissionDecisionReason: string };
+    };
+    const reason = printed.hookSpecificOutput.permissionDecisionReason;
+    expect(reason).toContain('Spawn the guardrail-refactorer subagent');
+    const line = passedLine(reason) ?? '';
+    expect(line).toBe(nestedLine('sid-commit'));
+
+    expect(await hookSaid(line, SCOPE_CHECK)).toBe('');
+    expect(await hookSaid(line, COMMIT_HOOK)).toBe('');
+  });
+
+  it('keeps the relative line for a fixer that is not the refactorer', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      dependencies({
+        exec: failingVerifyExec(),
+        readStdin: () =>
+          Promise.resolve(JSON.stringify({ cwd: root, session_id: 'sid' })),
+      }),
+    );
+    const { reason } = JSON.parse(out.join('')) as { reason: string };
+    expect(passedLine(reason)).toBe(L);
+  });
+
+  it.each([0, 1])(
+    'runs fixer-check for a nested manifest through that worktree’s own install, passing exit %i through',
+    async (code) => {
+      installStub(nested);
+      openLoop('sid-commit');
+      const spawned: { command: string; args: string[]; options?: unknown }[] =
+        [];
+      const exit = await runCommand(
+        'fixer-check',
+        [nestedManifest('sid-commit')],
+        dependencies({
+          exec: delegateExec(
+            { stdout: 'report\n', stderr: 'note\n', code },
+            spawned,
+          ),
+        }),
+      );
+      expect(exit).toBe(code);
+      expect(spawned).toEqual([
+        {
+          command: process.execPath,
+          args: [
+            '-e',
+            "import('guardrails-core/cli')",
+            'guardrails',
+            'fixer-check',
+            nestedManifest('sid-commit'),
+          ],
+          options: { cwd: nested },
+        },
+      ]);
+      expect(out.join('')).toBe('report\n');
+      expect(errors.join('')).toBe('note\n');
+    },
+  );
+
+  it('exits 2 when the delegate is killed', async () => {
+    installStub(nested);
+    openLoop('sid-commit');
+    const exit = await runCommand(
+      'fixer-check',
+      [nestedManifest('sid-commit')],
+      dependencies({
+        exec: delegateExec(
+          { stdout: '', stderr: '', code: 0, signal: 'SIGTERM' },
+          [],
+        ),
+      }),
+    );
+    expect(exit).toBe(2);
+    expect(errors.join('')).toBe(
+      `guardrails: the fixer-check in ${nested} was killed on SIGTERM.\n`,
+    );
+  });
+
+  it('exits 2 with the npm ci remedy when the nested worktree has no install', async () => {
+    openLoop('sid-commit');
+    const spawned: { command: string; args: string[]; options?: unknown }[] =
+      [];
+    const exit = await runCommand(
+      'fixer-check',
+      [nestedManifest('sid-commit')],
+      dependencies({ exec: delegateExec(ok(''), spawned) }),
+    );
+    expect(exit).toBe(2);
+    expect(errors.join('')).toBe(
+      `guardrails: ${nested} has no guardrails-core installed inside it, so ` +
+        `its fixer-check cannot run. Run \`npm ci\` in ${nested}, then run ` +
+        'the line again.\n',
+    );
+    expect(spawned).toEqual([]);
+  });
+
+  it('refuses a nested path that is no manifest, and spawns nothing', async () => {
+    installStub(nested);
+    openLoop('sid-commit');
+    writeFileSync(path.join(stateDirectory(nested), 'sid.json'), '{}');
+    const spawned: { command: string; args: string[]; options?: unknown }[] =
+      [];
+    const exit = await runCommand(
+      'fixer-check',
+      [path.join(stateDirectory(nested), 'sid.json')],
+      dependencies({ exec: delegateExec(ok(''), spawned) }),
+    );
+    expect(exit).toBe(2);
+    expect(errors.join('')).toContain('not a manifest');
+    expect(spawned).toEqual([]);
   });
 });

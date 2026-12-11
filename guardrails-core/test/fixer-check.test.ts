@@ -23,6 +23,7 @@ import type { StackPack } from '../src/packs/pack.js';
 import type { Rung } from '../src/verify/analyzer-policy.js';
 import type { Analyzer } from '../src/verify/index.js';
 import type { Violation } from '../src/violation.js';
+import { saveLoopAdditions, stateDirectory } from '../src/state-store.js';
 
 let repoRoot: string;
 
@@ -821,5 +822,155 @@ describe('the clone evidence check', () => {
     expect(
       calls.some((call) => call.args.join(' ').startsWith('hash-object')),
     ).toBe(false);
+  });
+});
+
+/**
+ * What the refactorer added under the add-only grant (#287), as the loop's
+ * record beside the manifest holds it.
+ */
+function recordAdditions(additions: {
+  created?: string[];
+  addedTo?: string[];
+  isClosed?: boolean;
+}): void {
+  saveLoopAdditions(stateDirectory(repoRoot), 'session-1-commit', {
+    created: additions.created ?? [],
+    addedTo: additions.addedTo ?? [],
+    isClosed: additions.isClosed ?? false,
+  });
+}
+
+const CLONE_MANIFEST = [
+  violation('src/a.ts', 1, 'fallow/code-duplication', 'dupes'),
+  violation('src/b.ts', 1, 'fallow/code-duplication', 'dupes'),
+];
+
+describe('the files a refactorer added (#287)', () => {
+  it('lists a new error in a created file as new since the manifest', async () => {
+    recordAdditions({ created: ['src/shared.ts'] });
+    const { exec } = fakeExec({ tsc: [tscError('src/shared.ts', 3)] });
+
+    const report = await check({ manifest: CLONE_MANIFEST }, exec);
+
+    expect(lines(report.introduced)).toEqual(['src/shared.ts:3 TS2304']);
+  });
+
+  it('lists a new error in a file it added lines to', async () => {
+    recordAdditions({ addedTo: ['src/util.ts'] });
+    const { exec } = fakeExec({ tsc: [tscError('src/util.ts', 7)] });
+
+    const report = await check({ manifest: CLONE_MANIFEST }, exec);
+
+    expect(lines(report.introduced)).toEqual(['src/util.ts:7 TS2304']);
+  });
+
+  it('still hides an error in a file it did not touch', async () => {
+    recordAdditions({ created: ['src/shared.ts'] });
+    const { exec } = fakeExec({ tsc: [tscError('src/other.ts', 3)] });
+
+    const report = await check({ manifest: CLONE_MANIFEST }, exec);
+
+    expect(report.introduced).toEqual([]);
+    expect(report.text).not.toContain('src/other.ts');
+  });
+
+  it('judges the added files as they are on disk', async () => {
+    recordAdditions({ created: ['src/shared.ts'], addedTo: ['src/util.ts'] });
+    const runs: string[] = [];
+    const files: string[][] = [];
+    const { exec } = fakeExec();
+
+    await check(
+      {
+        manifest: CLONE_MANIFEST,
+        packs: [recordingPack(['eslint'], runs, files)],
+      },
+      exec,
+    );
+
+    expect(files).toEqual([
+      ['src/a.ts', 'src/b.ts', 'src/shared.ts', 'src/util.ts'],
+    ]);
+  });
+
+  it('runs knip and dependency-cruiser once the loop has added a file', async () => {
+    recordAdditions({ created: ['src/shared.ts'] });
+    const runs: string[] = [];
+    const { exec } = fakeExec();
+
+    const report = await check(
+      {
+        manifest: CLONE_MANIFEST,
+        packs: [
+          recordingPack(
+            ['eslint', 'tsc', 'knip', 'dependency-cruiser', 'stryker'],
+            runs,
+          ),
+        ],
+        analyzers: { stryker: 'required' },
+      },
+      exec,
+    );
+
+    expect(runs).toEqual(['eslint', 'tsc', 'knip', 'dependency-cruiser']);
+    expect(report.ran).toEqual(runs);
+  });
+
+  it('keeps knip and dependency-cruiser at the modes the repository set', async () => {
+    recordAdditions({ addedTo: ['src/util.ts'] });
+    const runs: string[] = [];
+    const { exec } = fakeExec();
+
+    await check(
+      {
+        manifest: CLONE_MANIFEST,
+        packs: [recordingPack(['eslint', 'knip', 'dependency-cruiser'], runs)],
+        analyzers: { knip: 'off' },
+      },
+      exec,
+    );
+
+    expect(runs).toEqual(['eslint', 'dependency-cruiser']);
+  });
+
+  it.each([
+    ['no record', undefined],
+    ['a record of nothing', {}],
+    ['a closed record', { created: ['src/shared.ts'], isClosed: true }],
+  ])(
+    'runs neither when the loop added nothing: %s',
+    async (_label, additions) => {
+      if (additions !== undefined) {
+        recordAdditions(additions);
+      }
+      const runs: string[] = [];
+      const { exec } = fakeExec();
+
+      await check(
+        {
+          manifest: CLONE_MANIFEST,
+          packs: [
+            recordingPack(['eslint', 'knip', 'dependency-cruiser'], runs),
+          ],
+        },
+        exec,
+      );
+
+      expect(runs).toEqual(['eslint']);
+    },
+  );
+
+  it('never spawns stryker, with a record or without', async () => {
+    recordAdditions({ created: ['src/shared.ts'] });
+    const { exec, calls } = fakeExec();
+
+    await check(
+      { manifest: CLONE_MANIFEST, analyzers: { stryker: 'required' } },
+      exec,
+    );
+
+    expect(spawned(calls)).not.toContain('stryker');
+    expect(spawned(calls)).toContain('knip');
   });
 });
