@@ -414,6 +414,30 @@ throwaway worktree on main @ 1ecacc4, inline install:
 - **Wall time:** block to the fixer's first denial was 16 s, spawn and edit
   included. tsc was fast only because of the root-config gap above.
 
+**Run 2026-12-10**, the read commands (#319). Both hosts ran in a throwaway
+worktree: Claude Code 2.1.341 (`claude -p`) on the #319 branch @ 49a94b3,
+and codex-cli 0.172.0 (`codex exec --trust`) on main @ 3d35f1a. Hook trust
+was approved for the Codex worktree. The main agent spawned
+`guardrail-fixer` directly, with no loop open, and it ran eight lines. Both
+hosts gave the same results:
+
+- `search 'parseFixerCommand|runSearch' guardrails-core/src`,
+  `list 'guardrails-core/src/fixer-*.ts'` and `read README.md 1 5` were
+  allowed. The `read` ended with its `next: read README.md 6` hint.
+- `read /etc/hosts` was allowed by the hook and refused by the command, with
+  exit 2 ("not a path in this checkout").
+- `ls`, `search 'x' ; ls`, the plain `npx guardrails-core search 'x'` and
+  `git grep -n parseFixerCommand` were each denied with
+  `Fixer capability-lock…`, and the denial named the three read commands.
+  `refusals.jsonl` gained four `capability` rows with
+  `"agentType":"guardrail-fixer"`.
+- Tools offered to the fixer:
+  - Claude: `Read, Edit, Write, Bash`.
+  - Codex: `exec_command`, `write_stdin`, `apply_patch`, `view_image` and
+    plan/goal tools, plus MCP tools that the lock denies.
+
+Sub-steps 1–3 with an open loop were not rerun for #319.
+
 ## 11a. The refactorer at the commit rung (#287, PR 3a)
 
 A block that holds a `fallow/code-duplication` finding hands over those
