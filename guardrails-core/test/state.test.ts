@@ -20,6 +20,7 @@ import {
   pruneLeases,
   withDeferral,
   withHeartbeat,
+  withAddedFiles,
   withReport,
   withLease,
   withoutLease,
@@ -610,6 +611,28 @@ describe('lease transforms', () => {
       withHeartbeat(leases, 'sid', 5000 + FIXER_HEARTBEAT_REFRESH_MS)[0]
         ?.lastSeenAt,
     ).toBe(5000 + FIXER_HEARTBEAT_REFRESH_MS);
+  });
+
+  it('withAddedFiles adds created files to every lease the session owns (#287)', () => {
+    const next = withAddedFiles(
+      [
+        lease({ owner: 'commit:sid-commit', files: ['src/b.ts'] }),
+        lease({ owner: 'stop:sid', files: ['src/z.ts'] }),
+        lease({ owner: 'commit:sid2-commit' }),
+      ],
+      'sid',
+      ['src/shared.ts', 'src/b.ts'],
+    );
+    expect(next.map((entry) => entry.files)).toEqual([
+      ['src/b.ts', 'src/shared.ts'],
+      ['src/b.ts', 'src/shared.ts', 'src/z.ts'],
+      ['src/a.ts', 'src/b.ts'],
+    ]);
+  });
+
+  it('withAddedFiles keeps a lease that already holds the files as the same object', () => {
+    const held = lease({ owner: 'stop:sid' });
+    expect(withAddedFiles([held], 'sid', ['src/a.ts'])[0]).toBe(held);
   });
 
   it('withReport marks every lease the session owns reported, and no other', () => {

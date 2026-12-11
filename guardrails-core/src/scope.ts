@@ -80,7 +80,7 @@ const DENIED_FILE_NAMES: ReadonlySet<string> = new Set([
   'jscpd.json',
 ]);
 
-function isDeniedFile(normalizedPath: string): boolean {
+export function isDeniedFile(normalizedPath: string): boolean {
   // Lowercased: macOS and Windows resolve `Package.json` to the real file on
   // write, so a case-sensitive lookup would be a way straight through this.
   return DENIED_FILE_NAMES.has(path.basename(normalizedPath).toLowerCase());
@@ -328,9 +328,13 @@ function rootGrant(root: string, scope: ManifestScope): RootGrant {
 }
 
 /**
-The record of the loop now open on manifest `id`; a closed one is past.
-*/
-function currentLoopRecord(directory: string, id: string): LoopAdditionsRead {
+ * The record of the loop now open on manifest `id`; a closed one is past, so
+ * it reads as an empty open one.
+ */
+export function currentLoopRecord(
+  directory: string,
+  id: string,
+): LoopAdditionsRead {
   const read = loadLoopAdditions(directory, id);
   return read.kind === 'record' && read.record.isClosed
     ? { kind: 'record', record: { created: [], addedTo: [], isClosed: false } }

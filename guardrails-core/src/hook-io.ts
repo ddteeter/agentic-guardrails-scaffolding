@@ -165,18 +165,44 @@ interface HookEdit {
 }
 
 /**
+The lines one patch section removes and adds, kept apart.
+*/
+interface PatchSection {
+  file: string;
+  before: string[];
+  after: string[];
+  isWholeFile: boolean;
+}
+
+/**
  * What a Codex `apply_patch` removes and adds, per file: `-` lines are the
  * before, `+` lines the after. Context lines are the same on both sides and
  * carry nothing. A deleted file adds nothing, so it has no entry; a `Move to`
  * keeps the hunks with the file being updated.
  */
 function parseApplyPatchEdits(command: string): HookEdit[] {
-  const edits: {
-    file: string;
-    before: string[];
-    after: string[];
-    isWholeFile: boolean;
-  }[] = [];
+  return patchSections(command).map(({ file, before, after, isWholeFile }) => ({
+    file,
+    before: before.join('\n'),
+    after: after.join('\n'),
+    isWholeFile,
+    isReplaceAll: false,
+  }));
+}
+
+/**
+ * The files a Codex `apply_patch` removes at least one line from (#287). Not
+ * readable off `HookEdit.before`: one removed blank line joins to `''`, the
+ * same as no removed line at all.
+ */
+export function parseApplyPatchRemovingPaths(command: string): string[] {
+  return patchSections(command)
+    .filter((section) => section.before.length > 0)
+    .map((section) => section.file);
+}
+
+function patchSections(command: string): PatchSection[] {
+  const edits: PatchSection[] = [];
   let current: { before: string[]; after: string[] } | undefined;
   for (const line of command.split('\n')) {
     const header = PATCH_FILE_HEADER.exec(line);
@@ -200,13 +226,7 @@ function parseApplyPatchEdits(command: string): HookEdit[] {
       current = undefined;
     }
   }
-  return edits.map(({ file, before, after, isWholeFile }) => ({
-    file,
-    before: before.join('\n'),
-    after: after.join('\n'),
-    isWholeFile,
-    isReplaceAll: false,
-  }));
+  return edits;
 }
 
 /**
