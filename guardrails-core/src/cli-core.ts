@@ -2118,7 +2118,8 @@ function readOnlyBaseCache(repoRoot: string): BaseReferenceCache {
  * print what is still there and what is new. Read-only: it goes through
  * `runFixerCheck` alone, never a gate, so it writes no manifest, marker,
  * lease, decision, run-log row or clone record. Exit 0 when both lists are
- * empty, 1 when either is not, 2 when the manifest cannot be used.
+ * empty and every analyzer gave a verdict, 1 when not, 2 when the manifest
+ * cannot be used.
  */
 async function fixerCheckCommand(
   dependencies: CliDependencies,
@@ -2153,7 +2154,7 @@ async function fixerCheckCommand(
     resolveBin: binResolver(repoRoot),
   });
   dependencies.stdout(report.text);
-  return report.stillThere.length > 0 || report.introduced.length > 0 ? 1 : 0;
+  return report.isPassed ? 0 : 1;
 }
 
 /**
