@@ -491,7 +491,8 @@ Open a new Claude Code session in that worktree, then:
      refactorer's edits are not staged. The main agent runs the `git add`
      the refusal names. (Staging a loop's edits for it is 3b's.)
    - The commit after that blocks on the two eslint findings alone and
-     names `guardrail-fixer`. `.structural.json` is gone. After that fixer
+     names `guardrail-fixer-thorough`: both rules are loose-class
+     (`loose-rules.ts`). `.structural.json` is gone. After that fixer
      adds an assertion, the commit lands.
 3. **A clone the refactorer is told to leave alone is handed back.** Undo
    the landed commit (`git reset --hard HEAD~1`), recreate step 9's four
@@ -532,6 +533,50 @@ Open a new Claude Code session in that worktree, then:
 
 Clean up with `cd -` and
 `git worktree remove --force ../gr-refactorer-live && git branch -D live/refactorer`.
+
+**Run 2026-12-09**, headless (`claude -p --setting-sources project
+--strict-mcp-config`, one `--resume` per sub-step), Claude Code 2.1.341, main
+agent `claude-opus-5-5`, in the throwaway worktree on main @ 27820c4, inline
+install:
+
+- **Sub-step 1 passed.** The commit was denied with the refactorer pointer,
+  the line and "2 other finding(s) are held back". The manifest held the two
+  `fallow/code-duplication` entries only. `.pre-fix.json` and
+  `.structural.json` existed. The `delegate` row had `waiting:2`, and
+  `report` printed `sequenced 1`. The pointer opens with
+  "4 violation(s)", which counts the 2 it holds back.
+- **The Stop rung does not hold anything back.** The turn was told to stop
+  after the denial. Its Stop then blocked on the two held-back eslint
+  findings and named `guardrail-fixer-thorough`. Nothing was spawned, so it
+  stalled, escalated and released in four blocks. Each `UNCHANGED` block
+  said that a fixer "you already spawned is most likely still running",
+  although none had been spawned. In an interactive session the main agent
+  keeps going after the denial, and Stop fires later. The ordering still
+  holds only at the commit rung.
+- **Sub-step 2: the expected fix is a false `clone-reshaped` (#321).** The
+  refactorer replaced `live-clone-b.ts` with
+  `export { summarize } from './live-clone-a.js';`. It edited nothing else,
+  ran its line, and reported. Its line printed `still there (0)` and
+  `new since the manifest (2)`: two `guardrails/clone-reshaped` findings.
+  The evidence rule counts `import` and `require` as a dependency, but not
+  a re-export. Its `ls` was denied with `Fixer capability-lock…`, and one
+  `capability` row was logged. The `staged-differs` refusal and its
+  `git add` behaved as written. The next commit blocked on the two
+  `clone-reshaped` findings, held back the eslint pair, and handed them to
+  the main agent. The unchanged retry after that printed
+  `released 2 clone-reshaped finding(s)`, blocked on the eslint pair alone
+  and named `guardrail-fixer-thorough`. `.structural.json` was gone. The
+  fixer added an assertion, a second `staged-differs` needed its
+  `git add`, and the commit landed.
+- **Sub-step 3 passed, but not for the reason the text gives.** The
+  refactorer made no tool call at all: it changed nothing and did not run
+  its line. The retry got the hand-back text above, with no `.pre-fix.json`
+  and `"isHandedBack":true`. The rows were `delegate` (refactorer), then
+  `escalate` with no fixer, and neither had `waiting`. A further unchanged
+  retry got the hand-back again. Decision 5's window never opened, so this
+  run did not exercise decision 22.
+- **Sub-step 4:** `"agentType":"guardrail-refactorer"` for the inline
+  install. A plugin install was not available.
 
 ### Headless eval entry
 
