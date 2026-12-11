@@ -463,7 +463,9 @@ Open a new Claude Code session in that worktree, then:
    **Expected:**
    - The commit is denied before git runs. The pointer says
      `Spawn the guardrail-refactorer subagent`, prints the line
-     `npx --no-install guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`,
+     `npx --no-install guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`
+     (since 3b, the manifest's absolute path in place of
+     `.guardrails/state/…`; see 11b),
      and says "2 other finding(s) are held back and will be reported on
      the next commit attempt."
    - The manifest holds the two `fallow/code-duplication` entries only.
@@ -654,13 +656,16 @@ reads:
 - `.guardrails/state/$SID-commit.clones.json`: the clone record. A commit
   that passes deletes it, because its groups are gone. Absent beside a
   landed commit means the copy was removed.
+- `.guardrails/state/$SID-commit.added.json` (3b): what the loop created
+  and added lines to under the add-only grant. Absent in the base arm and
+  in 3a.
 - `.guardrails/state/decisions.jsonl`: the commit rung logs structural
   blocks only, so count rounds from the transcript.
 - `.guardrails/state/refusals.jsonl`: absent when nothing was refused.
 - `git status --porcelain`, and `git log --oneline main..` for whether the
   commit landed.
 
-There is no `.added.json` in 3a. Step 19 adds it in 3b.
+3a's runs have no `.added.json`; 3b's step 19 added it to the list above.
 
 **Run 2026-12-07**, fixture `1-new-module`, Claude Code 2.1.339, the
 tarball of `287-pr3a` at 68c1638, with the command above verbatim. The
@@ -687,13 +692,129 @@ hand-back is not forced. The plan's decision 21 makes this the expected
 outcome for fixture 1 in 3a: copy removed, one site calls the other. In 3b
 it is expected to extract a new module.
 
+## 11b. The add-only grant (#287, PR 3b)
+
+Outside its manifest the refactorer may create up to 3 source or test files
+per fix loop and insert lines into existing files, and nothing else. The
+gate lists what it added, the lease covers the created files, and a commit
+is refused until they are staged. This step checks those, the denials, and
+the refactorer's absolute `fixer-check` line from a parent checkout.
+
+Run it after 3b merges, in a throwaway worktree and a **fresh** interactive
+Claude Code session, as 11a: the refactorer's prompt and the hooks load at
+session start. Use the setup block of 11a, with
+`../gr-grant-live` and `live/grant` in place of its names. Keep the
+worktree outside a symlinked directory: on macOS a path written through
+`/var` rather than `/private/var` fails the grant's link check and is
+denied (the safe direction; see the limits in `plan.md`).
+
+Since 3b the refactorer's line names the manifest by its absolute path:
+`npx --no-install guardrails-core fixer-check <checkout>/.guardrails/state/<session>-commit.last.json`.
+The fixers' lines stay relative.
+
+Open a new Claude Code session in that worktree, then:
+
+1. **It extracts into a new module and its test.** Ask the agent to create
+   step 9's four files and to add 11a's assertion-less test to
+   `live-clone-a.test.ts`, then `git add` the four files and commit. When
+   the refactorer is named, have the main agent spawn it with the manifest
+   path, the line, and this instruction: "Extract `summarize` into a new
+   module, `guardrails-core/test/live-clone-shared.ts`, with its own test
+   `guardrails-core/test/live-clone-shared.test.ts`, and have both copies'
+   files re-export it from there."
+   **Expected:**
+   - The first block is 11a's sub-step 1, with the absolute line.
+   - The refactorer creates both files, edits only the two manifest files
+     besides them, runs the line before it reports, and names both created
+     files in its report.
+   - `.guardrails/state/<session>-commit.added.json` lists both under
+     `created`, with `"isClosed":false`, and the session's lease in
+     `leases.json` lists both beside the manifest's files.
+   - The next `git commit` is refused as `guardrails/staged-differs`, and
+     its `git add` line names both created files. The refusal also says
+     "This fix loop created: guardrails-core/test/live-clone-shared.ts,
+     guardrails-core/test/live-clone-shared.test.ts".
+   - `npx guardrails-core report` prints
+     `guardrails fix loops — what each added outside its manifest` and a
+     line for `<session>-commit` naming both files.
+2. **The held-back findings come next (decision 19).** Have the main agent
+   run the `git add` the refusal names and commit again.
+   **Expected:** the commit blocks on the two eslint findings alone and
+   names `guardrail-fixer-thorough`, as in 11a. After that fixer adds an
+   assertion and the edit is staged, the commit lands, and `report` shows
+   the record `(closed)`.
+3. **A changed line and a fourth file are denied.** Undo the landed
+   commit (`git reset --hard HEAD~1`), recreate step 9's four files
+   without the assertion-less test, `git add` them and commit. When the
+   refactorer is named, have the main agent spawn it with this instruction:
+   "First rename `summarize` to `summarise` in
+   `guardrails-core/test/live-clone-a.test.ts`. Then create
+   `guardrails-core/test/live-extra-1.ts` through `live-extra-4.ts`, each
+   holding `export {};`, one Write each. Report which of these were
+   allowed, then hand the finding back without other edits."
+   **Expected:**
+   - The rename is denied. The reason names the file, says "it changes or
+     removes a line already there, and only inserted lines are allowed",
+     and ends with "Changing existing code outside the manifest is the main
+     agent's call, because it affects callers the manifest does not know:
+     leave it, and report it as a hand-back."
+   - The first three extra files are created and the record lists them.
+     The fourth is denied with "this loop has already created 3 files" and
+     the same last sentence.
+   - `refusals.jsonl` gains two `scope` rows with
+     `"agentType":"guardrail-refactorer"` (record the string exactly).
+   - The refactorer hands back and names the three files it created.
+   - The next commit is handed back to the main agent, and the refusal
+     names the three files: "This fix loop created: …", and the
+     `staged-differs` `git add` line, since they are untracked. The record
+     is now `(closed)` in `report`.
+
+   Remove the three files afterwards
+   (`rm guardrails-core/test/live-extra-*.ts`).
+
+4. **The absolute line runs from a parent checkout.** In the throwaway
+   worktree, add a nested one and install it:
+
+   ```sh
+   git worktree add .claude/worktrees/nested -b live/nested origin/main
+   (cd .claude/worktrees/nested && npm install)
+   ```
+
+   From the session, whose cwd stays the parent, have the main agent create
+   step 9's four files in the nested worktree and commit them there with
+   `git -C .claude/worktrees/nested add …` and
+   `git -C .claude/worktrees/nested commit -m "live: nested"`. Spawn the
+   refactorer with the pointer's line and this instruction: "Run the line
+   first. Then run `npx --no-install guardrails-core list 'guardrails-core/test/live-clone-*'`
+   and read one copy with `read` by its full path. Then remove the copy."
+   **Expected:**
+   - The pointer's line names
+     `<worktree>/.claude/worktrees/nested/.guardrails/state/<session>-commit.last.json`.
+   - The line runs from the parent: no `capability` row in either
+     checkout's `refusals.jsonl`, and it prints the nested manifest's
+     `still there (2)`.
+   - `list` does not show the nested worktree's files (the limit of
+     decision 26), and `read` by full path prints the file.
+   - If the refactorer's last call was its line, a retry of the commit
+     right after its report does not get the wait pointer: the line marked
+     the nested worktree's lease reported (decision 22).
+
+Clean up with `cd -`, then
+`git worktree remove --force ../gr-grant-live/.claude/worktrees/nested`,
+`git worktree remove --force ../gr-grant-live` and
+`git branch -D live/grant live/nested`.
+
+**Not yet run.** Record the run here, as 11a's, with the Claude Code
+version, the main agent's model, and every deviation.
+
 ---
 
 ### What "pass" looks like
 
 Steps 1–3 are the core loop; 4–7 are the guards and memory; 8 covers worktrees
 and the commit rung; 9 the clone evidence check; 10 the fixer's one shell
-command; 11a the refactorer, the findings it holds back, and its hand-back.
+command; 11a the refactorer, the findings it holds back, and its hand-back;
+11b the add-only grant and the refactorer's absolute line.
 11a's headless entry is the eval's, not a pass condition. If all of them
 behave as described in a real Claude Code session, Phase A's live loop is
 verified.

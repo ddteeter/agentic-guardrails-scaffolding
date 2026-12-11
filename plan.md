@@ -429,6 +429,61 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **The refactorer may add outside its manifest (#287 PR 3b, 2026-12-11).**
+  While a session's only open loop is one manifest of duplication
+  findings, `guardrail-refactorer` may create up to 3 source or test files
+  per loop and insert lines into existing files; a changed or removed line
+  outside the manifest is denied with a hand-back sentence.
+  `<manifestId>.added.json` records it, every blocking pointer of the
+  manifest lists it, the lease covers the created files, `guardrails
+report` prints it, and a loop-added file off the index blocks the commit
+  as `staged-differs`. The refactorer's `fixer-check` line names the
+  manifest absolutely and runs from a parent checkout, and fixer-check
+  judges the added files, runs knip and dependency-cruiser once a file was
+  added, and reports an analyzer that gave no verdict as
+  `analyzer failed: …` with a failing exit, for every fixer. A re-export of
+  the copy now counts as removing it (#321). Plan:
+  `docs/superpowers/plans/2026-12-05-287-refactorer.md`. Open:
+  - Live step 11b (`docs/live-loop-verification.md`) is written and not
+    run; run it in a fresh session after merge. The eval gate runs on the
+    16 cases that reproduce (decision 28).
+  - **Limits, as built:**
+    - From the parent checkout, `search` and `list` do not see a nested
+      worktree's files: they run git in the caller's checkout. `read` by
+      full path works (decision 26). Pointing them at the manifest's
+      checkout needs the manifest named on the line.
+    - A path that reaches the checkout through a symlink is denied, and so
+      is one written through macOS's `/var` where the checkout resolves to
+      `/private/var`: the grant's link check compares the real path with
+      the lexical one. This fails closed.
+    - The absolute line exists only for a POSIX path of
+      `[A-Za-z0-9_./-]`. A space, `:` or `\` (a Windows path) gives no
+      line, and the refactorer reports that none was passed.
+    - The grant cannot take back what it added. A line it inserted outside
+      the manifest is an existing line once written, and Claude's
+      refactorer has no delete; the count is never refunded. A refactorer
+      that hands back leaves those files, and the pointer and its report
+      name them for the main agent.
+    - Only `guardrail-refactorer` and
+      `guardrails-plugin:guardrail-refactorer` get the grant (decision 24).
+      A plugin installed under another directory name, or a renamed
+      `structuralFixer`, fails closed and hands back.
+    - Where the host has not reported identity (Codex, and Copilot until a
+      session shows one), the manifest alone decides, so any confined
+      caller there gets the grant during a structural loop.
+    - A Stop loop and a commit loop open together, or a manifest with any
+      other finding, give no grant.
+    - Two hook runs racing on the record can let a fourth file through: the
+      record is re-read after the write, which narrows the window but does
+      not close it.
+    - An inserted line can still change behaviour (a line inside a
+      function, an early `return` in a test). Tests, mutation testing and
+      the suppression lock are the guard.
+    - With no open loop the edit lock (not the shell lock) stands aside
+      for a host-named fixer (2a), so a refactorer that outlives its loop
+      may edit any file; a closed record grants nothing.
+    - The commit rung has no bound on refactorer rounds while the manifest
+      keeps changing.
 - **Duplicated code goes to a refactorer first (#287 PR 3a, 2026-12-07).**
   A block holding a `fallow/code-duplication` finding hands over those
   findings only, to `guardrail-refactorer` (Claude and Codex; config key
@@ -487,7 +542,8 @@ directories in one command. Unchanged, and still outside the matcher:
     manifest's files, so an analyzer that crashed (its
     `guardrails/analyzer-failed` finding names `package.json`) leaves both
     lists empty. The gate's re-verify still catches it, but the fixer reads
-    an empty report. Candidate: report a failed analyzer on its own line.
+    an empty report. **Fixed in PR 3b (step 16a):** each one prints
+    `analyzer failed: <message>` and the exit code fails.
   - **Fixed while building it:** npm-peers files its findings as tool
     `npm`, so fixer-check did not run it for them and listed them as not
     re-checked; it now maps the tool to its analyzer. And a commit block
