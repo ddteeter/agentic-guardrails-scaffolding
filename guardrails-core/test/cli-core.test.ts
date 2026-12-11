@@ -5633,17 +5633,18 @@ function blockedUnder(
 }
 
 describe('a denied commit whose manifest holds duplication findings', () => {
-  it("says the extraction into a new module is the main agent's", async () => {
+  // The pointer once said a new module was the main agent's to create. The
+  // refactorer's add-only grant (#287, PR 3b) lets it create one, so the
+  // pointer says nothing about who extracts.
+  it('says nothing about who extracts: the refactorer may create the module', async () => {
     await runCommand(
       'gate',
       ['--mode=pretooluse'],
       blockedBy('fallow/code-duplication', 'no-console'),
     );
-    expect(out.join('')).toContain(
-      'then commit again. 1 of them are duplication findings ' +
-        '(fallow/code-duplication): where the fix is a NEW module that both ' +
-        'copies import, that extraction is yours to do',
-    );
+    expect(out.join('')).toContain('then commit again.');
+    expect(out.join('')).not.toContain('duplication findings');
+    expect(out.join('')).not.toContain('NEW module');
   });
 
   it('says nothing about extraction when nothing is duplicated', async () => {
@@ -5725,10 +5726,8 @@ describe('a denied commit sequenced behind the refactorer (#287)', () => {
         `${SID_COMMIT}. Do NOT read it. Spawn the guardrail-refactorer ` +
         `subagent and give it that path to fix, then commit ` +
         // The refactorer's line names its manifest absolutely (decision 11).
-        `again.${fixerCheckNote(path.join(root, SID_COMMIT))} 1 of them are ` +
-        'duplication findings',
+        `again.${fixerCheckNote(path.join(root, SID_COMMIT))}${HELD_BACK}`,
     );
-    expect(reason.endsWith(`pointing the wrong way.${HELD_BACK}`)).toBe(true);
     expect(
       existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
     ).toBe(true);

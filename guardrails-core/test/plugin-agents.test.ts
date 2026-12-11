@@ -368,7 +368,7 @@ const REFACTORER_CONTRACT: readonly (readonly [string, string])[] = [
   ],
   ['requires deleting the copy', 'Deleting the copy is required'],
   ['still forbids deleting anything else', 'Deleting anything else'],
-  ["confines it to the manifest's files", "the manifest's files and no others"],
+  ["names the manifest's files as its own", "Edit the manifest's files"],
   ['requires the self-check before reporting', 'Run it before you report'],
   ['says to run the line exactly and alone', 'exactly as given and alone'],
   ['says to run it in the foreground', 'in the foreground'],
@@ -402,9 +402,66 @@ const REFACTORER_CONTRACT: readonly (readonly [string, string])[] = [
   ['names the Claude Code rule files', '.claude/rules/'],
 ];
 
+/**
+ * What the refactorer's prompt says about the add-only grant (#287, PR 3b),
+ * matched across line wraps. Outside the manifest the scope-lock lets it
+ * create up to three files and insert lines, and denies the rest with a
+ * sentence that says to hand back, so the prompt states the same three
+ * rules, and the report names what the grant let it touch.
+ */
+const GRANT_CONTRACT: readonly (readonly [string, string])[] = [
+  ['caps the files it creates', 'up to 3 new source or test files'],
+  ['allows inserted lines', 'Insert lines into an existing file'],
+  [
+    'never changes a line already there',
+    'Never change or remove an existing line',
+  ],
+  ['widens an import with a new line', 'add a second import line'],
+  [
+    'reads a denial as the cue to hand back',
+    'A denial is the cue to hand back',
+  ],
+  ['cannot take back what it added', 'the grant lets you add, not take back'],
+  [
+    'lists what it created and added to',
+    'every file you created and every file you added lines to',
+  ],
+  ['takes the line with an absolute path', "the manifest's absolute path"],
+  ['says the check covers what it added', 'the files you created or added to'],
+  ['reads a failed analyzer as a failed check', 'analyzer failed:'],
+  [
+    'says search and list do not see another checkout',
+    '`search` and `list` do not see its files',
+  ],
+];
+
 describe('guardrail-refactorer — the structural fixer’s contract (#287)', () => {
   it.each(REFACTORER_CONTRACT)('%s', (_case, phrase) => {
     expect(agentSource('guardrail-refactorer')).toContain(phrase);
+  });
+
+  it.each(GRANT_CONTRACT)('%s', (_case, phrase) => {
+    expect(
+      paragraphs(agentSource('guardrail-refactorer')).join('\n'),
+    ).toContain(phrase);
+  });
+
+  it('keeps every read command beside the grant (decision 26)', () => {
+    const source = paragraphs(agentSource('guardrail-refactorer')).join('\n');
+    for (const line of READ_COMMAND_LINES) {
+      expect(source, line).toContain(line);
+    }
+  });
+
+  it('carries the grant into the Codex refactorer', () => {
+    const codex = generatedAgent(
+      'guardrails-core',
+      'templates',
+      'codex',
+      'agents',
+      'guardrail-refactorer.toml',
+    ).replaceAll(/\s+/g, ' ');
+    expect(codex).toContain('up to 3 new source or test files');
   });
 
   it('holds the fixers’ tools and the thorough tier’s model', () => {
