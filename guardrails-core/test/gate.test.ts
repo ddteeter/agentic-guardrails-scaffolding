@@ -37,12 +37,14 @@ import {
   leasesFile,
   loadCleanTree,
   loadLeases,
+  loadLoopAdditions,
   loadPushPass,
   loadRecurrence,
   loadSession,
   loadStructuralLoop,
   readDecisions,
   readViolations,
+  saveLoopAdditions,
   saveSession,
   stateDirectory,
 } from '../src/state-store.js';
@@ -2561,6 +2563,18 @@ function claims(): string[][] {
  * #287, step 7: at Stop a duplication finding goes to the refactorer first,
  * and the manifest, the marker, the claim and the loop state follow the plan.
  */
+/**
+What the refactorer added under the grant in the first Stop's loop.
+*/
+function addUnderTheGrant(): void {
+  writeFileSync(path.join(root, 'src', 'shared.ts'), 'export {};\n');
+  saveLoopAdditions(stateDirectory(root), 'sid', {
+    created: ['src/shared.ts', 'src/gone.ts'],
+    addedTo: ['src/b.ts'],
+    isClosed: false,
+  });
+}
+
 describe('runStopGate: a duplication finding is sequenced behind the refactorer (#287)', () => {
   const cloneTurn = {
     hashes: { 'src/foo.ts': 'FOO', 'src/b.ts': 'SAME' },
@@ -2636,6 +2650,128 @@ describe('runStopGate: a duplication finding is sequenced behind the refactorer 
     expect(manifestRules()).toEqual(['no-console']);
     expect(existsSync(stopMarker())).toBe(true);
     expect(claims()).toEqual([['stop:sid', 'guardrail-fixer', 'src/foo.ts']]);
+  });
+
+  const ADDED_NOTE =
+    ' This fix loop created: src/shared.ts; added lines to: src/b.ts.';
+
+  it('starts a fresh record when it names the refactorer', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+
+    expect(loadLoopAdditions(stateDirectory(root), 'sid')).toEqual({
+      kind: 'record',
+      record: { created: [], addedTo: [], isClosed: false },
+    });
+  });
+
+  it('names what the loop added in the pointer, and claims the created file', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    addUnderTheGrant();
+
+    const { decision } = await runStopGate({
+      ...cloneStop(cloneTurn),
+      isRetry: true,
+    });
+
+    expect(decision.fixerAgent).toBe('guardrail-refactorer');
+    expect(decision.message.endsWith(ADDED_NOTE)).toBe(true);
+    expect(claims()).toEqual([
+      [
+        'stop:sid',
+        'guardrail-refactorer',
+        'src/b.ts',
+        'src/foo.ts',
+        'src/gone.ts',
+        'src/shared.ts',
+      ],
+    ]);
+  });
+
+  it('closes the record on the hand-back, and names what it added there', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    addUnderTheGrant();
+    const directory = stateDirectory(root);
+    saveSession(directory, 'sid', {
+      ...loadSession(directory, 'sid'),
+      attempts: 3,
+    });
+
+    const { decision } = await runStopGate({
+      ...cloneStop(cloneTurn),
+      isRetry: true,
+    });
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message.endsWith(ADDED_NOTE)).toBe(true);
+    expect(loadLoopAdditions(directory, 'sid')).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/shared.ts', 'src/gone.ts'],
+        addedTo: ['src/b.ts'],
+        isClosed: true,
+      },
+    });
+  });
+
+  it('keeps the record open, and names it, once the clone is gone and other findings block', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    addUnderTheGrant();
+    saveCloneRecord(stateDirectory(root), 'sid', []);
+
+    const { decision } = await runStopGate({
+      ...cloneStop({ hashes: {}, groups: [], isViolating: true }),
+      isRetry: true,
+    });
+
+    expect(decision.fixerAgent).toBe('guardrail-fixer');
+    expect(decision.message.endsWith(ADDED_NOTE)).toBe(true);
+    expect(loadLoopAdditions(stateDirectory(root), 'sid')).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/shared.ts', 'src/gone.ts'],
+        addedTo: ['src/b.ts'],
+        isClosed: false,
+      },
+    });
+  });
+
+  it('says nothing of a closed record on the block that follows', async () => {
+    await handedBack();
+    addUnderTheGrant();
+    saveLoopAdditions(stateDirectory(root), 'sid', {
+      created: ['src/shared.ts'],
+      addedTo: [],
+      isClosed: true,
+    });
+
+    const { decision } = await runStopGate({
+      ...cloneStop(cloneTurn),
+      isRetry: true,
+    });
+
+    expect(decision.block).toBe(true);
+    expect(decision.message).not.toContain('This fix loop');
+  });
+
+  it('closes the record on a clean stop', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    addUnderTheGrant();
+    saveCloneRecord(stateDirectory(root), 'sid', []);
+
+    const { decision } = await runStopGate(
+      cloneStop({ hashes: {}, groups: [] }),
+    );
+
+    expect(decision.outcome).toBe('clean');
+    expect(decision.message).toBe('');
+    expect(loadLoopAdditions(stateDirectory(root), 'sid')).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/shared.ts', 'src/gone.ts'],
+        addedTo: ['src/b.ts'],
+        isClosed: true,
+      },
+    });
   });
 
   it('deletes the loop state on a clean stop', async () => {

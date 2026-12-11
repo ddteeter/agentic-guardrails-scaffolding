@@ -50,7 +50,6 @@ import {
 } from './gate.js';
 import {
   cloneReshapedPointer,
-  duplicationNote,
   leaseWaitNote,
   ruleBreakdown,
   structuralHandBackPointer,
@@ -80,7 +79,7 @@ import {
   FIXER_LAUNCHER,
   fixerCheckNote,
 } from './fixer-check-line.js';
-import { isFixerReadLine } from './fixer-command.js';
+import { isFixerReadLine, parseFixerCommand } from './fixer-command.js';
 import { runFixerCheck } from './fixer-check.js';
 import {
   type FixerReadRequest,
@@ -138,6 +137,8 @@ import {
   withoutQuotedHeredocBodies,
   withoutInertStrings,
 } from './shell-command.js';
+import { judgeAddOnlyGrant, recordAdditions } from './add-only-grant.js';
+import { formatLoopAdditionsReport } from './loop-additions.js';
 import {
   collectSessionScope,
   isWithinRepo,
@@ -187,7 +188,7 @@ import {
 import { STACK_PACK_IDS, isStackPackId } from './packs/stacks.js';
 import { parseRuns, runLogPath } from './run-log.js';
 import { formatStats, parseSince, summarizeRuns } from './run-stats.js';
-import { resolveBaseReference } from './verify/git.js';
+import { nestedWorktreePaths, resolveBaseReference } from './verify/git.js';
 import { swiftMutate } from './swift-mutate/run.js';
 import {
   type ImportCountDrift,
@@ -743,7 +744,7 @@ function commitPointer(
   const deferred = deferredMutationNote(violations);
   // A block with no session opened no loop, so its line would be denied.
   const checkNote = delegation.isLoopOpen
-    ? fixerCheckNote(delegation.manifestPath)
+    ? fixerCheckNote(delegation.checkPath)
     : '';
   const after = deferred === undefined ? '' : ` Also, ${deferred}`;
   if (delegation.waitFor !== undefined) {
@@ -752,7 +753,7 @@ function commitPointer(
   return (
     `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
     `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.${checkNote}${duplicationNote(violations)}` +
+    `commit again.${checkNote}` +
     `${heldNote(delegation.waiting)}${staged}${after}`
   );
 }
@@ -796,13 +797,21 @@ function heldNote(waiting: number): string {
  * The commit rung's pointer for a block handed to the main agent (#287): its
  * manifest holds only `clone-reshaped` findings, or only structural ones the
  * refactorer left unchanged or this host offers none for. No fixer is named.
+ * `loopAdditions` names what the refactorer added outside the manifest, which
+ * is the main agent's from here on.
  */
-function directPointer(direct: CommitDirect): string {
+function directPointer(
+  direct: CommitDirect,
+  loopAdditions: string | undefined = '',
+): string {
   const pointer =
     direct.kind === 'reshaped'
       ? cloneReshapedPointer(direct.count, direct.manifestPath)
       : structuralHandBackPointer(direct.count, direct.manifestPath);
-  return `guardrails: ${pointer}${heldNote(direct.waiting)} Then commit again.`;
+  return (
+    `guardrails: ${pointer}${heldNote(direct.waiting)} Then commit ` +
+    `again.${loopAdditions}`
+  );
 }
 
 /**
@@ -1041,10 +1050,15 @@ function delegatedCommitReason(block: {
   delegation: CommitDelegation;
   repoRoot: string;
   dialect: Dialect;
+  /**
+  What the session's fix loop added outside its manifest (#287).
+  */
+  loopAdditions: string | undefined;
 }): string {
   const { violations, findingCount, delegation } = block;
   return (
     commitPointer(violations, findingCount, delegation) +
+    (block.loopAdditions ?? '') +
     advisoryNote(advisoryViolations(violations)) +
     (isIndexOnly(violations, findingCount)
       ? ''
@@ -1287,18 +1301,23 @@ function didDenyForegroundWait(
  * refusal row: scope-check's row is the record. An
  * allowed line falls through; the gate has nothing to say about it.
  */
-function didDenyLockedCapability(
+async function didDenyLockedCapability(
   dependencies: CliDependencies,
   input: HookInput,
   dialect: Dialect,
-): boolean {
+): Promise<boolean> {
   // A filesystem walk, as `didDenyForegroundWait` does, rather than
   // `commandRepoRoot`: this runs on every shell call, and the git fallback
   // would spawn in whatever directory the payload names before the gate has
   // chosen the repository the write lands in.
   const where = input.cwd ?? dependencies.cwd;
   const repoRoot = findGitRoot(where) ?? where;
-  const scope = collectSessionScope([repoRoot], input.sessionId, Date.now());
+  const { scope } = await callScope(
+    dependencies.exec,
+    input,
+    [repoRoot],
+    Date.now(),
+  );
   const reason = capabilityDenial(input, dialect, repoRoot, scope);
   if (reason === undefined) {
     return false;
@@ -1400,6 +1419,23 @@ function targetInstallRemedy(repoRoot: string): string {
 }
 
 /**
+ * Run `repoRoot`'s own guardrails-core CLI on `args`, from `repoRoot`, the
+ * way the hook command runs it there.
+ */
+function runOwnCli(
+  dependencies: CliDependencies,
+  repoRoot: string,
+  args: readonly string[],
+  options: { env?: NodeJS.ProcessEnv; input?: string } = {},
+): ReturnType<Exec> {
+  return dependencies.exec(
+    process.execPath,
+    ['-e', "import('guardrails-core/cli')", 'guardrails', ...args],
+    { cwd: repoRoot, ...options },
+  );
+}
+
+/**
  * Hand a write that lands in ANOTHER repository to that repository's own
  * install (#123): its config, its pinned version, its tree. The payload's cwd
  * is rewritten to the target root too, so a target whose guardrails-core
@@ -1422,18 +1458,11 @@ async function delegateToTarget(
     }
     return;
   }
-  const result = await dependencies.exec(
-    process.execPath,
-    [
-      '-e',
-      "import('guardrails-core/cli')",
-      'guardrails',
-      'gate',
-      '--mode=pretooluse',
-      `--dialect=${dialect}`,
-    ],
+  const result = await runOwnCli(
+    dependencies,
+    repoRoot,
+    ['gate', '--mode=pretooluse', `--dialect=${dialect}`],
     {
-      cwd: repoRoot,
       env: {
         ...(dependencies.env ?? process.env),
         [PRETOOLUSE_TARGET]: repoRoot,
@@ -1493,7 +1522,7 @@ async function gatePreToolUseCommand(
 ): Promise<void> {
   const stdin = await dependencies.readStdin();
   const input = parseHookInput(stdin);
-  if (didDenyLockedCapability(dependencies, input, dialect)) {
+  if (await didDenyLockedCapability(dependencies, input, dialect)) {
     return;
   }
   // A read-only guardrails command (#319) writes nothing, and its pattern is
@@ -1536,6 +1565,7 @@ async function gatePreToolUseCommand(
     unreadable,
     direct,
     release,
+    loopAdditions,
   } = await runCommitGate({
     ...commitGateOptionsFromConfig(
       repoRoot,
@@ -1574,8 +1604,10 @@ async function gatePreToolUseCommand(
           delegation,
           repoRoot,
           dialect,
+          loopAdditions,
         })
-      : directPointer(direct) + advisoryNote(advisoryViolations(violations));
+      : directPointer(direct, loopAdditions) +
+        advisoryNote(advisoryViolations(violations));
   // Under `warn` the gate reports and allows. stderr rather than a deny payload,
   // because both hook dialects treat a deny payload as the block itself — there
   // is no "allow, but say this" channel — and stderr still surfaces in the
@@ -2018,6 +2050,56 @@ function namedManifest(
   return { id, manifest: parsed.filter((entry) => isViolation(entry)) };
 }
 
+/**
+ * The checkout whose manifest `fixer-check` was named: the one an absolute
+ * path sits in (decision 11), else the cwd's, which a relative path is
+ * resolved against. `namedManifest` still checks the path names a manifest
+ * of that checkout's own state directory.
+ */
+function manifestCheckout(cwdRoot: string, rest: readonly string[]): string {
+  const [argument] = rest;
+  return argument !== undefined && path.isAbsolute(argument)
+    ? (findGitRoot(path.dirname(argument)) ?? cwdRoot)
+    : cwdRoot;
+}
+
+/**
+ * Run `fixer-check` through the install of the checkout its manifest lives in
+ * (decision 11), as `delegateToTarget` runs a gate: that checkout's config,
+ * pinned version and tree. A refactorer whose cwd is the parent checkout
+ * reaches a nested worktree's manifest this way. The delegate's exit code is
+ * passed through; a checkout with no install of its own, or a delegate that
+ * was killed, exits 2.
+ */
+async function delegateFixerCheck(
+  dependencies: CliDependencies,
+  repoRoot: string,
+  rest: readonly string[],
+): Promise<number> {
+  if (ownCli(repoRoot) === undefined) {
+    dependencies.stderr(
+      `guardrails: ${repoRoot} has no guardrails-core installed inside it, ` +
+        `so its fixer-check cannot run. Run \`npm ci\` in ${repoRoot}, then ` +
+        `run the line again.\n`,
+    );
+    return 2;
+  }
+  const result = await runOwnCli(dependencies, repoRoot, [
+    FIXER_CHECK_COMMAND,
+    ...rest,
+  ]);
+  dependencies.stdout(result.stdout);
+  dependencies.stderr(result.stderr);
+  if (result.signal !== undefined) {
+    dependencies.stderr(
+      `guardrails: the fixer-check in ${repoRoot} was killed on ` +
+        `${result.signal}.\n`,
+    );
+    return 2;
+  }
+  return result.code;
+}
+
 function recordNothing(): void {
   // fixer-check writes no guardrails state, a remembered base included.
 }
@@ -2035,17 +2117,21 @@ function readOnlyBaseCache(repoRoot: string): BaseReferenceCache {
  * print what is still there and what is new. Read-only: it goes through
  * `runFixerCheck` alone, never a gate, so it writes no manifest, marker,
  * lease, decision, run-log row or clone record. Exit 0 when both lists are
- * empty, 1 when either is not, 2 when the manifest cannot be used.
+ * empty and every analyzer gave a verdict, 1 when not, 2 when the manifest
+ * cannot be used.
  */
 async function fixerCheckCommand(
   dependencies: CliDependencies,
   rest: string[],
 ): Promise<number> {
-  const repoRoot = await commandRepoRoot(dependencies);
+  const repoRoot = manifestCheckout(await commandRepoRoot(dependencies), rest);
   const named = namedManifest(repoRoot, rest);
   if (named.refusal !== undefined) {
     dependencies.stderr(`guardrails: ${named.refusal}\n`);
     return 2;
+  }
+  if (!isWithinRepo(repoRoot, selfLocation(dependencies))) {
+    return delegateFixerCheck(dependencies, repoRoot, rest);
   }
   const config = loadConfig(repoRoot);
   // Quiet, as the hook rungs resolve it: a fixer reads the report on stdout.
@@ -2067,7 +2153,7 @@ async function fixerCheckCommand(
     resolveBin: binResolver(repoRoot),
   });
   dependencies.stdout(report.text);
-  return report.stillThere.length > 0 || report.introduced.length > 0 ? 1 : 0;
+  return report.isPassed ? 0 : 1;
 }
 
 /**
@@ -2129,7 +2215,9 @@ function reportCommand(dependencies: CliDependencies): number {
   const decisions = summarizeDecisions(readDecisions(directory));
   const refusals = summarizeRefusals(readRefusals(directory));
   dependencies.stdout(
-    formatDecisionReport(decisions) + formatRefusalReport(refusals),
+    formatDecisionReport(decisions) +
+      formatRefusalReport(refusals) +
+      formatLoopAdditionsReport(directory),
   );
   return 0;
 }
@@ -2441,10 +2529,78 @@ function isReadCommandCall(input: HookInput): boolean {
  * marks a fixer reported (decision 22).
  */
 function isCheckLineCall(input: HookInput, scope: SessionScope): boolean {
+  const command = input.command ?? '';
   return (
     SHELL_TOOLS.test(input.toolName ?? '') &&
-    scope.checkLines.includes(input.command ?? '')
+    (scope.checkLines.includes(command) ||
+      scope.absoluteCheckLines.includes(command))
   );
+}
+
+/**
+ * The session's scope for one hook call across `roots`, widened by the nested
+ * worktree whose manifest a fixer-check line names absolutely (decision 11).
+ *
+ * A refactorer whose cwd is the parent checkout runs the absolute line for a
+ * manifest in a worktree nested inside it, and the parent holds no loop of its
+ * own, so that worktree has to join for the line to be allowed and for the
+ * call to mark its leases reported. Only a fixer-check line the scope does not
+ * already allow asks git which worktrees nest here, so no other call pays for
+ * the spawn, and only the worktree the line names joins, so no other lane's
+ * loop is touched. Shared by both hooks that see a Claude `Bash` call.
+ */
+async function callScope(
+  exec: Exec,
+  input: HookInput,
+  roots: readonly [string, ...string[]],
+  now: number,
+): Promise<{ roots: string[]; scope: SessionScope }> {
+  const scope = collectSessionScope(roots, input.sessionId, now);
+  if (!isUnallowedCheckLine(input, scope)) {
+    return { roots: [...roots], scope };
+  }
+  const widened = [
+    ...roots,
+    ...(await namedWorktrees(exec, input, roots[0], now)),
+  ];
+  return {
+    roots: widened,
+    scope: collectSessionScope(widened, input.sessionId, now),
+  };
+}
+
+/**
+Is this a shell call running a fixer-check line `scope` does not allow?
+*/
+function isUnallowedCheckLine(input: HookInput, scope: SessionScope): boolean {
+  return (
+    SHELL_TOOLS.test(input.toolName ?? '') &&
+    parseFixerCommand(input.command ?? '')?.command === FIXER_CHECK_COMMAND &&
+    !isCheckLineCall(input, scope)
+  );
+}
+
+/**
+ * The worktrees nested in `repoRoot` that hold an open loop of this session
+ * whose absolute line is the call's command. git failing lists none, which
+ * leaves the line denied.
+ */
+async function namedWorktrees(
+  exec: Exec,
+  input: HookInput,
+  repoRoot: string,
+  now: number,
+): Promise<string[]> {
+  const nested = await nestedWorktreePaths(exec, repoRoot);
+  return nested
+    .map((relative) => path.resolve(repoRoot, relative))
+    .filter((worktree) =>
+      collectSessionScope(
+        [worktree],
+        input.sessionId,
+        now,
+      ).absoluteCheckLines.includes(input.command ?? ''),
+    );
 }
 
 /**
@@ -2490,8 +2646,12 @@ async function scopeCheckCommand(
     .map((target) => findGitRoot(target.absolute))
     .filter((found) => found !== undefined);
   const now = Date.now();
-  const roots = [repoRoot, ...targetRoots];
-  const scope = collectSessionScope(roots, input.sessionId, now);
+  const { roots, scope } = await callScope(
+    dependencies.exec,
+    input,
+    [repoRoot, ...targetRoots],
+    now,
+  );
   // Every branch below is a FIXER lock, so a caller the host tells us is not
   // the fixer is left alone entirely.
   const isConfined =
@@ -2550,21 +2710,51 @@ async function scopeCheckCommand(
   // fixer IS running, and reading that as "no fixer" would hand it the whole
   // repo. Such a fixer has nothing it may legitimately edit, so every write is
   // denied and the attempt escalates to the main agent.
-  const denied = targets.find(
+  if (isConfined) {
+    await enforceEditScope(refusals, targets, scope);
+  }
+}
+
+/**
+ * The confined caller's edit: the manifest's files, plus what the add-only
+ * grant covers outside them (#287), and never an added suppression. The
+ * grant's record is written last, once nothing else refuses the call.
+ */
+async function enforceEditScope(
+  refusals: RefusalContext,
+  targets: readonly { file: string; absolute: string }[],
+  scope: SessionScope,
+): Promise<void> {
+  const request = {
+    input: refusals.input,
+    repoRoot: refusals.repoRoot,
+    exec: refusals.dependencies.exec,
+    sessionId: refusals.input.sessionId ?? 'default',
+  };
+  const outside = targets.filter(
     (target) => !scope.allowsEdit(target.absolute),
-  )?.file;
-  if (isConfined && denied !== undefined) {
+  );
+  const verdict = await judgeAddOnlyGrant(request, outside, scope.grants);
+  if (verdict.kind === 'not-applicable') {
     refuse(
       refusals,
-      { kind: 'scope', path: denied },
-      `Fixer scope-lock: ${denied} is not editable. The fixer may ` +
+      { kind: 'scope', path: verdict.path },
+      `Fixer scope-lock: ${verdict.path} is not editable. The fixer may ` +
         `only edit files named in the violations manifest, and never ` +
         `package.json or guardrails.config.json.`,
     );
     return;
   }
-  if (isConfined) {
-    refuseAddedSuppressions(refusals);
+  if (verdict.kind === 'denied') {
+    refuse(refusals, { kind: 'scope', path: verdict.path }, verdict.reason);
+    return;
+  }
+  if (didRefuseAddedSuppressions(refusals)) {
+    return;
+  }
+  const failure = recordAdditions(request, verdict.additions);
+  if (failure !== undefined) {
+    refuse(refusals, { kind: 'scope', path: failure.path }, failure.reason);
   }
 }
 
@@ -2633,7 +2823,7 @@ function currentText(file: string): string {
  * one rework cycle later at the next gate. The message carries the route the
  * contract asks for instead, because "you were caught" is not an instruction.
  */
-function refuseAddedSuppressions(context: RefusalContext): void {
+function didRefuseAddedSuppressions(context: RefusalContext): boolean {
   const { input, repoRoot } = context;
   const proposed = (input.edits ?? []).map((edit) => ({
     file: edit.file,
@@ -2642,7 +2832,7 @@ function refuseAddedSuppressions(context: RefusalContext): void {
   }));
   const [first, ...rest] = addedSuppressions(proposed);
   if (first === undefined) {
-    return;
+    return false;
   }
   const more = rest.length > 0 ? ` and ${rest.length} more` : '';
   refuse(
@@ -2654,6 +2844,7 @@ function refuseAddedSuppressions(context: RefusalContext): void {
       `as it is and report it as unfixable with your reason; the main agent ` +
       `decides whether it earns a grant.`,
   );
+  return true;
 }
 
 async function sessionEndCommand(

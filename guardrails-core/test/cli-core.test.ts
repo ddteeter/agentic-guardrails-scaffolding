@@ -40,10 +40,12 @@ import {
   isAgentIdentityReported,
   leasesFile,
   loadLeases,
+  loadLoopAdditions,
   loadSession,
   markAgentIdentityReported,
   readRefusals,
   saveLeases,
+  saveLoopAdditions,
   saveSession,
   sessionFile,
   stateDirectory,
@@ -5631,17 +5633,18 @@ function blockedUnder(
 }
 
 describe('a denied commit whose manifest holds duplication findings', () => {
-  it("says the extraction into a new module is the main agent's", async () => {
+  // The pointer once said a new module was the main agent's to create. The
+  // refactorer's add-only grant (#287, PR 3b) lets it create one, so the
+  // pointer says nothing about who extracts.
+  it('says nothing about who extracts: the refactorer may create the module', async () => {
     await runCommand(
       'gate',
       ['--mode=pretooluse'],
       blockedBy('fallow/code-duplication', 'no-console'),
     );
-    expect(out.join('')).toContain(
-      'then commit again. 1 of them are duplication findings ' +
-        '(fallow/code-duplication): where the fix is a NEW module that both ' +
-        'copies import, that extraction is yours to do',
-    );
+    expect(out.join('')).toContain('then commit again.');
+    expect(out.join('')).not.toContain('duplication findings');
+    expect(out.join('')).not.toContain('NEW module');
   });
 
   it('says nothing about extraction when nothing is duplicated', async () => {
@@ -5722,9 +5725,9 @@ describe('a denied commit sequenced behind the refactorer (#287)', () => {
       `guardrails: 2 violation(s), 0 added suppression(s). Written to ` +
         `${SID_COMMIT}. Do NOT read it. Spawn the guardrail-refactorer ` +
         `subagent and give it that path to fix, then commit ` +
-        `again.${SID_COMMIT_NOTE} 1 of them are duplication findings`,
+        // The refactorer's line names its manifest absolutely (decision 11).
+        `again.${fixerCheckNote(path.join(root, SID_COMMIT))}${HELD_BACK}`,
     );
-    expect(reason.endsWith(`pointing the wrong way.${HELD_BACK}`)).toBe(true);
     expect(
       existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
     ).toBe(true);
@@ -7465,6 +7468,42 @@ describe('a commit refused for a partly staged file (guardrails/staged-differs)'
         INDEX_REMEDY +
         HOOK_ORDER_NOTE,
     );
+  });
+
+  it('names what the fix loop added, and stages its files in the same command (#287)', async () => {
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    mkdirSync(path.join(root, 'src'), { recursive: true });
+    writeFileSync(path.join(root, 'src', 'shared.ts'), 'export {};\n');
+    writeFileSync(path.join(root, 'src', 'util.ts'), 'export {};\n');
+    // Created, then deleted: there is nothing of it to stage or to name.
+    saveLoopAdditions(directory, 'sid-commit', {
+      created: ['src/shared.ts', 'src/gone.ts'],
+      addedTo: ['src/util.ts'],
+      isClosed: false,
+    });
+    const inner = partlyStagedExec('src/feature.ts', ['src/feature.ts\n']);
+    const exec: Exec = (command, args, options) =>
+      [command, ...args].join(' ') ===
+      'git ls-files --modified --others --exclude-standard -- ' +
+        'src/shared.ts src/gone.ts src/util.ts'
+        ? Promise.resolve(ok('src/shared.ts\nsrc/util.ts\n'))
+        : inner(command, args, options);
+
+    const reason = await deniedThroughBash(exec, 'git commit -m x');
+
+    expect(reason).toContain(
+      '(guardrails/staged-differs): src/feature.ts, src/shared.ts, ' +
+        'src/util.ts. ',
+    );
+    expect(reason).toContain(
+      '`git add src/feature.ts src/shared.ts src/util.ts`',
+    );
+    expect(reason).toContain(
+      `${HOOK_ORDER_NOTE} This fix loop created: src/shared.ts; added ` +
+        'lines to: src/util.ts.',
+    );
+    expect(reason).not.toContain('src/gone.ts');
   });
 
   it('names every partly staged file, and stages them in one command', async () => {
@@ -9946,6 +9985,37 @@ describe('runCommand — report prints the refusal log (#287)', () => {
     expect(out.join('')).not.toContain('refusal');
   });
 
+  it('prints no fix-loop section when no loop added anything', async () => {
+    expect(await runCommand('report', [], dependencies())).toBe(0);
+    expect(out.join('')).not.toContain('fix loop');
+  });
+
+  it('prints what each fix loop added, after the refusals', async () => {
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    saveLoopAdditions(directory, 'sid-commit', {
+      created: ['src/shared.ts'],
+      addedTo: ['src/util.ts', 'src/other.ts'],
+      isClosed: true,
+    });
+    saveLoopAdditions(directory, 'sid', {
+      created: [],
+      addedTo: [],
+      isClosed: false,
+    });
+    writeFileSync(path.join(directory, 'broken.added.json'), '{');
+
+    expect(await runCommand('report', [], dependencies())).toBe(0);
+    const text = out.join('');
+    expect(text.slice(text.indexOf('guardrails fix loops'))).toBe(
+      'guardrails fix loops — what each added outside its manifest\n' +
+        '  broken  (unreadable)\n' +
+        '  sid  (open)  nothing\n' +
+        '  sid-commit  (closed)  created: src/shared.ts; added lines to: ' +
+        'src/util.ts, src/other.ts\n',
+    );
+  });
+
   it('prints the refusals by kind and by rule id after the decision report', async () => {
     const directory = stateDirectory(root);
     appendRefusal(directory, {
@@ -10116,8 +10186,19 @@ describe('scope-check allows one shell line (#287)', () => {
       expect(await lineVerdict(command)).toEqual(DENIED);
     });
 
-    it('denies the line with an absolute path', async () => {
+    it('allows the line naming the manifest by its absolute path (decision 11)', async () => {
       const absolute = path.join(root, STOP_PATH);
+      expect(
+        await lineVerdict(
+          `npx --no-install guardrails-core fixer-check ${absolute}`,
+        ),
+      ).toEqual(ALLOWED);
+    });
+
+    it('denies the absolute line with a doubled separator', async () => {
+      const absolute = path
+        .join(root, STOP_PATH)
+        .replace('/state/', '//state/');
       expect(
         await lineVerdict(
           `npx --no-install guardrails-core fixer-check ${absolute}`,
@@ -10842,6 +10923,11 @@ describe('runCommand — fixer-check (#287)', () => {
         return Promise.resolve(ok('src/foo.ts'));
       }
       if (line.includes('eslint')) return Promise.resolve(ok(eslint));
+      // A clean tsc is asked its resolved config; an empty answer is a
+      // failed analyzer, which fails the check (decision 19).
+      if (line.includes('--showConfig')) {
+        return Promise.resolve(ok(JSON.stringify({ compilerOptions: {} })));
+      }
       return Promise.resolve(ok(''));
     };
   }
@@ -11057,6 +11143,12 @@ describe('runCommand — fixer-check (#287)', () => {
         ],
       },
     ]);
+    // What the refactorer added under the grant (#287): read, never moved.
+    saveLoopAdditions(directory, 'sid-commit', {
+      created: ['src/shared.ts'],
+      addedTo: ['src/bar.ts'],
+      isClosed: false,
+    });
     const lock = path.join(root, 'gate.lock');
     const before = snapshotTree(directory);
 
@@ -11266,5 +11358,1425 @@ describe('spawn pointers print the line scope-check allows (#287)', () => {
     expect(await runCommand('gate', ['--mode=commit'], blocking)).toBe(1);
     expect(errors.join('')).toContain('also written to');
     expect(errors.join('')).not.toContain('fixer-check');
+  });
+});
+
+const REFACTORER: Readonly<Record<string, string>> = {
+  agent_id: 'refactorer',
+  agent_type: 'guardrail-refactorer',
+};
+
+const GRANT_HAND_BACK =
+  "Changing existing code outside the manifest is the main agent's call";
+
+/**
+How one grant call is made: the refactorer's Claude call by default.
+*/
+interface GrantCall {
+  readonly identity?: Readonly<Record<string, string>>;
+  readonly dialect?: Dialect;
+  /**
+  What `git check-ignore` answers; `not ignored` (exit 1) by default.
+  */
+  readonly ignore?: Partial<ExecResult>;
+  /**
+  Runs while the hook waits on `git check-ignore`: after the loop's record was
+  read, before anything is written.
+  */
+  readonly onIgnoreCheck?: () => void;
+}
+
+const ignoreCalls: string[][] = [];
+const ignoreCwds: (string | undefined)[] = [];
+
+/**
+Run scope-check on one call and return what it said and the rows it left.
+*/
+async function grantVerdict(
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  call: GrantCall = {},
+): Promise<{ said: string; rows: string[] }> {
+  const stdin = JSON.stringify({
+    session_id: 'sid',
+    cwd: root,
+    tool_name: toolName,
+    tool_input: toolInput,
+    ...(call.identity ?? REFACTORER),
+  });
+  out.length = 0;
+  const exec: Exec = (command, args, options) => {
+    if (command === 'git' && args[0] === 'check-ignore') {
+      ignoreCalls.push(args);
+      ignoreCwds.push(options?.cwd);
+      call.onIgnoreCheck?.();
+      return Promise.resolve({ ...ok(''), code: 1, ...call.ignore });
+    }
+    return Promise.resolve(ok(''));
+  };
+  await runCommand(
+    'scope-check',
+    [`--dialect=${call.dialect ?? 'claude'}`],
+    dependencies({ readStdin: () => Promise.resolve(stdin), exec }),
+  );
+  return grantSaid(out.join(''));
+}
+
+/**
+What a grant call said, and the refusal rows left so far.
+*/
+function grantSaid(output: string): { said: string; rows: string[] } {
+  let said = output;
+  if (output.includes('deny')) {
+    said = output.includes(GRANT_HAND_BACK) ? 'denied, hand back' : 'denied';
+  }
+  return {
+    said,
+    rows: refusals().map((row) => `${row.kind}:${row.path ?? '-'}`),
+  };
+}
+
+function inRoot(file: string): string {
+  return path.join(root, file);
+}
+
+function write(file: string, text = 'export const x = 1;\n'): void {
+  mkdirSync(path.dirname(inRoot(file)), { recursive: true });
+  writeFileSync(inRoot(file), text);
+}
+
+async function created(
+  file: string,
+  content = 'export const s = 1;\n',
+): Promise<{ said: string; rows: string[] }> {
+  return grantVerdict('Write', { file_path: inRoot(file), content });
+}
+
+async function createdSaid(file: string): Promise<string> {
+  const { said } = await created(file);
+  return said;
+}
+
+/**
+An Edit inserting one line into the existing `src/util.ts`.
+*/
+async function insertOneLine(): Promise<{ said: string; rows: string[] }> {
+  return grantVerdict('Edit', {
+    file_path: inRoot('src/util.ts'),
+    old_string: 'export const v = 2;\n',
+    new_string: 'export const v = 2;\nexport { s } from "./shared.js";\n',
+  });
+}
+
+/**
+A Codex patch adding `file`, from the caller `identity`.
+*/
+async function codexAdd(
+  identity: Readonly<Record<string, string>>,
+  file: string,
+): Promise<{ said: string; rows: string[] }> {
+  return grantVerdict(
+    'apply_patch',
+    { command: `*** Add File: ${file}\n+x` },
+    { identity, dialect: 'codex' },
+  );
+}
+
+function additions() {
+  return loadLoopAdditions(stateDirectory(root), 'sid-commit');
+}
+
+function cloneViolation(file: string): Violation {
+  return { ...violation(file), ruleId: 'fallow/code-duplication' };
+}
+
+/**
+The refactorer's Codex patch, with identity shown.
+*/
+async function refactorerPatch(
+  body: string,
+): Promise<{ said: string; rows: string[] }> {
+  return grantVerdict('apply_patch', { command: body }, { dialect: 'codex' });
+}
+
+const GRANTED = { said: '', rows: [] };
+
+function handedBack(file: string): { said: string; rows: string[] } {
+  return { said: 'denied, hand back', rows: [`scope:${file}`] };
+}
+
+describe('scope-check add-only grant (#287)', () => {
+  beforeEach(() => {
+    ignoreCalls.length = 0;
+    ignoreCwds.length = 0;
+    mkdirSync(path.join(root, '.git'));
+    write('src/a.ts');
+    write('src/b.ts');
+    write('src/util.ts', 'export const u = 1;\nexport const v = 2;\n');
+    writeActiveViolations('sid-commit', [
+      cloneViolation('src/a.ts'),
+      cloneViolation('src/b.ts'),
+    ]);
+    saveLeases(stateDirectory(root), [
+      {
+        owner: 'commit:sid-commit',
+        manifestPath: '.guardrails/state/sid-commit.last.json',
+        fixerAgent: 'guardrail-refactorer',
+        files: ['src/a.ts', 'src/b.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+  });
+
+  describe('creating files', () => {
+    it('allows three new files, and records and leases each', async () => {
+      expect(await created('src/shared.ts')).toEqual(GRANTED);
+      expect(await created('src/shared.test.ts')).toEqual(GRANTED);
+      expect(await created('test/shared.test.ts')).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: {
+          created: [
+            'src/shared.ts',
+            'src/shared.test.ts',
+            'test/shared.test.ts',
+          ],
+          addedTo: [],
+          isClosed: false,
+        },
+      });
+      expect(loadLeases(stateDirectory(root))[0]?.files).toEqual([
+        'src/a.ts',
+        'src/b.ts',
+        'src/shared.test.ts',
+        'src/shared.ts',
+        'test/shared.test.ts',
+      ]);
+      expect(ignoreCalls).toContainEqual([
+        'check-ignore',
+        '-q',
+        '--',
+        'src/shared.ts',
+      ]);
+      expect(ignoreCwds).toHaveLength(3);
+      for (const cwd of ignoreCwds) {
+        expect(realpathSync(cwd ?? '/nowhere')).toBe(realpathSync(root));
+      }
+    });
+
+    it('denies a fourth new file, recording nothing for it', async () => {
+      await created('src/one.ts');
+      await created('src/two.ts');
+      await created('src/three.ts');
+      expect(await created('src/four.ts')).toEqual(
+        handedBack(inRoot('src/four.ts')),
+      );
+      expect(out.join('')).toContain(
+        'does not cover this change: this loop has already created 3 files',
+      );
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: {
+          created: ['src/one.ts', 'src/two.ts', 'src/three.ts'],
+          addedTo: [],
+          isClosed: false,
+        },
+      });
+    });
+
+    it('counts the files one patch creates, and records none of a patch it denies', async () => {
+      const body = ['f1', 'f2', 'f3', 'f4']
+        .map((name) => `*** Add File: src/${name}.ts\n+x`)
+        .join('\n');
+      expect(await refactorerPatch(body)).toEqual(handedBack('src/f4.ts'));
+      expect(out.join('')).toContain(
+        'does not cover this change: this loop has already created 3 files',
+      );
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+
+    it('counts only the files a patch creates, not the files it adds to', async () => {
+      const body =
+        '*** Update File: src/util.ts\n@@\n export const u = 1;\n+y\n' +
+        ['f1', 'f2', 'f3']
+          .map((name) => `*** Add File: src/${name}.ts\n+x`)
+          .join('\n');
+      expect(await refactorerPatch(body)).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: {
+          created: ['src/f1.ts', 'src/f2.ts', 'src/f3.ts'],
+          addedTo: ['src/util.ts'],
+          isClosed: false,
+        },
+      });
+    });
+
+    it('records a created file and an added-to file of one patch together', async () => {
+      const body =
+        '*** Add File: src/f1.ts\n+x\n' +
+        '*** Update File: src/util.ts\n@@\n export const u = 1;\n+y';
+      expect(await refactorerPatch(body)).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: {
+          created: ['src/f1.ts'],
+          addedTo: ['src/util.ts'],
+          isClosed: false,
+        },
+      });
+    });
+
+    it('leases the created files to the session only', async () => {
+      const other: ReturnType<typeof loadLeases>[number] = {
+        owner: 'commit:other-commit',
+        manifestPath: '.guardrails/state/other-commit.last.json',
+        fixerAgent: 'guardrail-refactorer',
+        files: ['src/z.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      };
+      saveLeases(stateDirectory(root), [
+        ...loadLeases(stateDirectory(root)),
+        other,
+      ]);
+      expect(await created('src/shared.ts')).toEqual(GRANTED);
+      const leases = loadLeases(stateDirectory(root));
+      expect(leases.map((lease) => lease.files)).toEqual([
+        ['src/a.ts', 'src/b.ts', 'src/shared.ts'],
+        ['src/z.ts'],
+      ]);
+    });
+
+    it('allows a new file in a directory that does not exist yet, whatever its name', async () => {
+      // A missing directory has no siblings to shadow, so no name can collide.
+      expect(await created('src/fresh/Stryker was here.ts')).toEqual(GRANTED);
+    });
+
+    it('denies a created file in a nested checkout, where the loop is not', async () => {
+      mkdirSync(inRoot('vendor/.git'), { recursive: true });
+      expect(await created('vendor/x.ts')).toEqual(
+        handedBack(inRoot('vendor/x.ts')),
+      );
+      expect(out.join('')).toContain('it is not in the checkout of the loop');
+    });
+
+    it('denies a target it cannot inspect, saying so', async () => {
+      const file = `src/${'a'.repeat(300)}.ts`;
+      expect(await created(file)).toEqual(handedBack(inRoot(file)));
+      expect(out.join('')).toContain('it could not be checked');
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+
+    it('lets a created file be rewritten completely', async () => {
+      await created('src/shared.ts');
+      write('src/shared.ts', 'export const s = 1;\n');
+      expect(
+        await grantVerdict('Write', {
+          file_path: inRoot('src/shared.ts'),
+          content: 'export const t = 2;\n',
+        }),
+      ).toEqual(GRANTED);
+    });
+
+    it('never refunds a created file a Codex patch deletes', async () => {
+      await created('src/one.ts');
+      await created('src/two.ts');
+      await created('src/three.ts');
+      write('src/three.ts');
+      expect(await refactorerPatch('*** Delete File: src/three.ts')).toEqual(
+        GRANTED,
+      );
+      rmSync(inRoot('src/three.ts'));
+      expect(
+        await refactorerPatch(
+          '*** Add File: src/four.ts\n+export const f = 1;',
+        ),
+      ).toEqual(handedBack('src/four.ts'));
+    });
+  });
+
+  describe('adding to an existing file', () => {
+    it('allows an Edit that inserts a line, and records the file once', async () => {
+      expect(await insertOneLine()).toEqual(GRANTED);
+      expect(await insertOneLine()).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: { created: [], addedTo: ['src/util.ts'], isClosed: false },
+      });
+      expect(loadLeases(stateDirectory(root))[0]?.files).toEqual([
+        'src/a.ts',
+        'src/b.ts',
+      ]);
+    });
+
+    it('allows a Write of a superset in order', async () => {
+      expect(
+        await grantVerdict('Write', {
+          file_path: inRoot('src/util.ts'),
+          content:
+            'import x from "./x.js";\nexport const u = 1;\nexport const v = 2;\n',
+        }),
+      ).toEqual(GRANTED);
+    });
+
+    it.each([
+      [
+        'lines reordered',
+        'export const u = 1;\nexport const v = 2;\n',
+        'export const v = 2;\nexport const u = 1;\n',
+      ],
+      [
+        'whitespace only',
+        'export const u = 1;\nexport const v = 2;\n',
+        'export const u = 1;\n  export const v = 2;\n',
+      ],
+      [
+        'CRLF to LF',
+        'export const u = 1;\r\nexport const v = 2;\r\n',
+        'export const u = 1;\nexport const v = 2;\n',
+      ],
+      [
+        'a blank line deleted',
+        'export const u = 1;\n\nexport const v = 2;\n',
+        'export const u = 1;\nexport const v = 2;\n',
+      ],
+      [
+        'text appended to a line',
+        'export const u = 1;\nexport const v = 2;\n',
+        'export const u = 1; // x\nexport const v = 2;\n',
+      ],
+      [
+        'a superset in another order',
+        'export const u = 1;\nexport const v = 2;\n',
+        'export const v = 2;\nx\nexport const u = 1;\n',
+      ],
+    ])('denies a Write with %s', async (_name, before, content) => {
+      write('src/util.ts', before);
+      expect(
+        await grantVerdict('Write', {
+          file_path: inRoot('src/util.ts'),
+          content,
+        }),
+      ).toEqual(handedBack(inRoot('src/util.ts')));
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+
+    it.each([
+      ['absent', 'nowhere'],
+      ['found twice without replace_all', 'export const'],
+    ])('denies an Edit whose old_string is %s', async (_name, oldString) => {
+      const { said } = await grantVerdict('Edit', {
+        file_path: inRoot('src/util.ts'),
+        old_string: oldString,
+        new_string: `${oldString}\nx`,
+      });
+      expect(said).toBe('denied, hand back');
+      expect(out.join('')).toContain('only inserted lines are allowed');
+    });
+
+    it('denies a mid-line Edit whose fragments keep every line', async () => {
+      const { said } = await grantVerdict('Edit', {
+        file_path: inRoot('src/util.ts'),
+        old_string: 'u = 1;',
+        new_string: 'x\nu = 1;',
+      });
+      expect(said).toBe('denied, hand back');
+      expect(out.join('')).toContain('only inserted lines are allowed');
+    });
+
+    it('denies a later edit after one that cannot be applied, as a change it cannot see', async () => {
+      const { said } = await grantVerdict('Edit', {
+        file_path: inRoot('src/util.ts'),
+        edits: [
+          { old_string: 'nowhere', new_string: 'x' },
+          {
+            old_string: 'export const u = 1;\n',
+            new_string: 'export const u = 1;\ny\n',
+          },
+        ],
+      });
+      expect(said).toBe('denied, hand back');
+      expect(out.join('')).toContain('only inserted lines are allowed');
+    });
+
+    it('denies an Edit that carries no replacement, as a change it cannot see', async () => {
+      const verdict = await grantVerdict('Edit', {
+        file_path: inRoot('src/util.ts'),
+        old_string: 'export const v = 2;\n',
+      });
+      expect(verdict).toEqual(handedBack(inRoot('src/util.ts')));
+      expect(out.join('')).toContain('only inserted lines are allowed');
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+
+    it('judges a file by its own edits, not the other files of the patch', async () => {
+      const body =
+        '*** Update File: src/util.ts\n@@\n export const u = 1;\n+y\n' +
+        '*** Add File: src/a.ts\n+z';
+      expect(await refactorerPatch(body)).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: { created: [], addedTo: ['src/util.ts'], isClosed: false },
+      });
+    });
+
+    it('judges a file by its own removed lines, not the other files of the patch', async () => {
+      const body =
+        '*** Update File: src/util.ts\n@@\n export const u = 1;\n+y\n' +
+        '*** Update File: src/a.ts\n@@\n-export const x = 1;\n+export const x = 2;';
+      expect(await refactorerPatch(body)).toEqual(GRANTED);
+    });
+
+    it('reads a patch only from a patch tool', async () => {
+      expect(
+        await grantVerdict('Write', {
+          file_path: inRoot('src/util.ts'),
+          content: 'export const u = 1;\nexport const v = 2;\nx\n',
+          command: '*** Delete File: src/util.ts',
+        }),
+      ).toEqual(GRANTED);
+    });
+
+    it('leaves a lease alone when only existing files are added to', async () => {
+      expect(await insertOneLine()).toEqual(GRANTED);
+      const leases = leasesFile(stateDirectory(root));
+      const compact = JSON.stringify(JSON.parse(readFileSync(leases, 'utf8')));
+      writeFileSync(leases, compact);
+      write('src/other.ts');
+      expect(
+        await grantVerdict('Edit', {
+          file_path: inRoot('src/other.ts'),
+          old_string: 'export const x = 1;\n',
+          new_string: 'export const x = 1;\nexport const y = 2;\n',
+        }),
+      ).toEqual(GRANTED);
+      expect(readFileSync(leases, 'utf8')).toBe(compact);
+    });
+
+    it('writes no record for a call that adds nothing new', async () => {
+      expect(await insertOneLine()).toEqual(GRANTED);
+      const record = path.join(stateDirectory(root), 'sid-commit.added.json');
+      const compact = JSON.stringify(JSON.parse(readFileSync(record, 'utf8')));
+      writeFileSync(record, compact);
+      expect(await insertOneLine()).toEqual(GRANTED);
+      expect(readFileSync(record, 'utf8')).toBe(compact);
+    });
+
+    it('denies, with the path, when the loop’s record cannot be written', async () => {
+      const verdict = await grantVerdict(
+        'Write',
+        { file_path: inRoot('src/shared.ts'), content: 'x\n' },
+        {
+          onIgnoreCheck: () => {
+            mkdirSync(path.join(stateDirectory(root), 'sid-commit.added.json'));
+          },
+        },
+      );
+      expect(verdict).toEqual(handedBack(inRoot('src/shared.ts')));
+      expect(out.join('')).toContain('could not record this change');
+    });
+
+    it('denies a file another hook run raced past the limit, keeping its record', async () => {
+      const raced = {
+        created: ['src/one.ts', 'src/two.ts', 'src/three.ts'],
+        addedTo: [],
+        isClosed: false,
+      };
+      const verdict = await grantVerdict(
+        'Write',
+        { file_path: inRoot('src/shared.ts'), content: 'x\n' },
+        {
+          onIgnoreCheck: () => {
+            saveLoopAdditions(stateDirectory(root), 'sid-commit', raced);
+          },
+        },
+      );
+      expect(verdict).toEqual(handedBack(inRoot('src/shared.ts')));
+      expect(out.join('')).toContain('already created 3 files');
+      expect(additions()).toEqual({ kind: 'record', record: raced });
+      expect(loadLeases(stateDirectory(root))[0]?.files).toEqual([
+        'src/a.ts',
+        'src/b.ts',
+      ]);
+    });
+
+    it('keeps what another hook run recorded meanwhile', async () => {
+      const raced = { created: ['src/one.ts'], addedTo: [], isClosed: false };
+      expect(
+        await grantVerdict(
+          'Write',
+          { file_path: inRoot('src/shared.ts'), content: 'x\n' },
+          {
+            onIgnoreCheck: () => {
+              saveLoopAdditions(stateDirectory(root), 'sid-commit', raced);
+            },
+          },
+        ),
+      ).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: {
+          created: ['src/one.ts', 'src/shared.ts'],
+          addedTo: [],
+          isClosed: false,
+        },
+      });
+    });
+  });
+
+  describe('what may be added to', () => {
+    it.each([
+      'src/types.d.ts',
+      'notes.md',
+      'data.json',
+      'src/x.mjs',
+      'src/x',
+      '.github/x.ts',
+      'src/.hidden.ts',
+      '.guardrails/state/x.ts',
+      'vitest.config.ts',
+      'stryker.conf.ts',
+      'knip.ts',
+      'src/vitest.setup.ts',
+      'package.json',
+      'Package.json',
+      'guardrails.config.json',
+      '__mocks__/x.ts',
+      'src/a.tsx',
+      'src/util/index.ts',
+    ])('denies %s', async (file) => {
+      expect(await created(file)).toEqual(handedBack(inRoot(file)));
+    });
+
+    it.each([
+      ['a git-ignored path', { code: 0 }],
+      ['check-ignore failing', { code: 128 }],
+      ['check-ignore killed', { code: 0, signal: 'SIGTERM' as const }],
+      [
+        'check-ignore killed after exiting 1',
+        { code: 1, signal: 'SIGTERM' as const },
+      ],
+      ['check-ignore not spawned', { code: 1, spawnFailed: true as const }],
+    ])('denies %s', async (_name, ignore) => {
+      const { said } = await grantVerdict(
+        'Write',
+        { file_path: inRoot('src/shared.ts'), content: 'x\n' },
+        { ignore },
+      );
+      expect(said).toBe('denied, hand back');
+      expect(out.join('')).toContain('it is git-ignored, or git could not say');
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+
+    it.each([
+      ['an absolute path outside the repo', () => OUTSIDE_PATH],
+      ['../x.ts', () => path.join(root, '..', 'x.ts')],
+      ['src/../../x.ts', () => `${root}/src/../../x.ts`],
+    ])('denies %s', async (_name, target) => {
+      const { said } = await grantVerdict('Write', {
+        file_path: target(),
+        content: 'x\n',
+      });
+      expect(said).toMatch(/^denied/);
+    });
+
+    it('denies a write through a directory link pointing outside', async () => {
+      const outside = mkdtempSync(path.join(tmpdir(), 'guardrails-outside-'));
+      try {
+        symlinkSync(outside, inRoot('src/linked'));
+        expect(await createdSaid('src/linked/x.ts')).toMatch(/^denied/);
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('denies a write through a directory link pointing inside', async () => {
+      mkdirSync(inRoot('lib'));
+      symlinkSync(inRoot('lib'), inRoot('src/linked'));
+      expect(await createdSaid('src/linked/x.ts')).toBe('denied, hand back');
+    });
+
+    it('denies an existing target that is a link', async () => {
+      symlinkSync(inRoot('src/util.ts'), inRoot('src/alias.ts'));
+      const { said } = await grantVerdict('Write', {
+        file_path: inRoot('src/alias.ts'),
+        content: 'export const u = 1;\nexport const v = 2;\nx\n',
+      });
+      expect(said).toBe('denied, hand back');
+      expect(out.join('')).toContain('it is a link, or not a regular file');
+    });
+  });
+
+  describe('Codex apply_patch', () => {
+    it('denies deleting a file outside the manifest', async () => {
+      expect(await refactorerPatch('*** Delete File: src/util.ts')).toEqual(
+        handedBack('src/util.ts'),
+      );
+      expect(out.join('')).toContain('this call deletes it');
+    });
+
+    it('names the file it denied, whichever of the patch’s files that is', async () => {
+      const body =
+        '*** Add File: src/shared.ts\n+x\n*** Delete File: src/util.ts';
+      expect(await refactorerPatch(body)).toEqual(handedBack('src/util.ts'));
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+
+    it('denies moving a manifest file to a new path', async () => {
+      expect(
+        await refactorerPatch(
+          '*** Update File: src/a.ts\n*** Move to: src/moved.ts\n+x',
+        ),
+      ).toEqual(handedBack('src/moved.ts'));
+    });
+
+    it.each([
+      ['a removed line', '-export const u = 1;\n+y'],
+      ['a removed blank line', '-\n+y'],
+    ])('denies an Update File with %s', async (_name, body) => {
+      expect(
+        await refactorerPatch(`*** Update File: src/util.ts\n${body}`),
+      ).toEqual(handedBack('src/util.ts'));
+      expect(out.join('')).toContain('only inserted lines are allowed');
+    });
+
+    it('allows an Update File that only adds lines', async () => {
+      expect(
+        await refactorerPatch(
+          '*** Update File: src/util.ts\n@@\n export const u = 1;\n+y',
+        ),
+      ).toEqual(GRANTED);
+    });
+
+    it('denies an Add File over an existing file that is not a superset', async () => {
+      expect(
+        await refactorerPatch('*** Add File: src/util.ts\n+other'),
+      ).toEqual(handedBack('src/util.ts'));
+    });
+  });
+
+  describe('who gets the grant', () => {
+    it.each([
+      ['guardrail-fixer', 'guardrail-fixer'],
+      ['guardrail-fixer-thorough', 'guardrail-fixer-thorough'],
+      ['another namespace', 'other:guardrail-refactorer'],
+      ['a subagent with no type', undefined],
+    ])('gives %s today’s denial, with no hand-back', async (_name, type) => {
+      const identity: Record<string, string> = { agent_id: 'a' };
+      if (type !== undefined) {
+        identity.agent_type = type;
+      }
+      expect(
+        await grantVerdict(
+          'Write',
+          { file_path: inRoot('src/shared.ts'), content: 'x\n' },
+          { identity },
+        ),
+      ).toEqual({ said: 'denied', rows: [`scope:${inRoot('src/shared.ts')}`] });
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+
+    it('grants the plugin-namespaced refactorer', async () => {
+      expect(
+        await grantVerdict(
+          'Write',
+          { file_path: inRoot('src/shared.ts'), content: 'x\n' },
+          {
+            identity: {
+              agent_id: 'a',
+              agent_type: 'guardrails-plugin:guardrail-refactorer',
+            },
+          },
+        ),
+      ).toEqual(GRANTED);
+    });
+
+    it.each([
+      ['another reported type', { agent_id: 'a', agent_type: 'Explore' }],
+      ['the Claude main thread', {}],
+    ])('leaves %s unconfined', async (_name, identity) => {
+      expect(
+        await grantVerdict(
+          'Write',
+          { file_path: inRoot('src/util.ts'), content: 'rewritten\n' },
+          { identity },
+        ),
+      ).toEqual(GRANTED);
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+
+    it('lets the manifest decide on Codex before identity is shown', async () => {
+      const codex = { identity: {}, dialect: 'codex' as const };
+      expect(
+        await grantVerdict(
+          'apply_patch',
+          { command: '*** Add File: src/shared.ts\n+x' },
+          codex,
+        ),
+      ).toEqual(GRANTED);
+      const { said } = await grantVerdict(
+        'apply_patch',
+        { command: '*** Update File: src/util.ts\n-export const u = 1;\n+y' },
+        codex,
+      );
+      expect(said).toBe('denied, hand back');
+    });
+
+    it('reads Codex identity once it is shown', async () => {
+      markAgentIdentityReported(stateDirectory(root), 'sid');
+      expect(await codexAdd({}, 'src/main.ts')).toEqual(GRANTED);
+      expect(additions()).toEqual({ kind: 'absent' });
+      expect(await codexAdd(REFACTORER, 'src/shared.ts')).toEqual(GRANTED);
+      const fixer = { agent_id: 'f', agent_type: 'guardrail-fixer' };
+      const { said } = await codexAdd(fixer, 'src/x.ts');
+      expect(said).toBe('denied');
+    });
+  });
+
+  describe('which loops grant', () => {
+    it('denies under a mixed manifest', async () => {
+      writeActiveViolations('sid-commit', [
+        cloneViolation('src/a.ts'),
+        violation('src/b.ts'),
+      ]);
+      expect(await createdSaid('src/shared.ts')).toBe('denied');
+    });
+
+    it('denies with a second open manifest holding a tsc finding', async () => {
+      writeActiveViolations('sid', [
+        { ...violation('src/b.ts'), ruleId: 'ts/2322' },
+      ]);
+      expect(await createdSaid('src/shared.ts')).toBe('denied');
+    });
+
+    it('stops granting when the manifest is rewritten to other findings', async () => {
+      await created('src/shared.ts');
+      write('src/shared.ts');
+      writeViolations(stateDirectory(root), 'sid-commit', [
+        violation('src/a.ts'),
+      ]);
+      expect(await createdSaid('src/other.ts')).toBe('denied');
+      const { said } = await grantVerdict('Write', {
+        file_path: inRoot('src/shared.ts'),
+        content: 'y\n',
+      });
+      expect(said).toBe('denied');
+    });
+
+    it('grants nothing and counts nothing from a closed record', async () => {
+      saveLoopAdditions(stateDirectory(root), 'sid-commit', {
+        created: ['src/one.ts', 'src/two.ts', 'src/three.ts'],
+        addedTo: ['src/util.ts'],
+        isClosed: true,
+      });
+      write('src/one.ts');
+      const { said } = await grantVerdict('Write', {
+        file_path: inRoot('src/one.ts'),
+        content: 'y\n',
+      });
+      expect(said).toBe('denied, hand back');
+      clearRefusals();
+      expect(await created('src/shared.ts')).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: { created: ['src/shared.ts'], addedTo: [], isClosed: false },
+      });
+    });
+
+    it.each([
+      [
+        'no marker',
+        () => {
+          rmSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json'));
+        },
+      ],
+      [
+        'a rung marker older than 30 minutes',
+        () => {
+          const marker = path.join(
+            stateDirectory(root),
+            'sid-commit.pre-fix.json',
+          );
+          const old = (Date.now() - 31 * 60 * 1000) / 1000;
+          utimesSync(marker, old, old);
+        },
+      ],
+    ])(
+      'behaves as today with %s, writing no record',
+      async (_name, arrange) => {
+        arrange();
+        expect(await created('src/shared.ts')).toEqual(GRANTED);
+        expect(additions()).toEqual({ kind: 'absent' });
+      },
+    );
+
+    it('denies when the record is malformed', async () => {
+      writeFileSync(
+        path.join(stateDirectory(root), 'sid-commit.added.json'),
+        '{',
+      );
+      expect(await created('src/shared.ts')).toEqual(
+        handedBack(inRoot('src/shared.ts')),
+      );
+      expect(out.join('')).toContain('cannot be read');
+    });
+
+    it('denies, with today’s denial, when a second open manifest is a clone finding too', async () => {
+      writeActiveViolations('sid', [cloneViolation('src/b.ts')]);
+      expect(await created('src/shared.ts')).toEqual({
+        said: 'denied',
+        rows: [`scope:${inRoot('src/shared.ts')}`],
+      });
+    });
+
+    it('denies, with today’s denial, a path in no open checkout', async () => {
+      expect(
+        await grantVerdict('Write', {
+          file_path: OUTSIDE_PATH,
+          content: 'x\n',
+        }),
+      ).toEqual({ said: 'denied', rows: [`scope:${OUTSIDE_PATH}`] });
+    });
+
+    it('denies when the state directory cannot be written', async () => {
+      const directory = stateDirectory(root);
+      chmodSync(directory, 0o555);
+      try {
+        expect(await createdSaid('src/shared.ts')).toBe('denied, hand back');
+      } finally {
+        chmodSync(directory, 0o755);
+      }
+      expect(additions()).toEqual({ kind: 'absent' });
+    });
+  });
+
+  describe('across a checkout and a worktree nested in it', () => {
+    const NESTED = '.claude/worktrees/agent-1';
+
+    /**
+    Open a clone-only loop in the nested worktree, with `created` already
+    recorded for it; returns the worktree's path.
+    */
+    function openNestedLoop(created: readonly string[] = []): string {
+      const nested = inRoot(NESTED);
+      mkdirSync(nested, { recursive: true });
+      writeFileSync(path.join(nested, '.git'), 'gitdir: elsewhere\n');
+      const state = stateDirectory(nested);
+      writeViolations(state, 'sid-commit', [cloneViolation('src/a.ts')]);
+      writeFileSync(path.join(state, 'sid-commit.pre-fix.json'), '[]');
+      if (created.length > 0) {
+        saveLoopAdditions(state, 'sid-commit', {
+          created: [...created],
+          addedTo: [],
+          isClosed: false,
+        });
+      }
+      return nested;
+    }
+
+    it('judges each file against the innermost checkout holding it, and records each loop on its own', async () => {
+      const nested = openNestedLoop(['src/one.ts', 'src/two.ts']);
+      const body =
+        '*** Add File: src/shared.ts\n+x\n' +
+        `*** Add File: ${NESTED}/src/shared.ts\n+x`;
+      expect(await refactorerPatch(body)).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: { created: ['src/shared.ts'], addedTo: [], isClosed: false },
+      });
+      expect(loadLoopAdditions(stateDirectory(nested), 'sid-commit')).toEqual({
+        kind: 'record',
+        record: {
+          created: ['src/one.ts', 'src/two.ts', 'src/shared.ts'],
+          addedTo: [],
+          isClosed: false,
+        },
+      });
+    });
+
+    it('keeps each checkout’s files in its own loop’s record', async () => {
+      const nested = openNestedLoop();
+      const body =
+        '*** Add File: src/shared.ts\n+x\n' +
+        `*** Add File: ${NESTED}/src/other.ts\n+x`;
+      expect(await refactorerPatch(body)).toEqual(GRANTED);
+      expect(additions()).toEqual({
+        kind: 'record',
+        record: { created: ['src/shared.ts'], addedTo: [], isClosed: false },
+      });
+      expect(loadLoopAdditions(stateDirectory(nested), 'sid-commit')).toEqual({
+        kind: 'record',
+        record: { created: ['src/other.ts'], addedTo: [], isClosed: false },
+      });
+    });
+  });
+
+  it('still refuses an allowed insertion that adds a suppression, recording nothing', async () => {
+    const output = await grantVerdict('Edit', {
+      file_path: inRoot('src/util.ts'),
+      old_string: 'export const v = 2;\n',
+      new_string: 'export const v = 2;\n// eslint-disable-next-line\n',
+    });
+    expect(output.rows).toEqual([`suppression:${inRoot('src/util.ts')}`]);
+    expect(additions()).toEqual({ kind: 'absent' });
+  });
+});
+
+function isLockDenial(output: string): boolean {
+  return output.includes('deny') && output.includes('capability-lock');
+}
+
+/**
+A config that leaves eslint alone to decide, in checkout `checkout`.
+*/
+function eslintOnly(checkout: string): void {
+  writeFileSync(
+    path.join(checkout, 'guardrails.config.json'),
+    JSON.stringify({
+      baseBranch: 'main',
+      enforcement: 'block',
+      analyzers: {
+        dupes: 'off',
+        tsc: 'off',
+        stryker: 'off',
+        knip: 'off',
+        'dependency-cruiser': 'off',
+      },
+    }),
+  );
+}
+
+/**
+The fixer-check line a pointer passes on.
+*/
+function passedLine(pointer: string): string | undefined {
+  return /pass it on with the path: `([^`]+)`/u.exec(pointer)?.[1];
+}
+
+/**
+An exec whose delegate answers `reply`; every call is recorded.
+*/
+function delegateExec(
+  reply: ExecResult,
+  spawned: { command: string; args: string[]; options?: unknown }[],
+): Exec {
+  return (command, args, options) => {
+    spawned.push({ command, args, options });
+    return Promise.resolve(command === process.execPath ? reply : ok(''));
+  };
+}
+
+describe('a refactorer runs its check line from the parent checkout (#287, decision 11)', () => {
+  let nested: string;
+  let calls: string[];
+
+  beforeEach(() => {
+    calls = [];
+    mkdirSync(path.join(root, '.git'));
+    nested = path.join(root, '.claude', 'worktrees', 'lane');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(path.join(nested, '.git'), 'gitdir: elsewhere\n');
+  });
+
+  /**
+  Manifest `id` of the nested worktree, named by its absolute path.
+  */
+  function nestedManifest(id: string): string {
+    return path.join(stateDirectory(nested), `${id}.last.json`);
+  }
+
+  function nestedLine(id: string): string {
+    return `npx --no-install guardrails-core fixer-check ${nestedManifest(id)}`;
+  }
+
+  /**
+  Open session loop `id` in checkout `checkout` (the nested worktree's default).
+  */
+  function openLoop(id: string, checkout = nested): void {
+    const state = stateDirectory(checkout);
+    writeViolations(state, id, [violation('src/a.ts')]);
+    writeFileSync(path.join(state, `${id}.pre-fix.json`), '[]');
+  }
+
+  /**
+  git as the parent checkout answers it: `listing` for its worktree list.
+  */
+  function worktreeExec(
+    listing = `worktree ${root}\nHEAD a\n\nworktree ${nested}\nHEAD b\n`,
+  ): Exec {
+    return (command, args) => {
+      calls.push([command, ...args].join(' '));
+      return Promise.resolve(
+        ok(
+          command === 'git' && args.join(' ') === 'worktree list --porcelain'
+            ? listing
+            : '',
+        ),
+      );
+    };
+  }
+
+  const SCOPE_CHECK = ['scope-check'];
+  const COMMIT_HOOK = ['gate', '--mode=pretooluse'];
+
+  /**
+  What hook `hook` prints for the refactorer's `Bash` call, its cwd the parent.
+  */
+  async function hookSaid(
+    command: string,
+    hook: readonly string[],
+    exec: Exec = worktreeExec(),
+    toolName = 'Bash',
+  ): Promise<string> {
+    out.length = 0;
+    const [name, ...rest] = hook;
+    const stdin = JSON.stringify({
+      session_id: 'sid',
+      cwd: root,
+      tool_name: toolName,
+      tool_input: { command },
+      ...REFACTORER,
+    });
+    await runCommand(
+      name,
+      rest,
+      dependencies({ exec, readStdin: () => Promise.resolve(stdin) }),
+    );
+    return out.join('');
+  }
+
+  const HOOKS = [
+    ['scope-check', SCOPE_CHECK],
+    ['the commit gate’s hook', COMMIT_HOOK],
+  ] as const;
+
+  it.each(HOOKS)(
+    'lets %s allow the absolute line for a nested worktree’s manifest',
+    async (_label, hook) => {
+      openLoop('sid-commit');
+      expect(await hookSaid(nestedLine('sid-commit'), hook)).toBe('');
+      expect(calls).toContain('git worktree list --porcelain');
+    },
+  );
+
+  it.each(HOOKS)(
+    'lets %s deny the relative line, which names no manifest from here',
+    async (_label, hook) => {
+      openLoop('sid-commit');
+      expect(
+        isLockDenial(
+          await hookSaid(
+            'npx --no-install guardrails-core fixer-check .guardrails/state/sid-commit.last.json',
+            hook,
+          ),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.each(HOOKS)(
+    'lets %s deny the absolute line for another session’s manifest',
+    async (_label, hook) => {
+      openLoop('other-commit');
+      expect(
+        isLockDenial(await hookSaid(nestedLine('other-commit'), hook)),
+      ).toBe(true);
+    },
+  );
+
+  it('denies the line of a worktree git does not list', async () => {
+    openLoop('sid-commit');
+    const output = await hookSaid(
+      nestedLine('sid-commit'),
+      SCOPE_CHECK,
+      worktreeExec(`worktree ${root}\nHEAD a\n`),
+    );
+    expect(isLockDenial(output)).toBe(true);
+  });
+
+  it('denies the line of a worktree outside the checkout, though git lists it', async () => {
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'guardrails-sibling-'));
+    try {
+      mkdirSync(path.join(elsewhere, '.git'));
+      openLoop('sid-commit', elsewhere);
+      const line =
+        'npx --no-install guardrails-core fixer-check ' +
+        path.join(stateDirectory(elsewhere), 'sid-commit.last.json');
+      const output = await hookSaid(
+        line,
+        SCOPE_CHECK,
+        worktreeExec(`worktree ${root}\n\nworktree ${elsewhere}\n`),
+      );
+      expect(isLockDenial(output)).toBe(true);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it('marks the nested worktree’s lease reported when the line runs (decision 22)', async () => {
+    openLoop('sid-commit');
+    const state = stateDirectory(nested);
+    saveLeases(state, [
+      {
+        owner: 'commit:sid-commit',
+        manifestPath: '.guardrails/state/sid-commit.last.json',
+        fixerAgent: 'guardrail-refactorer',
+        files: ['src/a.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+        lastSeenAt: Date.now(),
+      },
+    ]);
+    expect(await hookSaid(nestedLine('sid-commit'), SCOPE_CHECK)).toBe('');
+    expect(loadLeases(state)[0]?.isReported).toBe(true);
+  });
+
+  it('marks only the lane the line names, when two nested lanes share the session', async () => {
+    const other = path.join(root, '.claude', 'worktrees', 'lane-2');
+    mkdirSync(other, { recursive: true });
+    writeFileSync(path.join(other, '.git'), 'gitdir: elsewhere\n');
+    openLoop('sid-commit');
+    openLoop('sid-commit', other);
+    const lease = {
+      owner: 'commit:sid-commit',
+      manifestPath: '.guardrails/state/sid-commit.last.json',
+      fixerAgent: 'guardrail-refactorer',
+      files: ['src/a.ts'],
+      grantedAt: Date.now(),
+      deferrals: 0,
+      lastSeenAt: Date.now(),
+    };
+    saveLeases(stateDirectory(nested), [lease]);
+    saveLeases(stateDirectory(other), [lease]);
+    const listing = `worktree ${root}\n\nworktree ${nested}\n\nworktree ${other}\n`;
+    expect(
+      await hookSaid(
+        nestedLine('sid-commit'),
+        SCOPE_CHECK,
+        worktreeExec(listing),
+      ),
+    ).toBe('');
+    expect(loadLeases(stateDirectory(nested))[0]?.isReported).toBe(true);
+    expect(loadLeases(stateDirectory(other))).toEqual([lease]);
+  });
+
+  it('asks git nothing for a line the cwd’s own loop already allows', async () => {
+    openLoop('sid', root);
+    expect(await hookSaid(L, SCOPE_CHECK)).toBe('');
+    expect(
+      await hookSaid(
+        `npx --no-install guardrails-core fixer-check ${path.join(root, STOP_PATH)}`,
+        SCOPE_CHECK,
+      ),
+    ).toBe('');
+    expect(calls).not.toContain('git worktree list --porcelain');
+  });
+
+  it('asks git nothing for a shell call that is not a fixer-check line', async () => {
+    openLoop('sid-commit');
+    expect(isLockDenial(await hookSaid('ls', SCOPE_CHECK))).toBe(true);
+    expect(
+      isLockDenial(
+        await hookSaid(`${nestedLine('sid-commit')} && ls`, SCOPE_CHECK),
+      ),
+    ).toBe(true);
+    expect(
+      isLockDenial(
+        await hookSaid(
+          nestedLine('sid-commit'),
+          SCOPE_CHECK,
+          worktreeExec(),
+          'mcp__x__run',
+        ),
+      ),
+    ).toBe(true);
+    expect(calls).not.toContain('git worktree list --porcelain');
+  });
+
+  /**
+  A verify over the nested worktree that finds one clone pair in src/foo.ts.
+  */
+  function cloneExec(): Exec {
+    const eslintJson = JSON.stringify([
+      {
+        filePath: path.join(nested, 'src/foo.ts'),
+        messages: [1, 9].map((line) => ({
+          ruleId: 'fallow/code-duplication',
+          severity: 2,
+          message: 'x',
+          line,
+        })),
+      },
+    ]);
+    return (command, args) => {
+      const line = [command, ...args].join(' ');
+      if (line.includes('--name-only'))
+        return Promise.resolve(ok('src/foo.ts'));
+      if (line.includes('eslint')) return Promise.resolve(ok(eslintJson));
+      return Promise.resolve(ok(''));
+    };
+  }
+
+  it('prints a Stop block’s absolute line in the nested worktree, and both hooks allow it from the parent', async () => {
+    eslintOnly(nested);
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      dependencies({
+        exec: cloneExec(),
+        readStdin: () =>
+          Promise.resolve(JSON.stringify({ cwd: nested, session_id: 'sid' })),
+      }),
+    );
+    const { reason } = JSON.parse(out.join('')) as { reason: string };
+    expect(reason).toContain('Spawn the guardrail-refactorer subagent');
+    const line = passedLine(reason) ?? '';
+    expect(line).toBe(nestedLine('sid'));
+
+    expect(await hookSaid(line, SCOPE_CHECK)).toBe('');
+    expect(await hookSaid(line, COMMIT_HOOK)).toBe('');
+  });
+
+  it('prints a commit block’s absolute line in the nested worktree, and both hooks allow it from the parent', async () => {
+    eslintOnly(nested);
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      dependencies({
+        cwd: nested,
+        selfPath: path.join(
+          nested,
+          'node_modules',
+          'guardrails-core',
+          'dist',
+          'cli.mjs',
+        ),
+        exec: cloneExec(),
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              session_id: 'sid',
+              cwd: nested,
+              tool_name: 'Bash',
+              tool_input: { command: 'git commit -m x' },
+            }),
+          ),
+      }),
+    );
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { permissionDecisionReason: string };
+    };
+    const reason = printed.hookSpecificOutput.permissionDecisionReason;
+    expect(reason).toContain('Spawn the guardrail-refactorer subagent');
+    const line = passedLine(reason) ?? '';
+    expect(line).toBe(nestedLine('sid-commit'));
+
+    expect(await hookSaid(line, SCOPE_CHECK)).toBe('');
+    expect(await hookSaid(line, COMMIT_HOOK)).toBe('');
+  });
+
+  it('keeps the relative line for a fixer that is not the refactorer', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      dependencies({
+        exec: failingVerifyExec(),
+        readStdin: () =>
+          Promise.resolve(JSON.stringify({ cwd: root, session_id: 'sid' })),
+      }),
+    );
+    const { reason } = JSON.parse(out.join('')) as { reason: string };
+    expect(passedLine(reason)).toBe(L);
+  });
+
+  it.each([0, 1])(
+    'runs fixer-check for a nested manifest through that worktree’s own install, passing exit %i through',
+    async (code) => {
+      installStub(nested);
+      openLoop('sid-commit');
+      const spawned: { command: string; args: string[]; options?: unknown }[] =
+        [];
+      const exit = await runCommand(
+        'fixer-check',
+        [nestedManifest('sid-commit')],
+        dependencies({
+          exec: delegateExec(
+            { stdout: 'report\n', stderr: 'note\n', code },
+            spawned,
+          ),
+        }),
+      );
+      expect(exit).toBe(code);
+      expect(spawned).toEqual([
+        {
+          command: process.execPath,
+          args: [
+            '-e',
+            "import('guardrails-core/cli')",
+            'guardrails',
+            'fixer-check',
+            nestedManifest('sid-commit'),
+          ],
+          options: { cwd: nested },
+        },
+      ]);
+      expect(out.join('')).toBe('report\n');
+      expect(errors.join('')).toBe('note\n');
+    },
+  );
+
+  it('exits 2 when the delegate is killed', async () => {
+    installStub(nested);
+    openLoop('sid-commit');
+    const exit = await runCommand(
+      'fixer-check',
+      [nestedManifest('sid-commit')],
+      dependencies({
+        exec: delegateExec(
+          { stdout: '', stderr: '', code: 0, signal: 'SIGTERM' },
+          [],
+        ),
+      }),
+    );
+    expect(exit).toBe(2);
+    expect(errors.join('')).toBe(
+      `guardrails: the fixer-check in ${nested} was killed on SIGTERM.\n`,
+    );
+  });
+
+  it('exits 2 with the npm ci remedy when the nested worktree has no install', async () => {
+    openLoop('sid-commit');
+    const spawned: { command: string; args: string[]; options?: unknown }[] =
+      [];
+    const exit = await runCommand(
+      'fixer-check',
+      [nestedManifest('sid-commit')],
+      dependencies({ exec: delegateExec(ok(''), spawned) }),
+    );
+    expect(exit).toBe(2);
+    expect(errors.join('')).toBe(
+      `guardrails: ${nested} has no guardrails-core installed inside it, so ` +
+        `its fixer-check cannot run. Run \`npm ci\` in ${nested}, then run ` +
+        'the line again.\n',
+    );
+    expect(spawned).toEqual([]);
+  });
+
+  it('refuses a nested path that is no manifest, and spawns nothing', async () => {
+    installStub(nested);
+    openLoop('sid-commit');
+    writeFileSync(path.join(stateDirectory(nested), 'sid.json'), '{}');
+    const spawned: { command: string; args: string[]; options?: unknown }[] =
+      [];
+    const exit = await runCommand(
+      'fixer-check',
+      [path.join(stateDirectory(nested), 'sid.json')],
+      dependencies({ exec: delegateExec(ok(''), spawned) }),
+    );
+    expect(exit).toBe(2);
+    expect(errors.join('')).toContain('not a manifest');
+    expect(spawned).toEqual([]);
   });
 });

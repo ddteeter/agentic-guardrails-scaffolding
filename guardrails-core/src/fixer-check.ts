@@ -16,6 +16,7 @@ import {
 } from './clone-check.js';
 import type { CloneGroup } from './clone-evidence.js';
 import type { Exec } from './exec.js';
+import { openLoopAdditions } from './loop-additions.js';
 import { violationKey } from './state.js';
 import { stateDirectory } from './state-store.js';
 import type { AnalyzerMode, Rung } from './verify/analyzer-policy.js';
@@ -106,16 +107,43 @@ export interface FixerCheckReport {
   Manifest entries whose tool did not run: neither still there nor resolved.
   */
   notRechecked: Violation[];
+  /**
+   * The analyzers that ran and gave no verdict (decision 19): failed, killed,
+   * or required and not installed. Each is filed on `package.json`, which the
+   * file filter would drop, so they are kept apart and always printed.
+   */
+  failed: Violation[];
+  /**
+  Nothing still there, nothing new, and every analyzer gave a verdict.
+  */
+  isPassed: boolean;
   text: string;
 }
 
 /**
- * The files the fixer loop added since the manifest was written. PR 3 fills
- * this from `<manifestId>.added.json`; until then a loop adds none.
+The findings that say an analyzer gave no verdict, rather than a finding.
+*/
+const NO_VERDICT_RULES: ReadonlySet<string> = new Set([
+  'guardrails/analyzer-failed',
+  'guardrails/analyzer-missing',
+]);
+
+/**
+ * The files the fixer loop added since the manifest was written, under the
+ * add-only grant (#287): the open record's created and added-to files. A
+ * closed or unreadable record adds none.
  */
-function loopAddedFiles(_directory: string, _manifestId: string): string[] {
-  return [];
+function loopAddedFiles(directory: string, manifestId: string): string[] {
+  const { created, addedTo } = openLoopAdditions(directory, manifestId);
+  return [...created, ...addedTo];
 }
+
+/**
+ * What a new module trips (decision 14): an export nobody imports, an import
+ * pointing the wrong way. Run once a loop has added a file, at the
+ * repository's own modes.
+ */
+const AFTER_ADDING = ['knip', 'dependency-cruiser'];
 
 /**
  * Every analyzer of every pack passed as `off` unless it is in the run set,
@@ -125,12 +153,16 @@ function loopAddedFiles(_directory: string, _manifestId: string): string[] {
 function analyzerModes(
   input: FixerCheckInput,
   hasCloneRecord: boolean,
+  added: readonly string[],
 ): Record<string, AnalyzerMode> {
   const runSet = new Set([
     ...ALWAYS_RUN,
     ...input.manifest.map((violation) => analyzerOf(violation)),
   ]);
   if (hasCloneRecord) runSet.add('dupes');
+  if (added.length > 0) {
+    for (const tool of AFTER_ADDING) runSet.add(tool);
+  }
   const modes: Record<string, AnalyzerMode> = {
     ...input.settings.analyzers,
   };
@@ -265,7 +297,9 @@ function countsByRule(violations: readonly Violation[]): string {
     .join(', ');
 }
 
-function reportText(report: Omit<FixerCheckReport, 'text'>): string {
+function reportText(
+  report: Omit<FixerCheckReport, 'text' | 'isPassed'>,
+): string {
   const notRechecked =
     report.notRechecked.length > 0
       ? [
@@ -275,6 +309,9 @@ function reportText(report: Omit<FixerCheckReport, 'text'>): string {
       : [];
   return [
     `guardrails fixer-check: ran ${report.ran.join(', ')}`,
+    ...report.failed.map(
+      (failure) => `analyzer failed: ${shortened(failure.message)}`,
+    ),
     ...listLines('still there', report.stillThere),
     ...listLines('new since the manifest', report.introduced),
     ...notRechecked,
@@ -298,7 +335,7 @@ export async function runFixerCheck(
     profile: input.rung,
     changedScope: input.rung === 'commit' ? 'staged' : 'branch',
     workingTreeFiles: judgedFiles(input.manifest, added),
-    analyzers: analyzerModes(input, record.length > 0),
+    analyzers: analyzerModes(input, record.length > 0, added),
     onCloneReport: (groups) => {
       cloneReport.groups = groups;
     },
@@ -325,6 +362,13 @@ export async function runFixerCheck(
       current,
     ),
     notRechecked: input.manifest.filter((violation) => !isRechecked(violation)),
+    failed: found.filter((violation) => NO_VERDICT_RULES.has(violation.ruleId)),
   };
-  return { ...report, text: reportText(report) };
+  return {
+    ...report,
+    isPassed: [report.stillThere, report.introduced, report.failed].every(
+      (list) => list.length === 0,
+    ),
+    text: reportText(report),
+  };
 }

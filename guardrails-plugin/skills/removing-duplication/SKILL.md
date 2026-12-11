@@ -28,6 +28,14 @@ Look for an existing place for the shared code, in this order:
    from there, or have one site call the other's function.
 3. A new module, only when neither of those exists.
 
+Where the gate names the `guardrail-refactorer` agent, the refactorer may
+create it: up to 3 new source or test files per fix loop, outside the files
+the manifest names. Outside those files it may also insert lines into an
+existing file, such as an import or an export, and nothing else. A fix that
+needs a line already there changed or removed, outside the manifest, goes
+back to the main agent, which makes that change itself: it affects callers
+the manifest does not know about.
+
 ## 3. Keep the dependency direction legal
 
 The site that gains an import must be allowed to depend on the module it now

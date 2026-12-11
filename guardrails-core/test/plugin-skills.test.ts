@@ -71,6 +71,18 @@ describe('guardrails-plugin skills', () => {
     expect(fast).not.toContain('until the match breaks');
   });
 
+  it('says who may make a new home, and what goes back to the main agent', () => {
+    // #287, PR 3b: the refactorer may create the module and insert lines
+    // outside its manifest, and nothing else, so a fix that needs a line
+    // already there changed is the main agent's.
+    const skill = readFileSync(
+      path.join(skillsDirectory, 'removing-duplication', 'SKILL.md'),
+      'utf8',
+    ).replaceAll(/\s+/g, ' ');
+    expect(skill).toContain('the refactorer may create it');
+    expect(skill).toContain('goes back to the main agent');
+  });
+
   it('emits each skill as a committed doc for surfaces without skills', () => {
     // Copilot has no skill mechanism, and its cloud agent reads from the default
     // branch — so the same content ships as a generated, COMMITTED doc.

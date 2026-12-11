@@ -18,7 +18,9 @@ import {
   formatPreToolUseDeny,
   formatStopHookOutput,
   hookFilePaths,
+  parseApplyPatchEntrylessPaths,
   parseApplyPatchFilePaths,
+  parseApplyPatchRemovingPaths,
   parseHookInput,
   resolveLocalBin,
 } from '../src/hook-io.js';
@@ -550,6 +552,10 @@ function patchEdits(lines: string[]): unknown {
   ).edits;
 }
 
+// The flags of a string replacement and of a whole-file write (#287).
+const REPLACEMENT = { isWholeFile: false, isReplaceAll: false };
+const WHOLE_FILE = { isWholeFile: true, isReplaceAll: false };
+
 describe('parseHookInput — proposed edits', () => {
   it('reads a Claude Edit as one replacement', () => {
     const parsed = parseHookInput(
@@ -559,7 +565,7 @@ describe('parseHookInput — proposed edits', () => {
       }),
     );
     expect(parsed.edits).toEqual([
-      { file: 'src/a.ts', before: 'a', after: 'b' },
+      { file: 'src/a.ts', before: 'a', after: 'b', ...REPLACEMENT },
     ]);
   });
 
@@ -577,8 +583,8 @@ describe('parseHookInput — proposed edits', () => {
       }),
     );
     expect(parsed.edits).toEqual([
-      { file: 'src/a.ts', before: 'a', after: 'b' },
-      { file: 'src/a.ts', before: 'c', after: 'd' },
+      { file: 'src/a.ts', before: 'a', after: 'b', ...REPLACEMENT },
+      { file: 'src/a.ts', before: 'c', after: 'd', ...REPLACEMENT },
     ]);
   });
 
@@ -589,7 +595,9 @@ describe('parseHookInput — proposed edits', () => {
         tool_input: { file_path: 'src/a.ts', content: 'x' },
       }),
     );
-    expect(parsed.edits).toEqual([{ file: 'src/a.ts', after: 'x' }]);
+    expect(parsed.edits).toEqual([
+      { file: 'src/a.ts', after: 'x', ...WHOLE_FILE },
+    ]);
   });
 
   it('reads Copilot str_replace_editor and create arguments', () => {
@@ -600,7 +608,7 @@ describe('parseHookInput — proposed edits', () => {
       }),
     );
     expect(replace.edits).toEqual([
-      { file: 'src/a.ts', before: 'a', after: 'b' },
+      { file: 'src/a.ts', before: 'a', after: 'b', ...REPLACEMENT },
     ]);
     const create = parseHookInput(
       JSON.stringify({
@@ -608,7 +616,9 @@ describe('parseHookInput — proposed edits', () => {
         toolArgs: { path: 'src/a.ts', file_text: 'x' },
       }),
     );
-    expect(create.edits).toEqual([{ file: 'src/a.ts', after: 'x' }]);
+    expect(create.edits).toEqual([
+      { file: 'src/a.ts', after: 'x', ...WHOLE_FILE },
+    ]);
   });
 
   it('reads a Codex apply_patch per file, removed lines before and added after', () => {
@@ -627,8 +637,8 @@ describe('parseHookInput — proposed edits', () => {
       JSON.stringify({ tool_name: 'apply_patch', tool_input: { command } }),
     );
     expect(parsed.edits).toEqual([
-      { file: 'src/a.ts', before: 'old', after: 'new' },
-      { file: 'src/b.ts', before: '', after: 'fresh' },
+      { file: 'src/a.ts', before: 'old', after: 'new', ...REPLACEMENT },
+      { file: 'src/b.ts', before: '', after: 'fresh', ...WHOLE_FILE },
     ]);
   });
 
@@ -645,7 +655,7 @@ describe('parseHookInput — proposed edits', () => {
         '+smuggled',
         '-removed',
       ]),
-    ).toEqual([{ file: 'src/a.ts', before: '', after: 'new' }]);
+    ).toEqual([{ file: 'src/a.ts', before: '', after: 'new', ...REPLACEMENT }]);
   });
 
   it('keeps a moved file’s hunks with the file being updated', () => {
@@ -656,12 +666,14 @@ describe('parseHookInput — proposed edits', () => {
         '-old',
         '+new',
       ]),
-    ).toEqual([{ file: 'src/a.ts', before: 'old', after: 'new' }]);
+    ).toEqual([
+      { file: 'src/a.ts', before: 'old', after: 'new', ...REPLACEMENT },
+    ]);
   });
 
   it('trims the path off a patch header', () => {
     expect(patchEdits(['*** Add File: src/a.ts  ', '+x'])).toEqual([
-      { file: 'src/a.ts', before: '', after: 'x' },
+      { file: 'src/a.ts', before: '', after: 'x', ...WHOLE_FILE },
     ]);
   });
 
@@ -669,7 +681,12 @@ describe('parseHookInput — proposed edits', () => {
     expect(
       patchEdits(['*** Update File: src/a.ts', '+see *** Add File: evil.ts']),
     ).toEqual([
-      { file: 'src/a.ts', before: '', after: 'see *** Add File: evil.ts' },
+      {
+        file: 'src/a.ts',
+        before: '',
+        after: 'see *** Add File: evil.ts',
+        ...REPLACEMENT,
+      },
     ]);
   });
 
@@ -697,7 +714,7 @@ describe('parseHookInput — proposed edits', () => {
       }),
     );
     expect(parsed.edits).toEqual([
-      { file: 'src/a.ts', before: 'a', after: 'b' },
+      { file: 'src/a.ts', before: 'a', after: 'b', ...REPLACEMENT },
     ]);
   });
 
@@ -716,5 +733,156 @@ describe('parseHookInput — proposed edits', () => {
       JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }),
     );
     expect(parsed.edits).toBeUndefined();
+  });
+
+  // The add-only grant (#287) rebuilds the whole file from a replacement, so it
+  // must know whether every occurrence goes.
+  it('reads replace_all off a Claude Edit', () => {
+    const parsed = parseHookInput(
+      JSON.stringify({
+        tool_name: 'Edit',
+        tool_input: {
+          file_path: 'src/a.ts',
+          old_string: 'a',
+          new_string: 'b',
+          replace_all: true,
+        },
+      }),
+    );
+    expect(parsed.edits).toEqual([
+      {
+        file: 'src/a.ts',
+        before: 'a',
+        after: 'b',
+        isWholeFile: false,
+        isReplaceAll: true,
+      },
+    ]);
+  });
+
+  it('reads replace_all per MultiEdit entry', () => {
+    const parsed = parseHookInput(
+      JSON.stringify({
+        tool_name: 'MultiEdit',
+        tool_input: {
+          file_path: 'src/a.ts',
+          edits: [
+            { old_string: 'a', new_string: 'b', replace_all: true },
+            { old_string: 'c', new_string: 'd' },
+          ],
+        },
+      }),
+    );
+    expect(parsed.edits?.map((edit) => edit.isReplaceAll)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('reads only a boolean true replace_all as replacing every occurrence', () => {
+    for (const replaceAll of ['true', 1, false]) {
+      const parsed = parseHookInput(
+        JSON.stringify({
+          tool_name: 'Edit',
+          tool_input: {
+            file_path: 'src/a.ts',
+            old_string: 'a',
+            new_string: 'b',
+            replace_all: replaceAll,
+          },
+        }),
+      );
+      expect(parsed.edits?.[0]?.isReplaceAll).toBe(false);
+    }
+  });
+
+  it('does not read replace_all as making a Write partial', () => {
+    const parsed = parseHookInput(
+      JSON.stringify({
+        tool_name: 'Write',
+        tool_input: { file_path: 'src/a.ts', content: 'x', replace_all: true },
+      }),
+    );
+    expect(parsed.edits).toEqual([
+      { file: 'src/a.ts', after: 'x', ...WHOLE_FILE },
+    ]);
+  });
+});
+
+describe('parseApplyPatchEntrylessPaths (#287)', () => {
+  it('lists the deleted file and the move destination, in order', () => {
+    expect(
+      parseApplyPatchEntrylessPaths(
+        [
+          '*** Begin Patch',
+          '*** Update File: src/old.ts',
+          '*** Move to: src/new.ts',
+          '-a',
+          '+a',
+          '*** Add File: src/added.ts',
+          '+x',
+          '*** Delete File: src/deleted.ts',
+          '*** End Patch',
+        ].join('\n'),
+      ),
+    ).toEqual(['src/new.ts', 'src/deleted.ts']);
+  });
+
+  it('lists a move onto a file the same patch updates', () => {
+    expect(
+      parseApplyPatchEntrylessPaths(
+        '*** Update File: src/a.ts\n+x\n*** Update File: src/b.ts\n*** Move to: src/a.ts',
+      ),
+    ).toEqual(['src/a.ts']);
+  });
+
+  it('lists nothing when the patch only adds and updates', () => {
+    expect(
+      parseApplyPatchEntrylessPaths(
+        '*** Update File: src/a.ts\n+x\n*** Add File: src/b.ts\n+y',
+      ),
+    ).toEqual([]);
+  });
+
+  it('reads no header out of a patch body', () => {
+    expect(
+      parseApplyPatchEntrylessPaths(
+        '*** Update File: src/a.ts\n+*** Delete File: src/b.ts',
+      ),
+    ).toEqual([]);
+  });
+
+  it('trims and deduplicates the listed paths', () => {
+    expect(
+      parseApplyPatchEntrylessPaths(
+        '*** Delete File:  src/a.ts \n*** Delete File: src/a.ts\n*** Delete File:   ',
+      ),
+    ).toEqual(['src/a.ts']);
+  });
+});
+
+describe('parseApplyPatchRemovingPaths (#287)', () => {
+  it('lists each updated file with a removed line, a blank one included', () => {
+    expect(
+      parseApplyPatchRemovingPaths(
+        [
+          '*** Update File: src/a.ts',
+          '+x',
+          '*** Update File: src/b.ts',
+          '-',
+          '+x',
+          '*** Update File: src/c.ts',
+          '-old',
+          '*** Add File: src/d.ts',
+          '+y',
+        ].join('\n'),
+      ),
+    ).toEqual(['src/b.ts', 'src/c.ts']);
+  });
+
+  it('lists nothing for a deleted file or lines before any header', () => {
+    expect(
+      parseApplyPatchRemovingPaths('-stray\n*** Delete File: src/a.ts\n-gone'),
+    ).toEqual([]);
   });
 });

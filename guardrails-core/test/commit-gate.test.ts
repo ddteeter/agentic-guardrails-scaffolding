@@ -31,11 +31,13 @@ import { parseRuns, runLogPath } from '../src/run-log.js';
 import { FIXER_IDLE_MS, withHeartbeat } from '../src/state.js';
 import {
   loadLeases,
+  loadLoopAdditions,
   loadStructuralLoop,
   manifestFile,
   readDecisions,
   readViolations,
   saveLeases,
+  saveLoopAdditions,
   stateDirectory,
 } from '../src/state-store.js';
 import { DUPLICATION_RULE } from '../src/violation.js';
@@ -1131,6 +1133,8 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
       fixerAgent: 'guardrail-refactorer',
       waitFor: undefined,
       isLoopOpen: true,
+      // The refactorer's line names its manifest absolutely (decision 11).
+      checkPath: manifestFile(directory(), CLONE_MANIFEST_ID),
       waiting: 1,
     });
     expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
@@ -1267,6 +1271,7 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
         files: CLONE_FILES,
       },
       isLoopOpen: true,
+      checkPath: manifestFile(directory(), CLONE_MANIFEST_ID),
       waiting: 1,
     });
     expect(loadLeases(directory())).toEqual(claimed);
@@ -1329,6 +1334,7 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
       fixerAgent: 'guardrail-fixer',
       waitFor: undefined,
       isLoopOpen: true,
+      checkPath: cloneManifestPath(),
       waiting: 0,
     });
     expect(ruleIds(readViolations(directory(), CLONE_MANIFEST_ID))).toEqual([
@@ -1385,6 +1391,7 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
       fixerAgent: 'guardrail-refactorer',
       waitFor: undefined,
       isLoopOpen: false,
+      checkPath: manifestFile(directory(), hookId),
       waiting: 1,
     });
     expect(ruleIds(readViolations(directory(), hookId))).toEqual([
@@ -1475,6 +1482,226 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
     expect(loadLeases(directory()).map((lease) => lease.fixerAgent)).toEqual([
       'house-refactorer',
     ]);
+  });
+});
+
+/**
+The loop's record of what the refactorer added, as the gate left it.
+*/
+function loopRecord(
+  id = CLONE_MANIFEST_ID,
+): ReturnType<typeof loadLoopAdditions> {
+  return loadLoopAdditions(directory(), id);
+}
+
+/**
+ * What the refactorer did under the add-only grant: created
+ * `src/total.ts`, and inserted a line into the tracked `src/c.ts`.
+ */
+function addUnderTheGrant(): void {
+  writeRepoFile('src/total.ts', `${CLONE_BODY.join('\n')}\n`);
+  writeRepoFile('src/c.ts', 'export const c = 1;\nexport const d = 2;\n');
+  saveLoopAdditions(directory(), CLONE_MANIFEST_ID, {
+    created: ['src/total.ts'],
+    addedTo: ['src/c.ts'],
+    isClosed: false,
+  });
+}
+
+const FRESH_RECORD = {
+  kind: 'record',
+  record: { created: [], addedTo: [], isClosed: false },
+};
+
+const ADDED_NOTE =
+  ' This fix loop created: src/total.ts; added lines to: src/c.ts.';
+
+describe('the commit gate keeps the fix loop’s record of what it added (#287)', () => {
+  beforeEach(() => {
+    seedCloneRepo();
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('starts a fresh record on the first structural block', async () => {
+    await structuralGate(cloneOutput());
+
+    expect(loopRecord()).toEqual(FRESH_RECORD);
+  });
+
+  it('starts no record from the git hook, which opens no loop', async () => {
+    await structuralGate(cloneOutput(), { sessionId: undefined });
+
+    expect(loopRecord('nosession-commit')).toEqual({ kind: 'absent' });
+  });
+
+  it('does not inherit a closed record from an earlier loop', async () => {
+    saveLoopAdditions(directory(), CLONE_MANIFEST_ID, {
+      created: ['src/old.ts'],
+      addedTo: [],
+      isClosed: true,
+    });
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(loopRecord()).toEqual(FRESH_RECORD);
+    expect(result.loopAdditions).toBeUndefined();
+  });
+
+  it('leaves a closed record as it is when the block names another fixer', async () => {
+    const closed = {
+      created: ['src/total.ts'],
+      addedTo: ['src/c.ts'],
+      isClosed: true,
+    };
+    saveLoopAdditions(directory(), CLONE_MANIFEST_ID, closed);
+    addSuppression();
+
+    const result = await structuralGate({ stdout: dupesReport([]) });
+
+    expect(result.delegation?.fixerAgent).toBe('guardrail-fixer');
+    expect(loopRecord()).toEqual({ kind: 'record', record: closed });
+    expect(result.loopAdditions).toBeUndefined();
+  });
+
+  it('leaves an unreadable record as it is, so the grant stays denied', async () => {
+    mkdirSync(directory(), { recursive: true });
+    const file = path.join(directory(), `${CLONE_MANIFEST_ID}.added.json`);
+    writeFileSync(file, '{not json');
+
+    await structuralGate(cloneOutput());
+
+    expect(readFileSync(file, 'utf8')).toBe('{not json');
+  });
+
+  it('closes the record on a pass', async () => {
+    await structuralGate(cloneOutput());
+    addUnderTheGrant();
+    removeTheCopies();
+
+    const result = await structuralGate({ stdout: dupesReport([]) });
+
+    expect(result.blocked).toBe(false);
+    expect(loopRecord()).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/total.ts'],
+        addedTo: ['src/c.ts'],
+        isClosed: true,
+      },
+    });
+  });
+
+  it('closes the record on a hand-back, and the block names what it added', async () => {
+    await structuralGate(cloneOutput());
+    addUnderTheGrant();
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.direct?.kind).toBe('structural');
+    expect(loopRecord()).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/total.ts'],
+        addedTo: ['src/c.ts'],
+        isClosed: true,
+      },
+    });
+    expect(result.loopAdditions).toBe(ADDED_NOTE);
+  });
+
+  it('names nothing on a later hand-back, once the record is closed', async () => {
+    await structuralGate(cloneOutput());
+    addUnderTheGrant();
+    await structuralGate(cloneOutput());
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.direct?.kind).toBe('structural');
+    expect(result.loopAdditions).toBeUndefined();
+  });
+
+  it('keeps an open record across a re-block, and the claim holds the created file', async () => {
+    await structuralGate(cloneOutput());
+    addUnderTheGrant();
+    writeRepoFile('src/d.ts', `${CLONE_BODY.join('\n')}\n`);
+
+    const result = await structuralGate({
+      stdout: dupesReport(['src/a.ts', 'src/d.ts']),
+    });
+
+    expect(result.delegation?.fixerAgent).toBe('guardrail-refactorer');
+    expect(loopRecord()).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/total.ts'],
+        addedTo: ['src/c.ts'],
+        isClosed: false,
+      },
+    });
+    expect(result.loopAdditions).toBe(ADDED_NOTE);
+    expect(loadLeases(directory()).map((lease) => lease.files)).toEqual([
+      ['src/a.ts', 'src/d.ts', 'src/total.ts'],
+    ]);
+  });
+
+  it('names only the files that still exist', async () => {
+    await structuralGate(cloneOutput());
+    addUnderTheGrant();
+    rmSync(path.join(root, 'src', 'total.ts'));
+    writeRepoFile('src/d.ts', `${CLONE_BODY.join('\n')}\n`);
+
+    const result = await structuralGate({
+      stdout: dupesReport(['src/a.ts', 'src/d.ts']),
+    });
+
+    expect(result.loopAdditions).toBe(
+      ' This fix loop added lines to: src/c.ts.',
+    );
+  });
+
+  it('refuses a commit without the files it added, as staged-differs, until they are staged', async () => {
+    gitIn(root, ['add', '--', ...CLONE_FILES]);
+    const staged = { changedScope: 'staged' } as const;
+    await structuralGate(cloneOutput(), staged);
+    addUnderTheGrant();
+
+    const refused = await structuralGate(cloneOutput(), staged);
+
+    expect(
+      refused.violations
+        .filter((violation) => violation.ruleId === 'guardrails/staged-differs')
+        .map((violation) => violation.file)
+        .toSorted((left, right) => left.localeCompare(right)),
+    ).toEqual(['src/c.ts', 'src/total.ts']);
+    expect(refused.violations[0]?.message).toContain('this fix loop');
+    gitIn(root, ['add', '--', 'src/total.ts', 'src/c.ts']);
+
+    const result = await structuralGate(cloneOutput(), staged);
+
+    expect(ruleIds(result.violations)).not.toContain(
+      'guardrails/staged-differs',
+    );
+  });
+
+  it('does not ask a closed record’s files to be staged', async () => {
+    gitIn(root, ['add', '--', ...CLONE_FILES]);
+    const staged = { changedScope: 'staged' } as const;
+    addUnderTheGrant();
+    saveLoopAdditions(directory(), CLONE_MANIFEST_ID, {
+      created: ['src/total.ts'],
+      addedTo: ['src/c.ts'],
+      isClosed: true,
+    });
+
+    const result = await structuralGate(cloneOutput(), staged);
+
+    expect(ruleIds(result.violations)).not.toContain(
+      'guardrails/staged-differs',
+    );
   });
 });
 

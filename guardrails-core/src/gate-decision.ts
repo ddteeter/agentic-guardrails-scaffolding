@@ -36,12 +36,7 @@ import {
   type StopPlan,
   type StructuralLoop,
 } from './structural-routing.js';
-import {
-  CLONE_RESHAPED_RULE,
-  DUPLICATION_RULE,
-  hasErrors,
-  type Violation,
-} from './violation.js';
+import { CLONE_RESHAPED_RULE, hasErrors, type Violation } from './violation.js';
 
 export interface GateConfig {
   maxAttempts: number;
@@ -68,6 +63,12 @@ export interface GateInput {
   session: SessionState;
   recurrence: RecurrenceCounts;
   manifestPath: string;
+  /**
+   * The manifest's absolute path, which the refactorer's check line names
+   * (decision 11): it may run from the parent checkout while the manifest
+   * lives in a nested worktree. Absent, every line names `manifestPath`.
+   */
+  manifestFile?: string | undefined;
   config: GateConfig;
   /** True when the host is retrying because this Stop hook already blocked the
    * turn. Retry cycles spend attempts but are not separate recurring mistakes. */
@@ -275,6 +276,27 @@ function namedFiles(files: readonly string[]): string {
 }
 
 /**
+ * What a fix loop added outside its manifest under the add-only grant
+ * (#287), for every blocking pointer of that manifest: the main agent owns
+ * those files once the loop ends, and the refactorer's own report is not
+ * checked. '' when it added nothing. The caller passes only the files that
+ * still exist.
+ */
+export function loopAdditionsNote(added: {
+  readonly created: readonly string[];
+  readonly addedTo: readonly string[];
+}): string {
+  const groups = [
+    ['created', added.created],
+    ['added lines to', added.addedTo],
+  ] as const;
+  const named = groups
+    .filter(([, files]) => files.length > 0)
+    .map(([verb, files]) => `${verb}: ${namedFiles(files)}`);
+  return named.length === 0 ? '' : ` This fix loop ${named.join('; ')}.`;
+}
+
+/**
  * The factual half of every "somebody else is in these files" message: who
  * holds them, which fixer is working them, and which files they are.
  *
@@ -329,6 +351,10 @@ function leasedPointer(
 interface DelegatePointerInput {
   violations: readonly Violation[];
   manifestPath: string;
+  /**
+  The path the check line names: see `checkLinePath`.
+  */
+  checkPath: string;
   fixerAgent: string;
   /**
   The manifest is identical to the previous block's.
@@ -368,37 +394,18 @@ function delegatePointer(input: DelegatePointerInput): string {
     regression === undefined
       ? tersePointer(violations.length, manifestPath, fixerAgent)
       : regressionPointer(violations, manifestPath, fixerAgent, regression);
-  return spawn + fixerCheckNote(manifestPath) + duplicationNote(violations);
+  return spawn + fixerCheckNote(input.checkPath);
 }
 
 /**
- * What a pointer that orders a spawn adds when the manifest holds duplication
- * findings, or nothing.
- *
- * Found dogfooding: four `fallow/code-duplication` findings between two new
- * adapters wanted a third file that both import. The fixer is scope-locked to
- * the files its manifest names, so it put the shared helper inside one
- * adapter -- green, with the other now depending on its sibling. The lock is
- * right and stays; what was missing is who does the part it rules out. So the
- * pointer says it: a new module is the main agent's to create.
- *
- * Exported for the commit rung's pointer, which gives the same instruction.
- * Not added to a pointer that says to wait: nothing is being handed over.
+ * The path a spawn pointer's check line names: the manifest's absolute path
+ * when it names the refactorer (decision 11), else the path the pointer
+ * prints.
  */
-export function duplicationNote(violations: readonly Violation[]): string {
-  const count = violations.filter(
-    (violation) => violation.ruleId === DUPLICATION_RULE,
-  ).length;
-  if (count === 0) {
-    return '';
-  }
-  return (
-    ` ${count} of them are duplication findings (${DUPLICATION_RULE}): ` +
-    `where the fix is a NEW module that both copies import, that extraction ` +
-    `is yours to do, not the fixer's. It may edit only the files the ` +
-    `manifest names, so it would put the shared code inside one of them, a ` +
-    `dependency pointing the wrong way.`
-  );
+function checkLinePath(input: GateInput, route: LadderRoute): string {
+  return route.isStructural
+    ? (input.manifestFile ?? input.manifestPath)
+    : input.manifestPath;
 }
 
 /**
@@ -1081,6 +1088,7 @@ function ladderDecision(input: GateInput, route: LadderRoute): GateDecision {
         delegatePointer({
           violations,
           manifestPath,
+          checkPath: checkLinePath(input, route),
           fixerAgent,
           isStalled,
           regression,

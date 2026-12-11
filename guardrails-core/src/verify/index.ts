@@ -224,6 +224,14 @@ export interface VerifyOptions {
    */
   workingTreeFiles?: readonly string[] | undefined;
   /**
+   * Repo-relative files the session's open fix loop created or added lines
+   * to under the add-only grant (#287). At the commit rung each must be in
+   * the index as it is on disk, or the commit refuses as
+   * `guardrails/staged-differs`: a commit that holds the call into a new
+   * module and not the module would otherwise pass and land.
+   */
+  loopFiles?: readonly string[] | undefined;
+  /**
    * Repo-relative text reader for the sanction-integrity check (#103): the
    * policy file and the sources its keys name. Defaults to `repoSourceReader`;
    * injected in tests.
@@ -2834,6 +2842,74 @@ async function stagedFilesEditedOnDisk(
 }
 
 /**
+ * A file the open fix loop added (#287) that the commit does not hold as it
+ * is on disk. Filed under the staged-differs rule so the commit pointer's
+ * `git add` line names it.
+ */
+function loopFileOffIndexViolation(file: string): Violation {
+  return {
+    ruleId: STAGED_DIFFERS_RULE,
+    file,
+    message:
+      `${file} was created or added to by this fix loop, and the commit ` +
+      `does not hold it as it is on disk: it is untracked, or has changes ` +
+      `that are not staged. Without it the commit could land code that ` +
+      `needs a file it does not contain. Stage it (\`git add ${file}\`), ` +
+      `then commit again.`,
+    severity: 'error',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
+ * The open fix loop's files (#287) that are untracked or differ from the
+ * index, each as a violation; or git's own failure, when it cannot say. A
+ * file deleted since is not listed by git, unless the index still holds it.
+ */
+async function loopFilesOffIndex(options: VerifyOptions): Promise<Violation[]> {
+  const files = options.loopFiles ?? [];
+  if (files.length === 0) {
+    return [];
+  }
+  const listed = await options.exec(
+    'git',
+    [
+      'ls-files',
+      '--modified',
+      '--others',
+      '--exclude-standard',
+      '--',
+      ...files,
+    ],
+    { cwd: options.repoRoot },
+  );
+  if (didGitCallFail(listed)) {
+    return [analyzerFailedViolation('git', listed)];
+  }
+  return [...new Set(parseFileList(listed.stdout))].map((file) =>
+    loopFileOffIndexViolation(file),
+  );
+}
+
+/**
+ * What the commit's index does not hold as it is on disk: staged files that
+ * differ, then the loop's files that are not staged, each file once.
+ */
+async function offIndexViolations(
+  options: VerifyOptions,
+  staged: readonly string[],
+): Promise<Violation[]> {
+  const differs = await stagedFilesEditedOnDisk(options, staged);
+  const named = new Set(differs.map((violation) => violation.file));
+  const loop = await loopFilesOffIndex(options);
+  return [
+    ...differs,
+    ...loop.filter((violation) => !named.has(violation.file)),
+  ];
+}
+
+/**
  * `run`'s findings, with the commit rung's guard around it: at that rung a
  * staged file that differs on disk refuses the commit before any analyzer is
  * spawned, and one that comes to differ while they run refuses it after. The
@@ -2845,22 +2921,23 @@ async function withStagedGuard(
   staged: readonly string[],
   run: () => Promise<Violation[]>,
 ): Promise<Violation[]> {
-  // Nothing staged (or git could not list it, which is already reported):
-  // there is no staged content to compare the disk with. A run that names
+  // Nothing staged (or git could not list it, which is already reported)
+  // and no file the fix loop added: there is no content to compare the disk
+  // with. A run that names
   // working-tree files asked to judge the disk, so there is nothing to guard.
   if (
     options.changedScope !== 'staged' ||
     options.workingTreeFiles !== undefined ||
-    staged.length === 0
+    staged.length + (options.loopFiles?.length ?? 0) === 0
   ) {
     return run();
   }
-  const before = await stagedFilesEditedOnDisk(options, staged);
+  const before = await offIndexViolations(options, staged);
   if (before.length > 0) {
     return before;
   }
   const found = await run();
-  return [...found, ...(await stagedFilesEditedOnDisk(options, staged))];
+  return [...found, ...(await offIndexViolations(options, staged))];
 }
 
 /**
