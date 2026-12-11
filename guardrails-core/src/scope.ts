@@ -312,11 +312,10 @@ interface RootGrant {
 }
 
 function rootGrant(root: string, scope: ManifestScope): RootGrant {
-  const [only, ...others] = scope.manifestIds;
-  const record =
-    only !== undefined && scope.isStructuralOnly && others.length === 0
-      ? currentLoopRecord(stateDirectory(root), only)
-      : undefined;
+  const [only, ...others] = scope.isStructuralOnly
+    ? scope.manifestIds.map((id) => currentLoopRecord(stateDirectory(root), id))
+    : [];
+  const record = others.length === 0 ? only : undefined;
   return {
     root,
     isStructuralOnly: scope.isStructuralOnly,

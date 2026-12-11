@@ -107,6 +107,19 @@ describe('collectManifestScope', () => {
     const scope = collectManifestScope(path.join(root, 'absent'));
     expect(scope.files.size).toBe(0);
     expect(scope.active).toBe(false);
+    expect(scope.isStructuralOnly).toBe(false);
+  });
+
+  it('is not structural-only when no manifest is selected, however structural the open ones are', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    writeActiveViolations('s2-commit', [v('src/b.ts', CLONE)]);
+    for (const scope of [
+      collectManifestScope(directory),
+      collectManifestScope(directory, 's3'),
+    ]) {
+      expect(scope.manifestIds).toEqual([]);
+      expect(scope.isStructuralOnly).toBe(false);
+    }
   });
 
   it('is ACTIVE with no editable files when every violation names a denied file', () => {

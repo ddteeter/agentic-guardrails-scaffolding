@@ -150,10 +150,10 @@ function grantFor(
   const holding = grants
     .filter((grant) => isWithinRepo(grant.root, target.absolute))
     .toSorted((left, right) => right.root.length - left.root.length)[0];
-  const record = holding?.record;
-  return record !== undefined && holding?.isStructuralOnly === true
-    ? { ...holding, record }
-    : undefined;
+  if (holding?.record === undefined || !holding.isStructuralOnly) {
+    return undefined;
+  }
+  return { ...holding, record: holding.record };
 }
 
 /**
@@ -172,15 +172,13 @@ export async function judgeAddOnlyGrant(
   if (!isGrantCaller(request.input)) {
     return { kind: 'not-applicable', path: first.file };
   }
-  const covered = targets.flatMap((target) => {
+  const covered: { target: EditTarget; grant: CoveredGrant }[] = [];
+  for (const target of targets) {
     const grant = grantFor(target, grants);
-    return grant === undefined ? [] : [{ target, grant }];
-  });
-  const uncovered = targets.find((target) =>
-    covered.every((entry) => entry.target !== target),
-  );
-  if (uncovered !== undefined) {
-    return { kind: 'not-applicable', path: uncovered.file };
+    if (grant === undefined) {
+      return { kind: 'not-applicable', path: target.file };
+    }
+    covered.push({ target, grant });
   }
   const additions: Addition[] = [];
   for (const { target, grant } of covered) {
@@ -346,12 +344,13 @@ The paths a Codex patch deletes or moves a file onto, resolved.
 */
 function entrylessPaths(request: GrantRequest): ReadonlySet<string> {
   const { input, repoRoot } = request;
+  if (input.toolName !== 'apply_patch') {
+    return new Set<string>();
+  }
   return new Set(
-    input.toolName === 'apply_patch'
-      ? parseApplyPatchEntrylessPaths(input.command ?? '').map((file) =>
-          path.resolve(repoRoot, file),
-        )
-      : [],
+    parseApplyPatchEntrylessPaths(input.command ?? '').map((file) =>
+      path.resolve(repoRoot, file),
+    ),
   );
 }
 
