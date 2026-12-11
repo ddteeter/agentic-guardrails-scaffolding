@@ -157,6 +157,7 @@ function additions(): Additions {
       manifestId: 's1-commit',
       loop: { created: [], addedTo: [], isClosed: false },
       relative: 'src/new.ts',
+      file: 'as/named/new.ts',
       change: 'created',
     },
   ];
@@ -176,9 +177,18 @@ describe('recordAdditions: a record that cannot be read', () => {
   it('refuses, and leaves the file as it was, rather than count from zero', () => {
     mkdirSync(stateDirectory(root), { recursive: true });
     writeFileSync(recordFile(), 'not json');
-    expect(recordAdditions(request(), additions())).toContain(
-      'could not record this change',
-    );
+    expect(recordAdditions(request(), additions())).toEqual({
+      path: 'as/named/new.ts',
+      reason: expect.stringContaining('could not record this change'),
+    });
     expect(readFileSync(recordFile(), 'utf8')).toBe('not json');
+  });
+
+  it('names the file, as the call named it, when the write throws', () => {
+    mkdirSync(recordFile(), { recursive: true });
+    expect(recordAdditions(request(), additions())).toEqual({
+      path: 'as/named/new.ts',
+      reason: expect.stringContaining('could not record this change'),
+    });
   });
 });

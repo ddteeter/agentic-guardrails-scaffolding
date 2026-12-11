@@ -2754,7 +2754,7 @@ async function enforceEditScope(
   }
   const failure = recordAdditions(request, verdict.additions);
   if (failure !== undefined) {
-    refuse(refusals, { kind: 'scope', path: outside[0]?.file }, failure);
+    refuse(refusals, { kind: 'scope', path: failure.path }, failure.reason);
   }
 }
 

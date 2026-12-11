@@ -104,6 +104,10 @@ interface Addition {
   readonly manifestId: string;
   readonly loop: LoopAdditions;
   readonly relative: string;
+  /**
+  The path as the call named it, for the refusal row.
+  */
+  readonly file: string;
   readonly change: 'none' | 'created' | 'added-to';
 }
 
@@ -249,7 +253,7 @@ async function judgeTarget(
   if (problem !== undefined) {
     return { problem };
   }
-  const base = { root, manifestId, loop, relative };
+  const base = { root, manifestId, loop, relative, file: target.file };
   if (loop.created.includes(relative)) {
     return { addition: { ...base, change: 'none' } };
   }
@@ -391,29 +395,35 @@ function isOnlyInsertion(request: GrantRequest, absolute: string): boolean {
 
 /**
  * Write what an allowed call adds: each loop's record, and the created files
- * into every lease the session owns there. Returns the reason to deny when it
- * cannot -- a write that fails, or a record that reads back over the limit
- * because another hook run raced this one.
+ * into every lease the session owns there. Returns the denial when it cannot
+ * -- a write that fails, or a record that reads back over the limit because
+ * another hook run raced this one -- with a file of that loop to name.
  */
 export function recordAdditions(
   request: GrantRequest,
   additions: readonly Addition[],
-): string | undefined {
-  const loops = new Map(
-    additions.map((addition) => [addition.root, addition.manifestId]),
-  );
-  try {
-    for (const [root, manifestId] of loops) {
-      const problem = recordLoop(
-        request.sessionId,
-        { root, manifestId },
-        additions.filter((addition) => addition.root === root),
-      );
-      if (problem !== undefined) {
-        return problem;
-      }
+): { path: string; reason: string } | undefined {
+  const loops = new Map(additions.map((addition) => [addition.root, addition]));
+  for (const [root, named] of loops) {
+    const reason = recordLoopOrSay(
+      request.sessionId,
+      named,
+      additions.filter((addition) => addition.root === root),
+    );
+    if (reason !== undefined) {
+      return { path: named.file, reason };
     }
-    return undefined;
+  }
+  return undefined;
+}
+
+function recordLoopOrSay(
+  sessionId: string,
+  loop: { root: string; manifestId: string },
+  additions: readonly Addition[],
+): string | undefined {
+  try {
+    return recordLoop(sessionId, loop, additions);
   } catch {
     return COULD_NOT_RECORD;
   }
