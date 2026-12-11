@@ -476,6 +476,58 @@ describe('hasGainedImportFrom', () => {
   });
 });
 
+describe('hasGainedImportFrom counts a gained re-export (#321)', () => {
+  const before = 'export const y = 1;\n';
+
+  it.each([
+    ["export { f } from './utils.js'", true],
+    ["export { f as g, h } from '../src/utils'", true],
+    ["export * from './utils.js'", true],
+    ["export * as utils from './utils.js'", true],
+    ["export type { T } from './utils.js'", true],
+    ["export type\n  { T } from './utils.js'", true],
+    ["export {\n  f,\n  g,\n} from './utils.js'", true],
+    ["export{f}from'./utils.js'", true],
+    ['export { f }', false],
+    ["reexport * from './utils.js'", false],
+    ['export {}', false],
+    ["export { f } from 'utils'", false],
+    ["export * from '@/utils'", false],
+    ["export { f } from './other.js'", false],
+    ["export * as utils from './other.js'", false],
+    ["// export { f } from './utils.js'", false],
+    ['const s = "export * from \'./utils.js\'"', false],
+  ])('gaining `%s` is %s', (statement, isEvidence) => {
+    const after = `${statement};\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'src/a.ts', 'src/utils.ts')).toBe(
+      isEvidence,
+    );
+  });
+
+  it('is false for a bare export list followed by an import of another file', () => {
+    const after = `export { y };\nimport { z } from './other.js';\n${before}`;
+    expect(hasGainedImportFrom(before, after, 'src/a.ts', 'src/utils.ts')).toBe(
+      false,
+    );
+  });
+
+  it('is false when the re-export was already there', () => {
+    const existing = `export * from './utils.js';\n${before}`;
+    const after = `${existing}export const w = 2;\n`;
+    expect(
+      hasGainedImportFrom(existing, after, 'src/a.ts', 'src/utils.ts'),
+    ).toBe(false);
+  });
+
+  it('reads a re-export as one of the file’s statements', () => {
+    expect([
+      ...importStatements(
+        "export {\n  f,\n} from './utils.js';\nexport { g };\n",
+      ),
+    ]).toEqual(["export { f, } from './utils.js'"]);
+  });
+});
+
 describe('hasGainedImportFrom resolves the specifier against the edited file', () => {
   const before = 'export const y = 1;\n';
 
