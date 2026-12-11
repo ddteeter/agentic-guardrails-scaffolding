@@ -10924,6 +10924,11 @@ describe('runCommand — fixer-check (#287)', () => {
         return Promise.resolve(ok('src/foo.ts'));
       }
       if (line.includes('eslint')) return Promise.resolve(ok(eslint));
+      // A clean tsc is asked its resolved config; an empty answer is a
+      // failed analyzer, which fails the check (decision 19).
+      if (line.includes('--showConfig')) {
+        return Promise.resolve(ok(JSON.stringify({ compilerOptions: {} })));
+      }
       return Promise.resolve(ok(''));
     };
   }

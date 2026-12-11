@@ -54,6 +54,14 @@ interface Tools {
   knip?: string;
   fallow?: string;
   git?: Readonly<Record<string, string>>;
+  /**
+  Tools that exit 2 having printed nothing parseable.
+  */
+  failing?: readonly string[];
+  /**
+  Tools that cannot be started.
+  */
+  missing?: readonly string[];
 }
 
 interface Call {
@@ -93,7 +101,19 @@ function gitAnswer(tools: Tools, args: readonly string[]): string {
   return tools.git?.[line] ?? '';
 }
 
-function toolAnswer(tools: Tools, command: string): string {
+/**
+ * A project with no references: what `tsc --showConfig` answers after a
+ * clean run. Without it a clean tsc reads as a failed one (decision 19 made
+ * that visible).
+ */
+const SHOWN_CONFIG = JSON.stringify({ compilerOptions: {} });
+
+function toolAnswer(
+  tools: Tools,
+  command: string,
+  args: readonly string[],
+): string {
+  if (command === 'tsc' && args.includes('--showConfig')) return SHOWN_CONFIG;
   if (command === 'eslint') return eslintReport(tools.eslint ?? []);
   if (command === 'tsc') return (tools.tsc ?? []).join('\n');
   if (command === 'knip') return tools.knip ?? '';
@@ -105,9 +125,22 @@ function fakeExec(tools: Tools = {}): { exec: Exec; calls: Call[] } {
   const calls: Call[] = [];
   const exec: Exec = (command, args) => {
     calls.push({ command, args });
+    if (tools.failing?.includes(command) === true) {
+      return Promise.resolve({ stdout: '', stderr: '', code: 2 });
+    }
+    if (tools.missing?.includes(command) === true) {
+      return Promise.resolve({
+        stdout: '',
+        stderr: '',
+        code: 1,
+        spawnFailed: true,
+      });
+    }
     return Promise.resolve(
       ok(
-        command === 'git' ? gitAnswer(tools, args) : toolAnswer(tools, command),
+        command === 'git'
+          ? gitAnswer(tools, args)
+          : toolAnswer(tools, command, args),
       ),
     );
   };
@@ -972,5 +1005,92 @@ describe('the files a refactorer added (#287)', () => {
 
     expect(spawned(calls)).not.toContain('stryker');
     expect(spawned(calls)).toContain('knip');
+  });
+});
+
+describe('an analyzer that did not report (#287, decision 19)', () => {
+  it('prints it as failed before both lists, which stay empty, and fails the check', async () => {
+    const { exec } = fakeExec({ failing: ['knip'] });
+
+    const report = await check(
+      { manifest: [violation('src/dead.ts', 1, 'knip/files', 'knip')] },
+      exec,
+    );
+
+    expect(report.stillThere).toEqual([]);
+    expect(report.introduced).toEqual([]);
+    expect(report.text.split('\n').slice(0, 4)).toEqual([
+      'guardrails fixer-check: ran eslint, tsc, knip',
+      'analyzer failed: knip exited with code 2 and produced no parseable ' +
+        'violations — it either did not complete cleanly (a bad config, a ' +
+        'crash, an unexpected flag) or reported only issue kinds this ' +
+        'adapter does not map. A …',
+      'still there (0):',
+      'new since the manifest (0):',
+    ]);
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('prints one line per failed analyzer, whatever files the manifest names', async () => {
+    const { exec } = fakeExec({ failing: ['tsc', 'knip'] });
+
+    const report = await check(
+      { manifest: [violation('src/dead.ts', 1, 'knip/files', 'knip')] },
+      exec,
+    );
+
+    const failed = report.text
+      .split('\n')
+      .filter((line) => line.startsWith('analyzer failed: '));
+    expect(failed.map((line) => line.split(' ', 3)[2])).toEqual([
+      'tsc',
+      'knip',
+    ]);
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('prints a required analyzer that could not be started', async () => {
+    const { exec } = fakeExec({ missing: ['knip'] });
+
+    const report = await check(
+      {
+        manifest: [violation('src/dead.ts', 1, 'knip/files', 'knip')],
+        analyzers: { knip: 'required' },
+      },
+      exec,
+    );
+
+    expect(report.text).toContain(
+      '\nanalyzer failed: knip could not be started — it is not installed',
+    );
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('prints no failed line on a clean run, which passes', async () => {
+    const { exec } = fakeExec();
+
+    const report = await check(
+      { manifest: [violation('src/a.ts', 2, 'TS2304', 'tsc')] },
+      exec,
+    );
+
+    expect(report.text).not.toContain('analyzer failed');
+    expect(report.isPassed).toBe(true);
+  });
+
+  it('fails a check that found something, with no analyzer failing', async () => {
+    const { exec } = fakeExec({ tsc: [tscError('src/a.ts', 2)] });
+
+    const still = await check(
+      { manifest: [violation('src/a.ts', 2, 'TS2304', 'tsc')] },
+      exec,
+    );
+    const added = await check(
+      { manifest: [violation('src/a.ts', 9, 'no-console', 'eslint')] },
+      exec,
+    );
+
+    expect(still.isPassed).toBe(false);
+    expect(added.isPassed).toBe(false);
   });
 });

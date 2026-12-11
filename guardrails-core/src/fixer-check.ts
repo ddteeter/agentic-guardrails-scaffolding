@@ -107,8 +107,26 @@ export interface FixerCheckReport {
   Manifest entries whose tool did not run: neither still there nor resolved.
   */
   notRechecked: Violation[];
+  /**
+   * The analyzers that ran and gave no verdict (decision 19): failed, killed,
+   * or required and not installed. Each is filed on `package.json`, which the
+   * file filter would drop, so they are kept apart and always printed.
+   */
+  failed: Violation[];
+  /**
+  Nothing still there, nothing new, and every analyzer gave a verdict.
+  */
+  isPassed: boolean;
   text: string;
 }
+
+/**
+The findings that say an analyzer gave no verdict, rather than a finding.
+*/
+const NO_VERDICT_RULES: ReadonlySet<string> = new Set([
+  'guardrails/analyzer-failed',
+  'guardrails/analyzer-missing',
+]);
 
 /**
  * The files the fixer loop added since the manifest was written, under the
@@ -277,7 +295,9 @@ function countsByRule(violations: readonly Violation[]): string {
     .join(', ');
 }
 
-function reportText(report: Omit<FixerCheckReport, 'text'>): string {
+function reportText(
+  report: Omit<FixerCheckReport, 'text' | 'isPassed'>,
+): string {
   const notRechecked =
     report.notRechecked.length > 0
       ? [
@@ -287,6 +307,9 @@ function reportText(report: Omit<FixerCheckReport, 'text'>): string {
       : [];
   return [
     `guardrails fixer-check: ran ${report.ran.join(', ')}`,
+    ...report.failed.map(
+      (failure) => `analyzer failed: ${shortened(failure.message)}`,
+    ),
     ...listLines('still there', report.stillThere),
     ...listLines('new since the manifest', report.introduced),
     ...notRechecked,
@@ -337,6 +360,13 @@ export async function runFixerCheck(
       current,
     ),
     notRechecked: input.manifest.filter((violation) => !isRechecked(violation)),
+    failed: found.filter((violation) => NO_VERDICT_RULES.has(violation.ruleId)),
   };
-  return { ...report, text: reportText(report) };
+  return {
+    ...report,
+    isPassed: [report.stillThere, report.introduced, report.failed].every(
+      (list) => list.length === 0,
+    ),
+    text: reportText(report),
+  };
 }
