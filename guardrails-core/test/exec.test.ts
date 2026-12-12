@@ -125,6 +125,17 @@ describe('spawnExec', () => {
     expect(result.stdout).toBe('{"cwd":"/x"}');
   });
 
+  it('resolves when the child exits without reading its input', async () => {
+    // A child that never reads stdin (git ls-files given `input: ''`, a
+    // command that fails fast) closes the pipe under the write. The EPIPE
+    // that follows belongs to this run, not to the process: unhandled, it
+    // crashed the caller (CI, 2026-12-11).
+    const result = await spawnExec(node, ['-e', 'process.exit(3)'], {
+      input: 'x'.repeat(8 * 1024 * 1024),
+    });
+    expect(result.code).toBe(3);
+  });
+
   it('leaves stdin open when there is no input', async () => {
     const result = await spawnExec(node, [
       '-e',
