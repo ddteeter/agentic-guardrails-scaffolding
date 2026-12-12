@@ -671,6 +671,19 @@ describe('parseHookInput — proposed edits', () => {
     ]);
   });
 
+  it('lists no removing path for a Move to that follows no Update File', () => {
+    expect(
+      parseApplyPatchRemovingPaths(
+        ['*** Begin Patch', '*** Move to: src/b.ts', '-old'].join('\n'),
+      ),
+    ).toEqual([]);
+    expect(
+      parseApplyPatchRemovingPaths(
+        ['*** Delete File: src/a.ts', '*** Move to: src/b.ts'].join('\n'),
+      ),
+    ).toEqual([]);
+  });
+
   it('trims the path off a patch header', () => {
     expect(patchEdits(['*** Add File: src/a.ts  ', '+x'])).toEqual([
       { file: 'src/a.ts', before: '', after: 'x', ...WHOLE_FILE },
@@ -878,6 +891,20 @@ describe('parseApplyPatchRemovingPaths (#287)', () => {
         ].join('\n'),
       ),
     ).toEqual(['src/b.ts', 'src/c.ts']);
+  });
+
+  it('lists an updated file moved elsewhere, even with no removed line', () => {
+    expect(
+      parseApplyPatchRemovingPaths(
+        [
+          '*** Update File: src/util.ts',
+          '*** Move to: src/a.ts',
+          '+x',
+          '*** Update File: src/b.ts',
+          '+y',
+        ].join('\n'),
+      ),
+    ).toEqual(['src/util.ts']);
   });
 
   it('lists nothing for a deleted file or lines before any header', () => {

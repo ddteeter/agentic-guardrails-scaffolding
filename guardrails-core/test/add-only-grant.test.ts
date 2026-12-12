@@ -146,6 +146,52 @@ describe('judgeAddOnlyGrant: a patch that deletes a file', () => {
   });
 });
 
+describe('judgeAddOnlyGrant: a patch that moves a file', () => {
+  const command = [
+    '*** Update File: src/existing.ts',
+    '*** Move to: src/moved.ts',
+    '+export const b = 2;',
+  ].join('\n');
+  const edit = {
+    file: 'src/existing.ts',
+    before: '',
+    after: 'export const b = 2;',
+    isWholeFile: false,
+    isReplaceAll: false,
+  };
+
+  it('is refused when it moves the target away, though it removes no line', async () => {
+    const verdict = await judgeAddOnlyGrant(
+      request({ toolName: 'apply_patch', command, edits: [edit] }),
+      [target('src/existing.ts')],
+      [grant()],
+    );
+    expect(verdict.kind).toBe('denied');
+  });
+
+  it('does not read a Write call as a patch, whatever its command says', async () => {
+    const verdict = await judgeAddOnlyGrant(
+      request({
+        toolName: 'Write',
+        command,
+        edits: [
+          {
+            ...edit,
+            after: 'export const a = 1;\nexport const b = 2;\n',
+            isWholeFile: true,
+          },
+        ],
+      }),
+      [target('src/existing.ts')],
+      [grant()],
+    );
+    expect(verdict).toMatchObject({
+      kind: 'allowed',
+      additions: [{ change: 'added-to' }],
+    });
+  });
+});
+
 function recordFile(): string {
   return path.join(stateDirectory(root), 's1-commit.added.json');
 }

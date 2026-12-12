@@ -362,35 +362,42 @@ function entrylessPaths(request: GrantRequest): ReadonlySet<string> {
  * Does the call's change to the existing file `absolute` keep every line it
  * has? Judged on the whole file after the edit: a Write's content, a
  * replacement rebuilt over the disk text, and for a Codex patch, whose
- * context lines are dropped, no removed line at all. A path with no edit
- * entry is not a change this can see.
+ * context lines are dropped, no removed line and no move away at all. A path
+ * with no edit entry is not a change this can see.
  */
 function isOnlyInsertion(request: GrantRequest, absolute: string): boolean {
   const { input, repoRoot } = request;
   const edits = (input.edits ?? []).filter(
     (edit) => path.resolve(repoRoot, edit.file) === absolute,
   );
-  if (edits.length === 0) {
+  if (edits.length === 0 || isPatchRemoving(request, absolute)) {
     return false;
   }
   const original = readFileSync(absolute, 'utf8');
   const isPatch = input.toolName === 'apply_patch';
-  const isRemoving =
-    isPatch &&
-    parseApplyPatchRemovingPaths(input.command ?? '').some(
-      (file) => path.resolve(repoRoot, file) === absolute,
-    );
   let text: string | undefined = original;
   for (const edit of edits) {
     if (edit.isWholeFile) {
       text = edit.after;
-    } else if (isPatch) {
-      text = isRemoving ? undefined : text;
-    } else if (text !== undefined) {
+    } else if (!isPatch && text !== undefined) {
       text = textAfterEdit(text, edit);
     }
   }
   return text !== undefined && isEveryLineKept(original, text);
+}
+
+/**
+ * Does a Codex patch take a line off `absolute`: a `-` line, or a `Move to`
+ * that moves the whole file elsewhere?
+ */
+function isPatchRemoving(request: GrantRequest, absolute: string): boolean {
+  const { input, repoRoot } = request;
+  return (
+    input.toolName === 'apply_patch' &&
+    parseApplyPatchRemovingPaths(input.command ?? '').some(
+      (file) => path.resolve(repoRoot, file) === absolute,
+    )
+  );
 }
 
 /**

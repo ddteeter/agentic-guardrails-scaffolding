@@ -172,6 +172,10 @@ interface PatchSection {
   before: string[];
   after: string[];
   isWholeFile: boolean;
+  /**
+  An `Update File` that also has a `Move to`: its own path loses every line.
+  */
+  isMoved: boolean;
 }
 
 /**
@@ -193,40 +197,67 @@ function parseApplyPatchEdits(command: string): HookEdit[] {
 /**
  * The files a Codex `apply_patch` removes at least one line from (#287). Not
  * readable off `HookEdit.before`: one removed blank line joins to `''`, the
- * same as no removed line at all.
+ * same as no removed line at all. A file it moves elsewhere is listed too,
+ * with or without a `-` line: the move takes every line off its path.
  */
 export function parseApplyPatchRemovingPaths(command: string): string[] {
   return patchSections(command)
-    .filter((section) => section.before.length > 0)
+    .filter((section) => section.isMoved || section.before.length > 0)
     .map((section) => section.file);
 }
 
 function patchSections(command: string): PatchSection[] {
   const edits: PatchSection[] = [];
-  let current: { before: string[]; after: string[] } | undefined;
+  let current: PatchSection | undefined;
   for (const line of command.split('\n')) {
     const header = PATCH_FILE_HEADER.exec(line);
     if (header === null) {
-      if (line.startsWith('+')) {
-        current?.after.push(line.slice(1));
-      } else if (line.startsWith('-')) {
-        current?.before.push(line.slice(1));
-      }
+      addBodyLine(current, line);
       continue;
     }
-    const [, operation, file = ''] = header;
-    if (operation === 'Add File' || operation === 'Update File') {
-      current = { before: [], after: [] };
-      edits.push({
-        file: file.trim(),
-        isWholeFile: operation === 'Add File',
-        ...current,
-      });
-    } else if (operation === 'Delete File') {
-      current = undefined;
+    const [, operation = '', file = ''] = header;
+    current = nextSection(current, operation, file.trim());
+    if (current !== undefined && !edits.includes(current)) {
+      edits.push(current);
     }
   }
   return edits;
+}
+
+/**
+A `+` or `-` body line, kept with the section it belongs to.
+*/
+function addBodyLine(section: PatchSection | undefined, line: string): void {
+  if (line.startsWith('+')) {
+    section?.after.push(line.slice(1));
+  } else if (line.startsWith('-')) {
+    section?.before.push(line.slice(1));
+  }
+}
+
+/**
+ * The section a header opens, or keeps open: a `Move to` marks the section it
+ * follows as moved, and its hunks stay with that section's file.
+ */
+function nextSection(
+  current: PatchSection | undefined,
+  operation: string,
+  file: string,
+): PatchSection | undefined {
+  if (operation === 'Add File' || operation === 'Update File') {
+    return {
+      file,
+      before: [],
+      after: [],
+      isWholeFile: operation === 'Add File',
+      isMoved: false,
+    };
+  }
+  if (operation === 'Move to' && current !== undefined) {
+    current.isMoved = true;
+    return current;
+  }
+  return undefined;
 }
 
 /**

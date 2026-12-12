@@ -12024,12 +12024,31 @@ describe('scope-check add-only grant (#287)', () => {
       expect(additions()).toEqual({ kind: 'absent' });
     });
 
-    it('denies moving a manifest file to a new path', async () => {
+    it.each([
+      [
+        'a manifest file to a new path',
+        'src/a.ts',
+        'src/moved.ts',
+        'src/moved.ts',
+      ],
+      [
+        'an outside file onto a manifest file',
+        'src/util.ts',
+        'src/a.ts',
+        'src/util.ts',
+      ],
+      [
+        'an outside file to a new path',
+        'src/util.ts',
+        'src/moved.ts',
+        'src/util.ts',
+      ],
+    ])('denies moving %s', async (_name, source, destination, denied) => {
       expect(
         await refactorerPatch(
-          '*** Update File: src/a.ts\n*** Move to: src/moved.ts\n+x',
+          `*** Update File: ${source}\n*** Move to: ${destination}\n+x`,
         ),
-      ).toEqual(handedBack('src/moved.ts'));
+      ).toEqual(handedBack(denied));
     });
 
     it.each([
