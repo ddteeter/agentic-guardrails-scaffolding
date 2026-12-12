@@ -313,6 +313,10 @@ export const spawnExec: Exec = (command, args, options) =>
     const stream = options?.stream;
     const input = options?.input;
     if (stream !== undefined || input !== undefined) {
+      child.stdin.on('error', () => {
+        // The child closed its stdin unread (EPIPE): its exit says how the
+        // run went, and an unhandled stream error would crash the caller.
+      });
       child.stdin.end(input);
     }
     let isTimedOut = false;
