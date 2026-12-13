@@ -390,6 +390,13 @@ export interface FixerLease {
    * before it existed, which read as not reported.
    */
   isReported?: boolean;
+  /**
+   * Epoch ms the commit rung last refused a commit to wait for this lease's
+   * fixer (decision 29). A wait is honoured once per fresh sighting: a retry
+   * with no tool call from the fixer since this stamp gets the gate instead
+   * (`isWaitHonoured`). Absent until the first wait.
+   */
+  waitedAt?: number;
 }
 
 /**
@@ -472,7 +479,8 @@ export function isFixerLease(value: unknown): value is FixerLease {
     typeof value.grantedAt === 'number' &&
     typeof value.deferrals === 'number' &&
     (value.lastSeenAt === undefined || typeof value.lastSeenAt === 'number') &&
-    (value.isReported === undefined || typeof value.isReported === 'boolean')
+    (value.isReported === undefined || typeof value.isReported === 'boolean') &&
+    (value.waitedAt === undefined || typeof value.waitedAt === 'number')
   );
 }
 
@@ -491,6 +499,19 @@ export function isFixerSeenWorking(lease: FixerLease, now: number): boolean {
   return (
     lease.isReported !== true &&
     now - (lease.lastSeenAt ?? -Infinity) < FIXER_IDLE_MS
+  );
+}
+
+/**
+ * May a gate stand down for this lease's fixer (decisions 29 and 30)? Its fixer
+ * is seen working, the lease is inside its TTL, and the fixer has been seen
+ * since the last wait given on it, so each wait rests on a fresh sighting.
+ */
+export function isWaitHonoured(lease: FixerLease, now: number): boolean {
+  return (
+    !isExpired(lease, now) &&
+    isFixerSeenWorking(lease, now) &&
+    (lease.waitedAt === undefined || (lease.lastSeenAt ?? 0) > lease.waitedAt)
   );
 }
 
@@ -594,10 +615,13 @@ export function withHeartbeat(
   return leases.map((lease) => {
     // A reported lease is restamped whatever the throttle says: the fixer is
     // working again, and waiting out the refresh would hide that (decision 22).
+    // So is a lease waited on since its last sighting: the throttle would
+    // hide the fresh sighting the next wait needs (decision 30).
     const isStale =
       lease.isReported === true ||
       lease.lastSeenAt === undefined ||
-      now - lease.lastSeenAt >= FIXER_HEARTBEAT_REFRESH_MS;
+      now - lease.lastSeenAt >= FIXER_HEARTBEAT_REFRESH_MS ||
+      (lease.waitedAt ?? -Infinity) >= lease.lastSeenAt;
     // The SAME object when nothing changes, so a caller can tell whether
     // there is anything to write.
     return isStale && isOwnedBy(lease, sessionId)
@@ -653,6 +677,21 @@ export function withAddedFiles(
 function isOwnedBy(lease: FixerLease, sessionId: string): boolean {
   const manifestId = lease.owner.slice(lease.owner.indexOf(':') + 1);
   return manifestId === sessionId || manifestId.startsWith(`${sessionId}-`);
+}
+
+/**
+ * Stamp the named owner's lease as waited on at `now` (decision 30). Only
+ * `waitedAt` moves: the heartbeat and `deferrals` are left alone, so the wait
+ * neither refreshes the lease nor charges the deferral cap.
+ */
+export function withWait(
+  leases: readonly FixerLease[],
+  owner: string,
+  now: number,
+): FixerLease[] {
+  return leases.map((lease) =>
+    lease.owner === owner ? { ...lease, waitedAt: now } : lease,
+  );
 }
 
 /**
