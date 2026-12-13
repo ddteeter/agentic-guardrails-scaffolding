@@ -153,6 +153,22 @@ describe('judgeAddOnlyGrant: a grant a second loop withdrew (decision 34)', () =
     expect(verdict).toEqual({ kind: 'not-applicable', path: 'src/new.ts' });
   });
 
+  it.each([
+    [
+      'a refactorer type with no identity shown',
+      { agentType: 'guardrail-refactorer' },
+    ],
+    ['an identity of another agent type', { agentId: 'r', agentType: 'other' }],
+    ['an identity with no agent type', { agentId: 'r' }],
+  ])('says nothing of it to %s', async (_name, input: HookInput) => {
+    const verdict = await judgeAddOnlyGrant(
+      request(input),
+      [target('src/new.ts')],
+      [twoLoops()],
+    );
+    expect(verdict).toEqual({ kind: 'not-applicable', path: 'src/new.ts' });
+  });
+
   it('says nothing of it when the one loop open is not structural', async () => {
     const verdict = await judgeAddOnlyGrant(
       request(refactorer),

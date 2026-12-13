@@ -5697,6 +5697,23 @@ function inSession(over: CliDependencies): CliDependencies {
 }
 
 /**
+A `git commit` through a shell tool that reports no session.
+*/
+function sessionless(over: CliDependencies): CliDependencies {
+  return {
+    ...over,
+    readStdin: () =>
+      Promise.resolve(
+        JSON.stringify({
+          cwd: root,
+          tool_name: 'bash',
+          tool_input: { command: 'git commit -m x' },
+        }),
+      ),
+  };
+}
+
+/**
 A clone beside one other finding: the block the refactorer is sequenced for.
 */
 const MIXED = ['fallow/code-duplication', 'no-console'];
@@ -5988,6 +6005,48 @@ describe('the commit rung stands down while a fixer of this session works (decis
     expect(errors.join('')).toContain('src/foo.ts:1 [no-console] x');
     expect(errors.join('')).not.toContain('End your turn');
     expect(loadLeases(stateDirectory(root))[0]?.waitedAt).toBeUndefined();
+  });
+
+  it('never waits for a call with no session, even on a lease whose id reads like one', async () => {
+    holdLeases(
+      seenWorkingStopLease({
+        owner: 'commit:undefined-commit',
+        manifestPath: '.guardrails/state/undefined-commit.last.json',
+        files: ['src/elsewhere.ts'],
+      }),
+    );
+
+    const reason = await denialOf(sessionless(blockedBy('no-console')));
+
+    expect(reason).not.toContain('End your turn');
+    expect(reason).toContain('Spawn the guardrail-fixer subagent');
+    expect(loadLeases(stateDirectory(root))[0]?.waitedAt).toBeUndefined();
+  });
+
+  it('says the fixer given this very manifest is still working when the gate finds its own claim', async () => {
+    await denialOf(inSession(blockedBy(...MIXED)));
+    const directory = stateDirectory(root);
+    // The loop a session-less call is "unchanged" against: the same findings.
+    writeFileSync(
+      path.join(directory, 'nosession-commit.structural.json'),
+      readFileSync(path.join(directory, 'sid-commit.structural.json'), 'utf8'),
+    );
+    const manifestPath = '.guardrails/state/nosession-commit.last.json';
+    holdLeases(
+      seenWorkingStopLease({
+        owner: 'commit:nosession-commit',
+        manifestPath,
+        fixerAgent: 'guardrail-refactorer',
+      }),
+    );
+
+    const reason = await denialOf(sessionless(blockedBy(...MIXED)));
+
+    expect(reason).toContain(
+      `The guardrail-refactorer given ${manifestPath} is still working on ` +
+        `it. Do NOT read it, do NOT spawn another fixer`,
+    );
+    expect(reason).not.toContain('do NOT spawn a fixer yet');
   });
 
   it('reports the wait and allows under enforcement: warn', async () => {
