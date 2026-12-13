@@ -134,6 +134,9 @@ Undo your edits to the manifest's files before you hand back. What you
 created or added outside the manifest stays: the grant lets you add, not
 take back. Name it in the report, and the main agent decides.
 
+Run your check line last even when you hand back; it is what tells the gate
+you have stopped.
+
 ## Still forbidden
 
 The same hook that confines the fixers confines you. **Never**:

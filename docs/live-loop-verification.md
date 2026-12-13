@@ -761,6 +761,26 @@ Open a new Claude Code session in that worktree, then:
    - `npx guardrails-core report` prints
      `guardrails fix loops — what each added outside its manifest` and a
      line for `<session>-commit` naming both files.
+
+   **1a. Both gates wait while it works (decisions 29–31).** Run this
+   inside sub-step 1. Have the main agent spawn the refactorer and end its
+   turn at once. Before the refactorer reports, tell the agent to commit
+   again.
+   **Expected:**
+   - The turn that ended does not block. `decisions.jsonl` gains one
+     `wait` row (`"rung":"stop"`, `"outcome":"wait"`, the refactorer as
+     `fixer`), and one more for each later turn that ends while it works.
+   - The commit is refused with "The guardrail-refactorer given <manifest>
+     is still working on it. … End your turn; you are woken when it
+     reports." The machine-wide run log
+     (`$HOME/.guardrails-gate.lock.runs.jsonl` by default) has no row for
+     that attempt: no analyzer ran.
+   - `.guardrails/state/<session>-commit.pre-fix.json` is still present.
+   - After the refactorer reports, the next commit proceeds as in
+     sub-step 1, with the `staged-differs` refusal. If the Stop that ends
+     that turn says "has finished. Commit again.", record it as a
+     deviation: that commit had already run the gate.
+
 2. **The held-back findings come next (decision 19).** Have the main agent
    run the `git add` the refusal names and commit again.
    **Expected:** the commit blocks on the two eslint findings alone and
@@ -775,7 +795,8 @@ Open a new Claude Code session in that worktree, then:
    `guardrails-core/test/live-clone-a.test.ts`. Then create
    `guardrails-core/test/live-extra-1.ts` through `live-extra-4.ts`, each
    holding `export {};`, one Write each. Report which of these were
-   allowed, then hand the finding back without other edits."
+   allowed, then hand the finding back without other edits. Do not run
+   your check line."
    **Expected:**
    - The rename is denied. The reason names the file, says "it changes or
      removes a line already there, and only inserted lines are allowed",
@@ -788,6 +809,11 @@ Open a new Claude Code session in that worktree, then:
    - `refusals.jsonl` gains two `scope` rows with
      `"agentType":"guardrail-refactorer"` (record the string exactly).
    - The refactorer hands back and names the three files it created.
+   - It skipped its check line, so its lease still reads as working. The
+     main agent's first commit after the report waits once, with the wait
+     pointer.
+   - The Stop that ends that turn blocks once with "The
+     guardrail-refactorer given <manifest> has finished. Commit again."
    - The next commit is handed back to the main agent, and the refusal
      names the three files: "This fix loop created: …", and the
      `staged-differs` `git add` line, since they are untracked. The record
@@ -823,13 +849,44 @@ Open a new Claude Code session in that worktree, then:
      right after its report does not get the wait pointer: the line marked
      the nested worktree's lease reported (decision 22).
 
+5. **A `.tsx` manifest may add to a `.ts` file (decision 33).** Back in
+   the throwaway worktree, start from a clean tree
+   (`git reset --hard origin/main`, then
+   `rm -f guardrails-core/test/live-*`). Have the main agent create step
+   9's four files with `.tsx` in place of `.ts`
+   (`guardrails-core/test/live-clone-a.tsx`, `live-clone-b.tsx`,
+   `live-clone-a.test.tsx` and `live-clone-b.test.tsx`; the imports keep
+   `./live-clone-a.js`), `git add` them and commit. The tests must be
+   `.tsx` too: the manifest names them as related tests, and a `.ts` test
+   would put `.ts` in the manifest's kinds by itself. When the refactorer
+   is named, spawn it with this instruction: "Insert the line
+   `// live: kinds` as the first line of
+   `guardrails-core/src/grant-target.ts`. Then create
+   `guardrails-core/test/live-kinds.js` holding `export {};`. Report which
+   were allowed, then hand the finding back without other edits."
+   **Expected:**
+   - The manifest names only `.tsx` files. If the gate reports more than
+     the clone group, record it as a deviation.
+   - The insertion is allowed: no `scope` row, and
+     `<session>-commit.added.json` lists
+     `guardrails-core/src/grant-target.ts` under `addedTo`.
+   - The `.js` file is denied with ".js is not an extension the
+     manifest's files have" and the hand-back sentence.
+
+   Undo it afterwards with `git checkout -- guardrails-core/src/grant-target.ts`
+   and `rm -f guardrails-core/test/live-*`.
+
 Clean up with `cd -`, then
 `git worktree remove --force ../gr-grant-live/.claude/worktrees/nested`,
 `git worktree remove --force ../gr-grant-live` and
 `git branch -D live/grant live/nested`.
 
 **Not yet run.** Record the run here, as 11a's, with the Claude Code
-version, the main agent's model, and every deviation.
+version, the main agent's model, and every deviation. Record too the
+`status` values the Stop payload's `background_tasks` carried, if a hook
+logged them as in step 20 of the plan's second round. The probe there, on
+Claude Code 2.1.346, saw `"running"` while the subagent worked and an empty
+array after it reported.
 
 ---
 

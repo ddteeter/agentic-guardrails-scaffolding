@@ -28,6 +28,13 @@ insert lines into existing files, and nothing else: a line already there
 outside the manifest stays the main agent's. The gate lists what it added,
 and a commit is refused until those files are staged.
 
+**Both gates wait while a fixer works (#287).** Claude Code runs subagents in
+the background, so a turn can end, and a commit be retried, while a fixer is
+still editing. Stop now lets that turn end unchecked, and a commit is refused
+with "End your turn; you are woken when it reports." before any analyzer
+runs. Every fixer prompt says to run its check line last, even when it hands
+back: that line is what tells the gate it has stopped.
+
 ## Behaviour that changed
 
 - **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
@@ -199,15 +206,46 @@ and a commit is refused until those files are staged.
   and a spent ladder hands back the same way. The findings held behind it
   then go to a fixer from attempt 1. A git hook's block has no session, so
   it names the refactorer and never hands back.
-- **A commit retried while the refactorer is still at work** is told to wait
-  for it, and is not handed back, when that refactorer was given this
-  manifest and was seen in the last 5 minutes. The wait ends when the
-  refactorer runs its `fixer-check` line, which it does just before it
-  reports, so a retry after its report gets the hand-back at once. Any fixer
-  that runs its line ends a Stop's wait on it the same way. A fixer that
-  skips the line still reads as working for 5 minutes after its last tool
-  call. Only a host that reports agent identity records either; elsewhere an
-  unchanged manifest always reads as "changed nothing".
+- **Both gates stand down while a fixer of the session is at work.** This
+  holds for every fixer type, not only the refactorer.
+  - **Stop, on Claude Code.** While the Stop payload's `background_tasks`
+    lists a `subagent` entry whose `agent_type` is a fixer, the turn ends
+    unchecked: no verify, no manifest write, no attempt charged, no marker
+    opened or removed, no lease change, no clean-tree fingerprint and no
+    run-log row. Nothing is printed; the main agent is woken when the fixer
+    reports. A payload with no `background_tasks` stands down the same way
+    while a session lease's fixer has been seen working inside the lease's
+    30 minutes.
+  - **Stop, after the fixer reports.** A `background_tasks` that is present
+    and lists no fixer says every fixer has finished, so the session's
+    leases are marked reported. If a commit was told to wait on one of them
+    and that loop is still open, the Stop blocks once with "The <fixer>
+    given <manifest> has finished. Commit again."; otherwise the gate runs
+    as before.
+  - **Commit.** A `git commit` from a session that owns a lease, on either
+    rung, whose fixer is seen working is refused before the gate runs: "The
+    <fixer> given <manifest> is still working on it. … End your turn; you
+    are woken when it reports." No analyzer runs, and no manifest, marker,
+    clone record, loop state or lease claim moves; the lease only records
+    the wait. The git hook, which has no session, never waits. Under
+    `enforcement: warn` the message goes to stderr and the commit proceeds.
+  - **The bound.** A fixer reads as working for 5 minutes after its last
+    tool call, until it runs its `fixer-check` line, which ends the window
+    at once. Each repeat commit wait needs a fresh sighting: a retry with no
+    fixer tool call since the last wait gets the gate, which hands an
+    unchanged duplication manifest back to the main agent. No wait is given more than 30 minutes
+    after the block that granted the lease, and neither stand-down charges
+    the lease's one deferral.
+  - **Codex and Copilot.** Their Stop never stands down, and the earlier
+    overlap rules apply. Their commit waits only where the host reports
+    agent identity, since only then is a fixer seen working. Codex is
+    inferred to run subagents in the foreground; if Codex or Copilot runs
+    one in the background, the overlap stays there.
+  - Before, a retried commit was told to wait only when its manifest was
+    unchanged, and a refactorer mid-edit had usually moved the clone groups,
+    so the block named the refactorer again and erased its heartbeat. A
+    turn that ended mid-fix re-laddered the Stop loop under its own fixer,
+    or closed it and took the fixer's check line with it.
 - **Copilot sends duplication findings to the main agent.** No refactorer is
   generated for Copilot, and under `--dialect=copilot` the first block is
   already the hand-back.
@@ -221,6 +259,12 @@ and a commit is refused until those files are staged.
   `guardrails report` prints one line per rung for them:
   `sequenced  N  (blocks that held K other finding(s) back for a later attempt)`.
   Rows from before this release still read.
+- **A new decision outcome, `wait`.** A Stop that stood down for a fixer at
+  work, or said once that it had finished, writes one `decisions.jsonl` row
+  with `outcome: "wait"`, no findings and attempt 0. `guardrails report`
+  counts them per rung on a `waited` line, outside the delegation share. An
+  older toolkit's report drops `wait` rows. The commit rung's stand-down
+  writes no row.
 - **The add-only grant.** While a session's only open fix loop is one
   manifest of duplication findings, the scope-check hook lets the
   refactorer edit outside that manifest under three rules:
@@ -237,7 +281,9 @@ and a commit is refused until those files are staged.
     policy files, so an extraction across packages goes to the main agent;
     a path under a dot-directory, `node_modules`, `__mocks__` or
     `__snapshots__`; a `.d.ts`; an extension the manifest's files do not
-    use; a config or test-setup name; a new name that shadows a module
+    use, where `.ts` and `.tsx` count as one kind, as do `.js` and `.jsx`,
+    and every other extension only matches itself; a config or test-setup
+    name; a new name that shadows a module
     already there; a git-ignored path; a path outside the loop's checkout
     or through a link.
   - Every denial is a `scope` row in `refusals.jsonl`, and its reason ends:
@@ -256,7 +302,10 @@ and a commit is refused until those files are staged.
     this way and is denied.
   - A session with a Stop loop and a commit loop open together, or a
     manifest that also holds other findings, gets no grant: the refactorer
-    hands back.
+    hands back. When a second loop is what withdrew the grant, a refactorer
+    named as above is now told so: its denial says "another fix loop is
+    open in this checkout", names the open manifests, and ends with the
+    hand-back sentence. Before, it got the plain scope-lock denial.
   - The refactorer's prompt says the same, and the `removing-duplication`
     guidance says the refactorer may create the new home.
 - **`<manifestId>.added.json`** in the state directory records what a loop
@@ -301,7 +350,8 @@ from` naming the copy's file as a gained dependency, so a copy replaced
   by a re-export of the other is resolved, not `clone-reshaped`. A bare
   `export { … }` is not.
 - **For a direct caller of the library:** `toGateConfig(config, dialect)`
-  now takes the dialect as a required second argument.
+  now takes the dialect as a required second argument. `GateOutcome` gains
+  `'wait'`, and `StopGateOptions` gains an optional `fixersInFlight`.
 
 ## What to wire
 
@@ -317,6 +367,9 @@ from` naming the copy's file as a gained dependency, so a copy replaced
 - The same run updates the refactorer's prompt for the add-only grant. A
   refactorer file left at the old prompt still works, but it is told it
   may not create a module and hands back instead.
+- The same run tells every fixer to run its check line last. A fixer file
+  left at the old prompt that skips the line on a hand-back holds both gates
+  for 5 minutes after its last call.
 - Start a fresh session afterwards: hooks and agents load at session start.
 - If your fixers need an MCP tool, ask the developer to add it to
   `fixerTools` with a reason, then re-run `init --apply` so the fixer files

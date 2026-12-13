@@ -471,3 +471,41 @@ describe('guardrail-refactorer — the structural fixer’s contract (#287)', ()
     expect(source).toContain('model: sonnet\n');
   });
 });
+
+/**
+ * The check line is the signal that a fixer has stopped (decision 22): a
+ * fixer-attributed `fixer-check` call marks the session's leases reported,
+ * and both gates stand down while a lease reads as working (decisions 29–31).
+ * A fixer that hands back without it holds the gates for up to five minutes,
+ * so every prompt says to run it last, hand-back or not. Copilot reports no
+ * identity, so its copies do not claim the line does that there.
+ */
+const STOPPED_SIGNAL =
+  'Run your check line last even when you hand back; it is what tells the ' +
+  'gate you have stopped.';
+
+describe('fixer agents — the check line says the fixer stopped (#287, decision 22)', () => {
+  it.each(AGENTS)('tells %s to run it last, even on a hand-back', (name) => {
+    expect(paragraphs(agentSource(name)).join('\n')).toContain(STOPPED_SIGNAL);
+  });
+
+  it.each(AGENTS)('ships it to the Codex %s', (name) => {
+    const codex = generatedAgent(
+      'guardrails-core',
+      'templates',
+      'codex',
+      'agents',
+      `${name}.toml`,
+    ).replaceAll(/\s+/g, ' ');
+    expect(codex).toContain(STOPPED_SIGNAL);
+  });
+
+  it.each(COPILOT_AGENTS)('keeps it out of the Copilot %s', (name) => {
+    const copilot = generatedAgent(
+      '.github',
+      'agents',
+      `${name}.agent.md`,
+    ).replaceAll(/\s+/g, ' ');
+    expect(copilot).not.toContain('tells the gate you have stopped');
+  });
+});
