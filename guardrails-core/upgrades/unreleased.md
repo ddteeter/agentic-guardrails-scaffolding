@@ -22,11 +22,25 @@ names a new agent, `guardrail-refactorer`, whose job is to remove a copy. The
 block's other findings wait for a later attempt. If the refactorer leaves the
 duplication unchanged, the next block hands it to the main agent.
 
+**The refactorer may add outside its manifest (#287).** To give the shared
+code a home it may create up to 3 source or test files per fix loop and
+insert lines into existing files, and nothing else: a line already there
+outside the manifest stays the main agent's. The gate lists what it added,
+and a commit is refused until those files are staged.
+
+**Both gates wait while a fixer works (#287).** Claude Code runs subagents in
+the background, so a turn can end, and a commit be retried, while a fixer is
+still editing. Stop now lets that turn end unchecked, and a commit is refused
+with "End your turn; you are woken when it reports." before any analyzer
+runs. Every fixer prompt says to run its check line last, even when it hands
+back: that line is what tells the gate it has stopped.
+
 ## Behaviour that changed
 
 - **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
-  The argument is the manifest path as a pointer prints it,
-  `.guardrails/state/<id>.last.json`, resolved against the git root.
+  The argument is the manifest path as a pointer prints it: either
+  `.guardrails/state/<id>.last.json`, resolved against the git root, or,
+  in the refactorer's line, the manifest's absolute path (below).
   - It re-runs `eslint`, `tsc`, every analyzer the manifest names, and, when
     a clone record exists for the manifest, `dupes` with the clone evidence
     check. It runs at the manifest's own rung, over the manifest's files and
@@ -38,9 +52,16 @@ duplication unchanged, the next block hands it to the main agent.
     lines, then `not re-checked here: <rule ×n, …>` for findings whose tool
     did not run. A finding is matched by file and rule, so one that moved to
     another line is still there, not new.
-  - Exit codes: **0** when both lists are empty, **1** when either is not,
-    **2** when the argument is missing, is not a manifest in this checkout's
-    state directory, or cannot be read.
+  - Each analyzer that gave no verdict, because it failed, was killed, or
+    is required and could not start, prints its own line after the header:
+    `analyzer failed: <message>`. Those findings are filed on
+    `package.json`, which the lists' filter would otherwise drop, so a
+    crashed analyzer no longer reads as a clean check. This holds for every
+    fixer.
+  - Exit codes: **0** when both lists are empty and no analyzer failed,
+    **1** when either list is not empty or an analyzer failed, **2** when
+    the argument is missing, is not a manifest in a checkout's state
+    directory, or cannot be read.
   - It writes nothing: no manifest, marker, lease, decision row, run-log row,
     clone record or remembered base. It is not the gate. An empty result is
     not "done"; the gate's re-verify still decides, mutation testing
@@ -59,7 +80,8 @@ duplication unchanged, the next block hands it to the main agent.
 - **A confined fixer gets four shell commands.** The scope-check hook allows
   a confined caller's shell call only when its command is exactly the
   `fixer-check` line for one of the session's open manifests in the caller's
-  own checkout, or one of the read commands below. Anything else, including
+  own checkout, the refactorer's absolute line for one in that checkout or
+  a worktree nested in it, or one of the read commands below. Anything else, including
   the same line with a `cd`, a pipe, an extra flag, other quoting or other
   spacing, is denied with "Fixer capability-lock…" and the lines it may run,
   and logged as a `capability` row in `.guardrails/state/refusals.jsonl`. MCP
@@ -161,9 +183,8 @@ duplication unchanged, the next block hands it to the main agent.
     is optional for the fixers. It reports what it added, moved and removed,
     and the check's result.
   - It hands the finding back when the similarity is accidental, or when
-    the fix needs a file outside the manifest. In this release it cannot
-    create a module, so where the manifest allows it the copy goes by one
-    site calling the other.
+    the fix must change a line already there outside the manifest. Outside
+    the manifest it may only add (the add-only grant, below).
 - **New config key: `structuralFixer`**, default `guardrail-refactorer`, set
   like `thoroughFixer`. The scope-lock knows the agent by its built-in name,
   so a renamed refactorer is not confined, as a renamed fixer is not.
@@ -185,15 +206,46 @@ duplication unchanged, the next block hands it to the main agent.
   and a spent ladder hands back the same way. The findings held behind it
   then go to a fixer from attempt 1. A git hook's block has no session, so
   it names the refactorer and never hands back.
-- **A commit retried while the refactorer is still at work** is told to wait
-  for it, and is not handed back, when that refactorer was given this
-  manifest and was seen in the last 5 minutes. The wait ends when the
-  refactorer runs its `fixer-check` line, which it does just before it
-  reports, so a retry after its report gets the hand-back at once. Any fixer
-  that runs its line ends a Stop's wait on it the same way. A fixer that
-  skips the line still reads as working for 5 minutes after its last tool
-  call. Only a host that reports agent identity records either; elsewhere an
-  unchanged manifest always reads as "changed nothing".
+- **Both gates stand down while a fixer of the session is at work.** This
+  holds for every fixer type, not only the refactorer.
+  - **Stop, on Claude Code.** While the Stop payload's `background_tasks`
+    lists a `subagent` entry whose `agent_type` is a fixer, the turn ends
+    unchecked: no verify, no manifest write, no attempt charged, no marker
+    opened or removed, no lease change, no clean-tree fingerprint and no
+    run-log row. Nothing is printed; the main agent is woken when the fixer
+    reports. A payload with no `background_tasks` stands down the same way
+    while a session lease's fixer has been seen working inside the lease's
+    30 minutes.
+  - **Stop, after the fixer reports.** A `background_tasks` that is present
+    and lists no fixer says every fixer has finished, so the session's
+    leases are marked reported. If a commit was told to wait on one of them
+    and that loop is still open, the Stop blocks once with "The <fixer>
+    given <manifest> has finished. Commit again."; otherwise the gate runs
+    as before.
+  - **Commit.** A `git commit` from a session that owns a lease, on either
+    rung, whose fixer is seen working is refused before the gate runs: "The
+    <fixer> given <manifest> is still working on it. … End your turn; you
+    are woken when it reports." No analyzer runs, and no manifest, marker,
+    clone record, loop state or lease claim moves; the lease only records
+    the wait. The git hook, which has no session, never waits. Under
+    `enforcement: warn` the message goes to stderr and the commit proceeds.
+  - **The bound.** A fixer reads as working for 5 minutes after its last
+    tool call, until it runs its `fixer-check` line, which ends the window
+    at once. Each repeat commit wait needs a fresh sighting: a retry with no
+    fixer tool call since the last wait gets the gate, which hands an
+    unchanged duplication manifest back to the main agent. No wait is given more than 30 minutes
+    after the block that granted the lease, and neither stand-down charges
+    the lease's one deferral.
+  - **Codex and Copilot.** Their Stop never stands down, and the earlier
+    overlap rules apply. Their commit waits only where the host reports
+    agent identity, since only then is a fixer seen working. Codex is
+    inferred to run subagents in the foreground; if Codex or Copilot runs
+    one in the background, the overlap stays there.
+  - Before, a retried commit was told to wait only when its manifest was
+    unchanged, and a refactorer mid-edit had usually moved the clone groups,
+    so the block named the refactorer again and erased its heartbeat. A
+    turn that ended mid-fix re-laddered the Stop loop under its own fixer,
+    or closed it and took the fixer's check line with it.
 - **Copilot sends duplication findings to the main agent.** No refactorer is
   generated for Copilot, and under `--dialect=copilot` the first block is
   already the hand-back.
@@ -207,8 +259,99 @@ duplication unchanged, the next block hands it to the main agent.
   `guardrails report` prints one line per rung for them:
   `sequenced  N  (blocks that held K other finding(s) back for a later attempt)`.
   Rows from before this release still read.
+- **A new decision outcome, `wait`.** A Stop that stood down for a fixer at
+  work, or said once that it had finished, writes one `decisions.jsonl` row
+  with `outcome: "wait"`, no findings and attempt 0. `guardrails report`
+  counts them per rung on a `waited` line, outside the delegation share. An
+  older toolkit's report drops `wait` rows. The commit rung's stand-down
+  writes no row.
+- **The add-only grant.** While a session's only open fix loop is one
+  manifest of duplication findings, the scope-check hook lets the
+  refactorer edit outside that manifest under three rules:
+  - It may create up to 3 source or test files per loop. The count is never
+    given back, even when a created file is deleted. A file it created is
+    fully editable until the loop ends.
+  - It may insert lines into an existing file. The whole file after the
+    edit must keep every line it had, in order: a changed, reordered or
+    removed line, a whitespace or line-ending change, or a Codex patch with
+    any `-` line is denied. So is an `Edit` whose `old_string` is not found
+    exactly once (without `replace_all`), and a Codex delete or move onto a
+    path.
+  - Nothing else. Denied whatever the count: `package.json` and the other
+    policy files, so an extraction across packages goes to the main agent;
+    a path under a dot-directory, `node_modules`, `__mocks__` or
+    `__snapshots__`; a `.d.ts`; an extension the manifest's files do not
+    use, where `.ts` and `.tsx` count as one kind, as do `.js` and `.jsx`,
+    and every other extension only matches itself; a config or test-setup
+    name; a new name that shadows a module
+    already there; a git-ignored path; a path outside the loop's checkout
+    or through a link.
+  - Every denial is a `scope` row in `refusals.jsonl`, and its reason ends:
+    "Changing existing code outside the manifest is the main agent's call,
+    because it affects callers the manifest does not know: leave it, and
+    report it as a hand-back." Allowed edits still pass the suppression lock.
+  - It is granted only to an `agentType` of exactly `guardrail-refactorer`
+    or `guardrails-plugin:guardrail-refactorer`. Another
+    `<namespace>:guardrail-refactorer` is still confined and gets no grant;
+    the fixers get none. Where the host has not reported identity (Codex
+    and Copilot until the session shows one), the manifest alone decides.
+  - Each probe fails closed: an unreadable record or state directory, a
+    `git check-ignore` that does not answer exactly "not ignored", or a
+    path that reaches the checkout through a symlink is denied. On macOS a
+    path written through `/var` rather than `/private/var` fails to match
+    this way and is denied.
+  - A session with a Stop loop and a commit loop open together, or a
+    manifest that also holds other findings, gets no grant: the refactorer
+    hands back. When a second loop is what withdrew the grant, a refactorer
+    named as above is now told so: its denial says "another fix loop is
+    open in this checkout", names the open manifests, and ends with the
+    hand-back sentence. Before, it got the plain scope-lock denial.
+  - The refactorer's prompt says the same, and the `removing-duplication`
+    guidance says the refactorer may create the new home.
+- **`<manifestId>.added.json`** in the state directory records what a loop
+  created and added lines to, and whether the loop is closed. A pass, a
+  clean Stop and a hand-back close it; the next loop starts a fresh one,
+  and a closed record grants nothing. The 7-day sweep removes it. An
+  unreadable record is never overwritten.
+- **The gate lists what the loop added.** Every blocking pointer of that
+  manifest ends with "This fix loop created: …; added lines to: …" for the
+  files that still exist, and the lease covers the created files.
+  `guardrails report` gains a section, "guardrails fix loops — what each
+  added outside its manifest", one line per record.
+- **A new `guardrails/staged-differs` case.** At the commit rung, a file the
+  open record lists that is untracked or differs from the index blocks the
+  commit, and the refusal's `git add` line names it. Before, a commit could
+  land without the module the refactorer created.
+- **The refactorer's `fixer-check` line names the manifest by its absolute
+  path**, at Stop and at commit, so it runs from the checkout the session
+  started in when the loop is in a nested worktree. The line is printed
+  only for a POSIX path whose every character is in `[A-Za-z0-9_./-]`; a
+  path with a space, `:` or `\`, such as a Windows path, gets no line, and
+  the refactorer reports that no line was passed. The command finds the
+  manifest's own checkout and runs that checkout's install, passing its
+  exit code through; a checkout with no install exits 2. The fixers keep
+  the relative line. The absolute line for a manifest of the caller's own
+  checkout, denied before, is now allowed.
+- **`fixer-check` covers what the loop added.** The files the open record
+  lists join the files it judges, and once the loop has added any, knip and
+  dependency-cruiser run too, at the repository's own modes.
+- **Limit: from the parent checkout, `search` and `list` do not see a
+  nested worktree's files**, because they run git in the caller's
+  checkout. `read` by full path still works, and the refactorer's prompt
+  says so.
+- **Limit: the grant cannot take back what it added.** A line inserted
+  outside the manifest is an existing line once written, so a refactorer
+  that hands back leaves it, and names it in its report.
+- **The spawn pointers no longer say a new module is the main agent's to
+  create.** The refactorer may create it now.
+- **A re-export is a dependency on the copy (#321).** The clone evidence
+  check counts `export { … } from`, `export * from` and `export * as ns
+from` naming the copy's file as a gained dependency, so a copy replaced
+  by a re-export of the other is resolved, not `clone-reshaped`. A bare
+  `export { … }` is not.
 - **For a direct caller of the library:** `toGateConfig(config, dialect)`
-  now takes the dialect as a required second argument.
+  now takes the dialect as a required second argument. `GateOutcome` gains
+  `'wait'`, and `StopGateOptions` gains an optional `fixersInFlight`.
 
 ## What to wire
 
@@ -221,6 +364,12 @@ duplication unchanged, the next block hands it to the main agent.
   `.codex/agents/guardrail-refactorer.toml`. Until it does, a pointer names
   an agent that is not there; the main agent cannot spawn it, and the next
   block hands the finding back to the main agent.
+- The same run updates the refactorer's prompt for the add-only grant. A
+  refactorer file left at the old prompt still works, but it is told it
+  may not create a module and hands back instead.
+- The same run tells every fixer to run its check line last. A fixer file
+  left at the old prompt that skips the line on a hand-back holds both gates
+  for 5 minutes after its last call.
 - Start a fresh session afterwards: hooks and agents load at session start.
 - If your fixers need an MCP tool, ask the developer to add it to
   `fixerTools` with a reason, then re-run `init --apply` so the fixer files

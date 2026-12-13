@@ -37,6 +37,7 @@ const OUTCOMES: ReadonlySet<unknown> = new Set<GateOutcome>([
   'delegate',
   'escalate',
   'release',
+  'wait',
 ]);
 
 /**
@@ -121,6 +122,12 @@ interface RungSummary {
   escalate: number;
   release: number;
   /**
+   * Firings that stood down for a fixer of the session still at work, or said
+   * once that it had finished (decision 29). Neither verified anything, so
+   * neither is a block the delegation share counts.
+   */
+  wait: number;
+  /**
   `delegate + escalate` — the decisions that actually stopped the agent.
   */
   blocking: number;
@@ -173,6 +180,7 @@ function emptyRung(rung: string): RungSummary {
     delegate: 0,
     escalate: 0,
     release: 0,
+    wait: 0,
     blocking: 0,
     delegationShare: undefined,
     regressionEscalations: 0,
@@ -284,7 +292,21 @@ function rungLines(rung: RungSummary): string[] {
       `(manifest unchanged since the previous block)`,
     `  clean               ${rung.clean}  (released ${rung.release})`,
     ...sequencedLines(rung),
+    ...waitLines(rung),
   ];
+}
+
+/**
+ * The firings a rung stood down for a fixer in flight (decision 29). Nothing
+ * for a rung that never waited, so a log without them reads as it did.
+ */
+function waitLines(rung: RungSummary): string[] {
+  return rung.wait === 0
+    ? []
+    : [
+        `  waited              ${rung.wait}  (firings that stood down for a ` +
+          `fixer of the session still at work, or said it had finished)`,
+      ];
 }
 
 /**

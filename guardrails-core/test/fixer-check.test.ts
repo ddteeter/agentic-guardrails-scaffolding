@@ -23,6 +23,7 @@ import type { StackPack } from '../src/packs/pack.js';
 import type { Rung } from '../src/verify/analyzer-policy.js';
 import type { Analyzer } from '../src/verify/index.js';
 import type { Violation } from '../src/violation.js';
+import { saveLoopAdditions, stateDirectory } from '../src/state-store.js';
 
 let repoRoot: string;
 
@@ -53,6 +54,14 @@ interface Tools {
   knip?: string;
   fallow?: string;
   git?: Readonly<Record<string, string>>;
+  /**
+  Tools that exit 2 having printed nothing parseable.
+  */
+  failing?: readonly string[];
+  /**
+  Tools that cannot be started.
+  */
+  missing?: readonly string[];
 }
 
 interface Call {
@@ -92,7 +101,19 @@ function gitAnswer(tools: Tools, args: readonly string[]): string {
   return tools.git?.[line] ?? '';
 }
 
-function toolAnswer(tools: Tools, command: string): string {
+/**
+ * A project with no references: what `tsc --showConfig` answers after a
+ * clean run. Without it a clean tsc reads as a failed one (decision 19 made
+ * that visible).
+ */
+const SHOWN_CONFIG = JSON.stringify({ compilerOptions: {} });
+
+function toolAnswer(
+  tools: Tools,
+  command: string,
+  args: readonly string[],
+): string {
+  if (command === 'tsc' && args.includes('--showConfig')) return SHOWN_CONFIG;
   if (command === 'eslint') return eslintReport(tools.eslint ?? []);
   if (command === 'tsc') return (tools.tsc ?? []).join('\n');
   if (command === 'knip') return tools.knip ?? '';
@@ -104,9 +125,22 @@ function fakeExec(tools: Tools = {}): { exec: Exec; calls: Call[] } {
   const calls: Call[] = [];
   const exec: Exec = (command, args) => {
     calls.push({ command, args });
+    if (tools.failing?.includes(command) === true) {
+      return Promise.resolve({ stdout: '', stderr: '', code: 2 });
+    }
+    if (tools.missing?.includes(command) === true) {
+      return Promise.resolve({
+        stdout: '',
+        stderr: '',
+        code: 1,
+        spawnFailed: true,
+      });
+    }
     return Promise.resolve(
       ok(
-        command === 'git' ? gitAnswer(tools, args) : toolAnswer(tools, command),
+        command === 'git'
+          ? gitAnswer(tools, args)
+          : toolAnswer(tools, command, args),
       ),
     );
   };
@@ -821,5 +855,242 @@ describe('the clone evidence check', () => {
     expect(
       calls.some((call) => call.args.join(' ').startsWith('hash-object')),
     ).toBe(false);
+  });
+});
+
+/**
+ * What the refactorer added under the add-only grant (#287), as the loop's
+ * record beside the manifest holds it.
+ */
+function recordAdditions(additions: {
+  created?: string[];
+  addedTo?: string[];
+  isClosed?: boolean;
+}): void {
+  saveLoopAdditions(stateDirectory(repoRoot), 'session-1-commit', {
+    created: additions.created ?? [],
+    addedTo: additions.addedTo ?? [],
+    isClosed: additions.isClosed ?? false,
+  });
+}
+
+const CLONE_MANIFEST = [
+  violation('src/a.ts', 1, 'fallow/code-duplication', 'dupes'),
+  violation('src/b.ts', 1, 'fallow/code-duplication', 'dupes'),
+];
+
+describe('the files a refactorer added (#287)', () => {
+  it('lists a new error in a created file as new since the manifest', async () => {
+    recordAdditions({ created: ['src/shared.ts'] });
+    const { exec } = fakeExec({ tsc: [tscError('src/shared.ts', 3)] });
+
+    const report = await check({ manifest: CLONE_MANIFEST }, exec);
+
+    expect(lines(report.introduced)).toEqual(['src/shared.ts:3 TS2304']);
+  });
+
+  it('lists a new error in a file it added lines to', async () => {
+    recordAdditions({ addedTo: ['src/util.ts'] });
+    const { exec } = fakeExec({ tsc: [tscError('src/util.ts', 7)] });
+
+    const report = await check({ manifest: CLONE_MANIFEST }, exec);
+
+    expect(lines(report.introduced)).toEqual(['src/util.ts:7 TS2304']);
+  });
+
+  it('still hides an error in a file it did not touch', async () => {
+    recordAdditions({ created: ['src/shared.ts'] });
+    const { exec } = fakeExec({ tsc: [tscError('src/other.ts', 3)] });
+
+    const report = await check({ manifest: CLONE_MANIFEST }, exec);
+
+    expect(report.introduced).toEqual([]);
+    expect(report.text).not.toContain('src/other.ts');
+  });
+
+  it('judges the added files as they are on disk', async () => {
+    recordAdditions({ created: ['src/shared.ts'], addedTo: ['src/util.ts'] });
+    const runs: string[] = [];
+    const files: string[][] = [];
+    const { exec } = fakeExec();
+
+    await check(
+      {
+        manifest: CLONE_MANIFEST,
+        packs: [recordingPack(['eslint'], runs, files)],
+      },
+      exec,
+    );
+
+    expect(files).toEqual([
+      ['src/a.ts', 'src/b.ts', 'src/shared.ts', 'src/util.ts'],
+    ]);
+  });
+
+  it('runs knip and dependency-cruiser once the loop has added a file', async () => {
+    recordAdditions({ created: ['src/shared.ts'] });
+    const runs: string[] = [];
+    const { exec } = fakeExec();
+
+    const report = await check(
+      {
+        manifest: CLONE_MANIFEST,
+        packs: [
+          recordingPack(
+            ['eslint', 'tsc', 'knip', 'dependency-cruiser', 'stryker'],
+            runs,
+          ),
+        ],
+        analyzers: { stryker: 'required' },
+      },
+      exec,
+    );
+
+    expect(runs).toEqual(['eslint', 'tsc', 'knip', 'dependency-cruiser']);
+    expect(report.ran).toEqual(runs);
+  });
+
+  it('keeps knip and dependency-cruiser at the modes the repository set', async () => {
+    recordAdditions({ addedTo: ['src/util.ts'] });
+    const runs: string[] = [];
+    const { exec } = fakeExec();
+
+    await check(
+      {
+        manifest: CLONE_MANIFEST,
+        packs: [recordingPack(['eslint', 'knip', 'dependency-cruiser'], runs)],
+        analyzers: { knip: 'off' },
+      },
+      exec,
+    );
+
+    expect(runs).toEqual(['eslint', 'dependency-cruiser']);
+  });
+
+  it.each([
+    ['no record', undefined],
+    ['a record of nothing', {}],
+    ['a closed record', { created: ['src/shared.ts'], isClosed: true }],
+  ])(
+    'runs neither when the loop added nothing: %s',
+    async (_label, additions) => {
+      if (additions !== undefined) {
+        recordAdditions(additions);
+      }
+      const runs: string[] = [];
+      const { exec } = fakeExec();
+
+      await check(
+        {
+          manifest: CLONE_MANIFEST,
+          packs: [
+            recordingPack(['eslint', 'knip', 'dependency-cruiser'], runs),
+          ],
+        },
+        exec,
+      );
+
+      expect(runs).toEqual(['eslint']);
+    },
+  );
+
+  it('never spawns stryker, with a record or without', async () => {
+    recordAdditions({ created: ['src/shared.ts'] });
+    const { exec, calls } = fakeExec();
+
+    await check(
+      { manifest: CLONE_MANIFEST, analyzers: { stryker: 'required' } },
+      exec,
+    );
+
+    expect(spawned(calls)).not.toContain('stryker');
+    expect(spawned(calls)).toContain('knip');
+  });
+});
+
+describe('an analyzer that did not report (#287, decision 19)', () => {
+  it('prints it as failed before both lists, which stay empty, and fails the check', async () => {
+    const { exec } = fakeExec({ failing: ['knip'] });
+
+    const report = await check(
+      { manifest: [violation('src/dead.ts', 1, 'knip/files', 'knip')] },
+      exec,
+    );
+
+    expect(report.stillThere).toEqual([]);
+    expect(report.introduced).toEqual([]);
+    expect(report.text.split('\n').slice(0, 4)).toEqual([
+      'guardrails fixer-check: ran eslint, tsc, knip',
+      'analyzer failed: knip exited with code 2 and produced no parseable ' +
+        'violations — it either did not complete cleanly (a bad config, a ' +
+        'crash, an unexpected flag) or reported only issue kinds this ' +
+        'adapter does not map. A …',
+      'still there (0):',
+      'new since the manifest (0):',
+    ]);
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('prints one line per failed analyzer, whatever files the manifest names', async () => {
+    const { exec } = fakeExec({ failing: ['tsc', 'knip'] });
+
+    const report = await check(
+      { manifest: [violation('src/dead.ts', 1, 'knip/files', 'knip')] },
+      exec,
+    );
+
+    const failed = report.text
+      .split('\n')
+      .filter((line) => line.startsWith('analyzer failed: '));
+    expect(failed.map((line) => line.split(' ', 3)[2])).toEqual([
+      'tsc',
+      'knip',
+    ]);
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('prints a required analyzer that could not be started', async () => {
+    const { exec } = fakeExec({ missing: ['knip'] });
+
+    const report = await check(
+      {
+        manifest: [violation('src/dead.ts', 1, 'knip/files', 'knip')],
+        analyzers: { knip: 'required' },
+      },
+      exec,
+    );
+
+    expect(report.text).toContain(
+      '\nanalyzer failed: knip could not be started — it is not installed',
+    );
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('prints no failed line on a clean run, which passes', async () => {
+    const { exec } = fakeExec();
+
+    const report = await check(
+      { manifest: [violation('src/a.ts', 2, 'TS2304', 'tsc')] },
+      exec,
+    );
+
+    expect(report.text).not.toContain('analyzer failed');
+    expect(report.isPassed).toBe(true);
+  });
+
+  it('fails a check that found something, with no analyzer failing', async () => {
+    const { exec } = fakeExec({ tsc: [tscError('src/a.ts', 2)] });
+
+    const still = await check(
+      { manifest: [violation('src/a.ts', 2, 'TS2304', 'tsc')] },
+      exec,
+    );
+    const added = await check(
+      { manifest: [violation('src/a.ts', 9, 'no-console', 'eslint')] },
+      exec,
+    );
+
+    expect(still.isPassed).toBe(false);
+    expect(added.isPassed).toBe(false);
   });
 });

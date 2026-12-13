@@ -5,6 +5,7 @@ import {
   fixerCheckLine,
   fixerCheckNote,
 } from '../src/fixer-check-line.js';
+import { parseFixerCommand } from '../src/fixer-command.js';
 
 const MANIFEST = '.guardrails/state/abc-commit.last.json';
 const LINE =
@@ -56,6 +57,49 @@ describe('fixerCheckLine', () => {
     ['a lookalike suffix', '.guardrails/state/abc-last.json'],
     ['a lookalike extension', '.guardrails/state/abc.last-json'],
   ])('has no line for %s', (_label, manifest) => {
+    expect(fixerCheckLine(manifest)).toBeUndefined();
+  });
+});
+
+/**
+A nested worktree's manifest, named by its absolute path (decision 11).
+*/
+const ABSOLUTE =
+  '/Users/dev/repo/.claude/worktrees/lane_1/.guardrails/state/abc-commit.last.json';
+
+describe('fixerCheckLine for an absolute path (decision 26)', () => {
+  it('carries a POSIX path, which the lexer reads back as the one argument', () => {
+    const line = fixerCheckLine(ABSOLUTE);
+    expect(line).toBe(
+      `npx --no-install guardrails-core fixer-check ${ABSOLUTE}`,
+    );
+    expect(parseFixerCommand(line ?? '')).toEqual({
+      command: 'fixer-check',
+      arguments: [ABSOLUTE],
+    });
+  });
+
+  it.each([
+    ['a Windows drive', String.raw`C:\repo\.guardrails\state\abc.last.json`],
+    ['a drive with forward slashes', 'C:/repo/.guardrails/state/abc.last.json'],
+    ['a UNC path', String.raw`\\server\share\.guardrails\state\abc.last.json`],
+    ['a leading backslash', String.raw`\repo\.guardrails\state\abc.last.json`],
+    [
+      'a backslash after a leading slash',
+      String.raw`/repo\.guardrails\state\abc.last.json`,
+    ],
+    [
+      'a leading backslash before forward slashes',
+      String.raw`\repo/.guardrails/state/abc.last.json`,
+    ],
+    [
+      'a suffix after the manifest’s',
+      '/repo/.guardrails/state/abc.last.json.bak',
+    ],
+    ['a colon', '/repo:x/.guardrails/state/abc.last.json'],
+    ['a space', '/my repo/.guardrails/state/abc.last.json'],
+    ['an equals sign', '/repo=x/.guardrails/state/abc.last.json'],
+  ])('has no line for an absolute path with %s', (_label, manifest) => {
     expect(fixerCheckLine(manifest)).toBeUndefined();
   });
 });

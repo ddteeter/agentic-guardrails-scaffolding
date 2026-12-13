@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decideGate,
   leaseWaitNote,
+  loopAdditionsNote,
   structuralHandBackPointer,
   type GateConfig,
   type GateDecision,
@@ -118,19 +119,6 @@ describe('decideGate — delegate', () => {
 });
 
 /**
- * Found dogfooding: four `fallow/code-duplication` findings between two new
- * adapters wanted a third file both import. The fixer is scope-locked to the
- * files the manifest names, so it put the shared helper inside one adapter:
- * green, and a dependency pointing the wrong way.
- */
-const EXTRACTION_IS_YOURS =
-  ' 2 of them are duplication findings (fallow/code-duplication): where ' +
-  'the fix is a NEW module that both copies import, that extraction is ' +
-  "yours to do, not the fixer's. It may edit only the files the manifest " +
-  'names, so it would put the shared code inside one of them, a ' +
-  'dependency pointing the wrong way.';
-
-/**
 A host offered the refactorer, as Claude Code is (#287).
 */
 const refactoring: GateConfig = {
@@ -146,17 +134,58 @@ const clones = [
   v({ ruleId: 'fallow/code-duplication', file: 'src/b.ts', line: 3 }),
 ];
 
+/**
+The manifest at `manifestPath`, named absolutely, as the gate passes it.
+*/
+const MANIFEST_FILE =
+  '/repo/.claude/worktrees/lane/.guardrails/state/sid.last.json';
+
+describe('decideGate — the refactorer’s check line (#287, decision 11)', () => {
+  it('names the manifest by its absolute path, which runs from any checkout', () => {
+    const decision = decideGate(
+      input({
+        violations: clones,
+        config: refactoring,
+        manifestFile: MANIFEST_FILE,
+      }),
+    );
+    expect(decision.fixerAgent).toBe('guardrail-refactorer');
+    expect(decision.message).toBe(
+      `2 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
+        'Spawn the guardrail-refactorer subagent and give it that path to ' +
+        'fix. Then try to stop again. To check its own edit the fixer may ' +
+        'run exactly this and nothing else; pass it on with the path: ' +
+        `\`npx --no-install guardrails-core fixer-check ${MANIFEST_FILE}\``,
+    );
+  });
+
+  it('keeps the relative line for a fixer that is not the refactorer', () => {
+    const decision = decideGate(input({ manifestFile: MANIFEST_FILE }));
+    expect(decision.message).toBe(
+      `1 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
+        'Spawn the guardrail-fixer subagent and give it that path to fix. ' +
+        `Then try to stop again.${CHECK_NOTE}`,
+    );
+  });
+});
+
+/**
+ * The pointer once added that a new module was the main agent's to create:
+ * the fixer, locked to the manifest's files, put shared code inside one copy.
+ * The refactorer's add-only grant (#287, PR 3b) lets it create the module, so
+ * a spawn pointer ends at its check line.
+ */
 describe('decideGate — a manifest with duplication findings', () => {
   const duplicated = clones;
 
-  it("says the extraction is the main agent's, after the pointer", () => {
+  it('says nothing about who extracts: the refactorer may create the module', () => {
     const decision = decideGate(
       input({ violations: duplicated, config: refactoring }),
     );
     expect(decision.message).toBe(
       `2 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
         'Spawn the guardrail-refactorer subagent and give it that path to ' +
-        `fix. Then try to stop again.${CHECK_NOTE}${EXTRACTION_IS_YOURS}`,
+        `fix. Then try to stop again.${CHECK_NOTE}`,
     );
   });
 
@@ -169,7 +198,7 @@ describe('decideGate — a manifest with duplication findings', () => {
     );
   });
 
-  it('says it after a regression pointer too, which also orders a spawn', () => {
+  it('ends a regression pointer at the check line too', () => {
     const before = clones.slice(0, 1);
     const decision = decideGate(
       input({
@@ -191,9 +220,7 @@ describe('decideGate — a manifest with duplication findings', () => {
     );
     expect(decision.message).toContain('its own regression');
     expect(
-      decision.message.endsWith(
-        `Then try to stop again.${CHECK_NOTE}${EXTRACTION_IS_YOURS}`,
-      ),
+      decision.message.endsWith(`Then try to stop again.${CHECK_NOTE}`),
     ).toBe(true);
   });
 
@@ -1223,7 +1250,7 @@ describe('decideGate — a structural finding is sequenced behind the refactorer
     expect(decision.message).toBe(
       `2 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
         'Spawn the guardrail-refactorer subagent and give it that path to ' +
-        `fix. Then try to stop again.${CHECK_NOTE}${EXTRACTION_IS_YOURS}` +
+        `fix. Then try to stop again.${CHECK_NOTE}` +
         HELD,
     );
     expect(decision.log).toEqual({
@@ -1503,5 +1530,32 @@ describe('decideGate — a structural finding is sequenced behind the refactorer
       ...opened,
       isHandedBack: true,
     });
+  });
+});
+
+describe('loopAdditionsNote (#287)', () => {
+  it('says nothing when the loop added nothing', () => {
+    expect(loopAdditionsNote({ created: [], addedTo: [] })).toBe('');
+  });
+
+  it('names each group it has, in order', () => {
+    expect(loopAdditionsNote({ created: ['a.ts'], addedTo: [] })).toBe(
+      ' This fix loop created: a.ts.',
+    );
+    expect(loopAdditionsNote({ created: [], addedTo: ['b.ts'] })).toBe(
+      ' This fix loop added lines to: b.ts.',
+    );
+  });
+
+  it('caps each list as the wait note caps its files', () => {
+    expect(
+      loopAdditionsNote({
+        created: ['a.ts'],
+        addedTo: ['1.ts', '2.ts', '3.ts', '4.ts', '5.ts', '6.ts'],
+      }),
+    ).toBe(
+      ' This fix loop created: a.ts; added lines to: 1.ts, 2.ts, 3.ts, ' +
+        '4.ts, +2 more file(s).',
+    );
   });
 });

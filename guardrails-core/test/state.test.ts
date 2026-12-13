@@ -14,15 +14,23 @@ import {
   violationDigest,
   violationFiles,
   violationKeys,
+  findFixerInFlight,
+  findHonouredWait,
   findLeaseOverlap,
   isFixerLease,
   isFixerSeenWorking,
+  isWaitHonoured,
+  leaseManifestId,
   pruneLeases,
+  waitedLeases,
   withDeferral,
   withHeartbeat,
+  withAddedFiles,
   withReport,
+  withWait,
   withLease,
   withoutLease,
+  withoutWait,
   type FixerLease,
   FIXER_HEARTBEAT_REFRESH_MS,
   FIXER_IDLE_MS,
@@ -350,6 +358,12 @@ describe('isFixerLease', () => {
     );
   });
 
+  it('accepts a lease the commit rung waited on', () => {
+    expect(isFixerLease(lease({ lastSeenAt: 2000, waitedAt: 2500 }))).toBe(
+      true,
+    );
+  });
+
   it.each([
     ['a non-record', 'nope'],
     ['a non-string owner', { ...lease(), owner: 1 }],
@@ -361,6 +375,7 @@ describe('isFixerLease', () => {
     ['a non-numeric deferrals', { ...lease(), deferrals: '0' }],
     ['a non-numeric lastSeenAt', { ...lease(), lastSeenAt: '1000' }],
     ['a non-boolean isReported', { ...lease(), isReported: 'true' }],
+    ['a non-numeric waitedAt', { ...lease(), waitedAt: '2500' }],
   ])('rejects %s', (_label, value) => {
     expect(isFixerLease(value)).toBe(false);
   });
@@ -549,6 +564,169 @@ describe('isFixerSeenWorking', () => {
   });
 });
 
+describe('isWaitHonoured', () => {
+  it('honours a first wait on a fixer seen working', () => {
+    expect(isWaitHonoured(lease({ lastSeenAt: 5000 }), 5001)).toBe(true);
+  });
+
+  it('does not honour a second wait with no heartbeat since the first', () => {
+    // One wait per fresh sighting (decision 30): without a tool call since
+    // the last wait there is no new evidence the fixer is alive.
+    const [waited] = withWait(
+      [lease({ lastSeenAt: 5000 })],
+      'commit:sid-commit',
+      5001,
+    );
+    expect(waited && isWaitHonoured(waited, 5002)).toBe(false);
+  });
+
+  it('does not honour a wait stamped in the same millisecond as the sighting', () => {
+    expect(
+      isWaitHonoured(lease({ lastSeenAt: 5000, waitedAt: 5000 }), 5001),
+    ).toBe(false);
+  });
+
+  it('honours a wait again once a heartbeat inside the throttle restamps the lease', () => {
+    const waited = lease({
+      owner: 'stop:sid',
+      lastSeenAt: 5000,
+      waitedAt: 5001,
+    });
+    const next = withHeartbeat([waited], 'sid', 5002)[0];
+    expect(next?.lastSeenAt).toBe(5002);
+    expect(next && isWaitHonoured(next, 5003)).toBe(true);
+  });
+
+  it('does not honour a lease whose fixer reported', () => {
+    expect(
+      isWaitHonoured(lease({ lastSeenAt: 5000, isReported: true }), 5001),
+    ).toBe(false);
+  });
+
+  it('does not honour a lease whose fixer went quiet', () => {
+    expect(
+      isWaitHonoured(lease({ lastSeenAt: 5000 }), 5000 + FIXER_IDLE_MS),
+    ).toBe(false);
+  });
+
+  it('does not honour an expired lease, however recent its heartbeat', () => {
+    // The wait never outlives LEASE_TTL_MS after the block that granted the
+    // lease (decision 30).
+    expect(
+      isWaitHonoured(
+        lease({ grantedAt: 0, lastSeenAt: LEASE_TTL_MS }),
+        LEASE_TTL_MS + 1,
+      ),
+    ).toBe(false);
+  });
+
+  it('honours a lease without waitedAt, as written before it existed', () => {
+    const stored: unknown = lease({ lastSeenAt: 5000 });
+    expect(stored).not.toHaveProperty('waitedAt');
+    expect(isFixerLease(stored) && isWaitHonoured(stored, 5001)).toBe(true);
+  });
+});
+
+describe('findHonouredWait', () => {
+  it('finds a lease of this session, on either rung, that honours a wait', () => {
+    const stop = lease({ owner: 'stop:sid', lastSeenAt: 5000 });
+    expect(
+      findHonouredWait(
+        [lease({ owner: 'commit:sid-commit' }), stop],
+        'sid',
+        5001,
+      ),
+    ).toBe(stop);
+  });
+
+  it('finds no lease of another session, however recently seen', () => {
+    expect(
+      findHonouredWait(
+        [
+          lease({ owner: 'stop:other', lastSeenAt: 5000 }),
+          lease({ owner: 'commit:sid2-commit', lastSeenAt: 5000 }),
+        ],
+        'sid',
+        5001,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('finds a lease waited on before, once its fixer is seen again', () => {
+    const seen = lease({ lastSeenAt: 5000, waitedAt: 4000, deferrals: 1 });
+    expect(findHonouredWait([seen], 'sid', 5001)).toBe(seen);
+  });
+});
+
+describe('findFixerInFlight', () => {
+  it('finds a lease of this session, on either rung, whose fixer is seen working', () => {
+    const stop = lease({ owner: 'stop:sid', lastSeenAt: 5000 });
+    expect(
+      findFixerInFlight(
+        [lease({ owner: 'commit:sid-commit' }), stop],
+        'sid',
+        5001,
+      ),
+    ).toBe(stop);
+  });
+
+  it('still finds it after a wait with no sighting since (the Stop the wait asked for)', () => {
+    const waited = lease({ lastSeenAt: 5000, waitedAt: 5000 });
+    expect(findFixerInFlight([waited], 'sid', 5001)).toBe(waited);
+  });
+
+  it('finds no lease of another session, however recently seen', () => {
+    expect(
+      findFixerInFlight(
+        [lease({ owner: 'stop:other', lastSeenAt: 5000 })],
+        'sid',
+        5001,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('finds no lease past its TTL, however recently seen', () => {
+    // Neither stand-down refreshes `grantedAt`, so the TTL bounds them both.
+    const now = 1000 + LEASE_TTL_MS;
+    expect(
+      findFixerInFlight([lease({ lastSeenAt: now - 1 })], 'sid', now),
+    ).toBeUndefined();
+  });
+
+  it('finds no lease whose fixer has reported', () => {
+    expect(
+      findFixerInFlight(
+        [lease({ lastSeenAt: 5000, isReported: true })],
+        'sid',
+        5001,
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe('waitedLeases', () => {
+  it('lists the leases of this session a wait was given on', () => {
+    const waited = lease({ owner: 'stop:sid', waitedAt: 4000 });
+    expect(
+      waitedLeases(
+        [
+          lease(),
+          waited,
+          lease({ owner: 'commit:other-commit', waitedAt: 4000 }),
+        ],
+        'sid',
+      ),
+    ).toEqual([waited]);
+  });
+});
+
+describe('leaseManifestId', () => {
+  it('is the owner after its rung', () => {
+    expect(leaseManifestId(lease())).toBe('sid-commit');
+    expect(leaseManifestId(lease({ owner: 'stop:a:b' }))).toBe('a:b');
+  });
+});
+
 describe('lease transforms', () => {
   it('pruneLeases drops expired entries and keeps live ones', () => {
     const live = lease({ owner: 'commit:live', grantedAt: LEASE_TTL_MS });
@@ -612,6 +790,28 @@ describe('lease transforms', () => {
     ).toBe(5000 + FIXER_HEARTBEAT_REFRESH_MS);
   });
 
+  it('withAddedFiles adds created files to every lease the session owns (#287)', () => {
+    const next = withAddedFiles(
+      [
+        lease({ owner: 'commit:sid-commit', files: ['src/b.ts'] }),
+        lease({ owner: 'stop:sid', files: ['src/z.ts'] }),
+        lease({ owner: 'commit:sid2-commit' }),
+      ],
+      'sid',
+      ['src/shared.ts', 'src/b.ts'],
+    );
+    expect(next.map((entry) => entry.files)).toEqual([
+      ['src/b.ts', 'src/shared.ts'],
+      ['src/b.ts', 'src/shared.ts', 'src/z.ts'],
+      ['src/a.ts', 'src/b.ts'],
+    ]);
+  });
+
+  it('withAddedFiles keeps a lease that already holds the files as the same object', () => {
+    const held = lease({ owner: 'stop:sid' });
+    expect(withAddedFiles([held], 'sid', ['src/a.ts'])[0]).toBe(held);
+  });
+
   it('withReport marks every lease the session owns reported, and no other', () => {
     const next = withReport(
       [
@@ -642,6 +842,38 @@ describe('lease transforms', () => {
     const next = withHeartbeat([reported], 'sid', 5001)[0];
     expect(next).toEqual({ ...reported, lastSeenAt: 5001, isReported: false });
     expect(next && isFixerSeenWorking(next, 5001)).toBe(true);
+  });
+
+  it('withWait stamps only the named owner, and leaves its heartbeat alone', () => {
+    const other = lease({ owner: 'stop:other', lastSeenAt: 4000 });
+    const next = withWait(
+      [lease({ lastSeenAt: 4000 }), other],
+      'commit:sid-commit',
+      5000,
+    );
+    expect(next).toEqual([lease({ lastSeenAt: 4000, waitedAt: 5000 }), other]);
+    expect(next[1]).toBe(other);
+  });
+
+  it('withoutWait clears only the named owner’s wait', () => {
+    const other = lease({ owner: 'stop:other', waitedAt: 4000 });
+    const next = withoutWait(
+      [lease({ lastSeenAt: 4000, waitedAt: 5000 }), other],
+      'commit:sid-commit',
+    );
+    expect(next).toEqual([lease({ lastSeenAt: 4000 }), other]);
+    expect(next[0]).not.toHaveProperty('waitedAt');
+    expect(next[1]).toBe(other);
+  });
+
+  it('withHeartbeat keeps the throttle when the wait is older than the sighting', () => {
+    const seen = lease({ owner: 'stop:sid', lastSeenAt: 5000, waitedAt: 4999 });
+    expect(withHeartbeat([seen], 'sid', 5001)[0]).toBe(seen);
+  });
+
+  it('withHeartbeat restamps a wait given in the same millisecond as the sighting', () => {
+    const seen = lease({ owner: 'stop:sid', lastSeenAt: 5000, waitedAt: 5000 });
+    expect(withHeartbeat([seen], 'sid', 5001)[0]?.lastSeenAt).toBe(5001);
   });
 
   it('withDeferral counts the wait against the lease that was waited on', () => {

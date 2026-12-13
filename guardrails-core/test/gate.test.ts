@@ -30,19 +30,28 @@ import {
 import type { GateConfig, GateDecision } from '../src/gate-decision.js';
 import { packageVersion } from '../src/package-root.js';
 import { parseRuns, runLogPath } from '../src/run-log.js';
-import { collectManifestScope } from '../src/scope.js';
-import { createSession, type FixerLease } from '../src/state.js';
+import { fixerCheckLine } from '../src/fixer-check-line.js';
+import { collectManifestScope, collectSessionScope } from '../src/scope.js';
+import {
+  createSession,
+  FIXER_IDLE_MS,
+  type FixerLease,
+  LEASE_TTL_MS,
+} from '../src/state.js';
 import type { Violation } from '../src/violation.js';
 import {
   leasesFile,
   loadCleanTree,
   loadLeases,
+  loadLoopAdditions,
   loadPushPass,
   loadRecurrence,
   loadSession,
   loadStructuralLoop,
   readDecisions,
   readViolations,
+  saveLeases,
+  saveLoopAdditions,
   saveSession,
   stateDirectory,
 } from '../src/state-store.js';
@@ -2561,6 +2570,18 @@ function claims(): string[][] {
  * #287, step 7: at Stop a duplication finding goes to the refactorer first,
  * and the manifest, the marker, the claim and the loop state follow the plan.
  */
+/**
+What the refactorer added under the grant in the first Stop's loop.
+*/
+function addUnderTheGrant(): void {
+  writeFileSync(path.join(root, 'src', 'shared.ts'), 'export {};\n');
+  saveLoopAdditions(stateDirectory(root), 'sid', {
+    created: ['src/shared.ts', 'src/gone.ts'],
+    addedTo: ['src/b.ts'],
+    isClosed: false,
+  });
+}
+
 describe('runStopGate: a duplication finding is sequenced behind the refactorer (#287)', () => {
   const cloneTurn = {
     hashes: { 'src/foo.ts': 'FOO', 'src/b.ts': 'SAME' },
@@ -2638,6 +2659,128 @@ describe('runStopGate: a duplication finding is sequenced behind the refactorer 
     expect(claims()).toEqual([['stop:sid', 'guardrail-fixer', 'src/foo.ts']]);
   });
 
+  const ADDED_NOTE =
+    ' This fix loop created: src/shared.ts; added lines to: src/b.ts.';
+
+  it('starts a fresh record when it names the refactorer', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+
+    expect(loadLoopAdditions(stateDirectory(root), 'sid')).toEqual({
+      kind: 'record',
+      record: { created: [], addedTo: [], isClosed: false },
+    });
+  });
+
+  it('names what the loop added in the pointer, and claims the created file', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    addUnderTheGrant();
+
+    const { decision } = await runStopGate({
+      ...cloneStop(cloneTurn),
+      isRetry: true,
+    });
+
+    expect(decision.fixerAgent).toBe('guardrail-refactorer');
+    expect(decision.message.endsWith(ADDED_NOTE)).toBe(true);
+    expect(claims()).toEqual([
+      [
+        'stop:sid',
+        'guardrail-refactorer',
+        'src/b.ts',
+        'src/foo.ts',
+        'src/gone.ts',
+        'src/shared.ts',
+      ],
+    ]);
+  });
+
+  it('closes the record on the hand-back, and names what it added there', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    addUnderTheGrant();
+    const directory = stateDirectory(root);
+    saveSession(directory, 'sid', {
+      ...loadSession(directory, 'sid'),
+      attempts: 3,
+    });
+
+    const { decision } = await runStopGate({
+      ...cloneStop(cloneTurn),
+      isRetry: true,
+    });
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message.endsWith(ADDED_NOTE)).toBe(true);
+    expect(loadLoopAdditions(directory, 'sid')).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/shared.ts', 'src/gone.ts'],
+        addedTo: ['src/b.ts'],
+        isClosed: true,
+      },
+    });
+  });
+
+  it('keeps the record open, and names it, once the clone is gone and other findings block', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    addUnderTheGrant();
+    saveCloneRecord(stateDirectory(root), 'sid', []);
+
+    const { decision } = await runStopGate({
+      ...cloneStop({ hashes: {}, groups: [], isViolating: true }),
+      isRetry: true,
+    });
+
+    expect(decision.fixerAgent).toBe('guardrail-fixer');
+    expect(decision.message.endsWith(ADDED_NOTE)).toBe(true);
+    expect(loadLoopAdditions(stateDirectory(root), 'sid')).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/shared.ts', 'src/gone.ts'],
+        addedTo: ['src/b.ts'],
+        isClosed: false,
+      },
+    });
+  });
+
+  it('says nothing of a closed record on the block that follows', async () => {
+    await handedBack();
+    addUnderTheGrant();
+    saveLoopAdditions(stateDirectory(root), 'sid', {
+      created: ['src/shared.ts'],
+      addedTo: [],
+      isClosed: true,
+    });
+
+    const { decision } = await runStopGate({
+      ...cloneStop(cloneTurn),
+      isRetry: true,
+    });
+
+    expect(decision.block).toBe(true);
+    expect(decision.message).not.toContain('This fix loop');
+  });
+
+  it('closes the record on a clean stop', async () => {
+    await runStopGate(cloneStop(cloneTurn));
+    addUnderTheGrant();
+    saveCloneRecord(stateDirectory(root), 'sid', []);
+
+    const { decision } = await runStopGate(
+      cloneStop({ hashes: {}, groups: [] }),
+    );
+
+    expect(decision.outcome).toBe('clean');
+    expect(decision.message).toBe('');
+    expect(loadLoopAdditions(stateDirectory(root), 'sid')).toEqual({
+      kind: 'record',
+      record: {
+        created: ['src/shared.ts', 'src/gone.ts'],
+        addedTo: ['src/b.ts'],
+        isClosed: true,
+      },
+    });
+  });
+
   it('deletes the loop state on a clean stop', async () => {
     await runStopGate(cloneStop(cloneTurn));
     saveCloneRecord(stateDirectory(root), 'sid', []);
@@ -2650,5 +2793,318 @@ describe('runStopGate: a duplication finding is sequenced behind the refactorer 
     expect(
       existsSync(path.join(stateDirectory(root), 'sid.structural.json')),
     ).toBe(false);
+  });
+});
+
+/**
+A lease of session `sid`'s Stop rung, granted and its fixer seen just now.
+*/
+function workingLease(over: Partial<FixerLease> = {}): FixerLease {
+  const now = Date.now();
+  return {
+    owner: 'stop:sid',
+    manifestPath: path.join('.guardrails', 'state', 'sid.last.json'),
+    fixerAgent: 'guardrail-fixer',
+    files: ['src/foo.ts'],
+    grantedAt: now,
+    deferrals: 0,
+    lastSeenAt: now,
+    ...over,
+  };
+}
+
+function holdLeases(...held: FixerLease[]): void {
+  const directory = stateDirectory(root);
+  mkdirSync(directory, { recursive: true });
+  saveLeases(directory, held);
+}
+
+const COMMIT_MANIFEST = path.join(
+  '.guardrails',
+  'state',
+  'sid-commit.last.json',
+);
+
+/**
+A lease of session `sid`'s commit rung, its refactorer seen just now.
+*/
+function commitLease(over: Partial<FixerLease> = {}): FixerLease {
+  return workingLease({
+    owner: 'commit:sid-commit',
+    manifestPath: COMMIT_MANIFEST,
+    fixerAgent: 'guardrail-refactorer',
+    ...over,
+  });
+}
+
+/**
+`commitLease`, waited on just now.
+*/
+function waitedCommitLease(over: Partial<FixerLease> = {}): FixerLease {
+  return commitLease({ waitedAt: Date.now(), ...over });
+}
+
+/**
+Open session `sid`'s commit loop: its scope-lock marker.
+*/
+function openCommitMarker(): void {
+  const directory = stateDirectory(root);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(path.join(directory, 'sid-commit.pre-fix.json'), '[]');
+}
+
+/**
+Every file in the state directory but the decision log, with its bytes.
+*/
+function stateFiles(): Record<string, string> {
+  const directory = stateDirectory(root);
+  return Object.fromEntries(
+    readdirSync(directory)
+      .filter((name) => name !== 'decisions.jsonl')
+      .map((name) => [name, readFileSync(path.join(directory, name), 'utf8')]),
+  );
+}
+
+function decisionRows(): ReturnType<typeof readDecisions> {
+  return readDecisions(stateDirectory(root));
+}
+
+const cleanExec = (): Exec => makeExec(() => ok(''));
+
+/**
+A gate that finds one eslint error, in `file`.
+*/
+function errorIn(file: string): Exec {
+  return makeExec((line) => {
+    if (line.includes('--name-only')) return ok(file);
+    if (line.includes('--others')) return ok('');
+    if (line.includes('diff')) return ok('');
+    if (line.includes('eslint'))
+      return ok(
+        JSON.stringify([
+          {
+            filePath: path.join(root, file),
+            messages: [
+              { ruleId: 'no-console', severity: 2, message: 'x', line: 2 },
+            ],
+          },
+        ]),
+      );
+    if (line.includes('--showConfig'))
+      return ok(JSON.stringify({ files: [file] }));
+    return ok('');
+  });
+}
+
+/**
+ * #287, decisions 29 and 30: while a fixer of this session is in flight the
+ * Stop rung lets the turn end and moves nothing, so a turn that ends mid-fix
+ * cannot re-ladder, release or close the loop under its own fixer.
+ */
+describe('runStopGate stands down while a fixer of this session is in flight (decision 29)', () => {
+  it('lets the turn end, runs nothing and moves nothing while the host lists a fixer', async () => {
+    await runStopGate(options(blockingExec()));
+    const before = stateFiles();
+    const { exec, calls } = recordingExec(() => ok(''));
+
+    const result = await runStopGate({
+      ...options(exec),
+      fixersInFlight: { listed: ['guardrails-plugin:guardrail-refactorer'] },
+    });
+
+    expect(result).toMatchObject({
+      decision: { outcome: 'wait', block: false, message: '' },
+      auditFindings: [],
+      advisories: [],
+      waitFor: undefined,
+      manifestPath: path.join('.guardrails', 'state', 'sid.last.json'),
+    });
+    expect(calls).toEqual([]);
+    // The manifest, the session, the marker and the claim, byte for byte.
+    expect(stateFiles()).toEqual(before);
+    expect(before).toHaveProperty(['sid.pre-fix.json']);
+    expect(decisionRows()).toHaveLength(2);
+    expect(decisionRows()[1]).toMatchObject({
+      rung: 'stop',
+      session: 'sid',
+      outcome: 'wait',
+      fixer: 'guardrails-plugin:guardrail-refactorer',
+      attempt: 0,
+      violations: 0,
+    });
+  });
+
+  it('stands down on a lease seen working when the host lists no tasks', async () => {
+    holdLeases(workingLease());
+    const { exec, calls } = recordingExec(() => ok(''));
+
+    const { decision } = await runStopGate({
+      ...options(exec),
+      fixersInFlight: { listed: undefined },
+    });
+
+    expect(decision).toMatchObject({
+      outcome: 'wait',
+      block: false,
+      message: '',
+    });
+    expect(calls).toEqual([]);
+    expect(decisionRows()).toEqual([
+      expect.objectContaining({ outcome: 'wait', fixer: 'guardrail-fixer' }),
+    ]);
+  });
+
+  it.each([
+    [
+      'last seen too long ago',
+      { lastSeenAt: Date.now() - FIXER_IDLE_MS - 1000 },
+    ],
+    ['past its TTL', { grantedAt: Date.now() - LEASE_TTL_MS }],
+    ['of another session', { owner: 'stop:other' }],
+    ['whose fixer reported', { isReported: true }],
+  ])(
+    'gates as today on a lease %s when the host lists no tasks',
+    async (_name, over) => {
+      holdLeases(workingLease(over));
+
+      const { decision } = await runStopGate({
+        ...options(blockingExec()),
+        fixersInFlight: { listed: undefined },
+      });
+
+      expect(decision.outcome).toBe('delegate');
+    },
+  );
+
+  it('neither reports nor answers a wait when the host lists no tasks and no fixer is seen', async () => {
+    const held = waitedCommitLease({
+      lastSeenAt: Date.now() - FIXER_IDLE_MS - 1000,
+    });
+    holdLeases(held);
+    openCommitMarker();
+
+    const { decision } = await runStopGate({
+      ...options(cleanExec()),
+      fixersInFlight: { listed: undefined },
+    });
+
+    expect(decision.outcome).toBe('clean');
+    expect(leases()).toEqual([held]);
+  });
+
+  it('gates as today on a host that reports nothing, whatever the leases say', async () => {
+    holdLeases(workingLease());
+
+    const { decision } = await runStopGate(options(blockingExec()));
+
+    expect(decision.outcome).toBe('delegate');
+  });
+
+  it('marks the session’s leases reported when the host lists no fixer, then gates', async () => {
+    const other = workingLease({
+      owner: 'stop:other',
+      manifestPath: path.join('.guardrails', 'state', 'other.last.json'),
+      files: ['src/other.ts'],
+    });
+    const held = commitLease();
+    holdLeases(held, other);
+    // An open loop, so only the missing wait keeps this from the hand-back.
+    openCommitMarker();
+
+    const { decision } = await runStopGate({
+      ...options(cleanExec()),
+      fixersInFlight: { listed: [] },
+    });
+
+    expect(decision.outcome).toBe('clean');
+    expect(leases()).toEqual([{ ...held, isReported: true }, other]);
+  });
+
+  it('writes no claims file when the session holds none and the host lists no fixer', async () => {
+    await runStopGate({
+      ...options(cleanExec()),
+      fixersInFlight: { listed: [] },
+    });
+
+    expect(existsSync(leasesFile(stateDirectory(root)))).toBe(false);
+  });
+
+  it('says once that the fixer a commit waited on has finished', async () => {
+    holdLeases(waitedCommitLease());
+    openCommitMarker();
+    const { exec, calls } = recordingExec(() => ok(''));
+
+    const { decision } = await runStopGate({
+      ...options(exec),
+      fixersInFlight: { listed: [] },
+    });
+
+    expect(decision).toMatchObject({
+      outcome: 'wait',
+      block: true,
+      message: `The guardrail-refactorer given ${COMMIT_MANIFEST} has finished. Commit again.`,
+    });
+    expect(calls).toEqual([]);
+    expect(decisionRows()).toEqual([
+      expect.objectContaining({
+        outcome: 'wait',
+        fixer: 'guardrail-refactorer',
+      }),
+    ]);
+    expect(leases()[0]).toMatchObject({ isReported: true });
+    expect(leases()[0]).not.toHaveProperty('waitedAt');
+
+    const next = await runStopGate({
+      ...options(cleanExec()),
+      fixersInFlight: { listed: [] },
+    });
+    expect(next.decision.outcome).toBe('clean');
+  });
+
+  it.each([
+    ['its loop has closed', waitedCommitLease(), false],
+    [
+      'the wait was another session’s',
+      waitedCommitLease({ owner: 'commit:other-commit' }),
+      true,
+    ],
+  ])('gates as today when %s', async (_name, held, isMarkerOpen) => {
+    holdLeases(held);
+    if (isMarkerOpen) {
+      openCommitMarker();
+      writeFileSync(
+        path.join(stateDirectory(root), 'other-commit.pre-fix.json'),
+        '[]',
+      );
+    }
+
+    const { decision } = await runStopGate({
+      ...options(cleanExec()),
+      fixersInFlight: { listed: [] },
+    });
+
+    expect(decision.outcome).toBe('clean');
+  });
+
+  it('keeps the Stop loop open under its fixer while a commit loop is open too', async () => {
+    // Findings 1 and 2: two open manifests, and a retry while the Stop fixer
+    // works. Gating it would close the Stop loop, deleting its marker and,
+    // with it, the fixer's check line.
+    await runStopGate(options(errorIn('src/foo.ts')));
+    await runCommitGate({ ...blockedOptions(), exec: errorIn('src/other.ts') });
+    const stopLine = fixerCheckLine(
+      path.join('.guardrails', 'state', 'sid.last.json'),
+    );
+
+    await runStopGate({
+      ...options(cleanExec()),
+      isRetry: true,
+      fixersInFlight: { listed: ['guardrail-fixer'] },
+    });
+
+    expect(existsSync(stopMarker())).toBe(true);
+    expect(collectSessionScope([root], 'sid', Date.now()).checkLines).toContain(
+      stopLine,
+    );
   });
 });

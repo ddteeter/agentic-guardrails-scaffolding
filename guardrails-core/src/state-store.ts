@@ -135,6 +135,109 @@ export function saveStructuralLoop(
   writeJson(file, loop);
 }
 
+/**
+ * What the refactorer added outside its manifest in one loop, under the
+ * add-only grant (#287): the files it created and the existing files it
+ * inserted lines into, repo-relative with `/`. A closed record is kept for
+ * the report after its loop ends, and grants nothing.
+ */
+export interface LoopAdditions {
+  created: string[];
+  addedTo: string[];
+  isClosed: boolean;
+}
+
+/**
+ * The record kept beside a manifest (`<manifestId>.added.json`). Not a
+ * session, so a sweep removes a stale one without reporting it.
+ */
+const LOOP_ADDITIONS_SUFFIX = '.added.json';
+
+function loopAdditionsFile(directory: string, id: string): string {
+  return path.join(directory, `${id}${LOOP_ADDITIONS_SUFFIX}`);
+}
+
+function isStringList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+  );
+}
+
+/**
+ * What reading a loop's record found: the record, none at all, or a file
+ * that may exist and cannot be trusted.
+ */
+export type LoopAdditionsRead =
+  | { kind: 'record'; record: LoopAdditions }
+  | { kind: 'absent' }
+  | { kind: 'unreadable' };
+
+function isNoEntry(error: unknown): boolean {
+  return isRecord(error) && error.code === 'ENOENT';
+}
+
+/**
+ * The record kept beside manifest `id`.
+ *
+ * Unlike every other reader here, a malformed file is NOT read as empty: the
+ * record counts what the grant has already spent, so an empty read would
+ * refund it. Only a missing file (or state directory) is `absent`; a file
+ * that cannot be read, parsed or validated, or a state path that is not a
+ * directory, is `unreadable`, and the grant denies.
+ */
+export function loadLoopAdditions(
+  directory: string,
+  id: string,
+): LoopAdditionsRead {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(loopAdditionsFile(directory, id), 'utf8'));
+  } catch (error) {
+    return { kind: isNoEntry(error) ? 'absent' : 'unreadable' };
+  }
+  return isRecord(raw) &&
+    isStringList(raw.created) &&
+    isStringList(raw.addedTo) &&
+    typeof raw.isClosed === 'boolean'
+    ? {
+        kind: 'record',
+        record: {
+          created: raw.created,
+          addedTo: raw.addedTo,
+          isClosed: raw.isClosed,
+        },
+      }
+    : { kind: 'unreadable' };
+}
+
+export function saveLoopAdditions(
+  directory: string,
+  id: string,
+  record: LoopAdditions,
+): void {
+  writeJson(loopAdditionsFile(directory, id), record);
+}
+
+/**
+ * Every loop record in `directory`, by manifest id, for `guardrails report`;
+ * none when the directory cannot be listed.
+ */
+export function listLoopAdditions(
+  directory: string,
+): { id: string; read: LoopAdditionsRead }[] {
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.endsWith(LOOP_ADDITIONS_SUFFIX))
+    .map((name) => name.slice(0, -LOOP_ADDITIONS_SUFFIX.length))
+    .toSorted((left, right) => left.localeCompare(right))
+    .map((id) => ({ id, read: loadLoopAdditions(directory, id) }));
+}
+
 const CLEAN_TREE_FILE = 'clean-tree.json';
 
 /**
@@ -630,6 +733,7 @@ const NOT_A_SESSION: readonly string[] = [
   AGENT_IDENTITY_SUFFIX,
   CLONE_RECORD_SUFFIX,
   STRUCTURAL_LOOP_SUFFIX,
+  LOOP_ADDITIONS_SUFFIX,
 ];
 
 /**

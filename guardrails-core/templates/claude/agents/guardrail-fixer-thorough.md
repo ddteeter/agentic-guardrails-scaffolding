@@ -81,6 +81,13 @@ The fast tier's optional self-check, `fixer-check` on your manifest, is yours
 on the same terms: typed exactly as your caller gave it, alone, in the
 foreground, and never a substitute for the gate's re-verify.
 
+<!-- hosts: claude codex -->
+
+Run your check line last even when you hand back; it is what tells the gate
+you have stopped.
+
+<!-- /hosts -->
+
 Same manifest-driven procedure. Same forbidden list (no suppressions, no
 analyzer-ignore comments, no casts, no test-weakening, no deletion — flag
 possibly-live code instead). The diff-auditor and scope-lock apply to you

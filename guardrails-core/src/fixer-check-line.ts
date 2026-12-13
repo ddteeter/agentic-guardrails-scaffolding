@@ -33,12 +33,28 @@ export const FIXER_LAUNCHER = 'npx --no-install guardrails-core';
 const SAFE_MANIFEST_PATH = /^[\w./\\-]+\.last\.json$/;
 
 /**
+ * An absolute path the line can carry (decision 26): POSIX, every character
+ * one the fixer-command lexer reads as part of one bare word, so no `\`. A
+ * Windows path, with its drive's `:` or its `\`, yields no line.
+ */
+const SAFE_ABSOLUTE_PATH = /^\/[\w./-]+\.last\.json$/;
+
+/**
+A path that starts at a root: a separator first.
+*/
+const ROOTED = /^[/\\]/;
+
+/**
  * The command line that re-checks the manifest at `manifestPath`, as a pointer
  * prints that path -- or `undefined` when the path holds a character outside
- * the safe set or is not a manifest.
+ * the safe set or is not a manifest. A refactorer's pointer names the manifest
+ * by its absolute path (decision 11), which means the same from any checkout.
  */
 export function fixerCheckLine(manifestPath: string): string | undefined {
-  return SAFE_MANIFEST_PATH.test(manifestPath)
+  const safe = ROOTED.test(manifestPath)
+    ? SAFE_ABSOLUTE_PATH
+    : SAFE_MANIFEST_PATH;
+  return safe.test(manifestPath)
     ? `${FIXER_LAUNCHER} ${FIXER_CHECK_COMMAND} ${manifestPath}`
     : undefined;
 }
