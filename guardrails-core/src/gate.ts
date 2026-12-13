@@ -1110,7 +1110,10 @@ function waitForFixer(options: StopGateOptions): StopGateResult | undefined {
   const reported = withReport(leases, sessionId);
   const next =
     answered === undefined ? reported : withoutWait(reported, answered.owner);
-  if (next.some((lease, index) => lease !== leases[index])) {
+  // Written whenever there are claims, changed or not: a gate that goes on
+  // to run rewrites them anyway, so skipping an unchanged write saved
+  // nothing. With none, nothing is written, so a clean repo grows no file.
+  if (leases.length > 0) {
     saveLeases(directory, next);
   }
   return (
