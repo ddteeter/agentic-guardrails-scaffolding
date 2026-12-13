@@ -21,6 +21,7 @@ import {
   vi,
 } from 'vitest';
 
+import { type CliDependencies, runCommand } from '../src/cli-core.js';
 import { loadCloneRecord } from '../src/clone-check.js';
 
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
@@ -28,7 +29,8 @@ import { type CommitGateOptions, runCommitGate } from '../src/gate.js';
 import type { GateConfig } from '../src/gate-decision.js';
 import type { StackConfig } from '../src/packs/pack.js';
 import { parseRuns, runLogPath } from '../src/run-log.js';
-import { FIXER_IDLE_MS, withHeartbeat } from '../src/state.js';
+import { collectSessionScope } from '../src/scope.js';
+import { FIXER_IDLE_MS, withHeartbeat, withWait } from '../src/state.js';
 import {
   loadLeases,
   loadLoopAdditions,
@@ -1032,6 +1034,61 @@ describe('the commit gate hands clone-reshaped to the main agent (#287)', () => 
     expect(result.delegation?.fixerAgent).toBe('guardrail-refactorer');
   });
 
+  it('stands down at the commit hook while the refactorer is seen working, and leaves the reshape for later (decision 29)', async () => {
+    const output = { stdout: dupesReport(CLONE_FILES) };
+    await cloneGate(output);
+    reshapeFirstCopy();
+    output.stdout = dupesReport([]);
+    saveLeases(
+      directory(),
+      withHeartbeat(loadLeases(directory()), SESSION_ID, Date.now()),
+    );
+    writeRepoFile(
+      'guardrails.config.json',
+      JSON.stringify({ baseBranch: 'main', enforcement: 'block' }),
+    );
+    const record = path.join(directory(), `${CLONE_MANIFEST_ID}.clones.json`);
+    const opened = {
+      marker: readFileSync(marker(), 'utf8'),
+      record: readFileSync(record, 'utf8'),
+      checkLines: collectSessionScope([root], SESSION_ID, Date.now())
+        .checkLines,
+    };
+    expect(opened.checkLines).toHaveLength(1);
+    const calls: string[] = [];
+    const printed: string[] = [];
+
+    await runCommand('gate', ['--mode=pretooluse'], {
+      ...hookCaller(output, calls, printed),
+      readStdin: () =>
+        Promise.resolve(
+          JSON.stringify({
+            session_id: SESSION_ID,
+            cwd: root,
+            tool_name: 'Bash',
+            tool_input: { command: 'git commit -m x' },
+          }),
+        ),
+    });
+
+    expect(printed.join('')).toContain(
+      'is still working on it. Do NOT read it',
+    );
+    expect(printed.join('')).toContain('End your turn');
+    expect(calls).toEqual([]);
+    expect(readFileSync(marker(), 'utf8')).toBe(opened.marker);
+    expect(readFileSync(record, 'utf8')).toBe(opened.record);
+    expect(
+      collectSessionScope([root], SESSION_ID, Date.now()).checkLines,
+    ).toEqual(opened.checkLines);
+    // What the gate would have raised is still there once the fixer reports.
+    const later = await cloneGate(output);
+    expect(ruleIds(later.violations)).toEqual([
+      'guardrails/clone-reshaped',
+      'guardrails/clone-reshaped',
+    ]);
+  });
+
   it('files a release under the git hook’s fixed id when there is no session', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };
     const hookGate = (): ReturnType<typeof runCommitGate> =>
@@ -1057,6 +1114,38 @@ describe('the commit gate hands clone-reshaped to the main agent (#287)', () => 
     ).toEqual([['commit', 'nosession']]);
   });
 });
+
+/**
+ * A hook caller at `root` whose fallow answers with `output`, writing each
+ * command it runs to `calls` and what it prints on stdout to `printed`.
+ */
+function hookCaller(
+  output: FallowOutput,
+  calls: string[],
+  printed: string[],
+): CliDependencies {
+  const exec = cloneExec(output);
+  return {
+    cwd: root,
+    exec: (command, args, options) => {
+      calls.push([command, ...args].join(' '));
+      return exec(command, args, options);
+    },
+    readStdin: () => Promise.resolve(''),
+    selfPath: path.join(
+      root,
+      'node_modules',
+      'guardrails-core',
+      'dist',
+      'cli.mjs',
+    ),
+    stdout: (text) => {
+      printed.push(text);
+    },
+    stderr: () => undefined,
+    env: {},
+  };
+}
 
 /**
 An added suppression in the tracked file: one blocking finding besides the clone.
@@ -1466,6 +1555,22 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
         lastSeenAt: now,
       },
     ]);
+
+    const result = await structuralGate(cloneOutput());
+
+    expect(result.direct?.kind).toBe('structural');
+    expect(structuralLoop()?.isHandedBack).toBe(true);
+  });
+
+  it('hands back once a wait was given with no sighting of the refactorer since (decision 30)', async () => {
+    addSuppression();
+    await structuralGate(cloneOutput());
+    const seenAt = Date.now() - 60_000;
+    const seen = withHeartbeat(loadLeases(directory()), SESSION_ID, seenAt);
+    saveLeases(
+      directory(),
+      withWait(seen, `commit:${CLONE_MANIFEST_ID}`, seenAt + 1),
+    );
 
     const result = await structuralGate(cloneOutput());
 

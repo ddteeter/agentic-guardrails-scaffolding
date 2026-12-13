@@ -94,7 +94,7 @@ import { fingerprintAgainstBase, treeFingerprint } from './tree-fingerprint.js';
 import {
   findLeaseOverlap,
   type FixerLease,
-  isFixerSeenWorking,
+  isWaitHonoured,
   type LeaseOverlap,
   pruneLeases,
   violationDigest,
@@ -1624,12 +1624,14 @@ function structuralBlock(
  * This rung's own claim, when its fixer was seen working within
  * `FIXER_IDLE_MS` (decision 5): an unchanged manifest then means "still
  * working", not "changed nothing". Only a host that reports agent identity
- * stamps the claim, so elsewhere this is never found.
+ * stamps the claim, so elsewhere this is never found. A claim already waited
+ * on with no sighting since is not found either (decision 30): the retry the
+ * commit hook let through after its wait gets the gate's answer.
  */
 function workingClaim(manifest: BlockManifest): LeaseOverlap | undefined {
   const now = Date.now();
   const lease = loadLeases(manifest.directory).find(
-    (claim) => claim.owner === manifest.owner && isFixerSeenWorking(claim, now),
+    (claim) => claim.owner === manifest.owner && isWaitHonoured(claim, now),
   );
   return (
     lease && {

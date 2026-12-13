@@ -51,7 +51,7 @@ import {
   stateDirectory,
   writeViolations,
 } from '../src/state-store.js';
-import { withHeartbeat } from '../src/state.js';
+import { type FixerLease, withHeartbeat } from '../src/state.js';
 import type { Violation } from '../src/violation.js';
 import { checksum as scaffoldChecksum } from '../src/scaffold/manifest.js';
 import {
@@ -5763,7 +5763,7 @@ describe('a denied commit sequenced behind the refactorer (#287)', () => {
     ).toBe(false);
   });
 
-  it('asks to wait for the refactorer still seen working on it (decision 5)', async () => {
+  it('asks to wait for the refactorer still seen working on it, before the gate runs (decisions 5, 29)', async () => {
     const commit = inSession(blockedBy(...MIXED));
     await denialOf(commit);
     const directory = stateDirectory(root);
@@ -5773,10 +5773,7 @@ describe('a denied commit sequenced behind the refactorer (#287)', () => {
     );
 
     expect(await denialOf(commit)).toBe(
-      `guardrails: 2 violation(s), 0 added suppression(s). The ` +
-        `guardrail-refactorer given ${SID_COMMIT} is still working on it. Do ` +
-        `NOT read it, do NOT spawn another fixer, and do NOT edit the files ` +
-        `it names yourself: wait for it to report, then commit again.`,
+      standDown('guardrail-refactorer', SID_COMMIT),
     );
   });
 
@@ -5841,6 +5838,175 @@ describe('a denied commit sequenced behind the refactorer (#287)', () => {
         'the guardrail-refactorer subagent against that path instead of ' +
         'working through it inline.\n',
     );
+  });
+});
+
+/**
+The commit rung's deny while a fixer of the session works (decision 29).
+*/
+function standDown(fixerAgent: string, manifestPath: string): string {
+  return (
+    `guardrails: The ${fixerAgent} given ${manifestPath} is still working ` +
+    `on it. Do NOT read it, do NOT spawn another fixer, and do NOT edit the ` +
+    `files it names yourself: wait for it to report, then commit again. End ` +
+    `your turn; you are woken when it reports.`
+  );
+}
+
+const SID_STOP = '.guardrails/state/sid.last.json';
+
+/**
+How a hook finds the repository of a `cwd` with no `.git` of its own.
+*/
+const REPO_LOOKUP = 'git rev-parse --show-toplevel';
+
+/**
+A Stop-rung lease of session `sid`, its fixer seen working just now.
+*/
+function seenWorkingStopLease(over: Partial<FixerLease> = {}): FixerLease {
+  const now = Date.now();
+  return {
+    owner: 'stop:sid',
+    manifestPath: SID_STOP,
+    fixerAgent: 'guardrail-fixer',
+    files: ['src/foo.ts'],
+    grantedAt: now,
+    deferrals: 0,
+    lastSeenAt: now,
+    ...over,
+  };
+}
+
+function holdLeases(...leases: FixerLease[]): void {
+  const directory = stateDirectory(root);
+  mkdirSync(directory, { recursive: true });
+  saveLeases(directory, leases);
+}
+
+/**
+`over`, with every command it runs written to `calls`.
+*/
+function logging(over: CliDependencies, calls: string[]): CliDependencies {
+  return {
+    ...over,
+    exec: (command, args, options) => {
+      calls.push([command, ...args].join(' '));
+      return over.exec(command, args, options);
+    },
+  };
+}
+
+describe('the commit rung stands down while a fixer of this session works (decision 29)', () => {
+  it('waits for the refactorer whose findings moved, runs nothing, and keeps its heartbeat', async () => {
+    await denialOf(inSession(blockedBy(...MIXED)));
+    const directory = stateDirectory(root);
+    const seenAt = Date.now() - 60_000;
+    saveLeases(directory, withHeartbeat(loadLeases(directory), 'sid', seenAt));
+    const calls: string[] = [];
+    const before = Date.now();
+
+    // The clone now sits on line 2: a changed structural digest, which the
+    // gate alone would answer by naming the refactorer again.
+    const reason = await denialOf(
+      logging(
+        inSession(blockedBy('no-console', 'fallow/code-duplication')),
+        calls,
+      ),
+    );
+
+    expect(reason).toBe(standDown('guardrail-refactorer', SID_COMMIT));
+    // Only the lookup of which repository the commit lands in: no base
+    // resolution and no analyzer.
+    expect(calls).toEqual([REPO_LOOKUP]);
+    const [kept] = loadLeases(directory);
+    expect(kept?.lastSeenAt).toBe(seenAt);
+    expect(kept?.deferrals).toBe(0);
+    expect(kept?.waitedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it('waits for a Stop-rung guardrail-fixer seen working', async () => {
+    holdLeases(seenWorkingStopLease());
+
+    expect(await denialOf(inSession(blockedBy('no-console')))).toBe(
+      standDown('guardrail-fixer', SID_STOP),
+    );
+  });
+
+  it('still waits on a lease already charged its deferral while its fixer is seen working', async () => {
+    holdLeases(seenWorkingStopLease({ deferrals: 1 }));
+
+    expect(await denialOf(inSession(blockedBy('no-console')))).toBe(
+      standDown('guardrail-fixer', SID_STOP),
+    );
+  });
+
+  it('waits under Codex too', async () => {
+    holdLeases(seenWorkingStopLease());
+
+    expect(
+      await denialOf(inSession(blockedBy('no-console')), ['--dialect=codex']),
+    ).toBe(standDown('guardrail-fixer', SID_STOP));
+  });
+
+  it('does not wait for a fixer of another session', async () => {
+    holdLeases(
+      seenWorkingStopLease({
+        owner: 'stop:other',
+        manifestPath: '.guardrails/state/other.last.json',
+        files: ['src/elsewhere.ts'],
+      }),
+    );
+
+    expect(await denialOf(inSession(blockedBy('no-console')))).toContain(
+      'Spawn the guardrail-fixer subagent',
+    );
+  });
+
+  it('gives a second retry with no heartbeat since the wait to the gate, which hands back', async () => {
+    const commit = inSession(blockedBy(...MIXED));
+    await denialOf(commit);
+    const directory = stateDirectory(root);
+    saveLeases(
+      directory,
+      withHeartbeat(loadLeases(directory), 'sid', Date.now()),
+    );
+    expect(await denialOf(commit)).toBe(
+      standDown('guardrail-refactorer', SID_COMMIT),
+    );
+
+    expect(await denialOf(commit)).toBe(HAND_BACK);
+  });
+
+  it('never waits on the git hook path', async () => {
+    holdLeases(seenWorkingStopLease());
+
+    expect(
+      await runCommand('gate', ['--mode=commit'], blockedBy('no-console')),
+    ).toBe(1);
+
+    expect(errors.join('')).toContain('src/foo.ts:1 [no-console] x');
+    expect(errors.join('')).not.toContain('End your turn');
+    expect(loadLeases(stateDirectory(root))[0]?.waitedAt).toBeUndefined();
+  });
+
+  it('reports the wait and allows under enforcement: warn', async () => {
+    holdLeases(seenWorkingStopLease());
+    const calls: string[] = [];
+
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      logging(inSession(blockedUnder('warn', ['no-console'])), calls),
+    );
+
+    expect(out.join('')).toBe('');
+    expect(errors.join('')).toContain(
+      `${standDown('guardrail-fixer', SID_STOP)}\n`,
+    );
+    expect(errors.join('')).toContain('not blocking (enforcement: warn)');
+    // Only the lookup of which repository the commit lands in: no base
+    // resolution and no analyzer.
+    expect(calls).toEqual([REPO_LOOKUP]);
   });
 });
 

@@ -515,6 +515,21 @@ export function isWaitHonoured(lease: FixerLease, now: number): boolean {
   );
 }
 
+/**
+ * A lease `sessionId` owns, on either rung, whose fixer earns a wait now
+ * (`isWaitHonoured`), or `undefined` when there is none. The commit rung
+ * stands down for it (decision 29).
+ */
+export function findHonouredWait(
+  leases: readonly FixerLease[],
+  sessionId: string,
+  now: number,
+): FixerLease | undefined {
+  return leases.find(
+    (lease) => isOwnedBy(lease, sessionId) && isWaitHonoured(lease, now),
+  );
+}
+
 function intersect(
   files: readonly string[],
   leased: readonly string[],

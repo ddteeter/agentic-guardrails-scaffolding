@@ -14,6 +14,7 @@ import {
   violationDigest,
   violationFiles,
   violationKeys,
+  findHonouredWait,
   findLeaseOverlap,
   isFixerLease,
   isFixerSeenWorking,
@@ -619,6 +620,37 @@ describe('isWaitHonoured', () => {
     const stored: unknown = lease({ lastSeenAt: 5000 });
     expect(stored).not.toHaveProperty('waitedAt');
     expect(isFixerLease(stored) && isWaitHonoured(stored, 5001)).toBe(true);
+  });
+});
+
+describe('findHonouredWait', () => {
+  it('finds a lease of this session, on either rung, that honours a wait', () => {
+    const stop = lease({ owner: 'stop:sid', lastSeenAt: 5000 });
+    expect(
+      findHonouredWait(
+        [lease({ owner: 'commit:sid-commit' }), stop],
+        'sid',
+        5001,
+      ),
+    ).toBe(stop);
+  });
+
+  it('finds no lease of another session, however recently seen', () => {
+    expect(
+      findHonouredWait(
+        [
+          lease({ owner: 'stop:other', lastSeenAt: 5000 }),
+          lease({ owner: 'commit:sid2-commit', lastSeenAt: 5000 }),
+        ],
+        'sid',
+        5001,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('finds a lease waited on before, once its fixer is seen again', () => {
+    const seen = lease({ lastSeenAt: 5000, waitedAt: 4000, deferrals: 1 });
+    expect(findHonouredWait([seen], 'sid', 5001)).toBe(seen);
   });
 });
 

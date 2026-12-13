@@ -169,7 +169,14 @@ import {
   runPreflight,
 } from './preflight.js';
 import { type PushGate, ship, shipSummary, writeShipStatus } from './ship.js';
-import { type LeaseOverlap, withHeartbeat, withReport } from './state.js';
+import {
+  type FixerLease,
+  findHonouredWait,
+  type LeaseOverlap,
+  withHeartbeat,
+  withReport,
+  withWait,
+} from './state.js';
 import {
   advisoryViolations,
   blockingViolations,
@@ -767,11 +774,7 @@ function commitPointer(
  */
 function waitPointer(manifestPath: string, waitFor: LeaseOverlap): string {
   if (waitFor.manifestPath === manifestPath) {
-    return (
-      `The ${waitFor.fixerAgent} given ${manifestPath} is still working on ` +
-      `it. Do NOT read it, do NOT spawn another fixer, and do NOT edit the ` +
-      `files it names yourself: wait for it to report, then commit again.`
-    );
+    return stillWorkingPointer(waitFor);
   }
   return (
     `Written to ${manifestPath}, but ${leaseWaitNote(waitFor)}. Do NOT read ` +
@@ -779,6 +782,20 @@ function waitPointer(manifestPath: string, waitFor: LeaseOverlap): string {
     `file lose each other's work, and a dead-code or unused-import finding ` +
     `computed against a file another fixer is changing is not a finding. ` +
     `Wait for that ${waitFor.fixerAgent} to report, then commit again.`
+  );
+}
+
+/**
+What a commit pointer says while the fixer given `manifestPath` still works.
+*/
+function stillWorkingPointer({
+  fixerAgent,
+  manifestPath,
+}: Pick<FixerLease, 'fixerAgent' | 'manifestPath'>): string {
+  return (
+    `The ${fixerAgent} given ${manifestPath} is still working on it. Do NOT ` +
+    `read it, do NOT spawn another fixer, and do NOT edit the files it names ` +
+    `yourself: wait for it to report, then commit again.`
   );
 }
 
@@ -1555,6 +1572,9 @@ async function gatePreToolUseCommand(
     return; // allow (silent): the pre-push hook is the gate
   }
   const config = loadConfig(repoRoot);
+  if (didStandDownForFixer(dependencies, input, repoRoot, config, dialect)) {
+    return;
+  }
   // Quiet: this rung answers a hook with a JSON decision.
   const base = await resolveBase(dependencies, repoRoot, config);
   const {
@@ -1622,6 +1642,45 @@ async function gatePreToolUseCommand(
   }
   const deny = formatPreToolUseDeny(withReleaseLine(reason, release), dialect);
   dependencies.stdout(JSON.stringify(deny));
+}
+
+/**
+ * Stand the commit rung down while a fixer of this session is in flight
+ * (decision 29), and say whether it did. Before `runCommitGate`, so no
+ * analyzer runs and no manifest, marker, clone record, loop state or lease
+ * claim moves: a gate run mid-fix would re-ladder the loop under its own fixer.
+ * Only `waitedAt` is stamped, which bounds the wait to one per fresh sighting
+ * (decision 30). A call with no session -- the git hook -- never waits.
+ */
+function didStandDownForFixer(
+  dependencies: CliDependencies,
+  input: HookInput,
+  repoRoot: string,
+  config: RepoConfig,
+  dialect: Dialect,
+): boolean {
+  const { sessionId } = input;
+  if (sessionId === undefined) {
+    return false;
+  }
+  const directory = stateDirectory(repoRoot);
+  const leases = loadLeases(directory);
+  const now = Date.now();
+  const lease = findHonouredWait(leases, sessionId, now);
+  if (lease === undefined) {
+    return false;
+  }
+  saveLeases(directory, withWait(leases, lease.owner, now));
+  const reason =
+    `guardrails: ${stillWorkingPointer(lease)} End your turn; you are woken ` +
+    `when it reports.`;
+  if (config.enforcement === 'warn') {
+    dependencies.stderr(`${reason}\n`);
+    dependencies.stderr(NOT_BLOCKING_NOTE);
+  } else {
+    denyPreToolUse(dependencies, reason, dialect);
+  }
+  return true;
 }
 
 /**
