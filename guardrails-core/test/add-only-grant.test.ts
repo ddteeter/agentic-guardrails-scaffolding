@@ -111,6 +111,68 @@ describe('judgeAddOnlyGrant: which loops it serves', () => {
   });
 });
 
+/**
+A checkout with two open loops, so no record was read.
+*/
+function twoLoops(): Grants[number] {
+  return grant({
+    isStructuralOnly: false,
+    manifestIds: ['s1', 's1-commit'],
+    record: undefined,
+  });
+}
+
+describe('judgeAddOnlyGrant: a grant a second loop withdrew (decision 34)', () => {
+  const refactorer: HookInput = {
+    agentId: 'r',
+    agentType: 'guardrail-refactorer',
+  };
+
+  it('tells a named refactorer which loops are open', async () => {
+    const verdict = await judgeAddOnlyGrant(
+      request(refactorer),
+      [target('src/new.ts')],
+      [twoLoops()],
+    );
+    expect(verdict).toEqual({
+      kind: 'denied',
+      path: 'src/new.ts',
+      reason: expect.stringContaining(
+        'does not cover this change: another fix loop is open in this ' +
+          'checkout, on manifests s1, s1-commit. Changing existing code',
+      ),
+    });
+  });
+
+  it('says nothing of it to a caller whose identity is not shown', async () => {
+    const verdict = await judgeAddOnlyGrant(
+      request(),
+      [target('src/new.ts')],
+      [twoLoops()],
+    );
+    expect(verdict).toEqual({ kind: 'not-applicable', path: 'src/new.ts' });
+  });
+
+  it('says nothing of it when the one loop open is not structural', async () => {
+    const verdict = await judgeAddOnlyGrant(
+      request(refactorer),
+      [target('src/new.ts')],
+      [grant({ isStructuralOnly: false })],
+    );
+    expect(verdict).toEqual({ kind: 'not-applicable', path: 'src/new.ts' });
+  });
+
+  it('says nothing of it for a path in no open checkout', async () => {
+    const outside = { file: 'elsewhere/x.ts', absolute: '/elsewhere/x.ts' };
+    const verdict = await judgeAddOnlyGrant(
+      request(refactorer),
+      [outside],
+      [twoLoops()],
+    );
+    expect(verdict).toEqual({ kind: 'not-applicable', path: 'elsewhere/x.ts' });
+  });
+});
+
 describe('judgeAddOnlyGrant: a patch that deletes a file', () => {
   const command = '*** Delete File: src/existing.ts';
   const edit = {

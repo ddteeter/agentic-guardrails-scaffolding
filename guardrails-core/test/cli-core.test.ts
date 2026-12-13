@@ -12467,12 +12467,40 @@ describe('scope-check add-only grant (#287)', () => {
       expect(await createdSaid('src/shared.ts')).toBe('denied');
     });
 
-    it('denies with a second open manifest holding a tsc finding', async () => {
+    it('tells the refactorer a Stop loop holding a tsc finding withdrew its grant (decision 34)', async () => {
       writeActiveViolations('sid', [
         { ...violation('src/b.ts'), ruleId: 'ts/2322' },
       ]);
-      expect(await createdSaid('src/shared.ts')).toBe('denied');
+      expect(await created('src/shared.ts')).toEqual(
+        handedBack(inRoot('src/shared.ts')),
+      );
+      const reason = String(preToolUseReason(out.join('')));
+      expect(reason).toContain(
+        'another fix loop is open in this checkout, on manifests sid, sid-commit',
+      );
+      expect(reason.endsWith('report it as a hand-back.')).toBe(true);
+      expect(additions()).toEqual({ kind: 'absent' });
     });
+
+    it.each([
+      ['a plain fixer', { agent_id: 'f', agent_type: 'guardrail-fixer' }],
+      [
+        'another namespace',
+        { agent_id: 'f', agent_type: 'other:guardrail-refactorer' },
+      ],
+    ])(
+      'gives %s today’s denial when a second loop is open',
+      async (_name, identity) => {
+        writeActiveViolations('sid', [cloneViolation('src/b.ts')]);
+        const { said } = await grantVerdict(
+          'Write',
+          { file_path: inRoot('src/shared.ts'), content: 'x\n' },
+          { identity },
+        );
+        expect(said).toBe('denied');
+        expect(out.join('')).not.toContain('another fix loop');
+      },
+    );
 
     it('stops granting when the manifest is rewritten to other findings', async () => {
       await created('src/shared.ts');
@@ -12546,12 +12574,12 @@ describe('scope-check add-only grant (#287)', () => {
       expect(out.join('')).toContain('cannot be read');
     });
 
-    it('denies, with today’s denial, when a second open manifest is a clone finding too', async () => {
+    it('tells the refactorer a second clone loop withdrew its grant (decision 34)', async () => {
       writeActiveViolations('sid', [cloneViolation('src/b.ts')]);
-      expect(await created('src/shared.ts')).toEqual({
-        said: 'denied',
-        rows: [`scope:${inRoot('src/shared.ts')}`],
-      });
+      expect(await created('src/shared.ts')).toEqual(
+        handedBack(inRoot('src/shared.ts')),
+      );
+      expect(out.join('')).toContain('another fix loop is open');
     });
 
     it('denies, with today’s denial, a path in no open checkout', async () => {

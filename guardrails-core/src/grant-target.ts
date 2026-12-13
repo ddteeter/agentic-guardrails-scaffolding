@@ -87,6 +87,24 @@ const TOOL_STEMS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Extensions that count as one kind (decision 33): a file with JSX in it is
+ * the same language as one without. Every other extension is its own kind,
+ * since `.mts`, `.cts`, `.mjs` and `.cjs` change module semantics, and
+ * TypeScript and JavaScript stay apart.
+ */
+const EXTENSION_KINDS: ReadonlyMap<string, string> = new Map([
+  ['.tsx', '.ts'],
+  ['.jsx', '.js'],
+]);
+
+/**
+The kind of a lowercased extension.
+*/
+function kindOf(extension: string): string {
+  return EXTENSION_KINDS.get(extension) ?? extension;
+}
+
+/**
 The name without its last extension: `a.test.ts` -> `a.test`.
 */
 function stemOf(name: string): string {
@@ -121,9 +139,9 @@ function kindProblem(
   }
   const extension = path.posix.extname(name);
   const allowed = new Set(
-    [...manifestExtensions].map((entry) => entry.toLowerCase()),
+    [...manifestExtensions].map((entry) => kindOf(entry.toLowerCase())),
   );
-  if (!allowed.has(extension)) {
+  if (!allowed.has(kindOf(extension))) {
     return `${extension === '' ? 'no extension' : extension} is not an extension the manifest's files have`;
   }
   return configProblem(file, original);

@@ -199,3 +199,54 @@ describe('grantTargetProblem (#287)', () => {
     ).toContain('a.ts');
   });
 });
+
+describe('grantTargetProblem: extension kinds (#287, decision 33)', () => {
+  const TSX: ReadonlySet<string> = new Set(['.tsx']);
+  const JSX: ReadonlySet<string> = new Set(['.jsx']);
+
+  it('lets a .tsx manifest insert into an existing .ts file', () => {
+    expect(
+      problem({ relativePath: 'src/x.ts', isExisting: true }, TSX),
+    ).toBeUndefined();
+  });
+
+  it('lets a .tsx manifest create a .ts module', () => {
+    expect(problem({ relativePath: 'src/shared.ts' }, TSX)).toBeUndefined();
+  });
+
+  it('still calls a .d.ts a type declaration under a .tsx manifest', () => {
+    expect(problem({ relativePath: 'src/types.d.ts' }, TSX)).toBe(
+      'types.d.ts is a type declaration',
+    );
+  });
+
+  it('lets a .ts manifest create a .tsx module', () => {
+    expect(problem({ relativePath: 'src/view.tsx' })).toBeUndefined();
+  });
+
+  it.each([
+    ['src/x.js', '.js'],
+    ['src/x.jsx', '.jsx'],
+    ['src/x.mts', '.mts'],
+  ])('keeps %s out of a .ts manifest', (relativePath, extension) => {
+    expect(problem({ relativePath })).toBe(
+      `${extension} is not an extension the manifest's files have`,
+    );
+  });
+
+  it('still denies a new a.tsx beside a.ts, as a shadow', () => {
+    expect(problem({ relativePath: 'src/a.tsx', siblingNames: ['a.ts'] })).toBe(
+      'it would shadow a.ts, which has the same stem',
+    );
+  });
+
+  it('lets a .jsx manifest create a .js module', () => {
+    expect(problem({ relativePath: 'src/shared.js' }, JSX)).toBeUndefined();
+  });
+
+  it('keeps .ts out of a .jsx manifest', () => {
+    expect(problem({ relativePath: 'src/shared.ts' }, JSX)).toBe(
+      ".ts is not an extension the manifest's files have",
+    );
+  });
+});

@@ -136,10 +136,23 @@ const NO_ADDITIONS: LoopAdditions = {
  * the manifest alone decides.
  */
 function isGrantCaller(input: HookInput): boolean {
-  return (
-    input.agentId === undefined ||
-    GRANTED_AGENT_TYPES.has(input.agentType ?? '')
-  );
+  return input.agentId === undefined || isGrantedType(input);
+}
+
+function isGrantedType(input: HookInput): boolean {
+  return GRANTED_AGENT_TYPES.has(input.agentType ?? '');
+}
+
+/**
+The grant of the innermost open checkout holding `target`.
+*/
+function holdingGrant(
+  target: EditTarget,
+  grants: readonly RootGrant[],
+): RootGrant | undefined {
+  return grants
+    .filter((grant) => isWithinRepo(grant.root, target.absolute))
+    .toSorted((left, right) => right.root.length - left.root.length)[0];
 }
 
 /**
@@ -151,9 +164,7 @@ function grantFor(
   target: EditTarget,
   grants: readonly RootGrant[],
 ): CoveredGrant | undefined {
-  const holding = grants
-    .filter((grant) => isWithinRepo(grant.root, target.absolute))
-    .toSorted((left, right) => right.root.length - left.root.length)[0];
+  const holding = holdingGrant(target, grants);
   if (holding?.record === undefined || !holding.isStructuralOnly) {
     return undefined;
   }
@@ -180,7 +191,7 @@ export async function judgeAddOnlyGrant(
   for (const target of targets) {
     const grant = grantFor(target, grants);
     if (grant === undefined) {
-      return { kind: 'not-applicable', path: target.file };
+      return notCovered(request.input, target, grants);
     }
     covered.push({ target, grant });
   }
@@ -197,6 +208,37 @@ export async function judgeAddOnlyGrant(
     additions.push(judged.addition);
   }
   return { kind: 'allowed', additions };
+}
+
+/**
+ * Why the grant does not cover `target`. A refactorer the grant names whose
+ * checkout holds a second open loop is told that loop withdrew it (decision
+ * 34): otherwise it reads the plain scope-lock text and cannot tell a grant
+ * it lost from one it never had.
+ */
+function notCovered(
+  input: HookInput,
+  target: EditTarget,
+  grants: readonly RootGrant[],
+): GrantVerdict {
+  const holding = holdingGrant(target, grants);
+  const isNamedRefactorer = input.agentId !== undefined && isGrantedType(input);
+  if (!isNamedRefactorer || holding === undefined) {
+    return { kind: 'not-applicable', path: target.file };
+  }
+  const { manifestIds } = holding;
+  if (manifestIds.length < 2) {
+    return { kind: 'not-applicable', path: target.file };
+  }
+  return {
+    kind: 'denied',
+    path: target.file,
+    reason: denial(
+      target,
+      'another fix loop is open in this checkout, on manifests ' +
+        manifestIds.join(', '),
+    ),
+  };
 }
 
 function denial(target: EditTarget, problem: string): string {
