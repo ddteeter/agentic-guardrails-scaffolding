@@ -57,8 +57,10 @@ import {
   decideGate,
   type GateConfig,
   type GateDecision,
+  type GateLogEntry,
   noVerdictLogEntry,
   sequencedLogEntry,
+  waitLogEntry,
 } from './gate-decision.js';
 import type { AnalyzerMode, Rung } from './verify/analyzer-policy.js';
 import type { CacheInvalidation } from './verify/incremental-cache.js';
@@ -92,16 +94,21 @@ import {
 } from './structural-routing.js';
 import { fingerprintAgainstBase, treeFingerprint } from './tree-fingerprint.js';
 import {
+  findFixerInFlight,
   findLeaseOverlap,
   type FixerLease,
   isWaitHonoured,
   type LeaseOverlap,
+  leaseManifestId,
   pruneLeases,
   violationDigest,
   violationFiles,
+  waitedLeases,
   withDeferral,
   withLease,
   withoutLease,
+  withoutWait,
+  withReport,
 } from './state.js';
 import {
   ADDED_SUPPRESSION_RULE,
@@ -221,6 +228,21 @@ export interface StopGateOptions extends ForwardedVerifyOptions {
   Claude/Copilot says this Stop is a retry caused by an earlier block.
   */
   isRetry?: boolean | undefined;
+  /**
+   * What the host says of the session's fixers in flight, on a host whose Stop
+   * may stand down for one (decisions 29 and 30): Claude Code. `undefined` on
+   * Codex and Copilot, where Stop never stands down.
+   */
+  fixersInFlight?: FixersInFlight | undefined;
+}
+
+export interface FixersInFlight {
+  /**
+   * The fixer types the payload's `background_tasks` lists as subagents in
+   * flight, or `undefined` when it carried no array and the session's leases
+   * decide. Present means trusted: `[]` says every fixer has finished.
+   */
+  listed: readonly string[] | undefined;
 }
 
 export interface StopGateResult {
@@ -1033,6 +1055,10 @@ function settleCleanStop(
 export async function runStopGate(
   options: StopGateOptions,
 ): Promise<StopGateResult> {
+  const waited = waitForFixer(options);
+  if (waited !== undefined) {
+    return waited;
+  }
   return loggedGateRun(
     options,
     'stop',
@@ -1042,6 +1068,93 @@ export async function runStopGate(
       result.decision.outcome === 'delegate' ||
       result.decision.outcome === 'escalate',
   );
+}
+
+/**
+ * The Stop rung's stand-down (decisions 29 and 30), or `undefined` to gate as
+ * today. Ahead of the run log as well as verify: nothing is checked, so there
+ * is no gate run to record, as at the commit rung's stand-down.
+ *
+ * While a fixer of the session is in flight -- listed by the host, or, with no
+ * list, a lease seen working -- the turn ends and nothing moves: no manifest,
+ * attempt, marker, lease or clean-tree fingerprint. A turn that ended mid-fix
+ * used to re-ladder the loop, or close it and take the fixer's check line
+ * with it. A list with no fixer in it says every fixer has finished: the
+ * session's leases are marked reported, and a commit wait given on a loop
+ * still open is answered once.
+ */
+function waitForFixer(options: StopGateOptions): StopGateResult | undefined {
+  const { fixersInFlight, sessionId } = options;
+  if (fixersInFlight === undefined) {
+    return undefined;
+  }
+  const directory = stateDirectory(options.repoRoot);
+  const leases = loadLeases(directory);
+  const { listed } = fixersInFlight;
+  const fixer =
+    listed === undefined
+      ? findFixerInFlight(leases, sessionId, Date.now())?.fixerAgent
+      : listed[0];
+  if (fixer !== undefined) {
+    return waitResult(options, waitLogEntry(fixer), {
+      block: false,
+      message: '',
+    });
+  }
+  if (listed === undefined) {
+    return undefined;
+  }
+  const answered = waitedLeases(leases, sessionId).find((lease) =>
+    existsSync(snapshotFile(directory, leaseManifestId(lease))),
+  );
+  const reported = withReport(leases, sessionId);
+  const next =
+    answered === undefined ? reported : withoutWait(reported, answered.owner);
+  if (next.some((lease, index) => lease !== leases[index])) {
+    saveLeases(directory, next);
+  }
+  return (
+    answered &&
+    waitResult(options, waitLogEntry(answered.fixerAgent), {
+      block: true,
+      message:
+        `The ${answered.fixerAgent} given ${answered.manifestPath} has ` +
+        `finished. Commit again.`,
+    })
+  );
+}
+
+/**
+ * A Stop that waited on a fixer rather than gating: its one decision row, and
+ * the session's state handed back as it was found.
+ */
+function waitResult(
+  options: StopGateOptions,
+  log: GateLogEntry,
+  told: { block: boolean; message: string },
+): StopGateResult {
+  const { repoRoot, sessionId } = options;
+  const directory = stateDirectory(repoRoot);
+  appendDecision(directory, {
+    at: new Date().toISOString(),
+    rung: 'stop',
+    session: sessionId,
+    ...log,
+  });
+  return {
+    decision: {
+      outcome: 'wait',
+      ...told,
+      nextSession: loadSession(directory, sessionId),
+      nextRecurrence: loadRecurrence(directory),
+      nextStructuralLoop: loadStructuralLoop(directory, sessionId),
+      log,
+    },
+    auditFindings: [],
+    advisories: [],
+    waitFor: undefined,
+    manifestPath: manifestPointerPath(repoRoot, sessionId),
+  };
 }
 
 /**

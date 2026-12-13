@@ -47,6 +47,7 @@ import {
   type CommitDelegation,
   type CommitDirect,
   type CommitGateOptions,
+  type FixersInFlight,
 } from './gate.js';
 import {
   cloneReshapedPointer,
@@ -669,6 +670,7 @@ async function gateStopCommand(
     ...verifySettingsOf(config),
     isRetry: input.stopHookActive,
     mutationLock: machineLock(config.mutationLock),
+    fixersInFlight: fixersInFlight(input, dialect),
   });
   const told = {
     ...decision,
@@ -2341,6 +2343,27 @@ const FIXER_AGENT_TYPES: ReadonlySet<string> = new Set([
  */
 function isFixerType(agentType: string): boolean {
   return FIXER_AGENT_TYPES.has(agentType.slice(agentType.lastIndexOf(':') + 1));
+}
+
+/**
+ * What a Stop payload says of the session's fixers in flight (decision 30):
+ * the `subagent` entries of `background_tasks` whose type is a fixer's. Only
+ * on Claude Code: Codex and Copilot report no such list, and their Stop never
+ * stands down, so a lease seen working must not stand it down either.
+ */
+function fixersInFlight(
+  input: HookInput,
+  dialect: Dialect,
+): FixersInFlight | undefined {
+  if (dialect !== 'claude') {
+    return undefined;
+  }
+  return {
+    listed: input.backgroundTasks
+      ?.filter((task) => task.type === 'subagent')
+      .map((task) => task.agentType ?? '')
+      .filter((agentType) => isFixerType(agentType)),
+  };
 }
 
 /**

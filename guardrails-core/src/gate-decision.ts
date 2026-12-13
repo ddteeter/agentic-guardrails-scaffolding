@@ -93,7 +93,13 @@ export interface GateInput {
   structuralLoop?: StructuralLoop | undefined;
 }
 
-export type GateOutcome = 'clean' | 'delegate' | 'escalate' | 'release';
+/**
+ * What a gate firing did. `wait` is the Stop rung standing down for a fixer
+ * of the session still in flight, or saying once that the fixer a commit
+ * waited on has finished (decision 29): nothing was verified either way.
+ */
+export type GateOutcome =
+  'clean' | 'delegate' | 'escalate' | 'release' | 'wait';
 
 /**
  * The facts one gate decision produces that are worth keeping, as one row of
@@ -667,6 +673,14 @@ export function sequencedLogEntry(input: {
  */
 export function noVerdictLogEntry(): GateLogEntry {
   return logEntry({ outcome: 'escalate', violations: [], attempt: 0 });
+}
+
+/**
+ * The row for a Stop that waited on `fixer` rather than gating (decision 29).
+ * Nothing was verified and no attempt charged, so every count is zero.
+ */
+export function waitLogEntry(fixer: string): GateLogEntry {
+  return logEntry({ outcome: 'wait', fixer, violations: [], attempt: 0 });
 }
 
 /**

@@ -530,6 +530,38 @@ export function findHonouredWait(
   );
 }
 
+/**
+ * A lease `sessionId` owns, on either rung, whose fixer is seen working inside
+ * the lease's TTL, or `undefined` when there is none: the Stop rung's evidence
+ * of a fixer in flight where the host lists no background tasks (decision
+ * 30). Unlike `findHonouredWait`, a wait already given does not spend it: the
+ * commit's wait told the agent to end its turn, and this is that turn ending.
+ */
+export function findFixerInFlight(
+  leases: readonly FixerLease[],
+  sessionId: string,
+  now: number,
+): FixerLease | undefined {
+  return leases.find(
+    (lease) =>
+      isOwnedBy(lease, sessionId) &&
+      !isExpired(lease, now) &&
+      isFixerSeenWorking(lease, now),
+  );
+}
+
+/**
+The leases `sessionId` owns that a commit wait was given on (`waitedAt`).
+*/
+export function waitedLeases(
+  leases: readonly FixerLease[],
+  sessionId: string,
+): FixerLease[] {
+  return leases.filter(
+    (lease) => isOwnedBy(lease, sessionId) && lease.waitedAt !== undefined,
+  );
+}
+
 function intersect(
   files: readonly string[],
   leased: readonly string[],
@@ -690,8 +722,15 @@ export function withAddedFiles(
  * manifest id is the session id or `<session>-<rung>`.
  */
 function isOwnedBy(lease: FixerLease, sessionId: string): boolean {
-  const manifestId = lease.owner.slice(lease.owner.indexOf(':') + 1);
+  const manifestId = leaseManifestId(lease);
   return manifestId === sessionId || manifestId.startsWith(`${sessionId}-`);
+}
+
+/**
+The id of the manifest `lease` was granted for: its owner after the rung.
+*/
+export function leaseManifestId(lease: FixerLease): string {
+  return lease.owner.slice(lease.owner.indexOf(':') + 1);
 }
 
 /**
@@ -707,6 +746,23 @@ export function withWait(
   return leases.map((lease) =>
     lease.owner === owner ? { ...lease, waitedAt: now } : lease,
   );
+}
+
+/**
+ * Clear the named owner's wait (decision 30): the Stop rung has told the agent
+ * that fixer finished, which it says once.
+ */
+export function withoutWait(
+  leases: readonly FixerLease[],
+  owner: string,
+): FixerLease[] {
+  return leases.map((lease) => {
+    if (lease.owner !== owner) {
+      return lease;
+    }
+    const { waitedAt: _answered, ...rest } = lease;
+    return rest;
+  });
 }
 
 /**

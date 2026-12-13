@@ -43,6 +43,7 @@ import {
   loadLoopAdditions,
   loadSession,
   markAgentIdentityReported,
+  readDecisions,
   readRefusals,
   saveLeases,
   saveLoopAdditions,
@@ -6008,6 +6009,143 @@ describe('the commit rung stands down while a fixer of this session works (decis
     // resolution and no analyzer.
     expect(calls).toEqual([REPO_LOOKUP]);
   });
+});
+
+/**
+A Stop in session `sid` with `payload`, over a failing verify, logging calls.
+*/
+async function stopWith(
+  payload: Record<string, unknown>,
+  calls: string[] = [],
+  dialect: readonly string[] = [],
+): Promise<string> {
+  out = [];
+  await runCommand(
+    'gate',
+    ['--mode=stop', ...dialect],
+    logging(
+      dependencies({
+        exec: failingVerifyExec(),
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({ session_id: 'sid', cwd: root, ...payload }),
+          ),
+      }),
+      calls,
+    ),
+  );
+  return out.join('');
+}
+
+/**
+Every file in the state directory but the decision log, with its bytes.
+*/
+function stateFiles(): Record<string, string> {
+  const directory = stateDirectory(root);
+  return Object.fromEntries(
+    readdirSync(directory)
+      .filter((name) => name !== 'decisions.jsonl')
+      .map((name) => [name, readFileSync(path.join(directory, name), 'utf8')]),
+  );
+}
+
+/**
+A background subagent as Claude Code 2.1.346 lists it in a Stop payload.
+*/
+function backgroundAgent(type: string, agentType: string): object {
+  return {
+    id: 'a1',
+    type,
+    status: 'running',
+    description: 'Fix the manifest',
+    agent_type: agentType,
+  };
+}
+
+describe('the Stop rung stands down while a fixer of this session is in flight (decision 29)', () => {
+  it('lets the turn end with no verify while the payload lists the refactorer', async () => {
+    await stopWith({});
+    const before = stateFiles();
+    const calls: string[] = [];
+
+    const printed = await stopWith(
+      {
+        background_tasks: [
+          backgroundAgent('subagent', 'guardrails-plugin:guardrail-refactorer'),
+        ],
+      },
+      calls,
+    );
+
+    expect(printed).toBe('');
+    expect(calls.filter((call) => call.includes('eslint'))).toEqual([]);
+    expect(stateFiles()).toEqual(before);
+    expect(
+      readDecisions(stateDirectory(root)).map((row) => row.outcome),
+    ).toEqual(['delegate', 'wait']);
+  });
+
+  it.each([
+    [
+      'a subagent that is no fixer',
+      backgroundAgent('subagent', 'general-purpose'),
+    ],
+    [
+      'a task that is no subagent',
+      backgroundAgent('workflow', 'guardrail-fixer'),
+    ],
+  ])('gates as today when the payload lists only %s', async (_name, task) => {
+    const printed = await stopWith({ background_tasks: [task] });
+
+    expect(printed).toContain('"decision":"block"');
+  });
+
+  it('blocks once with "has finished" when the fixer a commit waited on is no longer listed', async () => {
+    holdLeases(
+      seenWorkingStopLease({
+        owner: 'commit:sid-commit',
+        manifestPath: SID_COMMIT,
+        fixerAgent: 'guardrail-refactorer',
+        waitedAt: Date.now(),
+      }),
+    );
+    writeFileSync(
+      path.join(stateDirectory(root), 'sid-commit.pre-fix.json'),
+      '[]',
+    );
+
+    expect(JSON.parse(await stopWith({ background_tasks: [] }))).toEqual({
+      decision: 'block',
+      reason:
+        `The guardrail-refactorer given ${SID_COMMIT} has finished. ` +
+        `Commit again.`,
+    });
+  });
+
+  it('stands down on a lease seen working when the payload has no array', async () => {
+    holdLeases(seenWorkingStopLease());
+    const calls: string[] = [];
+
+    expect(await stopWith({}, calls)).toBe('');
+    expect(calls.filter((call) => call.includes('eslint'))).toEqual([]);
+  });
+
+  it.each([['--dialect=codex'], ['--dialect=copilot']])(
+    'never stands down under %s',
+    async (dialect) => {
+      holdLeases(seenWorkingStopLease());
+
+      const printed = await stopWith(
+        {
+          background_tasks: [backgroundAgent('subagent', 'guardrail-fixer')],
+        },
+        [],
+        [dialect],
+      );
+
+      expect(printed).toContain('"decision":"block"');
+    },
+  );
 });
 
 /**

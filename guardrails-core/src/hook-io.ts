@@ -28,6 +28,7 @@ import { upwardFrom } from './path-walk.js';
 /**
 Our normalized (camelCase) view of the fields we read from the payload.
 */
+// fallow-ignore-next-line code-duplication
 export interface HookInput {
   sessionId?: string;
   cwd?: string;
@@ -77,6 +78,30 @@ export interface HookInput {
    * suppression (#77).
    */
   edits?: readonly HookEdit[];
+  /**
+   * Claude Code's Stop `background_tasks`: the session's work in flight
+   * (decision 30). `undefined` when the payload carries no array, which is
+   * every host but Claude Code and a Claude Code older than the field; `[]`
+   * when it is present and empty, which says nothing is in flight.
+   */
+  backgroundTasks?: readonly BackgroundTask[];
+}
+
+/**
+ * One entry of Claude Code's `background_tasks`, as far as the gate reads it.
+ * Probed on 2.1.346 (#287 step 20): a background subagent is
+ * `{ id, type: "subagent", status: "running", description, agent_type }`,
+ * with `agent_type` the bare agent name the identity check reads.
+ */
+interface BackgroundTask {
+  /**
+  `subagent`, `shell`, `monitor`, `workflow`, ...
+  */
+  type: string;
+  /**
+  The subagent's type name, which only a `subagent` entry carries.
+  */
+  agentType?: string;
 }
 
 /** Paths named by Codex's canonical `apply_patch` envelope. Update+move
@@ -316,7 +341,7 @@ type RawHookPayload = Partial<
   // disengaging the fixer scope-lock's narrowing.
   Pick<BaseHookInput, 'session_id' | 'cwd' | 'agent_id' | 'agent_type'> &
     Pick<PreToolUseHookInput, 'tool_name' | 'tool_input'> &
-    Pick<StopHookInput, 'stop_hook_active'>
+    Pick<StopHookInput, 'stop_hook_active' | 'background_tasks'>
 >;
 
 /**
@@ -363,6 +388,25 @@ function firstString(...candidates: readonly unknown[]): string | undefined {
 /**
 The tool-argument bag: Claude's `tool_input` or Copilot's `toolArgs`.
 */
+/**
+ * The entries of a `background_tasks` value that carry a string `type`, or
+ * `undefined` when the value is no array: a malformed field reads as absent,
+ * so the gate falls back to the heartbeat rather than trusting it.
+ */
+function parseBackgroundTasks(value: unknown): BackgroundTask[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  return value.flatMap((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.type !== 'string') {
+      return [];
+    }
+    return typeof entry.agent_type === 'string'
+      ? [{ type: entry.type, agentType: entry.agent_type }]
+      : [{ type: entry.type }];
+  });
+}
+
 function selectArguments(
   claude: RawHookPayload,
   copilot: CopilotHookPayload,
@@ -411,7 +455,11 @@ export function parseHookInput(stdin: string): HookInput {
   // (field, [candidates in precedence order]) — Claude first, Copilot fallback.
   type StringHookField = Exclude<
     keyof HookInput,
-    'filePaths' | 'stopHookActive' | 'edits' | 'runInBackground'
+    | 'filePaths'
+    | 'stopHookActive'
+    | 'edits'
+    | 'runInBackground'
+    | 'backgroundTasks'
   >;
   const fields: readonly [StringHookField, readonly unknown[]][] = [
     ['sessionId', [claude.session_id, copilot.sessionId]],
@@ -436,6 +484,10 @@ export function parseHookInput(stdin: string): HookInput {
       : copilot.stopHookActive;
   if (typeof stopHookActive === 'boolean') {
     input.stopHookActive = stopHookActive;
+  }
+  const backgroundTasks = parseBackgroundTasks(claude.background_tasks);
+  if (backgroundTasks !== undefined) {
+    input.backgroundTasks = backgroundTasks;
   }
   if (typeof args.run_in_background === 'boolean') {
     input.runInBackground = args.run_in_background;

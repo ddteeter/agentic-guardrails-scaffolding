@@ -39,6 +39,14 @@ function bashPayload(tool_input: Record<string, unknown>) {
   return parseHookInput(JSON.stringify({ tool_name: 'Bash', tool_input }));
 }
 
+/**
+The `backgroundTasks` a Stop payload with `payload` parses to.
+*/
+function tasksOf(payload: Record<string, unknown>): unknown {
+  return parseHookInput(JSON.stringify({ hook_event_name: 'Stop', ...payload }))
+    .backgroundTasks;
+}
+
 describe('parseHookInput', () => {
   it('extracts session id and cwd from a Stop payload', () => {
     const parsed = parseHookInput(
@@ -110,6 +118,60 @@ describe('parseHookInput', () => {
     expect(
       Object.keys(parseHookInput(JSON.stringify({ stopHookActive: 'false' }))),
     ).toEqual([]);
+  });
+
+  describe('background_tasks (decision 30)', () => {
+    it('is undefined when the payload carries no array', () => {
+      expect(
+        Object.keys(parseHookInput(JSON.stringify({ session_id: 'abc' }))),
+      ).toEqual(['sessionId']);
+      expect(tasksOf({ background_tasks: 'running' })).toBeUndefined();
+    });
+
+    it('is an empty list when the array is present and empty', () => {
+      expect(tasksOf({ background_tasks: [] })).toEqual([]);
+    });
+
+    it('keeps each entry’s type and agent type, as Claude Code 2.1.346 sends them', () => {
+      expect(
+        tasksOf({
+          background_tasks: [
+            {
+              id: 'a1',
+              type: 'subagent',
+              status: 'running',
+              description: 'Remove the duplication',
+              agent_type: 'guardrails-plugin:guardrail-refactorer',
+            },
+            {
+              id: 'b2',
+              type: 'shell',
+              status: 'running',
+              description: 'npm test',
+              command: 'npm test',
+            },
+          ],
+        }),
+      ).toEqual([
+        {
+          type: 'subagent',
+          agentType: 'guardrails-plugin:guardrail-refactorer',
+        },
+        { type: 'shell' },
+      ]);
+    });
+
+    it('drops an entry with no string type, and an agent type that is no string', () => {
+      expect(
+        tasksOf({
+          background_tasks: [
+            'subagent',
+            { agent_type: 'guardrail-fixer' },
+            { type: 'subagent', agent_type: 7 },
+          ],
+        }),
+      ).toEqual([{ type: 'subagent' }]);
+    });
   });
 
   it('extracts fields from a Copilot camelCase preToolUse payload', () => {
