@@ -57,6 +57,11 @@ refused (#353).** VS Code sends a fixer's file create or edit as
 through without a path to check. It now reads the patch's files, and denies
 a confined fixer's edit whose file it cannot read.
 
+**A timeout past `retestLimit` is no longer a kill (#254).** The gate
+re-tests at most `mutationTimeouts.retestLimit` timed-out mutants alone per
+run. Every other one used to count as killed without being checked; now each
+is a `stryker/timeout-unexamined` finding at its line.
+
 ## Behaviour that changed
 
 - **vitest 5 works with the mutation gate on
@@ -89,7 +94,28 @@ a confined fixer's edit whose file it cannot read.
   hook could not tell which file the edit writes…", and logged as a `scope`
   row with no path. Before, it was allowed, since no path broke the scope.
   The main thread and every unconfined caller are unaffected.
-
+- **New rule id: `stryker/timeout-unexamined` (#254).** A timed-out mutant
+  that qualified for the re-test but fell past `mutationTimeouts.retestLimit`
+  is reported at its line, with the limit and the replacement in the message.
+  - It is an **error at the push and ci rungs**, and `verify`, so a push or ci
+    run with more timeouts than `retestLimit` now blocks. At commit and stop
+    it is a warning.
+  - It is loose, so it goes to the thorough fixer, and its guidance is
+    `crushing-mutants`. The way out is a test that kills the mutant, or a
+    measurement: re-run the push rung, raise the limit, or `--retest-all`.
+  - The gate drops these timeouts from `reports/stryker-incremental.json`,
+    so the next run measures them again. Each push re-tests `retestLimit`
+    more of them.
+  - The run log's stryker part gains `unexamined`.
+- **Breaking for `retestLimit: 0`.** It used to turn the re-test off and keep
+  every timeout a kill. It now re-tests none and reports every unattributed
+  timeout the run measured as `stryker/timeout-unexamined`, which blocks at
+  push and ci.
+- **New flag: `--retest-all` (#254)**, on `guardrails gate --mode=push`,
+  `--mode=ci` and `verify`. It re-tests every timed-out mutant this run, past
+  the limit and including the ones reused from the cache. A push run with it
+  does not reuse a remembered pass. `--mode=commit`, `--mode=stop` and
+  `--mode=pretooluse` refuse it with exit 2.
 - **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
   The argument is the manifest path as a pointer prints it: either
   `.guardrails/state/<id>.last.json`, resolved against the git root, or,
@@ -517,6 +543,13 @@ from` naming the copy's file as a gained dependency, so a copy replaced
 - The same run tells every fixer to run its check line last. A fixer file
   left at the old prompt that skips the line on a hand-back holds both gates
   for 5 minutes after its last call.
+- Run `npx --no-install guardrails-core gate --mode=push --retest-all` once
+  after upgrading (#254). A version before this one cached the timeouts past
+  `retestLimit` as kills without examining them, and the cache would go on
+  reusing them; this run re-tests every one.
+- If `guardrails.config.json` sets `mutationTimeouts.retestLimit` to `0`,
+  decide whether to keep it: it now reports every unattributed timeout at
+  push and ci rather than counting it killed.
 - Start a fresh session afterwards: hooks and agents load at session start.
 - If your fixers need an MCP tool, ask the developer to add it to
   `fixerTools` with a reason, then re-run `init --apply` so the fixer files

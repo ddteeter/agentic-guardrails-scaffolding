@@ -10001,6 +10001,98 @@ describe.each<[string, Record<string, unknown>, number]>([
   },
 );
 
+/**
+The timeout fixture, configured to re-test none of its timeouts.
+*/
+function configureNoRetest(): void {
+  writeTimeoutFixture(root);
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({
+      analyzers: { stryker: 'required' },
+      mutationTimeouts: { retestLimit: 0 },
+    }),
+  );
+}
+
+/**
+ * `--retest-all` lifts `mutationTimeouts.retestLimit` for one run (#254): at
+ * a configured limit of 0 the fixture's timeout is still re-tested, a second
+ * stryker run. It is refused on the rungs that do not measure the branch.
+ */
+describe('--retest-all re-tests every timeout for one run (#254)', () => {
+  it.each<[string, string[]]>([
+    ['gate', ['--mode=push']],
+    ['gate', ['--mode=ci']],
+    ['verify', []],
+  ])('through %s %s', async (command, args) => {
+    configureNoRetest();
+    const { exec, strykerRuns } = timeoutFixtureExec(root);
+    await runCommand(
+      command,
+      [...args, '--retest-all'],
+      dependencies({ exec }),
+    );
+    expect(strykerRuns()).toBe(2);
+  });
+
+  it.each(['commit', 'stop', 'pretooluse'])(
+    'is refused under gate --mode=%s, with exit 2',
+    async (mode) => {
+      configureNoRetest();
+      const { exec, strykerRuns } = timeoutFixtureExec(root);
+      expect(
+        await runCommand(
+          'gate',
+          [`--mode=${mode}`, '--retest-all'],
+          dependencies({ exec }),
+        ),
+      ).toBe(2);
+      expect(errors.join('')).toContain(
+        'guardrails: --retest-all applies to `verify` and ' +
+          '`gate --mode=push|ci` only: the commit and stop rungs do not ' +
+          're-test timeouts the branch already measured.',
+      );
+      expect(strykerRuns()).toBe(0);
+    },
+  );
+
+  it('does not reuse a remembered push pass, and still remembers its own', async () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        enforcement: 'block',
+        analyzers: {
+          eslint: 'off',
+          tsc: 'off',
+          knip: 'off',
+          'dependency-cruiser': 'off',
+          stryker: 'off',
+          dupes: 'off',
+        },
+      }),
+    );
+    const exec = pushExec;
+    await runCommand('gate', ['--mode=push'], dependencies({ exec }));
+    errors.length = 0;
+    expect(
+      await runCommand(
+        'gate',
+        ['--mode=push', '--retest-all'],
+        dependencies({ exec }),
+      ),
+    ).toBe(0);
+    expect(errors.join('')).not.toContain('cached');
+    await runCommand('gate', ['--mode=push'], dependencies({ exec }));
+    expect(errors.join('')).toContain('(cached: true)');
+  });
+
+  it('is in the usage text', async () => {
+    await runCommand('no-such-command', [], dependencies());
+    expect(errors.join('')).toContain('[--base=<ref>] [--retest-all]');
+  });
+});
+
 function configureRangeFixture(analyzers: Record<string, unknown>): void {
   writeRangeFixture(root);
   writeFileSync(

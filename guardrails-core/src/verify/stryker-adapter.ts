@@ -22,9 +22,9 @@
  * Stryker emits repo-relative paths already, matching the git-diff file list.
  */
 
-import type { Violation } from '../violation.js';
+import type { Severity, Violation } from '../violation.js';
 import { type LineRange, isLocationInRanges } from './mutate-ranges.js';
-import { RETESTED_REASON } from './timeout-retest.js';
+import { RETESTED_REASON, isUnexaminedReason } from './timeout-retest.js';
 
 export interface StrykerMutant {
   status: string;
@@ -42,7 +42,8 @@ export interface StrykerMutant {
    *  schema — a runner may omit it. See `mutationDetail`. */
   replacement?: unknown;
   /** Why the mutant has its status. Read only to spot the gate's own
-   *  re-scored timeout (`RETESTED_REASON`, #202). */
+   *  re-scored timeout (`RETESTED_REASON`, #202) and unexamined one
+   *  (`unexaminedReason`, #254). */
   statusReason?: unknown;
 }
 
@@ -172,6 +173,49 @@ function failureViolation(
 }
 
 /**
+ * Rule id of a timeout the re-test cap left unexamined (#254): nobody
+ * measured whether it hangs or the machine was slow, so it is not a kill.
+ */
+const TIMEOUT_UNEXAMINED_RULE = 'stryker/timeout-unexamined';
+
+function unexaminedViolation(
+  file: string,
+  mutant: StrykerMutant,
+  severity: Severity,
+): Violation {
+  return {
+    ruleId: TIMEOUT_UNEXAMINED_RULE,
+    file,
+    line: mutant.location.start.line,
+    message:
+      `${mutant.mutatorName} mutant timed out and was ` +
+      `${String(mutant.statusReason)}, so it counts as not killed. Kill it ` +
+      `with a test as you would a survivor, or measure it: re-run the push ` +
+      `rung (each run re-tests up to that many more), or run ` +
+      `\`guardrails gate --mode=push --retest-all\`` +
+      mutationDetail(mutant.replacement),
+    severity,
+    fixable: false,
+    tool: 'stryker',
+  };
+}
+
+/**
+ * The finding a mutant amounts to, or `undefined` for one that is no failure.
+ */
+function violationOf(
+  file: string,
+  mutant: StrykerMutant,
+  unexaminedSeverity: Severity,
+): Violation | undefined {
+  if (mutant.status === 'Timeout' && isUnexaminedReason(mutant.statusReason)) {
+    return unexaminedViolation(file, mutant, unexaminedSeverity);
+  }
+  const failure = FAILING_STATUSES[mutant.status];
+  return failure && failureViolation(file, mutant, failure);
+}
+
+/**
  * Does this payload parse as a stryker mutation report?
  *
  * `parseStrykerJson` answers "[] findings" for a malformed payload and for a
@@ -254,10 +298,16 @@ function mutantsInScope(
   });
 }
 
+/**
+ * The report's findings in `changedFiles`. `unexaminedSeverity` is what a
+ * `stryker/timeout-unexamined` finding blocks as: a rung that asks for a
+ * measurement it does not take reports it as a warning (#254).
+ */
 export function parseStrykerJson(
   reportJson: string,
   changedFiles: readonly string[],
   ranges: MutateRanges = new Map(),
+  unexaminedSeverity: Severity = 'error',
 ): Violation[] {
   const parsed = parseReport(reportJson);
   if (parsed === undefined) {
@@ -270,9 +320,9 @@ export function parseStrykerJson(
       continue;
     }
     for (const mutant of mutantsInScope(file, fileResult.mutants, ranges)) {
-      const failure = FAILING_STATUSES[mutant.status];
-      if (failure !== undefined) {
-        violations.push(failureViolation(file, mutant, failure));
+      const violation = violationOf(file, mutant, unexaminedSeverity);
+      if (violation !== undefined) {
+        violations.push(violation);
       }
     }
   }

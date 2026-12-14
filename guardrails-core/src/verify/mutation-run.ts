@@ -51,6 +51,10 @@ interface StrykerRecord {
   */
   rescored?: number;
   /**
+  Timed-out mutants the re-test cap left unexamined, and not killed (#254).
+  */
+  unexamined?: number;
+  /**
   What the re-test measured, alone (#236): see `RetestCounts`.
   */
   retestMutatingMs?: number;
@@ -119,6 +123,10 @@ What a timeout re-test amounted to (#202).
 export interface RetestCounts extends RetestMeasurement {
   retested: number;
   rescored: number;
+  /**
+  The timeouts the cap left out, reported rather than killed (#254).
+  */
+  unexamined: number;
 }
 
 /**
