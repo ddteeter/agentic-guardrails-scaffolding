@@ -975,3 +975,65 @@ describe('parseApplyPatchRemovingPaths (#287)', () => {
     ).toEqual([]);
   });
 });
+
+// VS Code sends a fixer's create or edit as patch text in a STRING input
+// (#353): as `tool_name: "Edit"` with a string `tool_input` on the Claude
+// format, and as `toolName: "apply_patch"` with a string `toolArgs` on the
+// Copilot format. Ignoring the string left the scope-lock nothing to check.
+describe('parseHookInput — a string patch input (#353)', () => {
+  it('reads a Claude-format Edit whose tool_input is a patch', () => {
+    const patch =
+      '*** Begin Patch\n*** Add File: src/a.ts\n+fresh\n*** End Patch\n';
+    const parsed = parseHookInput(
+      JSON.stringify({ tool_name: 'Edit', tool_input: patch }),
+    );
+    expect(parsed.toolName).toBe('Edit');
+    expect(parsed.command).toBe(patch);
+    expect(parsed.isPatch).toBe(true);
+    expect(parsed.filePaths).toEqual(['src/a.ts']);
+    expect(parsed.edits).toEqual([
+      { file: 'src/a.ts', before: '', after: 'fresh', ...WHOLE_FILE },
+    ]);
+  });
+
+  it('reads a Copilot-format apply_patch whose toolArgs is a patch', () => {
+    const patch =
+      '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** End Patch\n';
+    const parsed = parseHookInput(
+      JSON.stringify({ toolName: 'apply_patch', toolArgs: patch }),
+    );
+    expect(parsed.filePaths).toEqual(['src/a.ts']);
+    expect(parsed.edits).toEqual([
+      { file: 'src/a.ts', before: 'old', after: 'new', ...REPLACEMENT },
+    ]);
+  });
+
+  it('leaves a string input that is not a patch unparsed', () => {
+    expect(
+      parseHookInput(JSON.stringify({ tool_name: 'Edit', tool_input: 'x' }))
+        .isPatch,
+    ).toBeUndefined();
+    for (const payload of [
+      { tool_name: 'Edit', tool_input: 'src/a.ts' },
+      { toolName: 'apply_patch', toolArgs: '*** Add File: src/a.ts\n+x' },
+    ]) {
+      const parsed = parseHookInput(JSON.stringify(payload));
+      expect(parsed.command).toBeUndefined();
+      expect(parsed.filePaths).toBeUndefined();
+      expect(parsed.edits).toBeUndefined();
+    }
+  });
+
+  it('prefers an object tool_input to a patch in toolArgs', () => {
+    const parsed = parseHookInput(
+      JSON.stringify({
+        tool_name: 'Edit',
+        tool_input: { file_path: 'src/b.ts' },
+        toolArgs: '*** Begin Patch\n*** Add File: src/a.ts\n+x\n*** End Patch',
+      }),
+    );
+    expect(parsed.filePath).toBe('src/b.ts');
+    expect(parsed.filePaths).toBeUndefined();
+    expect(parsed.isPatch).toBeUndefined();
+  });
+});

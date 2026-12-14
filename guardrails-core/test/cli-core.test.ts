@@ -2796,11 +2796,14 @@ describe('scope-check trigger conditions', () => {
     ).toBe('');
   });
 
-  it('returns early when no filePath is supplied', async () => {
-    // Kills `input.filePath === undefined` -> false: continuing would pass
-    // undefined into the path checks.
+  it('denies a fixer edit that supplies no filePath (#353)', async () => {
+    // This once pinned an early return that let a pathless edit through. An
+    // edit whose target the hook cannot read is now refused: an empty target
+    // list breaks no scope, so allowing it was failing open.
     writeActiveViolations('default', [violation('src/a.ts')]);
-    expect(await runScopeCheck(scopeStdin('edit', undefined))).toBe('');
+    expect(await runScopeCheck(scopeStdin('edit', undefined))).toContain(
+      'could not tell which file',
+    );
   });
 
   it('allows any edit when no manifest is active', async () => {
@@ -3828,6 +3831,31 @@ describe('autofix command', () => {
     expect(eslintCall).toContain('src/a.ts');
     expect(eslintCall).toContain('src/b.tsx');
     expect(eslintCall).not.toContain('README.md');
+  });
+
+  it('runs eslint --fix on the file a string patch names (#353)', async () => {
+    const { exec, calls } = execRecorder();
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        exec,
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              cwd: root,
+              tool_name: 'Edit',
+              tool_input:
+                '*** Begin Patch\n*** Add File: src/patched.ts\n+x\n*** End Patch\n',
+            }),
+          ),
+      }),
+    );
+    const eslintCall = calls.find(
+      (call) => call[0]?.includes('eslint') === true,
+    );
+    expect(eslintCall).toContain('--fix');
+    expect(eslintCall).toContain('src/patched.ts');
   });
 
   it('runs eslint --fix on the edited file named by the hook payload', async () => {
@@ -6678,6 +6706,30 @@ describe('scope-check refuses a fixer edit that adds a suppression (#77)', () =>
     expect(output).toContain('eslint-disable');
     expect(output).toContain('report');
     expect(output).not.toContain('more');
+  });
+
+  // VS Code sends the edit as a patch string under `Edit` (#353): its added
+  // lines are what the lock reads.
+  it('denies an Edit whose patch string adds a directive', async () => {
+    const output = await runScopeCheck(
+      JSON.stringify({
+        session_id: 'sid',
+        cwd: root,
+        tool_name: 'Edit',
+        tool_input: [
+          '*** Begin Patch',
+          `*** Update File: ${listed()}`,
+          '@@',
+          ' const a = 1;',
+          '+// eslint-disable-next-line',
+          '*** End Patch',
+        ].join('\n'),
+        ...FIXER_IDENTITY,
+      }),
+    );
+    expect(output).toContain('deny');
+    expect(output).toContain('Fixer suppression-lock');
+    expect(output).toContain('eslint-disable');
   });
 
   it('counts the further suppressions an edit adds', async () => {
@@ -13781,5 +13833,139 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     expect(exit).toBe(2);
     expect(errors.join('')).toContain('not a manifest');
     expect(spawned).toEqual([]);
+  });
+});
+
+// VS Code sends a fixer's create or edit as patch text in a string input
+// (#353). The scope-lock must judge the patch's paths, not see none.
+function patchAdding(file: string): string {
+  return `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch\n`;
+}
+
+/**
+Run scope-check on `payload` from `root`, and return what it printed.
+*/
+async function scopeCheck(
+  payload: Record<string, unknown>,
+  arguments_: string[] = [],
+): Promise<string> {
+  const stdin = JSON.stringify({ cwd: root, ...payload });
+  await runCommand(
+    'scope-check',
+    arguments_,
+    dependencies({ readStdin: () => Promise.resolve(stdin) }),
+  );
+  return out.join('');
+}
+
+describe('scope-check: a string patch input (#353)', () => {
+  const FIXER = { agent_id: 'fixer', agent_type: 'guardrail-fixer' };
+
+  it('denies a fixer Edit whose patch adds a file outside the manifest', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: patchAdding(path.join(root, 'src/forbidden.ts')),
+    });
+    expect(text).toContain('deny');
+    expect(text).toContain('Fixer scope-lock');
+    expect(text).toContain('src/forbidden.ts');
+  });
+
+  it('allows a fixer Edit whose patch changes a manifest file', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: patchAdding(path.join(root, 'src/allowed.ts')),
+    });
+    expect(text).toBe('');
+  });
+
+  it('denies a Copilot apply_patch string outside the manifest', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck(
+      {
+        toolName: 'apply_patch',
+        toolArgs: patchAdding(path.join(root, 'src/forbidden.ts')),
+      },
+      ['--dialect=copilot'],
+    );
+    expect(text).toContain('deny');
+    expect(text).toContain('Fixer scope-lock');
+  });
+});
+
+// Fail closed (#353): a confined fixer's edit whose target the hook cannot
+// read is denied, rather than allowed for naming no path that violates scope.
+describe('scope-check: a fixer edit that names no readable path (#353)', () => {
+  const FIXER = { agent_id: 'fixer', agent_type: 'guardrail-fixer' };
+
+  it('denies a fixer Edit whose string input is not a patch', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: 'src/allowed.ts: replace a with b',
+    });
+    expect(text).toContain('deny');
+    expect(text).toContain('could not tell which file');
+    expect(readRefusals(stateDirectory(root))).toMatchObject([
+      { kind: 'scope' },
+    ]);
+  });
+
+  it('denies every edit-class tool that names no path', async () => {
+    for (const tool of [
+      'Edit',
+      'Write',
+      'MultiEdit',
+      'apply_patch',
+      'edit',
+      'create',
+      'str_replace_editor',
+    ]) {
+      out.length = 0;
+      writeActiveViolations('default', [violation('src/allowed.ts')]);
+      const text = await scopeCheck({
+        ...FIXER,
+        tool_name: tool,
+        tool_input: {},
+      });
+      expect(text, tool).toContain('could not tell which file');
+    }
+  });
+
+  it('denies a Copilot apply_patch whose string is not a patch', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck(
+      { toolName: 'apply_patch', toolArgs: 'not a patch' },
+      ['--dialect=copilot'],
+    );
+    expect(text).toContain('could not tell which file');
+  });
+
+  it('allows the same Edit from the main thread', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      tool_name: 'Edit',
+      tool_input: 'src/allowed.ts: replace a with b',
+    });
+    expect(text).toBe('');
+  });
+
+  it('leaves a fixer tool that is no edit alone when it names no path', async () => {
+    // Names that only contain or begin with an edit tool's name are not one.
+    for (const tool of ['TodoWrite', 'create_task']) {
+      out.length = 0;
+      writeActiveViolations('default', [violation('src/allowed.ts')]);
+      const text = await scopeCheck({
+        ...FIXER,
+        tool_name: tool,
+        tool_input: {},
+      });
+      expect(text, tool).toBe('');
+    }
   });
 });
