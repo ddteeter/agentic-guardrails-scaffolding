@@ -13204,6 +13204,73 @@ function delegateExec(
   };
 }
 
+/**
+What scope-check prints for a guardrail-fixer's `Bash` call of `command`, its cwd `root`.
+*/
+async function fixerRuns(command: string): Promise<string> {
+  await runCommand(
+    'scope-check',
+    [],
+    dependencies({
+      readStdin: () =>
+        Promise.resolve(
+          JSON.stringify({
+            session_id: 'sid',
+            cwd: root,
+            tool_name: 'Bash',
+            tool_input: { command },
+            agent_id: 'fixer',
+            agent_type: 'guardrail-fixer',
+          }),
+        ),
+    }),
+  );
+  return out.join('');
+}
+
+describe('a fixer runs the absolute check line of a recorded sibling worktree (#334)', () => {
+  /**
+   * The session root's Stop gate hands over an edited worktree's manifest by
+   * its absolute path. For a nested worktree git's own list already admits
+   * its line; a sibling sits outside the checkout, so the session's record
+   * nominates it, and its open loop must still match.
+   */
+  let sibling: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    sibling = adoptedWorktree(`${root}-sibling`);
+    const state = stateDirectory(sibling);
+    writeViolations(state, 'sid', [violation('src/a.ts')]);
+    writeFileSync(path.join(state, 'sid.pre-fix.json'), '[]');
+  });
+
+  afterEach(() => {
+    rmSync(sibling, { recursive: true, force: true });
+  });
+
+  function siblingLine(): string {
+    return String(
+      fixerCheckLine(path.join(stateDirectory(sibling), 'sid.last.json')),
+    );
+  }
+
+  it('allows the line when the sibling is recorded', async () => {
+    recordEdit(sibling);
+
+    expect(await fixerRuns(siblingLine())).toBe('');
+  });
+
+  it('denies it, and records a capability refusal, when it is not', async () => {
+    const output = await fixerRuns(siblingLine());
+
+    expect(isLockDenial(output)).toBe(true);
+    expect(readRefusals(stateDirectory(root)).map((row) => row.kind)).toEqual([
+      'capability',
+    ]);
+  });
+});
+
 describe('a refactorer runs its check line from the parent checkout (#287, decision 11)', () => {
   let nested: string;
   let calls: string[];

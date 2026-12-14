@@ -152,6 +152,7 @@ import {
   baseReferenceCache,
   deleteSession,
   isAgentIdentityReported,
+  loadEditedWorktrees,
   loadLeases,
   loadRecurrence,
   loadSession,
@@ -2809,9 +2810,12 @@ function isUnallowedCheckLine(input: HookInput, scope: SessionScope): boolean {
 }
 
 /**
- * The worktrees nested in `repoRoot` that hold an open loop of this session
- * whose absolute line is the call's command. git failing lists none, which
- * leaves the line denied.
+ * The worktrees nested in `repoRoot`, or recorded as edited by this session
+ * at `repoRoot` (#334), that hold an open loop of this session whose absolute
+ * line is the call's command. The record admits a sibling worktree, which
+ * git's nested list leaves out; it nominates, and grants nothing, since the
+ * open loop must still match. git failing lists none, which leaves only the
+ * record.
  */
 async function namedWorktrees(
   exec: Exec,
@@ -2820,15 +2824,20 @@ async function namedWorktrees(
   now: number,
 ): Promise<string[]> {
   const nested = await nestedWorktreePaths(exec, repoRoot);
-  return nested
-    .map((relative) => path.resolve(repoRoot, relative))
-    .filter((worktree) =>
-      collectSessionScope(
-        [worktree],
-        input.sessionId,
-        now,
-      ).absoluteCheckLines.includes(input.command ?? ''),
-    );
+  const recorded = loadEditedWorktrees(
+    stateDirectory(repoRoot),
+    input.sessionId ?? 'default',
+  );
+  return [
+    ...nested.map((relative) => path.resolve(repoRoot, relative)),
+    ...recorded,
+  ].filter((worktree) =>
+    collectSessionScope(
+      [worktree],
+      input.sessionId,
+      now,
+    ).absoluteCheckLines.includes(input.command ?? ''),
+  );
 }
 
 /**
