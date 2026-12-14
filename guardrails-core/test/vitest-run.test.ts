@@ -285,6 +285,7 @@ describe('runVitest', () => {
 
     expect(outcome).toEqual({
       outcome: 'ran',
+      tool: 'vitest',
       files: 1,
       failures: [
         {

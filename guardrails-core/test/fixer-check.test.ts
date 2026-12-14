@@ -19,9 +19,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RecordedGroup } from '../src/clone-check.js';
 import type { Exec, ExecResult } from '../src/exec.js';
 import { type FixerCheckReport, runFixerCheck } from '../src/fixer-check.js';
-import type { StackPack } from '../src/packs/pack.js';
+import type { StackConfig, StackPack, TestRun } from '../src/packs/pack.js';
 import type { Rung } from '../src/verify/analyzer-policy.js';
-import type { Analyzer } from '../src/verify/index.js';
+import { type Analyzer, stackPacks } from '../src/verify/index.js';
 import type { Violation } from '../src/violation.js';
 import { saveLoopAdditions, stateDirectory } from '../src/state-store.js';
 
@@ -173,6 +173,20 @@ interface Run {
   rung?: Rung;
   analyzers?: Record<string, 'off' | 'auto' | 'required'>;
   packs?: readonly StackPack<Analyzer>[];
+  stacks?: readonly StackConfig[];
+}
+
+/**
+ * The packs `runVerify` defaults to, without the TypeScript pack's test
+ * runner: these tests are about the analyzers, and the covering tests (#338)
+ * have their own describe, on a stub pack.
+ */
+function packsWithoutTests(): StackPack<Analyzer>[] {
+  return stackPacks().map((pack) => {
+    const copy = { ...pack };
+    delete copy.runTests;
+    return copy;
+  });
 }
 
 async function check(run: Run, exec: Exec): Promise<FixerCheckReport> {
@@ -185,7 +199,8 @@ async function check(run: Run, exec: Exec): Promise<FixerCheckReport> {
     manifest: run.manifest,
     settings: {
       ...(run.analyzers !== undefined && { analyzers: run.analyzers }),
-      ...(run.packs !== undefined && { packs: run.packs }),
+      packs: run.packs ?? packsWithoutTests(),
+      ...(run.stacks !== undefined && { stacks: run.stacks }),
       declaredProviders: new Set<string>(),
     },
     resolveBin: (tool) => tool,
@@ -1092,5 +1107,403 @@ describe('an analyzer that did not report (#287, decision 19)', () => {
 
     expect(still.isPassed).toBe(false);
     expect(added.isPassed).toBe(false);
+  });
+});
+
+interface TestingPackOptions {
+  /**
+   * The tests that import each source file. Absent: there is no import graph
+   * to ask (no TypeScript), so no file's tests are worked out.
+   */
+  graph?: Readonly<Record<string, readonly string[]>>;
+  /**
+  What the run answers. Absent: every file it was handed ran, and passed.
+  */
+  outcome?: TestRun;
+  /**
+  Called inside the one analyzer's run, which waits for it.
+  */
+  duringVerify?: () => Promise<void>;
+  /**
+  Called when the tests are asked to run.
+  */
+  onRun?: () => void;
+}
+
+interface TestingPack {
+  pack: StackPack<Analyzer>;
+  /**
+  The files and budget of each test run, in call order.
+  */
+  runs: { files: readonly string[]; budgetMs: number }[];
+}
+
+/**
+ * A pack with one analyzer (eslint, which finds nothing) and a test runner
+ * that records what it was asked to run. A file is a test when its name has
+ * `.test.` in it.
+ */
+function testingPack(options: TestingPackOptions = {}): TestingPack {
+  const runs: TestingPack['runs'] = [];
+  const { graph } = options;
+  const pack = recordingPack(['eslint'], []);
+  const testsOf = (file: string): readonly string[] | undefined =>
+    graph === undefined ? undefined : (graph[file] ?? []);
+  return {
+    runs,
+    pack: {
+      ...pack,
+      isTestFile: (file) => file.includes('.test.'),
+      analyzers: pack.analyzers.map((analyzer) => ({
+        ...analyzer,
+        run: async () => {
+          await options.duringVerify?.();
+          return [];
+        },
+      })),
+      coveringTests: () => testsOf,
+      runTests: (_run, files, budgetMs) => {
+        options.onRun?.();
+        runs.push({ files, budgetMs });
+        return Promise.resolve(
+          options.outcome ?? {
+            outcome: 'ran',
+            tool: 'vitest',
+            files: files.length,
+            failures: [],
+          },
+        );
+      },
+    },
+  };
+}
+
+function testFilesRun(testing: TestingPack): (readonly string[])[] {
+  return testing.runs.map((run) => run.files);
+}
+
+function stack(root: string): StackConfig {
+  return {
+    pack: 'typescript',
+    root,
+    exclude: [],
+    wholeProjectTrigger: 'always',
+    debugTargets: [],
+  };
+}
+
+const SUM_MANIFEST = [violation('src/sum.ts', 2, 'no-console', 'eslint')];
+
+describe('the covering tests (#338)', () => {
+  it('fails the check on a failing test that covers a manifest file, and lists it', async () => {
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts'] },
+      outcome: {
+        outcome: 'ran',
+        tool: 'vitest',
+        files: 1,
+        failures: [
+          {
+            file: 'test/sum.test.ts',
+            name: 'sum › adds',
+            message: 'expected 3 to be 4',
+          },
+          { file: 'test/sum.test.ts', message: 'Cannot find module' },
+        ],
+      },
+    });
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([['test/sum.test.ts']]);
+    expect(report.text).toContain(
+      [
+        'tests failing (2):',
+        '  test/sum.test.ts › sum › adds: expected 3 to be 4',
+        '  test/sum.test.ts: Cannot find module',
+        '',
+      ].join('\n'),
+    );
+    expect(report.stillThere).toEqual([]);
+    expect(report.introduced).toEqual([]);
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('shows fifteen failing tests, then how many more', async () => {
+    const failures = Array.from({ length: 16 }, (_, index) => ({
+      file: 'test/sum.test.ts',
+      name: `case ${String(index + 1)}`,
+      message: 'x'.repeat(250),
+    }));
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts'] },
+      outcome: { outcome: 'ran', tool: 'vitest', files: 1, failures },
+    });
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    const shown = report.text.split('\n');
+    const heading = shown.indexOf('tests failing (16):');
+    expect(shown[heading + 1]).toBe(
+      `  test/sum.test.ts › case 1: ${'x'.repeat(200)}…`,
+    );
+    expect(shown[heading + 15]).toContain('case 15:');
+    expect(shown[heading + 16]).toBe('  +1 more');
+  });
+
+  it('runs a test file the loop created, and the tests importing a source file it created', async () => {
+    recordAdditions({ created: ['test/shared.test.ts', 'src/shared.ts'] });
+    const testing = testingPack({
+      graph: { 'src/shared.ts': ['test/user.test.ts', 'test/a.test.ts'] },
+    });
+
+    await check(
+      { manifest: CLONE_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([
+      ['test/a.test.ts', 'test/shared.test.ts', 'test/user.test.ts'],
+    ]);
+  });
+
+  it('runs a test file the manifest names, once, however many findings name it', async () => {
+    const testing = testingPack({ graph: {} });
+
+    await check(
+      {
+        manifest: [
+          violation('test/sum.test.ts', 3, 'vitest/expect-expect', 'eslint'),
+          violation('test/sum.test.ts', 9, 'vitest/expect-expect', 'eslint'),
+        ],
+        packs: [testing.pack],
+      },
+      fakeExec().exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([['test/sum.test.ts']]);
+  });
+
+  it('names the runner and how many test files ran in the header when they pass, and passes', async () => {
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts', 'test/total.test.ts'] },
+    });
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(report.text).toBe(
+      [
+        'guardrails fixer-check: ran eslint, vitest (2 test files)',
+        'still there (0):',
+        'new since the manifest (0):',
+        '',
+      ].join('\n'),
+    );
+    expect(report.isPassed).toBe(true);
+  });
+
+  it('says "test file" of one', async () => {
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts'] },
+    });
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(report.text.split('\n', 1)[0]).toBe(
+      'guardrails fixer-check: ran eslint, vitest (1 test file)',
+    );
+  });
+
+  it('gives the run a 75 second budget', async () => {
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts'] },
+    });
+
+    await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(testing.runs.map((run) => run.budgetMs)).toEqual([75_000]);
+  });
+
+  it('fails the check as an analyzer that gave no verdict when the budget stopped the run', async () => {
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts'] },
+      outcome: { outcome: 'no-verdict', message: 'vitest was stopped.' },
+    });
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(report.text.split('\n').slice(0, 2)).toEqual([
+      'guardrails fixer-check: ran eslint',
+      'analyzer failed: vitest was stopped.',
+    ]);
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('says why no test ran, and passes, when there is no import graph to ask', async () => {
+    const testing = testingPack();
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(testing.runs).toEqual([]);
+    expect(report.text).toContain(
+      '\ntests not run: which tests cover the changed files could not be ' +
+        'worked out (no TypeScript to read their imports with)\n',
+    );
+    expect(report.isPassed).toBe(true);
+  });
+
+  it('says why no test ran, and passes, when no test covers the files', async () => {
+    const testing = testingPack({ graph: {} });
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(testing.runs).toEqual([]);
+    expect(report.text).toContain(
+      '\ntests not run: no test file imports the changed files, directly or ' +
+        'through one module\n',
+    );
+    expect(report.isPassed).toBe(true);
+  });
+
+  it('runs none of 41 test files, and says so', async () => {
+    const many = Array.from(
+      { length: 41 },
+      (_, index) => `test/t${String(index)}.test.ts`,
+    );
+    const testing = testingPack({ graph: { 'src/sum.ts': many } });
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(testing.runs).toEqual([]);
+    expect(report.text).toContain(
+      '\ntests not run: 41 test files cover the changed files, more than ' +
+        'the 40 a check runs\n',
+    );
+    expect(report.isPassed).toBe(true);
+  });
+
+  it('runs all of 40 test files', async () => {
+    const many = Array.from(
+      { length: 40 },
+      (_, index) => `test/t${String(index)}.test.ts`,
+    );
+    const testing = testingPack({ graph: { 'src/sum.ts': many } });
+
+    await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(testing.runs.map((run) => run.files.length)).toEqual([40]);
+  });
+
+  it('passes on what the runner says of a run it did not make', async () => {
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts'] },
+      outcome: { outcome: 'not-run', reason: 'vitest is not installed' },
+    });
+
+    const report = await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(report.text).toContain('\ntests not run: vitest is not installed\n');
+    expect(report.isPassed).toBe(true);
+  });
+
+  it('starts the tests before the analyzers finish', async () => {
+    let isStarted = false;
+    let wasStartedDuringVerify = false;
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts'] },
+      duringVerify: async () => {
+        // Give a run started alongside a turn of the event loop to begin.
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        wasStartedDuringVerify = isStarted;
+      },
+      onRun: () => {
+        isStarted = true;
+      },
+    });
+
+    await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack] },
+      fakeExec().exec,
+    );
+
+    expect(wasStartedDuringVerify).toBe(true);
+  });
+
+  it("runs each stack's tests on their own, none for a stack with none, and none for a file in no stack", async () => {
+    const testing = testingPack({
+      graph: {
+        'web/sum.ts': ['web/test/sum.test.ts'],
+        'api/total.ts': ['api/test/total.test.ts'],
+      },
+    });
+
+    const report = await check(
+      {
+        manifest: [
+          violation('web/sum.ts', 1, 'no-console', 'eslint'),
+          violation('api/total.ts', 1, 'no-console', 'eslint'),
+          violation('docs/none.ts', 1, 'no-console', 'eslint'),
+          violation('app/empty.ts', 1, 'no-console', 'eslint'),
+        ],
+        packs: [testing.pack],
+        stacks: [stack('web'), stack('api'), stack('app')],
+      },
+      fakeExec().exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([
+      ['web/test/sum.test.ts'],
+      ['api/test/total.test.ts'],
+    ]);
+    // The analyzers are named once for each stack they ran in.
+    expect(report.text.split('\n', 1)[0]).toMatch(
+      /, eslint, vitest \(1 test file\), vitest \(1 test file\)$/,
+    );
+  });
+
+  it('runs nothing and says nothing for files no pack runs tests for', async () => {
+    const report = await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [recordingPack(['eslint'], [])],
+      },
+      fakeExec().exec,
+    );
+
+    expect(report.text).not.toContain('tests');
+    expect(report.isPassed).toBe(true);
   });
 });

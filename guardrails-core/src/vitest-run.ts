@@ -156,7 +156,7 @@ function outcomeOf(
   }
   return verdict.files === 0
     ? { outcome: 'not-run', reason: "vitest's config includes none of them" }
-    : { outcome: 'ran', ...verdict };
+    : { outcome: 'ran', tool: 'vitest', ...verdict };
 }
 
 /**
