@@ -908,7 +908,8 @@ function strykerUnrunMutantsViolation(count: number): Violation {
       `never ran (testsCompleted: 0), so those verdicts are not evidence of ` +
       `anything — treating the mutation check as failed, not clean. This is ` +
       `the signature of a broken test-runner integration, not of weak tests: ` +
-      `@stryker-mutator/vitest-runner does it on vitest 5 (stryker-js#6210). ` +
+      `@stryker-mutator/vitest-runner before 10.1.1 does it on vitest 5 ` +
+      `(stryker-js#6210). ` +
       `Check that your testRunner and its plugin support the installed major ` +
       `of your test framework.`,
     severity: 'error',

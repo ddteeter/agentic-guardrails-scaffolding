@@ -711,6 +711,10 @@ describe('runStryker', () => {
     );
     expect(failed).toHaveLength(1);
     expect(failed[0]?.message).toContain('2 mutant(s)');
+    // The one known cause has a fixed release; naming it is the remedy.
+    expect(failed[0]?.message).toContain(
+      '@stryker-mutator/vitest-runner before 10.1.1',
+    );
     expect(failed[0]?.severity).toBe('error');
     // Not fixer-routable: no edit to the code under test can make a run that
     // never happened into evidence.

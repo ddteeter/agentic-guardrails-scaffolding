@@ -517,9 +517,32 @@ describe('hang', () => {
 `;
 
 /**
-The line stryker's timeout decorator logs, at debug level, before it restarts.
-*/
-const RESTART_LINE = 'Timeout expired, restarting the process';
+ * Where each of stryker's test-runner processes records itself, as it loads
+ * the fixture's vitest config.
+ *
+ * A restart is counted as a runner process beyond the first, not as the line
+ * stryker's timeout decorator logs ("Timeout expired, restarting the
+ * process"): that line is debug-level only, and at debug level
+ * `@stryker-mutator/vitest-runner` 10.1.1 crashes on vitest 5 before any test
+ * runs, `JSON.stringify`-ing a vitest config that is circular there
+ * (stryker-js#6272). A restart is a new process, and every runner process
+ * loads the vitest config, so the count is the same fact.
+ */
+const RUNNER_STARTS = 'runner-starts.log';
+
+/**
+ * The fixture's vitest config, with one line appended to `startsLog` per
+ * process that loads it. The path is absolute because stryker runs the
+ * config from a sandbox copy of the fixture.
+ */
+function countingVitestConfig(startsLog: string): string {
+  return (
+    `import { appendFileSync } from 'node:fs';\n` +
+    `import { defineConfig } from 'vitest/config';\n\n` +
+    `appendFileSync(${JSON.stringify(startsLog)}, \`\${String(process.pid)}\\n\`);\n\n` +
+    `export default defineConfig({ test: { include: ['*.test.ts'] } });\n`
+  );
+}
 
 /**
 How much one timeout may cost beyond its budget before the guard calls it news.
@@ -533,13 +556,18 @@ interface MeasuredRun {
 
 /**
  * Real stryker over `directory` at concurrency 1, with the built plugin
- * loaded as a locked gate loads it, and a debug log to count restarts in.
+ * loaded as a locked gate loads it, and its runner processes counted.
  */
 async function measuredRun(directory: string): Promise<MeasuredRun> {
   expect(
     existsSync(builtPlugin),
     `no built plugin at ${builtPlugin} -- run npm run build`,
   ).toBe(true);
+  const startsLog = path.join(directory, RUNNER_STARTS);
+  writeFileSync(
+    path.join(directory, 'vitest.config.ts'),
+    countingVitestConfig(startsLog),
+  );
   const result = await spawnExec(
     path.join(binDirectory, 'stryker'),
     [
@@ -550,8 +578,6 @@ async function measuredRun(directory: string): Promise<MeasuredRun> {
       builtPlugin,
       '--concurrency',
       '1',
-      '--fileLogLevel',
-      'debug',
     ],
     {
       cwd: directory,
@@ -569,11 +595,14 @@ async function measuredRun(directory: string): Promise<MeasuredRun> {
   const summary = parseRunSummary(
     await readFile(runSummaryPath(directory), 'utf8'),
   );
-  const log = await readFile(path.join(directory, 'stryker.log'), 'utf8');
+  const starts = await readFile(startsLog, 'utf8');
+  const runners = new Set(starts.split('\n').filter((line) => line !== ''));
+  // At least one runner ran the dry run; without it a count of zero
+  // restarts would hold vacuously.
+  expect(runners.size).toBeGreaterThan(0);
   return {
     summary: summary ?? expect.unreachable('the plugin wrote no run summary'),
-    restarts: log.split('\n').filter((line) => line.includes(RESTART_LINE))
-      .length,
+    restarts: runners.size - 1,
   };
 }
 
@@ -581,7 +610,7 @@ async function measuredRun(directory: string): Promise<MeasuredRun> {
  * #236 against real stryker: what a wall-clock Timeout costs, against the
  * budget stryker gave it, and whether stryker restarts its test runner after
  * one. Pins the Stryker internals the run log's timeout figures rest on: the
- * budget formula, the restart and its log line, and that a hit-limit Timeout
+ * budget formula, the restart, and that a hit-limit Timeout
  * restarts nothing.
  */
 describeUnlessMutating(here)(
