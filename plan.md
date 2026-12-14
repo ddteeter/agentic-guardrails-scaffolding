@@ -3599,6 +3599,18 @@ since July), and the same runner has three more open false-survivor bugs
 guard stays after #6210 is fixed. `vitest` is pinned to `^4` here and in the
 guidance; unpinning is tracked in **issue #35**.
 
+**Unpinned 2026-12-14 (#273).** #6210 was fixed in
+`@stryker-mutator/vitest-runner` 10.1.1 (stryker-js#6214, merged
+2026-10-23). This repo moved to vitest 5.1.2 on stryker 10.1.1; the runner
+guard passed unchanged, and a by-hand run of its fixture gave 14 Killed. The
+guidance now asks for the runner at `^10.1.1` on vitest 5 instead of a vitest
+pin. One vitest 5 bug remains in 10.1.1: at `debug` log level the runner
+`JSON.stringify`-s a circular vitest config and crashes before any test
+(stryker-js#6272, fix PR #6261 open). It broke `stryker-timeout.test.ts`,
+which read restarts from the debug log; that guard now counts runner
+processes instead. The same upgrade added `test/drift/vitest-report.test.ts`,
+the live guard #338's vitest report reader lacked.
+
 **2. Dogfooding was validating a stack no adopter gets — fixed.** This is the
 finding behind the finding, and the reason #6210 reached a release candidate
 unnoticed:

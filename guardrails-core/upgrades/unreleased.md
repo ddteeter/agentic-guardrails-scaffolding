@@ -59,6 +59,18 @@ a confined fixer's edit whose file it cannot read.
 
 ## Behaviour that changed
 
+- **vitest 5 works with the mutation gate on
+  `@stryker-mutator/vitest-runner` 10.1.1.** The `adopting-guardrails`
+  guidance no longer says to hold `vitest` at `^4`: on vitest 5, install the
+  runner at `^10.1.1`, which fixes stryker-js#6210, where every covered
+  mutant came back `Survived`. guardrails-core itself now runs on vitest 5.
+  - The `guardrails/analyzer-failed` message for mutants whose covering tests
+    never ran now says "`@stryker-mutator/vitest-runner` before 10.1.1 does
+    it on vitest 5". It was "does it on vitest 5".
+  - On vitest 5, runner 10.1.1 still crashes before any test when stryker's
+    `logLevel` or `fileLogLevel` is `debug` or `trace` (stryker-js#6272).
+    guardrails reports the crash as `guardrails/analyzer-failed`. Leave both
+    at their defaults.
 - **A string tool input that is a patch is read as one (#353).** When
   `tool_input` (Claude format) or `toolArgs` (Copilot format) is a string
   that begins with `*** Begin Patch`, the hooks read it as the `apply_patch`
@@ -511,5 +523,8 @@ from` naming the copy's file as a gained dependency, so a copy replaced
   carry it.
 - Codex trusts hooks per path, by hash: run `/hooks` again in every new
   worktree or clone, or Codex skips the hooks without a word.
+- If the repo holds `vitest` at `^4` only because the guidance said so, it
+  may move to `^5` with `@stryker-mutator/vitest-runner` at `^10.1.1`. Check
+  that a test you know kills a mutant still kills it after the bump.
 - Nothing else. `structuralFixer` and `fixerTools` are the new config keys,
   and neither needs an entry.
