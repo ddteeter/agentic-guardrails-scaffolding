@@ -281,6 +281,26 @@ describe('checkCloneRecord', () => {
     expect(violations[1]?.message).toContain('with a.ts:3-8');
   });
 
+  it('resolves a copy reduced to a re-export of the other copy (live step 11a, #321)', async () => {
+    write('a.ts', SOURCE);
+    write('b.ts', "export { total } from './a.js';\n");
+    const git = fakeGit({
+      [hash('a.ts')]: 'aaa\n',
+      [hash('b.ts')]: 'bbb2\n',
+      [diff('bbb', 'bbb2')]: '@@ -1,9 +1 @@\n',
+      [catFile('bbb')]: SOURCE,
+    });
+    const check = await checkCloneRecord({
+      exec: git.exec,
+      repoRoot,
+      record: [recorded()],
+      current: [],
+    });
+    expect(check.violations).toEqual([]);
+    expect(check.remaining).toEqual([]);
+    expect(check.judged).toBe(1);
+  });
+
   it('releases a group already reported once: no violation, not kept', async () => {
     const git = fakeGit(oneSidedReshape());
     const check = await checkCloneRecord({

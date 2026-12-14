@@ -18,7 +18,11 @@ import {
   manifestRung,
 } from '../src/scope.js';
 import { LEASE_TTL_MS } from '../src/state.js';
-import { stateDirectory, writeViolations } from '../src/state-store.js';
+import {
+  saveLoopAdditions,
+  stateDirectory,
+  writeViolations,
+} from '../src/state-store.js';
 import type { Violation } from '../src/violation.js';
 
 let root: string;
@@ -103,6 +107,19 @@ describe('collectManifestScope', () => {
     const scope = collectManifestScope(path.join(root, 'absent'));
     expect(scope.files.size).toBe(0);
     expect(scope.active).toBe(false);
+    expect(scope.isStructuralOnly).toBe(false);
+  });
+
+  it('is not structural-only when no manifest is selected, however structural the open ones are', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    writeActiveViolations('s2-commit', [v('src/b.ts', CLONE)]);
+    for (const scope of [
+      collectManifestScope(directory),
+      collectManifestScope(directory, 's3'),
+    ]) {
+      expect(scope.manifestIds).toEqual([]);
+      expect(scope.isStructuralOnly).toBe(false);
+    }
   });
 
   it('is ACTIVE with no editable files when every violation names a denied file', () => {
@@ -613,6 +630,51 @@ describe('the check lines of the open manifests (#287)', () => {
   });
 });
 
+/**
+The line naming manifest `id` of checkout `checkout` by its absolute path.
+*/
+function absoluteLineFor(checkout: string, id: string): string | undefined {
+  return fixerCheckLine(
+    path.join(checkout, '.guardrails', 'state', `${id}.last.json`),
+  );
+}
+
+describe('the absolute check lines (#287, decision 11)', () => {
+  it('names each open manifest of every root by its absolute path', () => {
+    const nested = path.join(root, '.claude', 'worktrees', 'agent-1');
+    mkdirSync(stateDirectory(nested), { recursive: true });
+    activateIn(nested, 's1-commit', ['src/a.ts']);
+    activateIn(root, 's1', ['src/b.ts']);
+    const scope = collectSessionScope([root, nested], 's1', Date.now());
+    expect(scope.absoluteCheckLines).toEqual([
+      absoluteLineFor(root, 's1'),
+      absoluteLineFor(nested, 's1-commit'),
+    ]);
+    expect(scope.checkLines).toEqual([lineFor('s1')]);
+  });
+
+  it('does not list another session’s open manifest', () => {
+    writeActiveViolations('s1', [v('src/a.ts')]);
+    writeActiveViolations('s2-commit', [v('src/b.ts')]);
+    expect(
+      collectSessionScope([root], 's1', Date.now()).absoluteCheckLines,
+    ).toEqual([absoluteLineFor(root, 's1')]);
+  });
+
+  it('gives none for an id holding an unsafe character', () => {
+    writeActiveViolations('s 1', [v('src/a.ts')]);
+    expect(
+      collectSessionScope([root], 's 1', Date.now()).absoluteCheckLines,
+    ).toEqual([]);
+  });
+
+  it('gives none when no loop is open', () => {
+    expect(
+      collectSessionScope([root], 's1', Date.now()).absoluteCheckLines,
+    ).toEqual([]);
+  });
+});
+
 describe('manifestRung (#287)', () => {
   it.each([
     ['s1-commit', 'commit'],
@@ -626,5 +688,130 @@ describe('manifestRung (#287)', () => {
     ['s1commit', 'stop'],
   ] as const)('reads %s as the %s rung', (id, rung) => {
     expect(manifestRung(id)).toBe(rung);
+  });
+});
+
+const CLONE = 'fallow/code-duplication';
+
+function grantsOf(sessionId = 's1', now = Date.now()) {
+  return collectSessionScope([root], sessionId, now).grants;
+}
+
+describe('the add-only grant each root offers (#287)', () => {
+  it('is structural-only for a manifest of clone findings', () => {
+    writeActiveViolations('s1-commit', [
+      v('src/a.ts', CLONE),
+      v('src/b.tsx', CLONE),
+    ]);
+    expect(grantsOf()).toEqual([
+      {
+        root: path.resolve(root),
+        isStructuralOnly: true,
+        manifestIds: ['s1-commit'],
+        extensions: new Set(['.ts', '.tsx']),
+        record: { kind: 'absent' },
+      },
+    ]);
+  });
+
+  it('lowercases the extensions', () => {
+    writeActiveViolations('s1-commit', [v('src/A.TS', CLONE)]);
+    expect(grantsOf()[0]?.extensions).toEqual(new Set(['.ts']));
+  });
+
+  it('is not structural-only for a mixed manifest', () => {
+    writeActiveViolations('s1-commit', [
+      v('src/a.ts', CLONE),
+      v('src/b.ts', 'ts/2322'),
+    ]);
+    expect(grantsOf()[0]?.isStructuralOnly).toBe(false);
+  });
+
+  it('is not structural-only beside a second open manifest of another rule', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    writeActiveViolations('s1', [v('src/b.ts', 'ts/2322')]);
+    const [grant] = grantsOf();
+    expect(grant?.isStructuralOnly).toBe(false);
+    expect(grant?.manifestIds).toEqual(['s1', 's1-commit']);
+  });
+
+  it('is not structural-only for an empty manifest', () => {
+    writeActiveViolations('s1-commit', []);
+    expect(grantsOf()[0]?.isStructuralOnly).toBe(false);
+  });
+
+  it('reads no record where the grant cannot apply', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', 'ts/2322')]);
+    saveLoopAdditions(directory, 's1-commit', {
+      created: ['src/x.ts'],
+      addedTo: [],
+      isClosed: false,
+    });
+    expect(grantsOf()[0]?.record).toBeUndefined();
+  });
+
+  it('reads no record when two structural manifests are open', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    writeActiveViolations('s1', [v('src/b.ts', CLONE)]);
+    const [grant] = grantsOf();
+    expect(grant?.isStructuralOnly).toBe(true);
+    expect(grant?.record).toBeUndefined();
+  });
+
+  it('gives no loop for a rung marker past the TTL', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    const marker = path.join(directory, 's1-commit.pre-fix.json');
+    const now = Date.now();
+    const old = (now - LEASE_TTL_MS - 1000) / 1000;
+    utimesSync(marker, old, old);
+    expect(grantsOf('s1', now)).toEqual([]);
+  });
+
+  it("does not read another session's record", () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    writeActiveViolations('s2-commit', [v('src/a.ts', CLONE)]);
+    saveLoopAdditions(directory, 's2-commit', {
+      created: ['src/x.ts'],
+      addedTo: [],
+      isClosed: false,
+    });
+    expect(grantsOf()[0]?.record).toEqual({ kind: 'absent' });
+  });
+
+  it('reads the open record of its own manifest', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    const record = {
+      created: ['src/x.ts'],
+      addedTo: ['src/util.ts'],
+      isClosed: false,
+    };
+    saveLoopAdditions(directory, 's1-commit', record);
+    expect(grantsOf()[0]?.record).toEqual({ kind: 'record', record });
+  });
+
+  it('reads a closed record as an empty open one', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    saveLoopAdditions(directory, 's1-commit', {
+      created: ['src/x.ts'],
+      addedTo: ['src/util.ts'],
+      isClosed: true,
+    });
+    expect(grantsOf()[0]?.record).toEqual({
+      kind: 'record',
+      record: { created: [], addedTo: [], isClosed: false },
+    });
+  });
+
+  it('passes an unreadable record on as unreadable', () => {
+    writeActiveViolations('s1-commit', [v('src/a.ts', CLONE)]);
+    writeFileSync(path.join(directory, 's1-commit.added.json'), '{');
+    expect(grantsOf()[0]?.record).toEqual({ kind: 'unreadable' });
+  });
+
+  it('lists one entry per root with an open loop', () => {
+    const nested = path.join(root, '.claude', 'worktrees', 'agent-1');
+    activateIn(nested, 's1-commit', ['src/a.ts']);
+    const grants = collectSessionScope([root, nested], 's1', Date.now()).grants;
+    expect(grants.map((grant) => grant.root)).toEqual([path.resolve(nested)]);
   });
 });

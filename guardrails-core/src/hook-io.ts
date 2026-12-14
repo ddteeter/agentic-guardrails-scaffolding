@@ -28,6 +28,7 @@ import { upwardFrom } from './path-walk.js';
 /**
 Our normalized (camelCase) view of the fields we read from the payload.
 */
+// fallow-ignore-next-line code-duplication
 export interface HookInput {
   sessionId?: string;
   cwd?: string;
@@ -77,25 +78,88 @@ export interface HookInput {
    * suppression (#77).
    */
   edits?: readonly HookEdit[];
+  /**
+   * Claude Code's Stop `background_tasks`: the session's work in flight
+   * (decision 30). `undefined` when the payload carries no array, which is
+   * every host but Claude Code and a Claude Code older than the field; `[]`
+   * when it is present and empty, which says nothing is in flight.
+   */
+  backgroundTasks?: readonly BackgroundTask[];
+}
+
+/**
+ * One entry of Claude Code's `background_tasks`, as far as the gate reads it.
+ * Probed on 2.1.346 (#287 step 20): a background subagent is
+ * `{ id, type: "subagent", status: "running", description, agent_type }`,
+ * with `agent_type` the bare agent name the identity check reads.
+ */
+interface BackgroundTask {
+  /**
+  `subagent`, `shell`, `monitor`, `workflow`, ...
+  */
+  type: string;
+  /**
+  The subagent's type name, which only a `subagent` entry carries.
+  */
+  agentType?: string;
 }
 
 /** Paths named by Codex's canonical `apply_patch` envelope. Update+move
  * operations intentionally return both paths: the source is deleted and the
  * destination is written, so both must pass the fixer's manifest scope. */
 export function parseApplyPatchFilePaths(command: string): string[] {
+  return patchHeaderPaths(command, ALL_PATCH_OPERATIONS);
+}
+
+/**
+ * The paths a Codex `apply_patch` deletes (`Delete File`) or moves a file to
+ * (`Move to`). Neither carries an edit entry, so the add-only grant (#287)
+ * reads this to tell such a path from one whose change it can see -- even
+ * when the same path also has an entry, as a move onto an updated file does.
+ */
+export function parseApplyPatchEntrylessPaths(command: string): string[] {
+  return patchHeaderPaths(command, ENTRYLESS_PATCH_OPERATIONS);
+}
+
+const ALL_PATCH_OPERATIONS: ReadonlySet<string> = new Set([
+  'Add File',
+  'Delete File',
+  'Update File',
+  'Move to',
+]);
+
+/**
+The operations that write a path no edit entry describes.
+*/
+const ENTRYLESS_PATCH_OPERATIONS: ReadonlySet<string> = new Set([
+  'Delete File',
+  'Move to',
+]);
+
+/**
+The paths named by a patch's headers for `operations`, once each, in order.
+*/
+function patchHeaderPaths(
+  command: string,
+  operations: ReadonlySet<string>,
+): string[] {
   const paths: string[] = [];
   // The `^` anchor is load-bearing: patch BODY lines are prefixed (`+`/`-`), so
   // anchoring is what stops patch content that merely looks like a header from
   // smuggling an extra path past the fixer's manifest scope. No `$` anchor —
   // `.` never matches a newline, so the greedy `(.+)` already stops at the end
   // of the line and a `$` would be an untestable no-op.
-  const header = /^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)/gm;
-  // Destructured with a default rather than `match[1]?.` — group 1 always
-  // participates in a successful match, so an optional access here would be
+  const header = /^\*\*\* (Add File|Delete File|Update File|Move to): (.+)/gm;
+  // Destructured with defaults rather than `match[1]?.` — both groups always
+  // participate in a successful match, so an optional access here would be
   // unreachable defence that no test can distinguish.
-  for (const [, captured = ''] of command.matchAll(header)) {
+  for (const [, operation = '', captured = ''] of command.matchAll(header)) {
     const candidate = captured.trim();
-    if (candidate !== '' && !paths.includes(candidate)) {
+    if (
+      candidate !== '' &&
+      operations.has(operation) &&
+      !paths.includes(candidate)
+    ) {
       paths.push(candidate);
     }
   }
@@ -114,6 +178,29 @@ interface HookEdit {
   file: string;
   before?: string;
   after: string;
+  /**
+   * `after` is the file's whole new text: Claude's Write, Copilot's create, a
+   * Codex `Add File`. Otherwise `before`/`after` are fragments of it.
+   */
+  isWholeFile: boolean;
+  /**
+  A replacement of every occurrence of `before` (Claude's `replace_all`).
+  */
+  isReplaceAll: boolean;
+}
+
+/**
+The lines one patch section removes and adds, kept apart.
+*/
+interface PatchSection {
+  file: string;
+  before: string[];
+  after: string[];
+  isWholeFile: boolean;
+  /**
+  An `Update File` that also has a `Move to`: its own path loses every line.
+  */
+  isMoved: boolean;
 }
 
 /**
@@ -123,31 +210,79 @@ interface HookEdit {
  * keeps the hunks with the file being updated.
  */
 function parseApplyPatchEdits(command: string): HookEdit[] {
-  const edits: { file: string; before: string[]; after: string[] }[] = [];
-  let current: { before: string[]; after: string[] } | undefined;
-  for (const line of command.split('\n')) {
-    const header = PATCH_FILE_HEADER.exec(line);
-    if (header === null) {
-      if (line.startsWith('+')) {
-        current?.after.push(line.slice(1));
-      } else if (line.startsWith('-')) {
-        current?.before.push(line.slice(1));
-      }
-      continue;
-    }
-    const [, operation, file = ''] = header;
-    if (operation === 'Add File' || operation === 'Update File') {
-      current = { before: [], after: [] };
-      edits.push({ file: file.trim(), ...current });
-    } else if (operation === 'Delete File') {
-      current = undefined;
-    }
-  }
-  return edits.map(({ file, before, after }) => ({
+  return patchSections(command).map(({ file, before, after, isWholeFile }) => ({
     file,
     before: before.join('\n'),
     after: after.join('\n'),
+    isWholeFile,
+    isReplaceAll: false,
   }));
+}
+
+/**
+ * The files a Codex `apply_patch` removes at least one line from (#287). Not
+ * readable off `HookEdit.before`: one removed blank line joins to `''`, the
+ * same as no removed line at all. A file it moves elsewhere is listed too,
+ * with or without a `-` line: the move takes every line off its path.
+ */
+export function parseApplyPatchRemovingPaths(command: string): string[] {
+  return patchSections(command)
+    .filter((section) => section.isMoved || section.before.length > 0)
+    .map((section) => section.file);
+}
+
+function patchSections(command: string): PatchSection[] {
+  const edits: PatchSection[] = [];
+  let current: PatchSection | undefined;
+  for (const line of command.split('\n')) {
+    const header = PATCH_FILE_HEADER.exec(line);
+    if (header === null) {
+      addBodyLine(current, line);
+      continue;
+    }
+    const [, operation = '', file = ''] = header;
+    current = nextSection(current, operation, file.trim());
+    if (current !== undefined && !edits.includes(current)) {
+      edits.push(current);
+    }
+  }
+  return edits;
+}
+
+/**
+A `+` or `-` body line, kept with the section it belongs to.
+*/
+function addBodyLine(section: PatchSection | undefined, line: string): void {
+  if (line.startsWith('+')) {
+    section?.after.push(line.slice(1));
+  } else if (line.startsWith('-')) {
+    section?.before.push(line.slice(1));
+  }
+}
+
+/**
+ * The section a header opens, or keeps open: a `Move to` marks the section it
+ * follows as moved, and its hunks stay with that section's file.
+ */
+function nextSection(
+  current: PatchSection | undefined,
+  operation: string,
+  file: string,
+): PatchSection | undefined {
+  if (operation === 'Add File' || operation === 'Update File') {
+    return {
+      file,
+      before: [],
+      after: [],
+      isWholeFile: operation === 'Add File',
+      isMoved: false,
+    };
+  }
+  if (operation === 'Move to' && current !== undefined) {
+    current.isMoved = true;
+    return current;
+  }
+  return undefined;
 }
 
 /**
@@ -158,7 +293,15 @@ function replacement(file: string, args: Record<string, unknown>): HookEdit[] {
   const after = firstString(args.new_string, args.new_str);
   return before === undefined || after === undefined
     ? []
-    : [{ file, before, after }];
+    : [
+        {
+          file,
+          before,
+          after,
+          isWholeFile: false,
+          isReplaceAll: args.replace_all === true,
+        },
+      ];
 }
 
 /**
@@ -175,7 +318,9 @@ function textEdits(file: string, args: Record<string, unknown>): HookEdit[] {
     return replaced;
   }
   const content = firstString(args.content, args.file_text);
-  return content === undefined ? [] : [{ file, after: content }];
+  return content === undefined
+    ? []
+    : [{ file, after: content, isWholeFile: true, isReplaceAll: false }];
 }
 
 /** The files a hook payload names: Codex's multi-path `apply_patch` list when
@@ -196,7 +341,7 @@ type RawHookPayload = Partial<
   // disengaging the fixer scope-lock's narrowing.
   Pick<BaseHookInput, 'session_id' | 'cwd' | 'agent_id' | 'agent_type'> &
     Pick<PreToolUseHookInput, 'tool_name' | 'tool_input'> &
-    Pick<StopHookInput, 'stop_hook_active'>
+    Pick<StopHookInput, 'stop_hook_active' | 'background_tasks'>
 >;
 
 /**
@@ -243,6 +388,25 @@ function firstString(...candidates: readonly unknown[]): string | undefined {
 /**
 The tool-argument bag: Claude's `tool_input` or Copilot's `toolArgs`.
 */
+/**
+ * The entries of a `background_tasks` value that carry a string `type`, or
+ * `undefined` when the value is no array: a malformed field reads as absent,
+ * so the gate falls back to the heartbeat rather than trusting it.
+ */
+function parseBackgroundTasks(value: unknown): BackgroundTask[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  return value.flatMap((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.type !== 'string') {
+      return [];
+    }
+    return typeof entry.agent_type === 'string'
+      ? [{ type: entry.type, agentType: entry.agent_type }]
+      : [{ type: entry.type }];
+  });
+}
+
 function selectArguments(
   claude: RawHookPayload,
   copilot: CopilotHookPayload,
@@ -291,7 +455,11 @@ export function parseHookInput(stdin: string): HookInput {
   // (field, [candidates in precedence order]) — Claude first, Copilot fallback.
   type StringHookField = Exclude<
     keyof HookInput,
-    'filePaths' | 'stopHookActive' | 'edits' | 'runInBackground'
+    | 'filePaths'
+    | 'stopHookActive'
+    | 'edits'
+    | 'runInBackground'
+    | 'backgroundTasks'
   >;
   const fields: readonly [StringHookField, readonly unknown[]][] = [
     ['sessionId', [claude.session_id, copilot.sessionId]],
@@ -316,6 +484,10 @@ export function parseHookInput(stdin: string): HookInput {
       : copilot.stopHookActive;
   if (typeof stopHookActive === 'boolean') {
     input.stopHookActive = stopHookActive;
+  }
+  const backgroundTasks = parseBackgroundTasks(claude.background_tasks);
+  if (backgroundTasks !== undefined) {
+    input.backgroundTasks = backgroundTasks;
   }
   if (typeof args.run_in_background === 'boolean') {
     input.runInBackground = args.run_in_background;

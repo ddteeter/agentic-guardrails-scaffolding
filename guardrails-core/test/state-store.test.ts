@@ -29,6 +29,7 @@ import {
   manifestPointerPath,
   loadCleanTree,
   loadLeases,
+  loadLoopAdditions,
   loadPreflightPass,
   loadPushPass,
   loadRecurrence,
@@ -36,6 +37,7 @@ import {
   loadStructuralLoop,
   saveCleanTree,
   saveLeases,
+  saveLoopAdditions,
   savePreflightPass,
   savePushPass,
   readDecisions,
@@ -549,6 +551,117 @@ describe('structural loop (#287)', () => {
     const dayMs = 86_400_000;
     saveStructuralLoop(directory, 'old', { digest: 'abc', isHandedBack: true });
     const stale = path.join(directory, 'old.structural.json');
+    const oldTime = new Date(now - 2 * dayMs);
+    utimesSync(stale, oldTime, oldTime);
+    expect(sweepStale(directory, dayMs, now)).toEqual([]);
+    expect(existsSync(stale)).toBe(false);
+  });
+});
+
+function additionsPath(): string {
+  return path.join(directory, 'sid-commit.added.json');
+}
+
+describe('loop additions record (#287)', () => {
+  const record = {
+    created: ['src/shared.ts', 'test/shared.test.ts'],
+    addedTo: ['src/util.ts'],
+    isClosed: false,
+  };
+
+  it('round-trips the record beside its manifest', () => {
+    saveLoopAdditions(directory, 'sid-commit', record);
+    expect(loadLoopAdditions(directory, 'sid-commit')).toEqual({
+      kind: 'record',
+      record,
+    });
+    expect(existsSync(additionsPath())).toBe(true);
+  });
+
+  it('creates the state directory when it does not exist yet', () => {
+    rmSync(directory, { recursive: true, force: true });
+    saveLoopAdditions(directory, 'sid-commit', record);
+    expect(loadLoopAdditions(directory, 'sid-commit')).toEqual({
+      kind: 'record',
+      record,
+    });
+  });
+
+  it('reads a missing record as absent', () => {
+    expect(loadLoopAdditions(directory, 'sid-commit')).toEqual({
+      kind: 'absent',
+    });
+  });
+
+  it('reads a missing state directory as absent', () => {
+    rmSync(directory, { recursive: true, force: true });
+    expect(loadLoopAdditions(directory, 'sid-commit')).toEqual({
+      kind: 'absent',
+    });
+  });
+
+  it.each([
+    ['empty', ''],
+    ['not JSON', '{'],
+    ['an array', '[]'],
+    ['null', 'null'],
+    ['no created list', '{"addedTo":[],"isClosed":false}'],
+    ['no addedTo list', '{"created":[],"isClosed":false}'],
+    ['no closed flag', '{"created":[],"addedTo":[]}'],
+    [
+      'a created entry that is not a string',
+      '{"created":[1],"addedTo":[],"isClosed":false}',
+    ],
+    [
+      'an addedTo entry that is not a string',
+      '{"created":[],"addedTo":[null],"isClosed":false}',
+    ],
+    [
+      'a created that is not a list',
+      '{"created":"a.ts","addedTo":[],"isClosed":false}',
+    ],
+    [
+      'a closed flag that is not a boolean',
+      '{"created":[],"addedTo":[],"isClosed":"no"}',
+    ],
+  ])('reads %s as unreadable, never as empty', (_name, text) => {
+    writeFileSync(additionsPath(), text);
+    expect(loadLoopAdditions(directory, 'sid-commit')).toEqual({
+      kind: 'unreadable',
+    });
+  });
+
+  it('reads a record path that is a directory as unreadable', () => {
+    mkdirSync(additionsPath());
+    expect(loadLoopAdditions(directory, 'sid-commit')).toEqual({
+      kind: 'unreadable',
+    });
+  });
+
+  it('reads a state directory that is a file as unreadable', () => {
+    rmSync(directory, { recursive: true, force: true });
+    writeFileSync(directory, '');
+    expect(loadLoopAdditions(directory, 'sid-commit')).toEqual({
+      kind: 'unreadable',
+    });
+  });
+
+  it('keeps only the three fields it knows', () => {
+    writeFileSync(
+      additionsPath(),
+      '{"created":["a.ts"],"addedTo":[],"isClosed":true,"extra":1}',
+    );
+    expect(loadLoopAdditions(directory, 'sid-commit')).toEqual({
+      kind: 'record',
+      record: { created: ['a.ts'], addedTo: [], isClosed: true },
+    });
+  });
+
+  it('is swept when stale without being reported as a deleted session', () => {
+    const now = 1_000_000_000_000;
+    const dayMs = 86_400_000;
+    saveLoopAdditions(directory, 'old', record);
+    const stale = path.join(directory, 'old.added.json');
     const oldTime = new Date(now - 2 * dayMs);
     utimesSync(stale, oldTime, oldTime);
     expect(sweepStale(directory, dayMs, now)).toEqual([]);

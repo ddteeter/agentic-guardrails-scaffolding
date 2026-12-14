@@ -37,6 +37,30 @@ describe('isDecisionRecord', () => {
     expect(isDecisionRecord({ ...record(), waiting: '2' })).toBe(false);
   });
 
+  it('accepts a wait row, and an older row with no wait in it still validates (decision 29)', () => {
+    expect(
+      isDecisionRecord(
+        record({
+          outcome: 'wait',
+          fixer: 'guardrail-refactorer',
+          attempt: 0,
+          violations: 0,
+          rules: {},
+        }),
+      ),
+    ).toBe(true);
+    // A clean row as a toolkit from before the stand-down wrote it.
+    expect(
+      isDecisionRecord(
+        JSON.parse(
+          '{"at":"2026-09-01T10:00:00.000Z","rung":"stop","session":"sid",' +
+            '"outcome":"clean","attempt":0,"violations":0,"rules":{},' +
+            '"introduced":0,"resolved":0,"stalled":false}',
+        ),
+      ),
+    ).toBe(true);
+  });
+
   it('accepts a well-formed row', () => {
     expect(isDecisionRecord(record())).toBe(true);
   });
@@ -222,6 +246,21 @@ describe('summarizeDecisions', () => {
     ]);
   });
 
+  it('counts the turns a rung stood down for a fixer in flight, apart from what blocked (decision 29)', () => {
+    const wait = record({ outcome: 'wait', attempt: 0, violations: 0 });
+    const summary = summarizeDecisions([record(), wait, wait]);
+    expect(summary.rungs).toEqual([
+      expect.objectContaining({
+        rung: 'stop',
+        total: 3,
+        wait: 2,
+        delegate: 1,
+        blocking: 1,
+        delegationShare: 1,
+      }),
+    ]);
+  });
+
   it('summarizes an empty log without inventing a span', () => {
     const summary = summarizeDecisions([]);
     expect(summary.total).toBe(0);
@@ -289,6 +328,24 @@ describe('formatDecisionReport', () => {
     expect(text).toContain(
       '  sequenced           2  (blocks that held 5 other finding(s) back ' +
         'for a later attempt)',
+    );
+  });
+
+  it('prints the turns a rung waited on a fixer on one line (decision 29)', () => {
+    const wait = record({ outcome: 'wait', attempt: 0, violations: 0 });
+    const text = formatDecisionReport(
+      summarizeDecisions([record(), wait, wait]),
+    );
+    expect(text).toContain('stop rung — 3 decision(s)');
+    expect(text).toContain(
+      '  waited              2  (firings that stood down for a fixer of ' +
+        'the session still at work, or said it had finished)',
+    );
+  });
+
+  it('prints no wait line for a rung that never waited', () => {
+    expect(formatDecisionReport(summarizeDecisions([record()]))).not.toContain(
+      'waited',
     );
   });
 

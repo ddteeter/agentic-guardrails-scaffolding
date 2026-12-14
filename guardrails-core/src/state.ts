@@ -390,6 +390,13 @@ export interface FixerLease {
    * before it existed, which read as not reported.
    */
   isReported?: boolean;
+  /**
+   * Epoch ms the commit rung last refused a commit to wait for this lease's
+   * fixer (decision 29). A wait is honoured once per fresh sighting: a retry
+   * with no tool call from the fixer since this stamp gets the gate instead
+   * (`isWaitHonoured`). Absent until the first wait.
+   */
+  waitedAt?: number;
 }
 
 /**
@@ -472,7 +479,8 @@ export function isFixerLease(value: unknown): value is FixerLease {
     typeof value.grantedAt === 'number' &&
     typeof value.deferrals === 'number' &&
     (value.lastSeenAt === undefined || typeof value.lastSeenAt === 'number') &&
-    (value.isReported === undefined || typeof value.isReported === 'boolean')
+    (value.isReported === undefined || typeof value.isReported === 'boolean') &&
+    (value.waitedAt === undefined || typeof value.waitedAt === 'number')
   );
 }
 
@@ -491,6 +499,66 @@ export function isFixerSeenWorking(lease: FixerLease, now: number): boolean {
   return (
     lease.isReported !== true &&
     now - (lease.lastSeenAt ?? -Infinity) < FIXER_IDLE_MS
+  );
+}
+
+/**
+ * May a gate stand down for this lease's fixer (decisions 29 and 30)? Its fixer
+ * is seen working, the lease is inside its TTL, and the fixer has been seen
+ * since the last wait given on it, so each wait rests on a fresh sighting.
+ */
+export function isWaitHonoured(lease: FixerLease, now: number): boolean {
+  return (
+    !isExpired(lease, now) &&
+    isFixerSeenWorking(lease, now) &&
+    (lease.waitedAt === undefined || (lease.lastSeenAt ?? 0) > lease.waitedAt)
+  );
+}
+
+/**
+ * A lease `sessionId` owns, on either rung, whose fixer earns a wait now
+ * (`isWaitHonoured`), or `undefined` when there is none. The commit rung
+ * stands down for it (decision 29).
+ */
+export function findHonouredWait(
+  leases: readonly FixerLease[],
+  sessionId: string,
+  now: number,
+): FixerLease | undefined {
+  return leases.find(
+    (lease) => isOwnedBy(lease, sessionId) && isWaitHonoured(lease, now),
+  );
+}
+
+/**
+ * A lease `sessionId` owns, on either rung, whose fixer is seen working inside
+ * the lease's TTL, or `undefined` when there is none: the Stop rung's evidence
+ * of a fixer in flight where the host lists no background tasks (decision
+ * 30). Unlike `findHonouredWait`, a wait already given does not spend it: the
+ * commit's wait told the agent to end its turn, and this is that turn ending.
+ */
+export function findFixerInFlight(
+  leases: readonly FixerLease[],
+  sessionId: string,
+  now: number,
+): FixerLease | undefined {
+  return leases.find(
+    (lease) =>
+      isOwnedBy(lease, sessionId) &&
+      !isExpired(lease, now) &&
+      isFixerSeenWorking(lease, now),
+  );
+}
+
+/**
+The leases `sessionId` owns that a commit wait was given on (`waitedAt`).
+*/
+export function waitedLeases(
+  leases: readonly FixerLease[],
+  sessionId: string,
+): FixerLease[] {
+  return leases.filter(
+    (lease) => isOwnedBy(lease, sessionId) && lease.waitedAt !== undefined,
   );
 }
 
@@ -594,10 +662,13 @@ export function withHeartbeat(
   return leases.map((lease) => {
     // A reported lease is restamped whatever the throttle says: the fixer is
     // working again, and waiting out the refresh would hide that (decision 22).
+    // So is a lease waited on since its last sighting: the throttle would
+    // hide the fresh sighting the next wait needs (decision 30).
     const isStale =
       lease.isReported === true ||
       lease.lastSeenAt === undefined ||
-      now - lease.lastSeenAt >= FIXER_HEARTBEAT_REFRESH_MS;
+      now - lease.lastSeenAt >= FIXER_HEARTBEAT_REFRESH_MS ||
+      (lease.waitedAt ?? -Infinity) >= lease.lastSeenAt;
     // The SAME object when nothing changes, so a caller can tell whether
     // there is anything to write.
     return isStale && isOwnedBy(lease, sessionId)
@@ -622,12 +693,76 @@ export function withReport(
 }
 
 /**
+ * Add `files` to every lease `sessionId` owns (#287): a file the refactorer
+ * created under the add-only grant is the loop's work as much as the
+ * manifest's files are, and a lease that did not cover it would let another
+ * fixer start on it. A lease that already covers them is returned as the same
+ * object, so a caller can tell whether to write.
+ */
+export function withAddedFiles(
+  leases: readonly FixerLease[],
+  sessionId: string,
+  files: readonly string[],
+): FixerLease[] {
+  return leases.map((lease) => {
+    const missing = files.filter((file) => !lease.files.includes(file));
+    return isOwnedBy(lease, sessionId) && missing.length > 0
+      ? {
+          ...lease,
+          files: [...lease.files, ...new Set(missing)].toSorted((left, right) =>
+            left.localeCompare(right),
+          ),
+        }
+      : lease;
+  });
+}
+
+/**
  * Is `lease` one of `sessionId`'s? Owners are `<rung>:<manifest id>`, and a
  * manifest id is the session id or `<session>-<rung>`.
  */
 function isOwnedBy(lease: FixerLease, sessionId: string): boolean {
-  const manifestId = lease.owner.slice(lease.owner.indexOf(':') + 1);
+  const manifestId = leaseManifestId(lease);
   return manifestId === sessionId || manifestId.startsWith(`${sessionId}-`);
+}
+
+/**
+The id of the manifest `lease` was granted for: its owner after the rung.
+*/
+export function leaseManifestId(lease: FixerLease): string {
+  return lease.owner.slice(lease.owner.indexOf(':') + 1);
+}
+
+/**
+ * Stamp the named owner's lease as waited on at `now` (decision 30). Only
+ * `waitedAt` moves: the heartbeat and `deferrals` are left alone, so the wait
+ * neither refreshes the lease nor charges the deferral cap.
+ */
+export function withWait(
+  leases: readonly FixerLease[],
+  owner: string,
+  now: number,
+): FixerLease[] {
+  return leases.map((lease) =>
+    lease.owner === owner ? { ...lease, waitedAt: now } : lease,
+  );
+}
+
+/**
+ * Clear the named owner's wait (decision 30): the Stop rung has told the agent
+ * that fixer finished, which it says once.
+ */
+export function withoutWait(
+  leases: readonly FixerLease[],
+  owner: string,
+): FixerLease[] {
+  return leases.map((lease) => {
+    if (lease.owner !== owner) {
+      return lease;
+    }
+    const { waitedAt: _answered, ...rest } = lease;
+    return rest;
+  });
 }
 
 /**

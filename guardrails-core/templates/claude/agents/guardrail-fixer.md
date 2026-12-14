@@ -173,6 +173,13 @@ Leave it. Say so in your one-line summary. The attempt counter will escalate it
 to the main agent (top model, full context), which is the correct owner for the
 hard cases. A partial honest fix beats a complete dishonest one.
 
+<!-- hosts: claude codex -->
+
+Run your check line last even when you hand back; it is what tells the gate
+you have stopped.
+
+<!-- /hosts -->
+
 "I could not fix this one" **is** a deliverable. There is always something to
 report, and it is never a suppression:
 

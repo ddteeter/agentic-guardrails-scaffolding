@@ -43,6 +43,12 @@ updates:
       # with that pin, by hand.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
+      # typescript-eslint 8 (8.75 as of 2026-12-13) requires typescript
+      # <6.1.0, so a TypeScript major fails install (ERESOLVE) until it widens
+      # its peer range. Lift this when typescript-eslint supports the next
+      # major; dependabot then offers it again (#359).
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
     groups:
       security:
         applies-to: security-updates

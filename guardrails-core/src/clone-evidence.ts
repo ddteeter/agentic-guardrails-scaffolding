@@ -340,14 +340,17 @@ export function maskNonCode(text: string): string {
 }
 
 // An import's bindings hold no quotes, so the statement runs from `import`
-// to the end of its first quoted specifier, across lines when it wraps. Both
-// patterns run on masked text, where a specifier's quotes survive and its
-// contents are spaces.
+// to the end of its first quoted specifier, across lines when it wraps. A
+// re-export is one only with a `from`: `export { … } from`, `export * from`
+// or `export * as ns from`. Each pattern runs on masked text, where a
+// specifier's quotes survive and its contents are spaces.
 const IMPORT_STATEMENT = /^import(?![\w$.(])[^'"]*['"][^'"]*['"]/gm;
+const RE_EXPORT_STATEMENT =
+  /^export\s*(?:type\s+)?(?:\*[\s\w$]*|\{[^}]*\}\s*)from\s*['"][^'"]*['"]/gm;
 const REQUIRE_CALL = /\brequire\s*\(\s*['"][^'"]*['"]/g;
 
 /**
-One import or `require` statement of a file.
+One import, re-export or `require` statement of a file.
 */
 interface ImportStatement {
   /**
@@ -357,7 +360,8 @@ interface ImportStatement {
   text: string;
   specifier: string;
   /**
-  Whether it binds a name, which a side-effect import does not.
+  Whether it binds a name, which a side-effect import does not. A re-export
+  always does.
   */
   hasBindings: boolean;
 }
@@ -381,18 +385,39 @@ function quotedAt(source: string, match: RegExpExecArray): string {
   return source.slice(quoteIndex(match) + 1, end);
 }
 
-function importsFrom(source: string, masked: string): ImportStatement[] {
+/**
+ * Each statement `pattern` matches, read as the matched source; `isBinding`
+ * says whether it binds a name.
+ */
+function statementsFrom(
+  source: string,
+  masked: string,
+  pattern: RegExp,
+  isBinding: (match: RegExpExecArray) => boolean,
+): ImportStatement[] {
   return masked
-    .matchAll(IMPORT_STATEMENT)
+    .matchAll(pattern)
     .map((match) => ({
       text: normalise(source.slice(match.index, match.index + match[0].length)),
       specifier: quotedAt(source, match),
-      hasBindings:
-        masked
-          .slice(match.index + 'import'.length, quoteIndex(match))
-          .trim() !== '',
+      hasBindings: isBinding(match),
     }))
     .toArray();
+}
+
+function importsFrom(source: string, masked: string): ImportStatement[] {
+  return statementsFrom(
+    source,
+    masked,
+    IMPORT_STATEMENT,
+    (match) =>
+      masked.slice(match.index + 'import'.length, quoteIndex(match)).trim() !==
+      '',
+  );
+}
+
+function reExportsFrom(source: string, masked: string): ImportStatement[] {
+  return statementsFrom(source, masked, RE_EXPORT_STATEMENT, () => true);
 }
 
 /**
@@ -417,16 +442,20 @@ function requireCallsFrom(source: string, masked: string): ImportStatement[] {
 }
 
 /**
- * The file's import and `require` statements, found in its code only: one
- * inside a comment, string or template is not a statement.
+ * The file's import, re-export and `require` statements, found in its code
+ * only: one inside a comment, string or template is not a statement.
  */
 function importsOf(source: string): ImportStatement[] {
   const masked = maskNonCode(source);
-  return [...importsFrom(source, masked), ...requireCallsFrom(source, masked)];
+  return [
+    ...importsFrom(source, masked),
+    ...reExportsFrom(source, masked),
+    ...requireCallsFrom(source, masked),
+  ];
 }
 
 /**
-The file's import and `require` statements, whitespace-normalised.
+The file's import, re-export and `require` statements, whitespace-normalised.
 */
 export function importStatements(text: string): Set<string> {
   return new Set(importsOf(text).map((statement) => statement.text));
@@ -467,10 +496,11 @@ function isNaming(resolved: string | undefined, file: string): boolean {
 }
 
 /**
- * Whether `after`, the edited file's new text, holds an import or `require`
- * statement `before` lacks that binds a name from `copyFile`: a relative
- * specifier, resolved against `editedFile`, that names it. A package or
- * aliased specifier is never evidence, and neither is a side-effect import.
+ * Whether `after`, the edited file's new text, holds an import, re-export or
+ * `require` statement `before` lacks that binds a name from `copyFile`: a
+ * relative specifier, resolved against `editedFile`, that names it. A package
+ * or aliased specifier is never evidence, and neither is a side-effect import
+ * or an `export { … }` with no `from`.
  */
 export function hasGainedImportFrom(
   before: string,

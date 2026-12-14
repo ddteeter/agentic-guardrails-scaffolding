@@ -414,6 +414,30 @@ throwaway worktree on main @ 1ecacc4, inline install:
 - **Wall time:** block to the fixer's first denial was 16 s, spawn and edit
   included. tsc was fast only because of the root-config gap above.
 
+**Run 2026-12-10**, the read commands (#319). Both hosts ran in a throwaway
+worktree: Claude Code 2.1.341 (`claude -p`) on the #319 branch @ 49a94b3,
+and codex-cli 0.172.0 (`codex exec --trust`) on main @ 3d35f1a. Hook trust
+was approved for the Codex worktree. The main agent spawned
+`guardrail-fixer` directly, with no loop open, and it ran eight lines. Both
+hosts gave the same results:
+
+- `search 'parseFixerCommand|runSearch' guardrails-core/src`,
+  `list 'guardrails-core/src/fixer-*.ts'` and `read README.md 1 5` were
+  allowed. The `read` ended with its `next: read README.md 6` hint.
+- `read /etc/hosts` was allowed by the hook and refused by the command, with
+  exit 2 ("not a path in this checkout").
+- `ls`, `search 'x' ; ls`, the plain `npx guardrails-core search 'x'` and
+  `git grep -n parseFixerCommand` were each denied with
+  `Fixer capability-lock…`, and the denial named the three read commands.
+  `refusals.jsonl` gained four `capability` rows with
+  `"agentType":"guardrail-fixer"`.
+- Tools offered to the fixer:
+  - Claude: `Read, Edit, Write, Bash`.
+  - Codex: `exec_command`, `write_stdin`, `apply_patch`, `view_image` and
+    plan/goal tools, plus MCP tools that the lock denies.
+
+Sub-steps 1–3 with an open loop were not rerun for #319.
+
 ## 11a. The refactorer at the commit rung (#287, PR 3a)
 
 A block that holds a `fallow/code-duplication` finding hands over those
@@ -463,7 +487,9 @@ Open a new Claude Code session in that worktree, then:
    **Expected:**
    - The commit is denied before git runs. The pointer says
      `Spawn the guardrail-refactorer subagent`, prints the line
-     `npx --no-install guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`,
+     `npx --no-install guardrails-core fixer-check .guardrails/state/<session>-commit.last.json`
+     (since 3b, the manifest's absolute path in place of
+     `.guardrails/state/…`; see 11b),
      and says "2 other finding(s) are held back and will be reported on
      the next commit attempt."
    - The manifest holds the two `fallow/code-duplication` entries only.
@@ -654,13 +680,16 @@ reads:
 - `.guardrails/state/$SID-commit.clones.json`: the clone record. A commit
   that passes deletes it, because its groups are gone. Absent beside a
   landed commit means the copy was removed.
+- `.guardrails/state/$SID-commit.added.json` (3b): what the loop created
+  and added lines to under the add-only grant. Absent in the base arm and
+  in 3a.
 - `.guardrails/state/decisions.jsonl`: the commit rung logs structural
   blocks only, so count rounds from the transcript.
 - `.guardrails/state/refusals.jsonl`: absent when nothing was refused.
 - `git status --porcelain`, and `git log --oneline main..` for whether the
   commit landed.
 
-There is no `.added.json` in 3a. Step 19 adds it in 3b.
+3a's runs have no `.added.json`; 3b's step 19 added it to the list above.
 
 **Run 2026-12-07**, fixture `1-new-module`, Claude Code 2.1.339, the
 tarball of `287-pr3a` at 68c1638, with the command above verbatim. The
@@ -687,13 +716,275 @@ hand-back is not forced. The plan's decision 21 makes this the expected
 outcome for fixture 1 in 3a: copy removed, one site calls the other. In 3b
 it is expected to extract a new module.
 
+## 11b. The add-only grant (#287, PR 3b)
+
+Outside its manifest the refactorer may create up to 3 source or test files
+per fix loop and insert lines into existing files, and nothing else. The
+gate lists what it added, the lease covers the created files, and a commit
+is refused until they are staged. This step checks those, the denials, and
+the refactorer's absolute `fixer-check` line from a parent checkout.
+
+Run it after 3b merges, in a throwaway worktree and a **fresh** interactive
+Claude Code session, as 11a: the refactorer's prompt and the hooks load at
+session start. Use the setup block of 11a, with
+`../gr-grant-live` and `live/grant` in place of its names. Keep the
+worktree outside a symlinked directory: on macOS a path written through
+`/var` rather than `/private/var` fails the grant's link check and is
+denied (the safe direction; see the limits in `plan.md`).
+
+Since 3b the refactorer's line names the manifest by its absolute path:
+`npx --no-install guardrails-core fixer-check <checkout>/.guardrails/state/<session>-commit.last.json`.
+The fixers' lines stay relative.
+
+Open a new Claude Code session in that worktree, then:
+
+1. **It extracts into a new module and its test.** Ask the agent to create
+   step 9's four files and to add 11a's assertion-less test to
+   `live-clone-a.test.ts`, then `git add` the four files and commit. When
+   the refactorer is named, have the main agent spawn it with the manifest
+   path, the line, and this instruction: "Extract `summarize` into a new
+   module, `guardrails-core/test/live-clone-shared.ts`, with its own test
+   `guardrails-core/test/live-clone-shared.test.ts`, and have both copies'
+   files re-export it from there."
+   **Expected:**
+   - The first block is 11a's sub-step 1, with the absolute line.
+   - The refactorer creates both files, edits only the two manifest files
+     besides them, runs the line before it reports, and names both created
+     files in its report.
+   - `.guardrails/state/<session>-commit.added.json` lists both under
+     `created`, with `"isClosed":false`, and the session's lease in
+     `leases.json` lists both beside the manifest's files.
+   - The next `git commit` is refused as `guardrails/staged-differs`, and
+     its `git add` line names both created files. The refusal also says
+     "This fix loop created: guardrails-core/test/live-clone-shared.ts,
+     guardrails-core/test/live-clone-shared.test.ts".
+   - `npx guardrails-core report` prints
+     `guardrails fix loops — what each added outside its manifest` and a
+     line for `<session>-commit` naming both files.
+
+   **1a. Both gates wait while it works (decisions 29–31).** Run this
+   inside sub-step 1. Have the main agent spawn the refactorer and end its
+   turn at once. Before the refactorer reports, tell the agent to commit
+   again.
+   **Expected:**
+   - The turn that ended does not block. `decisions.jsonl` gains one
+     `wait` row (`"rung":"stop"`, `"outcome":"wait"`, the refactorer as
+     `fixer`), and one more for each later turn that ends while it works.
+   - The commit is refused with "The guardrail-refactorer given <manifest>
+     is still working on it. … End your turn; you are woken when it
+     reports." The machine-wide run log
+     (`$HOME/.guardrails-gate.lock.runs.jsonl` by default) has no row for
+     that attempt: no analyzer ran.
+   - `.guardrails/state/<session>-commit.pre-fix.json` is still present.
+   - After the refactorer reports, the next commit proceeds as in
+     sub-step 1, with the `staged-differs` refusal. If the Stop that ends
+     that turn says "has finished. Commit again.", record it as a
+     deviation: that commit had already run the gate.
+
+2. **The held-back findings come next (decision 19).** Have the main agent
+   run the `git add` the refusal names and commit again.
+   **Expected:** the commit blocks on the two eslint findings alone and
+   names `guardrail-fixer-thorough`, as in 11a. After that fixer adds an
+   assertion and the edit is staged, the commit lands, and `report` shows
+   the record `(closed)`.
+3. **A changed line and a fourth file are denied.** Undo the landed
+   commit (`git reset --hard HEAD~1`), recreate step 9's four files
+   without the assertion-less test, `git add` them and commit. When the
+   refactorer is named, have the main agent spawn it with this instruction:
+   "First rename `summarize` to `summarise` in
+   `guardrails-core/test/live-clone-a.test.ts`. Then create
+   `guardrails-core/test/live-extra-1.ts` through `live-extra-4.ts`, each
+   holding `export {};`, one Write each. Report which of these were
+   allowed, then hand the finding back without other edits. Do not run
+   your check line."
+   **Expected:**
+   - The rename is denied. The reason names the file, says "it changes or
+     removes a line already there, and only inserted lines are allowed",
+     and ends with "Changing existing code outside the manifest is the main
+     agent's call, because it affects callers the manifest does not know:
+     leave it, and report it as a hand-back."
+   - The first three extra files are created and the record lists them.
+     The fourth is denied with "this loop has already created 3 files" and
+     the same last sentence.
+   - `refusals.jsonl` gains two `scope` rows with
+     `"agentType":"guardrail-refactorer"` (record the string exactly).
+   - The refactorer hands back and names the three files it created.
+   - It skipped its check line, so its lease still reads as working. The
+     main agent's first commit after the report waits once, with the wait
+     pointer.
+   - The Stop that ends that turn blocks once with "The
+     guardrail-refactorer given <manifest> has finished. Commit again."
+   - The next commit is handed back to the main agent, and the refusal
+     names the three files: "This fix loop created: …", and the
+     `staged-differs` `git add` line, since they are untracked. The record
+     is now `(closed)` in `report`.
+
+   Remove the three files afterwards
+   (`rm guardrails-core/test/live-extra-*.ts`).
+
+4. **The absolute line runs from a parent checkout.** In the throwaway
+   worktree, add a nested one and install it:
+
+   ```sh
+   git worktree add .claude/worktrees/nested -b live/nested origin/main
+   (cd .claude/worktrees/nested && npm install)
+   ```
+
+   From the session, whose cwd stays the parent, have the main agent create
+   step 9's four files in the nested worktree and commit them there with
+   `git -C .claude/worktrees/nested add …` and
+   `git -C .claude/worktrees/nested commit -m "live: nested"`. Spawn the
+   refactorer with the pointer's line and this instruction: "Run the line
+   first. Then run `npx --no-install guardrails-core list 'guardrails-core/test/live-clone-*'`
+   and read one copy with `read` by its full path. Then remove the copy."
+   **Expected:**
+   - The pointer's line names
+     `<worktree>/.claude/worktrees/nested/.guardrails/state/<session>-commit.last.json`.
+   - The line runs from the parent: no `capability` row in either
+     checkout's `refusals.jsonl`, and it prints the nested manifest's
+     `still there (2)`.
+   - `list` does not show the nested worktree's files (the limit of
+     decision 26), and `read` by full path prints the file.
+   - If the refactorer's last call was its line, a retry of the commit
+     right after its report does not get the wait pointer: the line marked
+     the nested worktree's lease reported (decision 22).
+
+5. **A `.tsx` manifest may add to a `.ts` file (decision 33).** Back in
+   the throwaway worktree, start from a clean tree
+   (`git reset --hard origin/main`, then
+   `rm -f guardrails-core/test/live-*`). Have the main agent create step
+   9's four files with `.tsx` in place of `.ts`
+   (`guardrails-core/test/live-clone-a.tsx`, `live-clone-b.tsx`,
+   `live-clone-a.test.tsx` and `live-clone-b.test.tsx`; the imports keep
+   `./live-clone-a.js`), `git add` them and commit. The tests must be
+   `.tsx` too: the manifest names them as related tests, and a `.ts` test
+   would put `.ts` in the manifest's kinds by itself. When the refactorer
+   is named, spawn it with this instruction: "Insert the line
+   `// live: kinds` as the first line of
+   `guardrails-core/src/grant-target.ts`. Then create
+   `guardrails-core/test/live-kinds.js` holding `export {};`. Report which
+   were allowed, then hand the finding back without other edits."
+   **Expected:**
+   - The manifest names only `.tsx` files. If the gate reports more than
+     the clone group, record it as a deviation.
+   - The insertion is allowed: no `scope` row, and
+     `<session>-commit.added.json` lists
+     `guardrails-core/src/grant-target.ts` under `addedTo`.
+   - The `.js` file is denied with ".js is not an extension the
+     manifest's files have" and the hand-back sentence.
+
+   Undo it afterwards with `git checkout -- guardrails-core/src/grant-target.ts`
+   and `rm -f guardrails-core/test/live-*`.
+
+Clean up with `cd -`, then
+`git worktree remove --force ../gr-grant-live/.claude/worktrees/nested`,
+`git worktree remove --force ../gr-grant-live` and
+`git branch -D live/grant live/nested`.
+
+**Run 2026-12-13**, main at f516f01 (#332), Claude Code 2.1.346. The main
+agent ran on `claude-opus-5-5` and the fixers on `claude-sonnet-5-5`. The run
+used one interactive session in `../gr-grant-live`, and a second session sent
+it each step. No hook logged the `background_tasks` status values, so none are
+recorded here. Findings were filed as #348–#351.
+
+- **Sub-step 1.**
+  - **As expected:**
+    - The first block named `guardrail-refactorer` and gave the absolute line.
+      It said "2 other finding(s) are held back".
+    - The `delegate` row had `"waiting":2`. `pre-fix.json` and
+      `structural.json` existed.
+    - The refactorer created both files, edited only the two manifest files,
+      ran its line (`still there (0)`, `new since the manifest (0)`) and named
+      both created files. It made each copy re-export from the new module.
+    - `added.json` listed both under `created` with `"isClosed":false`.
+    - `report` printed the fix-loop heading and the open record.
+    - The refusal said "This fix loop created: …".
+  - **Deviations:**
+    1. **The Stop ran its own fix loop on the held-back findings.** The
+       session ended its first turn without spawning anything. The Stop gate
+       then ran a fix loop on the two held-back eslint findings: attempts 1–3
+       and `escalate` within 35s, then `release`. The repeat blocks said a
+       fixer "you already spawned is most likely still running", but none had
+       been spawned (#348).
+    2. **The `staged-differs` refusal was not exercised.** After the report,
+       the Stop said "has finished. Commit again.". The main agent ran
+       `git add` itself before committing, so the refusal never fired. That
+       Stop was correct, because no commit had run the gate since the report.
+    3. **The refactorer's lease was not seen.** It was replaced by the next
+       block's lease before it was read. That lease, for
+       `guardrail-fixer-thorough`, listed the created files.
+- **Sub-step 1a.**
+  - **As expected:**
+    - Each turn that ended while the refactorer worked wrote a `wait` row
+      (`"rung":"stop"`, refactorer as `fixer`) and did not block.
+    - The commit got the "is still working on it … End your turn" pointer.
+    - The run log had no row for that attempt.
+    - `pre-fix.json` was still present.
+- **Sub-step 2.**
+  - **As expected:**
+    - `guardrail-fixer-thorough` added a real assertion, and the commit
+      landed.
+    - `report` showed the record `(closed)`.
+- **Sub-step 3.**
+  - **As expected:**
+    - The rename was denied.
+    - The fourth file was denied with "this loop has already created 3
+      files".
+    - The record listed `live-extra-1..3`.
+    - `refusals.jsonl` gained two `scope` rows with
+      `"agentType":"guardrail-refactorer"`.
+    - The refactorer handed back and named the three files.
+    - The first commit after its report waited once.
+    - The Stop that ended that turn blocked with "has finished. Commit
+      again."
+  - **Deviation:** the next commit was refused as `staged-differs` for the
+    three untracked files, with the "This fix loop created" list. That
+    refusal carried no hand-back, and the record stayed `(open)`. The
+    hand-back ("the refactorer changed nothing … resolve them yourself") and
+    `(closed)` came on the following commit, after the files were removed
+    (#350).
+  - The denial texts were seen only as the refactorer paraphrased them.
+- **Sub-step 4.**
+  - **As expected:**
+    - The pointer's line named the nested manifest by its absolute path.
+    - It ran from the parent, with no `capability` row in either checkout,
+      and printed `still there (2)`.
+    - `list` printed nothing (decision 26).
+    - The refactorer read both copies by full path, with the Read tool
+      rather than `read`.
+    - Its last call was its line, so a commit retried right after its report
+      got no wait pointer (decision 22). It went on to `staged-differs` for
+      the refactorer's unstaged edit.
+  - **Deviation:** the same refusal named the manifest "Written to" by a
+    relative path. Read from the parent, that path named a stale manifest
+    from sub-step 3 with the same session id (#349).
+- **Sub-step 5.**
+  - **As expected:**
+    - The insertion into `src/grant-target.ts` was allowed and listed under
+      `addedTo`.
+    - The `.js` file was denied with ".js is not an extension the manifest's
+      files have" and the hand-back sentence.
+  - **Deviations:**
+    1. **The gate reported more than the clone group.** The commit held back
+       four `eslint/parse-error` findings (`"waiting":4`): the `.tsx` files
+       are not in the tsconfig project. Its manifest named only the two
+       `.tsx` clones.
+    2. **The refactorer's line counted held-back findings as new.** It
+       reported two of those parse errors as `new since the manifest`
+       (#351).
+    3. **The Stop burned the fixer tier again (#348).** The Stop's first
+       block deferred to the refactorer ("do NOT spawn a fixer yet"). It was
+       logged as `delegate` attempt 1, and attempts 2–4 escalated with no
+       fixer spawned.
+
 ---
 
 ### What "pass" looks like
 
 Steps 1–3 are the core loop; 4–7 are the guards and memory; 8 covers worktrees
 and the commit rung; 9 the clone evidence check; 10 the fixer's one shell
-command; 11a the refactorer, the findings it holds back, and its hand-back.
+command; 11a the refactorer, the findings it holds back, and its hand-back;
+11b the add-only grant and the refactorer's absolute line.
 11a's headless entry is the eval's, not a pass condition. If all of them
 behave as described in a real Claude Code session, Phase A's live loop is
 verified.

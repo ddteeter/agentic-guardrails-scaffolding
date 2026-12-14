@@ -334,3 +334,150 @@ describe('a run that names the working-tree files it judges', () => {
     expect(result.runs).toEqual([['src/b.ts']]);
   });
 });
+
+const LOOP_LINE =
+  'git ls-files --modified --others --exclude-standard -- ' +
+  'src/shared.ts src/util.ts';
+
+/**
+ * A commit-rung verify whose open fix loop added `src/shared.ts` and
+ * `src/util.ts` (#287). Git lists `staged` as staged, `modified` as
+ * differing from the index, and answers `loop` for the loop files.
+ */
+async function loopVerify(git: {
+  staged: readonly string[];
+  modified?: readonly string[];
+  loop: ExecResult;
+  changedScope?: 'staged' | 'branch';
+  workingTreeFiles?: readonly string[];
+}): Promise<{
+  violations: Awaited<ReturnType<typeof runVerify>>['violations'];
+  runs: string[][];
+  calls: string[];
+}> {
+  const runs: string[][] = [];
+  const calls: string[] = [];
+  const exec: Exec = (command, args) => {
+    const line = [command, ...args].join(' ');
+    calls.push(line);
+    if (line === LOOP_LINE) {
+      return Promise.resolve(git.loop);
+    }
+    if (line === 'git ls-files --modified') {
+      return Promise.resolve({
+        ...ok,
+        stdout: `${(git.modified ?? []).join('\n')}\n`,
+      });
+    }
+    return Promise.resolve(
+      args.includes('--cached')
+        ? { ...ok, stdout: `${git.staged.join('\n')}\n` }
+        : ok,
+    );
+  };
+  const { violations } = await runVerify({
+    repoRoot: '/repo',
+    baseBranch: 'main',
+    exec,
+    changedScope: git.changedScope ?? 'staged',
+    profile: 'commit',
+    readSource: nothing,
+    declaredProviders: new Set<string>(),
+    packs: [recordingPack(runs)],
+    loopFiles: ['src/shared.ts', 'src/util.ts'],
+    workingTreeFiles: git.workingTreeFiles,
+  });
+  return { violations, runs, calls };
+}
+
+function listed(...files: string[]): ExecResult {
+  return { ...ok, stdout: `${files.join('\n')}\n` };
+}
+
+describe('a file the open fix loop added (#287)', () => {
+  it('is refused, as an error, before any analyzer runs when git lists it', async () => {
+    const result = await loopVerify({
+      staged: ['src/a.ts'],
+      loop: listed('src/shared.ts'),
+    });
+
+    expect(result.violations).toEqual([
+      {
+        ruleId: 'guardrails/staged-differs',
+        file: 'src/shared.ts',
+        message:
+          'src/shared.ts was created or added to by this fix loop, and the ' +
+          'commit does not hold it as it is on disk: it is untracked, or has ' +
+          'changes that are not staged. Without it the commit could land ' +
+          'code that needs a file it does not contain. Stage it (`git add ' +
+          'src/shared.ts`), then commit again.',
+        severity: 'error',
+        fixable: false,
+        tool: 'guardrails',
+      },
+    ]);
+    expect(result.runs).toEqual([]);
+  });
+
+  it('is refused with nothing staged at all', async () => {
+    const result = await loopVerify({
+      staged: [],
+      loop: listed('src/util.ts'),
+    });
+
+    expect(result.violations.map((violation) => violation.file)).toEqual([
+      'src/util.ts',
+    ]);
+  });
+
+  it('is named once, when it is also a staged file that differs', async () => {
+    const result = await loopVerify({
+      staged: ['src/util.ts'],
+      modified: ['src/util.ts'],
+      loop: listed('src/util.ts', 'src/shared.ts', 'src/shared.ts'),
+    });
+
+    expect(result.violations.map((violation) => violation.file)).toEqual([
+      'src/util.ts',
+      'src/shared.ts',
+    ]);
+    expect(result.violations[0]?.message).toContain('is staged, and');
+  });
+
+  it('lets the analyzers run when git lists none of them', async () => {
+    const result = await loopVerify({
+      staged: ['src/a.ts'],
+      loop: listed(),
+    });
+
+    expect(result.violations).toEqual([]);
+    expect(result.runs).toEqual([['src/a.ts']]);
+    expect(result.calls.filter((call) => call === LOOP_LINE)).toHaveLength(2);
+  });
+
+  it('reports git failing to list them as a failed analyzer, never as clean', async () => {
+    const result = await loopVerify({
+      staged: ['src/a.ts'],
+      loop: { stdout: '', stderr: 'fatal: bad index', code: 128 },
+    });
+
+    expect(result.violations.map((violation) => violation.ruleId)).toEqual([
+      'guardrails/analyzer-failed',
+    ]);
+    expect(result.runs).toEqual([]);
+  });
+
+  it.each([
+    ['at the branch rung', { changedScope: 'branch' as const }],
+    ['for a fixer-check', { workingTreeFiles: [] }],
+  ])('asks git nothing about them %s', async (_label, over) => {
+    const result = await loopVerify({
+      staged: ['src/a.ts'],
+      loop: listed('src/shared.ts'),
+      ...over,
+    });
+
+    expect(result.calls).not.toContain(LOOP_LINE);
+    expect(result.violations).toEqual([]);
+  });
+});
