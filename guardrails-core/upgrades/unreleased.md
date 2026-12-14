@@ -49,7 +49,32 @@ no attempt. A Stop that tells the agent to wait for another rung's fixer is a
 new `defer` outcome and charges nothing either. Neither says a fixer is
 "still running" when none was spawned.
 
+**A patch sent as a string is read, and a fixer edit with no path is
+refused (#353).** VS Code sends a fixer's file create or edit as
+`apply_patch` patch text in a string input, and the scope-lock had let it
+through without a path to check. It now reads the patch's files, and denies
+a confined fixer's edit whose file it cannot read.
+
 ## Behaviour that changed
+
+- **A string tool input that is a patch is read as one (#353).** When
+  `tool_input` (Claude format) or `toolArgs` (Copilot format) is a string
+  that begins with `*** Begin Patch`, the hooks read it as the `apply_patch`
+  command, whatever the tool's name. VS Code sends a fixer's create or edit
+  this way: as `Edit` on the Claude format, as `apply_patch` on the Copilot
+  format. The scope-lock checks the patch's `Add File`, `Update File`,
+  `Delete File` and `Move to` paths against the manifest, the suppression
+  lock reads its added lines, `autofix` lints its files, and the add-only
+  grant judges it as a patch. Any other string is still left unread.
+  - For a direct caller of the library: `HookInput.isPatch` is new, and is
+    `true` when `command` is patch text.
+- **A confined fixer's edit with no readable path is denied (#353).** While
+  a fix loop is open, an `Edit`, `Write`, `MultiEdit`, `apply_patch`,
+  `edit`, `create` or `str_replace_editor` call from a confined caller that
+  names no file the hook can read is denied with "Fixer scope-lock: this
+  hook could not tell which file the edit writes…", and logged as a `scope`
+  row with no path. Before, it was allowed, since no path broke the scope.
+  The main thread and every unconfined caller are unaffected.
 
 - **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
   The argument is the manifest path as a pointer prints it: either

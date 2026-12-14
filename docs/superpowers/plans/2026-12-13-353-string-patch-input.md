@@ -72,3 +72,21 @@ Each step is TDD and one commit.
 `guardrails verify` is green. A fresh-session VS Code check is left to the
 developer: delegate a fixer under an open loop and confirm its patch edit to a
 file outside the manifest is denied.
+
+## Deviations (recorded during implementation)
+
+- **`HookInput.isPatch`, and the add-only grant reads it.** Decision 1 reads
+  the patch "whatever the tool's name", but the add-only grant judged patch
+  semantics (removed lines, deletes, moves) only off `toolName ===
+'apply_patch'`. A VS Code `Edit` carrying a patch would have had its hunks
+  judged as string replacements. `parseHookInput` now sets `isPatch` for an
+  `apply_patch` call and for a string patch, and the grant reads that. One
+  extra commit after step 1, with its own tests.
+- **The superseded early-return pin.** `cli-core.test.ts` had a test that a
+  fixer `edit` with no path is allowed ("returns early when no filePath is
+  supplied"). Decision 2 reverses exactly that, so the test now asserts the
+  denial.
+- **Step 5's VS Code note is not edited here.** The VS Code row and its
+  string-input note live in open PR #354, not on main, so editing them here
+  would conflict. Whichever of the two merges second points the note
+  ("fails open (#353)") at this fix.
