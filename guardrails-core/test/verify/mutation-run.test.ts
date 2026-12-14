@@ -226,6 +226,31 @@ describe('mutationRunRecord', () => {
     });
   });
 
+  it('records how much the cache supplied, and whether the limit applied (#379)', () => {
+    const record = mutationRunRecord({
+      files: 1,
+      cache: CACHE,
+      didRun: true,
+      summaryText: '',
+      reportText: REPORT,
+      fromCache: 92,
+      retest: { retested: 29, rescored: 29, unexamined: 0, retestCap: 'cold' },
+    });
+    expect(record.stryker).toMatchObject({ fromCache: 92, retestCap: 'cold' });
+  });
+
+  it('records no reuse for a run that left no report (#379)', () => {
+    const record = mutationRunRecord({
+      files: 1,
+      cache: CACHE,
+      didRun: false,
+      summaryText: '',
+      reportText: '',
+      fromCache: 0,
+    });
+    expect(record.stryker).not.toHaveProperty('fromCache');
+  });
+
   it('copies what the timeouts cost, and the settings, from the summary (#236)', () => {
     const timeoutCost = {
       wallClock: 2,

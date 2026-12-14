@@ -33,6 +33,7 @@ import {
   parseIncrementalCache,
   serializeIncrementalCache,
 } from './incremental-cache.js';
+import type { Rung } from './analyzer-policy.js';
 import type { LineRange } from './line-range.js';
 import { isLocationInRanges } from './mutate-ranges.js';
 
@@ -163,6 +164,92 @@ export function timeoutKeys(cacheJson: string): Set<string> {
   );
 }
 
+/**
+ * The key of every mutant in a cache's text, whatever its status (#379):
+ * every verdict this run could reuse. Empty for no cache.
+ */
+export function mutantKeys(cacheJson: string): Set<string> {
+  return new Set(
+    keyedMutants(parseIncrementalCache(cacheJson)).map((each) => each.key),
+  );
+}
+
+/**
+ * The statuses a test run decides: the verdicts a cache saves a run from
+ * measuring. NoCoverage and Ignored cost no test, cached or not.
+ */
+const TESTED_STATUSES: ReadonlySet<string> = new Set([
+  'Killed',
+  'Survived',
+  'Timeout',
+]);
+
+/**
+How much of a finished run the cache supplied (#379).
+*/
+export interface CacheReuse {
+  /**
+  Tested mutants whose key the cache held as stryker started.
+  */
+  fromCache: number;
+  /**
+  Every tested mutant in scope and in the planned ranges.
+  */
+  tested: number;
+}
+
+/**
+ * How many of a finished run's tested mutants, in scope and in the planned
+ * ranges, the cache held as stryker started: a key the cache held is one
+ * stryker could reuse. One it measured again anyway still counts, which errs
+ * toward a warm run and so toward the limit.
+ */
+export function cacheReuse(
+  reportJson: string,
+  scope: Pick<RetestScope, 'inScope' | 'lineRanges'>,
+  cachedKeys: ReadonlySet<string>,
+): CacheReuse {
+  const inScope = new Set(scope.inScope);
+  const tested = keyedMutants(parseIncrementalCache(reportJson)).filter(
+    (each) =>
+      TESTED_STATUSES.has(each.status) &&
+      inScope.has(each.file) &&
+      isInPlannedRanges(each, scope.lineRanges),
+  );
+  return {
+    fromCache: tested.filter((each) => cachedKeys.has(each.key)).length,
+    tested: tested.length,
+  };
+}
+
+/**
+ * Why a run's re-test is capped or not (#379): `all` under `--retest-all`,
+ * `cold` when a push, ci or verify run reused fewer verdicts from the cache
+ * than it measured, and `limit` otherwise, which is where
+ * `mutationTimeouts.retestLimit` applies.
+ */
+export type RetestCap = 'all' | 'cold' | 'limit';
+
+/**
+ * Whether the limit applies to a run's re-test. A cold run's timeouts come
+ * from a run that measured most of the branch, usually under load, so the
+ * limit, meant to bound a warm run's re-test, does not apply to it. At commit
+ * and stop it always does: they run under a hook deadline, and a timeout past
+ * the limit is only a warning there.
+ */
+export function retestCap(run: {
+  retestAll: boolean;
+  rung: Rung;
+  reuse: CacheReuse;
+}): RetestCap {
+  if (run.retestAll) {
+    return 'all';
+  }
+  const isMeasuringRung = run.rung === 'push' || run.rung === 'ci';
+  const isCold = run.reuse.fromCache * 2 < run.reuse.tested;
+  return isMeasuringRung && isCold ? 'cold' : 'limit';
+}
+
 interface RetestScope {
   /**
   The files this run mutates.
@@ -221,7 +308,17 @@ function isCandidate(each: KeyedMutant, scope: RetestScope): boolean {
   ) {
     return false;
   }
-  const planned = scope.lineRanges.get(each.file);
+  return isInPlannedRanges(each, scope.lineRanges);
+}
+
+/**
+A mutant on the lines this run planned, or in a file it mutates whole.
+*/
+function isInPlannedRanges(
+  each: KeyedMutant,
+  lineRanges: ReadonlyMap<string, readonly LineRange[]>,
+): boolean {
+  const planned = lineRanges.get(each.file);
   return planned === undefined || isLocationInRanges(each.span, planned);
 }
 

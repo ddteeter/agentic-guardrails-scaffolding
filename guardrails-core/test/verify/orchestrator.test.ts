@@ -3337,6 +3337,8 @@ describe('stryker fails open twice (defect 3)', () => {
         timeouts: 1,
         survivors: 0,
         noCoverage: 0,
+        // No cache, so none of its verdicts came from one (#379).
+        fromCache: 0,
         report: 'read',
       },
       concurrency: '3',

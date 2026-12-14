@@ -173,7 +173,8 @@ interface MutationTimeoutsConfig {
    * them killed. A whole number; `0` re-tests none. Anything else keeps the
    * default, 10. A timeout past it is not killed: it is reported as
    * `stryker/timeout-unexamined` (#254), so `0` reports every one.
-   * `--retest-all` lifts it for one run.
+   * `--retest-all` lifts it for one run, and it does not apply to a cold
+   * push, ci or verify run (#379), `0` included.
    */
   retestLimit: number;
 }
@@ -404,7 +405,9 @@ export interface RepoConfig {
    * are scored as the re-run found them. At most `retestLimit` (default 10)
    * are re-tested per run; each one past it is reported as
    * `stryker/timeout-unexamined` rather than killed (#254), and `0` reports
-   * them all. See `verify/timeout-retest.ts`, and docs/adoption.md
+   * them all. A push, ci or verify run that reused fewer verdicts from the
+   * cache than it measured is cold, and re-tests every one (#379). See
+   * `verify/timeout-retest.ts`, and docs/adoption.md
    * ("Timed-out mutants").
    */
   mutationTimeouts: MutationTimeoutsConfig;

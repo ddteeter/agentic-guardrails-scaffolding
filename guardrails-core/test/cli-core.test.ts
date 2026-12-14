@@ -10312,24 +10312,35 @@ describe.each<[string, Record<string, unknown>, number]>([
 ])(
   'mutationTimeouts reaches stryker from the config: %s',
   (_label, section, runs) => {
-    function configure(analyzers: Record<string, unknown>): void {
-      writeTimeoutFixture(root);
+    function configure(
+      analyzers: Record<string, unknown>,
+      fixture: { warm?: boolean } = {},
+    ): void {
+      writeTimeoutFixture(root, fixture);
       writeFileSync(
         path.join(root, 'guardrails.config.json'),
         JSON.stringify({ analyzers, mutationTimeouts: section }),
       );
     }
 
-    it.each([['commit'], ['push']])('through gate --mode=%s', async (mode) => {
+    it('through gate --mode=commit', async () => {
       configure({ stryker: 'required' });
       const { exec, strykerRuns } = timeoutFixtureExec(root);
-      await runCommand('gate', [`--mode=${mode}`], dependencies({ exec }));
+      await runCommand('gate', ['--mode=commit'], dependencies({ exec }));
+      expect(strykerRuns()).toBe(runs);
+    });
+
+    // Warm: on a cold cache push and verify re-test every timeout (#379).
+    it('through gate --mode=push', async () => {
+      configure({ stryker: 'required' }, { warm: true });
+      const { exec, strykerRuns } = timeoutFixtureExec(root, { warm: true });
+      await runCommand('gate', ['--mode=push'], dependencies({ exec }));
       expect(strykerRuns()).toBe(runs);
     });
 
     it('through verify', async () => {
-      configure({ stryker: 'required' });
-      const { exec, strykerRuns } = timeoutFixtureExec(root);
+      configure({ stryker: 'required' }, { warm: true });
+      const { exec, strykerRuns } = timeoutFixtureExec(root, { warm: true });
       await runCommand('verify', [], dependencies({ exec }));
       expect(strykerRuns()).toBe(runs);
     });
@@ -10354,8 +10365,8 @@ describe.each<[string, Record<string, unknown>, number]>([
 /**
 The timeout fixture, configured to re-test none of its timeouts.
 */
-function configureNoRetest(): void {
-  writeTimeoutFixture(root);
+function configureNoRetest(fixture: { warm?: boolean } = {}): void {
+  writeTimeoutFixture(root, fixture);
   writeFileSync(
     path.join(root, 'guardrails.config.json'),
     JSON.stringify({
@@ -10370,7 +10381,11 @@ function configureNoRetest(): void {
  * a configured limit of 0 the fixture's timeout is still re-tested, a second
  * stryker run. It is refused on the rungs that do not measure the branch.
  */
-describe('--retest-all re-tests every timeout for one run (#254)', () => {
+/**
+ * On a cold cache the push, ci and verify runs re-test every timeout, and the
+ * limit does not apply, 0 included (#379). The fixture has no cache.
+ */
+describe('a cold run re-tests every timeout, whatever the limit (#379)', () => {
   it.each<[string, string[]]>([
     ['gate', ['--mode=push']],
     ['gate', ['--mode=ci']],
@@ -10378,6 +10393,20 @@ describe('--retest-all re-tests every timeout for one run (#254)', () => {
   ])('through %s %s', async (command, args) => {
     configureNoRetest();
     const { exec, strykerRuns } = timeoutFixtureExec(root);
+    await runCommand(command, args, dependencies({ exec }));
+    expect(strykerRuns()).toBe(2);
+  });
+});
+
+describe('--retest-all re-tests every timeout for one run (#254)', () => {
+  it.each<[string, string[]]>([
+    ['gate', ['--mode=push']],
+    ['gate', ['--mode=ci']],
+    ['verify', []],
+  ])('through %s %s', async (command, args) => {
+    // Warm, so the limit of 0 applies until the flag lifts it (#379).
+    configureNoRetest({ warm: true });
+    const { exec, strykerRuns } = timeoutFixtureExec(root, { warm: true });
     await runCommand(
       command,
       [...args, '--retest-all'],
