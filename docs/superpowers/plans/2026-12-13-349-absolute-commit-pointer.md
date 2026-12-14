@@ -88,3 +88,16 @@ absolute>`, and the passed line is absolute.
   `waitFor.owner` instead of the path.
 - **An absolute path containing a space or `:`** gets no check line. This is
   existing behaviour (`SAFE_ABSOLUTE_PATH`).
+
+## Deviations
+
+- **Decision 2, a session cwd in no checkout.** `isTargetElsewhere` takes the
+  session's root as `findGitRoot(sessionCwd(…) ?? cwd) ?? <that cwd>`, and
+  resolves a real path only for a directory that exists. A test fixture's
+  root has no `.git`, so treating "no root" as elsewhere would have flipped
+  every pinned relative path; a cwd that no longer exists compares unequal
+  and prints the absolute path.
+- **Step 4.** #334 has not landed, so the paragraph stands alone. It reuses
+  #334's opening phrase ("A manifest path that starts at `/` names the
+  checkout the manifest is in") so the merge is a de-duplication. The build
+  also regenerates the committed `.codex/agents/`, which went in with it.
