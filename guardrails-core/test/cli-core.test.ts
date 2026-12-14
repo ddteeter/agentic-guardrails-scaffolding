@@ -3833,6 +3833,31 @@ describe('autofix command', () => {
     expect(eslintCall).not.toContain('README.md');
   });
 
+  it('runs eslint --fix on the file a string patch names (#353)', async () => {
+    const { exec, calls } = execRecorder();
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        exec,
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              cwd: root,
+              tool_name: 'Edit',
+              tool_input:
+                '*** Begin Patch\n*** Add File: src/patched.ts\n+x\n*** End Patch\n',
+            }),
+          ),
+      }),
+    );
+    const eslintCall = calls.find(
+      (call) => call[0]?.includes('eslint') === true,
+    );
+    expect(eslintCall).toContain('--fix');
+    expect(eslintCall).toContain('src/patched.ts');
+  });
+
   it('runs eslint --fix on the edited file named by the hook payload', async () => {
     const { exec, calls } = execRecorder();
     const stdin = JSON.stringify({
@@ -6681,6 +6706,30 @@ describe('scope-check refuses a fixer edit that adds a suppression (#77)', () =>
     expect(output).toContain('eslint-disable');
     expect(output).toContain('report');
     expect(output).not.toContain('more');
+  });
+
+  // VS Code sends the edit as a patch string under `Edit` (#353): its added
+  // lines are what the lock reads.
+  it('denies an Edit whose patch string adds a directive', async () => {
+    const output = await runScopeCheck(
+      JSON.stringify({
+        session_id: 'sid',
+        cwd: root,
+        tool_name: 'Edit',
+        tool_input: [
+          '*** Begin Patch',
+          `*** Update File: ${listed()}`,
+          '@@',
+          ' const a = 1;',
+          '+// eslint-disable-next-line',
+          '*** End Patch',
+        ].join('\n'),
+        ...FIXER_IDENTITY,
+      }),
+    );
+    expect(output).toContain('deny');
+    expect(output).toContain('Fixer suppression-lock');
+    expect(output).toContain('eslint-disable');
   });
 
   it('counts the further suppressions an edit adds', async () => {
