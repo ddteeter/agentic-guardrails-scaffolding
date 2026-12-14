@@ -44,6 +44,29 @@ export const RETESTED_REASON =
   'timeout was the machine’s load, not this mutant';
 
 /**
+ * How the reason of a timeout the cap left unexamined begins (#254), up to
+ * the limit it names.
+ */
+const UNEXAMINED_PREFIX =
+  'not re-tested alone: this run had more timed-out mutants than ' +
+  'mutationTimeouts.retestLimit (';
+
+/**
+ * What an unexamined timeout's `statusReason` says, and so what its
+ * `stryker/timeout-unexamined` message says (`stryker-adapter.ts`).
+ */
+export function unexaminedReason(limit: number): string {
+  return `${UNEXAMINED_PREFIX}${String(limit)})`;
+}
+
+/**
+`unexaminedReason`'s text, whatever limit it names.
+*/
+export function isUnexaminedReason(reason: unknown): boolean {
+  return typeof reason === 'string' && reason.startsWith(UNEXAMINED_PREFIX);
+}
+
+/**
  * One end of a mutant's location as stryker's report writes it, or
  * `undefined` when it is not all there.
  */
@@ -370,19 +393,53 @@ function replaceVerdicts(
   first: IncrementalCache,
   verdicts: ReadonlyMap<string | undefined, Readonly<Record<string, unknown>>>,
 ): string {
+  return rewriteMutants(first, (key, raw) => {
+    const verdict = verdicts.get(key);
+    return verdict === undefined ? raw : rescoredMutant(raw, verdict);
+  });
+}
+
+/**
+`cache`'s text with each mutant as `rewrite` makes it from its key.
+*/
+function rewriteMutants(
+  cache: IncrementalCache,
+  rewrite: (
+    key: string | undefined,
+    raw: Readonly<Record<string, unknown>>,
+  ) => Readonly<Record<string, unknown>>,
+): string {
   const files = new Map(
-    [...first.files].map(([file, entry]) => [
+    [...cache.files].map(([file, entry]) => [
       file,
       {
         ...entry,
-        mutants: entry.mutants.map((each) => {
-          const verdict = verdicts.get(mutantKey(file, each));
-          return verdict === undefined
-            ? each
-            : { ...each, raw: rescoredMutant(each.raw, verdict) };
-        }),
+        mutants: entry.mutants.map((each) => ({
+          ...each,
+          raw: rewrite(mutantKey(file, each), each.raw),
+        })),
       },
     ]),
   );
-  return serializeIncrementalCache({ ...first, files });
+  return serializeIncrementalCache({ ...cache, files });
+}
+
+/**
+ * The report's text with each keyed mutant's `statusReason` saying the cap
+ * left it unexamined (#254). Its status stays `Timeout`, so the adapter, not
+ * the status, decides what it counts as. A report that cannot be read is
+ * returned unchanged.
+ */
+export function markUnexamined(
+  reportJson: string,
+  keys: ReadonlySet<string | undefined>,
+  limit: number,
+): string {
+  const report = parseIncrementalCache(reportJson);
+  if (report === undefined) {
+    return reportJson;
+  }
+  return rewriteMutants(report, (key, raw) =>
+    keys.has(key) ? { ...raw, statusReason: unexaminedReason(limit) } : raw,
+  );
 }

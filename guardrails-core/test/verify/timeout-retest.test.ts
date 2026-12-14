@@ -4,9 +4,12 @@ import { parseIncrementalCache } from '../../src/verify/incremental-cache.js';
 import {
   RETESTED_REASON,
   dropMutants,
+  isUnexaminedReason,
+  markUnexamined,
   planRetest,
   rescore,
   timeoutKeys,
+  unexaminedReason,
 } from '../../src/verify/timeout-retest.js';
 
 interface MutantSpec {
@@ -501,5 +504,58 @@ describe('rescore', () => {
     const result = rescore(first, '', keys);
     expect(result.report).toBe(first);
     expect(result.missing).toBe(1);
+  });
+});
+
+describe('markUnexamined: a timeout past the limit is marked (#254)', () => {
+  const both = report({
+    'src/a.ts': [mutant({ line: 3 }), mutant({ line: 5 })],
+  });
+
+  it('gives exactly the keyed mutants the reason, and keeps them Timeout', () => {
+    const marked = markUnexamined(both, new Set([KEY_LINE_3]), 10);
+    expect(statusesIn(marked)).toEqual([
+      ['Timeout', unexaminedReason(10), undefined],
+      ['Timeout', undefined, undefined],
+    ]);
+  });
+
+  it('keeps the rest of the report as it was', () => {
+    const marked = markUnexamined(both, new Set([KEY_LINE_3]), 10);
+    const parsed = parseIncrementalCache(marked);
+    expect(parsed?.files.get('src/a.ts')?.mutants[0]?.raw).toMatchObject({
+      id: '3',
+      replacement: 'index--',
+      coveredBy: ['0'],
+    });
+    expect(parsed?.testFiles.has('test/a.test.ts')).toBe(true);
+  });
+
+  it('returns a report it cannot read unchanged', () => {
+    expect(markUnexamined('not a report', new Set([KEY_LINE_3]), 10)).toBe(
+      'not a report',
+    );
+  });
+
+  it('names the limit in the reason', () => {
+    expect(unexaminedReason(7)).toContain('mutationTimeouts.retestLimit (7)');
+    expect(unexaminedReason(7)).not.toBe(unexaminedReason(8));
+  });
+
+  it.each([0, 1, 10, 250])(
+    'recognises the reason at a limit of %i',
+    (limit) => {
+      expect(isUnexaminedReason(unexaminedReason(limit))).toBe(true);
+    },
+  );
+
+  it.each<[string, unknown]>([
+    ['the re-tested reason', RETESTED_REASON],
+    ['a hit-limit reason', 'Hit limit reached (1001/1000)'],
+    ['no reason', undefined],
+    ['a reason that is not a string', 7],
+    ['the reason with text before it', `x ${unexaminedReason(3)}`],
+  ])('does not recognise %s', (_label, reason) => {
+    expect(isUnexaminedReason(reason)).toBe(false);
   });
 });
