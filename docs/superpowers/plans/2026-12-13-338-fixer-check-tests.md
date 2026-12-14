@@ -141,3 +141,25 @@ globs that run on every check, merged into the covering set.
 - **Already-red tests are reported as the fixer's.** The prompts cover this.
 - **A workspace repo with no root vitest config** gets the "config includes none
   of them" line rather than a false pass.
+
+## Deviations
+
+- **A run with no verdict carries a message, not a `Violation`.** `TestRun`
+  lives in `packs/pack.ts`, and `violation.ts` imports that file, so a
+  `Violation` there would be an import cycle. `runVitest` takes the message
+  from `analyzerFailedViolation`, and `fixer-check` prints it on its
+  `analyzer failed:` line.
+- **The existing `fixer-check` tests did not all use packs with no
+  `runTests`.** Those that pass no packs got `runVerify`'s default,
+  `stackPacks()`, whose TypeScript pack now has one. The test helper
+  defaults to `stackPacks()` with `runTests` removed, so their assertions
+  stay as they were; the covering tests have their own describe on a stub
+  pack.
+- **The helpers live in `src/fixer-check-tests.ts`** (`runCoveringTests`,
+  with the 75 s budget and the 40-file cap), and `fixer-check.ts` keeps the
+  text (`testLines`). A `ran` outcome names its tool, so the header says
+  `vitest (k test files)` without `fixer-check` knowing the runner.
+- **`alwaysRun` globs are matched against `git ls-files`** (tracked, and
+  untracked but not ignored), listed only when a glob is configured.
+- **Step 4b landed as two commits**, the config key and the wiring, because
+  the commit gate's 240 s deadline denied the combined one under load.
