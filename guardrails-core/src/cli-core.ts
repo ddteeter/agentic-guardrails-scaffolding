@@ -3084,6 +3084,11 @@ function didRefuseAddedSuppressions(context: RefusalContext): boolean {
   return true;
 }
 
+/**
+ * End the session's state: in each live worktree its main thread edited
+ * (#334), then at the session root, whose own deletion takes the record of
+ * those worktrees with it.
+ */
 async function sessionEndCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
@@ -3093,6 +3098,9 @@ async function sessionEndCommand(
     dependencies,
     sessionCwd(dependencies, input, 'claude'),
   );
+  for (const worktree of liveEditedWorktrees(repoRoot, sessionId)) {
+    deleteSession(stateDirectory(worktree), sessionId);
+  }
   deleteSession(stateDirectory(repoRoot), sessionId);
   return 0;
 }

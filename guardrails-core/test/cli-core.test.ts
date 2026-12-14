@@ -7407,6 +7407,50 @@ describe('an edited worktree the Stop gate cannot check in-process (#334)', () =
 });
 
 /**
+End session `sid` from a Claude main thread rooted at `root`.
+*/
+async function endSession(): Promise<void> {
+  await runCommand(
+    'session-end',
+    [],
+    dependencies({
+      env: { CLAUDE_PROJECT_DIR: root },
+      readStdin: () =>
+        Promise.resolve(JSON.stringify({ session_id: 'sid', cwd: root })),
+    }),
+  );
+}
+
+describe('session-end cleans up the worktrees the main thread edited (#334)', () => {
+  let lane: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    lane = adoptedWorktree(path.join(root, '.claude', 'worktrees', 'lane'));
+    recordEdit(lane);
+    saveSession(
+      stateDirectory(lane),
+      'sid',
+      loadSession(stateDirectory(lane), 'sid'),
+    );
+  });
+
+  it("removes the session's file in each edited worktree", async () => {
+    await endSession();
+
+    expect(existsSync(sessionFile(stateDirectory(lane), 'sid'))).toBe(false);
+  });
+
+  it('removes the record itself', async () => {
+    await endSession();
+
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid.worktrees.json')),
+    ).toBe(false);
+  });
+});
+
+/**
 A result that arrives only after any test has long finished.
 */
 function eventually(): Promise<ExecResult> {
