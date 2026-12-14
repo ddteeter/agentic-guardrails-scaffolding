@@ -140,6 +140,31 @@ interface StrykerCall {
   takesMs?: number;
 }
 
+/**
+What a scripted stryker call exits with.
+*/
+function strykerResult(call: StrykerCall): ExecResult {
+  return {
+    stdout: '',
+    stderr: '',
+    code: call.code ?? 0,
+    ...(call.spawnFailed !== undefined && { spawnFailed: call.spawnFailed }),
+    ...(call.signal !== undefined && { signal: call.signal }),
+    ...(call.timedOut !== undefined && { timedOut: call.timedOut }),
+  };
+}
+
+/**
+What every command but stryker and the lock answers: git's changed files.
+*/
+function gitResult(args: readonly string[]): ExecResult {
+  return {
+    stdout: args.includes('--name-only') ? 'src/foo.ts\n' : '',
+    stderr: '',
+    code: 0,
+  };
+}
+
 function gate(
   calls: StrykerCall[],
   options: {
@@ -188,16 +213,11 @@ function gate(
   const phaseAtCall: (string | undefined)[] = [];
   const phaseAtCacheRead: (string | undefined)[] = [];
   const budgets: (number | undefined)[] = [];
-  const stryker = (
-    args: string[],
-    timeoutMs: number | undefined,
-  ): Promise<ExecResult> => {
-    strykerArguments.push(args);
-    cacheAtCall.push(files.get(CACHE));
-    unsettledAtCall.push(files.get(UNSETTLED));
-    phaseAtCall.push(currentGatePhase());
-    budgets.push(timeoutMs);
-    const call = calls[strykerArguments.length - 1] ?? {};
+  /**
+  What a scripted call leaves behind: the time it took, its report and cache,
+  and its run summary.
+  */
+  const play = (call: StrykerCall): void => {
     if (call.takesMs !== undefined) {
       vi.setSystemTime(Date.now() + call.takesMs);
     }
@@ -208,37 +228,41 @@ function gate(
     if (call.summary !== undefined) {
       files.set(SUMMARY, JSON.stringify(call.summary));
     }
+  };
+  const stryker = (
+    args: string[],
+    timeoutMs: number | undefined,
+  ): Promise<ExecResult> => {
+    strykerArguments.push(args);
+    cacheAtCall.push(files.get(CACHE));
+    unsettledAtCall.push(files.get(UNSETTLED));
+    phaseAtCall.push(currentGatePhase());
+    budgets.push(timeoutMs);
+    const call = calls[strykerArguments.length - 1] ?? {};
+    play(call);
+    return Promise.resolve(strykerResult(call));
+  };
+  let probes = 0;
+  // Free for the first run, held by another gate by the re-test.
+  const probeLock = (): Promise<ExecResult> => {
+    probes += 1;
     return Promise.resolve({
       stdout: '',
       stderr: '',
-      code: call.code ?? 0,
-      ...(call.spawnFailed !== undefined && { spawnFailed: call.spawnFailed }),
-      ...(call.signal !== undefined && { signal: call.signal }),
-      ...(call.timedOut !== undefined && { timedOut: call.timedOut }),
+      code: probes >= (options.busyFromProbe ?? 2) ? 75 : 0,
     });
   };
-  let probes = 0;
   const exec: Exec = (command, args, execOptions) => {
+    const timeoutMs = execOptions?.timeoutMs;
     if (command === 'stryker') {
-      return stryker(args, execOptions?.timeoutMs);
-    }
-    if (command === 'lockf' && args.at(-1) === 'true') {
-      // Free for the first run, held by another gate by the re-test.
-      probes += 1;
-      return Promise.resolve({
-        stdout: '',
-        stderr: '',
-        code: probes >= (options.busyFromProbe ?? 2) ? 75 : 0,
-      });
+      return stryker(args, timeoutMs);
     }
     if (command === 'lockf') {
-      return stryker(args.slice(6), execOptions?.timeoutMs);
+      return args.at(-1) === 'true'
+        ? probeLock()
+        : stryker(args.slice(6), timeoutMs);
     }
-    return Promise.resolve<ExecResult>({
-      stdout: args.includes('--name-only') ? 'src/foo.ts\n' : '',
-      stderr: '',
-      code: 0,
-    });
+    return Promise.resolve(gitResult(args));
   };
   const progress: string[] = [];
   const records: MutationRunRecord[] = [];
