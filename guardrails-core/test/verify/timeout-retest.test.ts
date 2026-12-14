@@ -97,6 +97,17 @@ describe('planRetest: which timed-out mutants are re-tested', () => {
     expect(picked.files).toEqual(['src/a.ts', 'src/b.ts']);
   });
 
+  it('names only the files of the timeouts the cap picked (#317)', () => {
+    const picked = plan(
+      report({
+        'src/a.ts': [mutant({ line: 3 })],
+        'src/b.ts': [mutant({ line: 4 })],
+      }),
+      { limit: 1 },
+    );
+    expect(picked.files).toEqual(['src/a.ts']);
+  });
+
   it('spans every line of a mutant that crosses lines', () => {
     const picked = plan(
       report({ 'src/a.ts': [mutant({ line: 3, endLine: 6 })] }),
