@@ -1367,7 +1367,9 @@ ship.log 2>&1 &`), finish the task, and let whoever started the agent read
   lock file (default `$HOME/.guardrails-gate.lock`, shared by every repo on the
   machine). How long each rung waits is `mutationLock` in
   `guardrails.config.json`: the stop rung tries once and defers to commit,
-  commit waits `commitWaitSeconds` (60) and defers to push, push waits
+  commit waits `commitWaitSeconds` (60), or less when its hook has less of its
+  mutation budget left (see "Every host lets a timed-out hook through"), and
+  defers to push, push waits
   `pushWaitSeconds` (10800; `GUARDRAILS_GATE_LOCK_TIMEOUT` still sets it when
   the key is absent) and then blocks with `guardrails: gave up waiting for the
 gate lock`, which `guardrails ship` reports as `lock-timeout` rather than as
@@ -1389,25 +1391,35 @@ far` rather than `another checkout holds it`. The command runs with
   instead of queueing behind its own parent. With no `lockf` or `flock`, or a
   lock file it cannot open, it runs the command unserialized and says so.
 - **A stopped mutation run keeps what it tested.** When the gate is stopped
-  mid-run (by a signal, or at its hook deadline) it sends the locked stryker
+  mid-run (by a signal, at its hook deadline, or at the end of the commit
+  rung's mutation budget) it sends the locked stryker
   run exactly one SIGINT, and stryker writes a partial
   `reports/stryker-incremental.json` that the next run reuses. A second
   signal would make stryker exit without saving (stryker-js#6257). Whatever
   stops the gate may also signal stryker directly, as a tree-kill does, so
   guardrails' progress plugin absorbs any repeat inside stryker. A run still
   alive `mutationLock.stopGraceSeconds` (30) after the SIGINT is SIGKILLed,
-  so a hung one cannot hold the lock.
+  so a hung one cannot hold the lock. A mutant still running when stryker is
+  stopped is saved as a Timeout it never earned, so before each run the gate
+  writes `reports/mutation/guardrails-unsettled.json`, and removes it when the
+  run ends on its own. A run that finds it left behind drops the incremental
+  cache's Timeouts, so those mutants are tested again rather than reused.
 - **Every gate and ship is logged, machine-wide.** Each commit and push gate,
   each stop turn (a cached one, and one with nothing to mutate, included),
   and each `guardrails ship` appends one JSON line to `<lock>.runs.jsonl`,
   beside the gate lock (so `$HOME/.guardrails-gate.lock.runs.jsonl` by
   default, shared by every repo). A lane worktree's stop rows outlive the
   worktree there, as its own `.guardrails/state/decisions.jsonl` does not.
-  A gate's row has its outcome (`pass`, `block`, `defer`, `lock-timeout`),
+  A gate's row has its outcome (`pass`, `block`, `defer`, `lock-timeout`,
+  `over-budget` when the commit rung's mutation budget cut stryker short and
+  nothing blocked, or `abandoned`, with the `phase` it was in, when the hook
+  deadline gave up on the gate),
   how long it queued for the lock and held it, who held it and how many
   waited when it arrived, whether stryker started warm (a kept local cache
   or a used seed) and, if not, why, the dry-run and mutating times, the
-  mutant, timeout, survivor and no-coverage counts, and the load average and
+  mutant, timeout, survivor and no-coverage counts, the mutation budget it
+  was given (`budgetMs`) and where that budget stopped it (`overBudget`,
+  `run` or `retest`), and the load average and
   free memory at the start and the end. A ship's row has its push time (gate
   included), its gates' time (ship's own gate and the hook's, summed), its CI
   time, the PR and the final state. A `guardrails lock` run's row
@@ -1459,6 +1471,9 @@ far` rather than `another checkout holds it`. The command runs with
     and, for the cold runs whose seed was never tried, a
     `seed skipped N×: <reason> n, …` tally (`reason not recorded` for an
     older row);
+  - per rung, `stryker over its hook budget: N run(s) (M at the re-test)`
+    when the commit rung's budget stopped any run (`overBudget` in
+    `--json`);
   - per ship, the final states and the push, gate and CI times;
   - per `guardrails lock` run, the outcomes, queue and hold times and
     commands;
@@ -1629,7 +1644,22 @@ Things worth knowing before you hit them, rather than after:
   Stop is let through with a note on stderr, and its analyzers are stopped. If
   you raise a hook `timeout`, raise `hookDeadlineSeconds` with it. Copilot's
   own default is 30 seconds, which is why the Copilot wiring sets `timeoutSec`
-  explicitly.
+  explicitly. The deadline counts from the moment the CLI process started,
+  not from when it began checking. A run the CLI delegates to the
+  repository's own install inherits it (`GUARDRAILS_HOOK_DEADLINE`, less 2
+  seconds) instead of starting a fresh one. A denied git write names what the
+  gate was doing when time ran out, such as `running eslint` or
+  `mutating 3 file(s)`, and the run log records it.
+- **At the commit rung, stryker gets what is left of the deadline.** The
+  PreToolUse commit gate gives mutation testing a budget that ends
+  `mutationLock.stopGraceSeconds` plus 20 seconds before the hook deadline,
+  so a stopped run has time to save its partial cache and the gate still
+  decides before the host gives up. A run the budget stops, or a timeout
+  re-test it leaves no time for, is deferred with `guardrails/mutation-deferred`
+  as a warning, not a block: git's own pre-commit hook (from a terminal) has
+  no deadline and runs it, and the push rung runs it in any case. The agent
+  is told so, and told not to retry to force it. No other rung has this
+  budget.
 - **A worktree needs its own install.** A checkout nested inside another one
   (Claude Code puts subagent worktrees in `.claude/worktrees/`) resolves the
   parent's `guardrails-core` when it has no `node_modules` of its own. The CLI

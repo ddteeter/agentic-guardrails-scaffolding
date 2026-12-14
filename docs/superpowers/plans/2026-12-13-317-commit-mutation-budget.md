@@ -204,6 +204,31 @@ one commit.
 the mutation gate passes with no new sanction. A live check shows a stopped
 commit decides within 240s.
 
+## Deviations (recorded while implementing)
+
+- **The abandoned row has no `project`, `branch` or `head`.** It is written
+  synchronously on the way out, and those fields come from git spawns that
+  cannot run there. It carries `repo` (the folder name), `rung`, `ship`, the
+  times, `outcome: 'abandoned'`, `phase` and the machine part.
+- **`endPendingGate` takes the gate it ends.** It clears the pending gate only
+  when it is the same one, so a late `finally` from an earlier gate cannot
+  clear a later gate's record.
+- **The unsettled-timeouts marker and the cache scrub are best effort.** A
+  write that fails (a read-only `reports/`, or a test seam with no
+  `writeFile`) is ignored rather than failing the gate. Missing the marker
+  only means the next run reuses Timeouts it would otherwise re-test.
+- **`withoutUnsettledTimeouts` returns the text unchanged** when the cache is
+  not JSON it can read, so a damaged cache is left for stryker to reject as
+  it does today.
+- **`RetestPlan` gained `files`**, the picked files without duplicates, so a
+  re-test the budget cuts can name them in its warning.
+- **The row writers share `machineSpan` and `writeRow`.** Adding
+  `logAbandonedGate` duplicated the machine part and the append of the
+  existing writers; the commit gate's duplication check sent it to the
+  refactorer, which extracted them.
+- **`guardrails stats` leaves `overBudget` out** of a rung no budget stopped,
+  in the text and in `--json`, as it does for the other optional parts.
+
 ## Risks
 
 - **The Bash tool's timeout.** After a budget deferral, git's pre-commit gate
