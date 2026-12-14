@@ -100,7 +100,8 @@ main agent finishes turn
         7. rule crossed recurrence threshold → attach a behavioral correction
         (duplicated code goes first, alone, to guardrail-refactorer; the rest wait)
    └─ main agent spawns guardrail-fixer (restricted: Read/Edit/Write, no fan-out;
-        its shell runs only fixer-check and the read-only search/list/read)
+        its shell runs only fixer-check, which re-runs the checks and the
+        covering tests, and the read-only search/list/read)
         reads the manifest, fixes, returns one line
    └─ main agent tries to stop again → gate re-runs verify (never trusts the fixer)
         + diff-auditor rejects any suppression/cast/skip the fixer sneaked in

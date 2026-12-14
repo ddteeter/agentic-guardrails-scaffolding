@@ -546,3 +546,42 @@ describe('fixer agents — an absolute manifest names its checkout (#334)', () =
     expect(copilot).not.toContain(ABSOLUTE_MANIFEST);
   });
 });
+
+/**
+ * What every fixer's prompt has to say about the tests its check line runs
+ * (#338). The check reported clean while the repository's own tests were
+ * red; it now runs the tests covering what it judges, and the prompt says
+ * what each line means: a failing test is the fixer's to fix when its own
+ * edit broke it, and a hand-back naming the test when it may not edit it.
+ */
+const TESTS_CONTRACT: readonly (readonly [string, string])[] = [
+  ['says the check runs the tests', 'The check also runs the tests that cover'],
+  ['names the always-run tests', 'fixerCheck.alwaysRun'],
+  [
+    'says a failing test fails the check',
+    'A `tests failing` list fails the check',
+  ],
+  ['says to fix what its own edit broke', 'fix what your own edit broke'],
+  [
+    'says a test it may not edit is a hand-back naming it',
+    'is a hand-back: name the test',
+  ],
+  ['says tests not run goes in the report', 'put it in your report'],
+  ['says a vitest failure is no verdict', '`analyzer failed: vitest'],
+];
+
+describe('fixer agents — the tests the check line runs (#338)', () => {
+  it.each(
+    AGENTS.flatMap((name) =>
+      TESTS_CONTRACT.map(([why, phrase]) => [name, why, phrase] as const),
+    ),
+  )('%s %s', (name, _why, phrase) => {
+    expect(paragraphs(agentSource(name)).join('\n')).toContain(phrase);
+  });
+
+  it('keeps the refactorer from running tests itself', () => {
+    expect(
+      paragraphs(agentSource('guardrail-refactorer')).join('\n'),
+    ).toContain('The check runs the tests; you do not.');
+  });
+});

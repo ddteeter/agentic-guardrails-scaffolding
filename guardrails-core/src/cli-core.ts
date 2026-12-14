@@ -2363,6 +2363,7 @@ async function fixerCheckCommand(
     manifest: named.manifest,
     settings: verifySettingsOf(config),
     resolveBin: binResolver(repoRoot),
+    alwaysRun: config.fixerCheck.alwaysRun,
   });
   dependencies.stdout(report.text);
   return report.isPassed ? 0 : 1;

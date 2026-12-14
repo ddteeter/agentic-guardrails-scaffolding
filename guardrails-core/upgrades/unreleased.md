@@ -6,8 +6,10 @@ version: unreleased
 
 **A fixer can now check its own edit (#287).** A new read-only command,
 `fixer-check`, re-runs the checks behind one manifest and says which of its
-findings are still there and what is new. The pointer that orders a spawn
-prints the line, and the Claude fixers now hold `Bash` so they can run it.
+findings are still there and what is new. It also runs the tests covering
+the files it judges (#338), so a test a fix broke fails the fixer's own
+check rather than the next commit. The pointer that orders a spawn prints
+the line, and the Claude fixers now hold `Bash` so they can run it.
 
 **A fixer can search, list and read again (#319).** Three read-only commands,
 `search`, `list` and `read`, run beside the `fixer-check` line. A confined
@@ -72,6 +74,26 @@ new `defer` outcome and charges nothing either. Neither says a fixer is
     `package.json`, which the lists' filter would otherwise drop, so a
     crashed analyzer no longer reads as a clean check. This holds for every
     fixer.
+  - It runs the tests covering the files it judges (#338), alongside the
+    analyzers: each test file among them, and the tests the commit rung's
+    lookup finds for every other file (the import graph, plus one module
+    away). On a TypeScript stack they run with the repository's own vitest,
+    coverage off, for at most 75 seconds, and no more than 40 test files a
+    check. The header names the runner and the count: `vitest (2 test
+files)`. A failing test, or a test file that failed to load, is listed
+    under `tests failing (n):` as `<file> › <test>: <first message line>`
+    and fails the check. A run the budget stopped, or one that wrote no
+    readable report, is `analyzer failed: vitest …` and fails it too. No
+    vitest, no TypeScript to read imports with, no covering test, more than
+    40 files, or a vitest config that includes none of them prints
+    `tests not run: <why>` and does not fail it. A Swift stack runs no
+    tests here. Already-red tests are reported as well: the check does not
+    tell them from new ones.
+  - **New config key: `fixerCheck.alwaysRun`**, a list of repo-relative
+    globs of test files every check runs, for tests the import graph cannot
+    connect to a change, such as an architecture test that reads the
+    filesystem. They count toward the 40. A glob that matches nothing is
+    ignored, and named in the `tests not run` line when no test runs.
   - Exit codes: **0** when both lists are empty and no analyzer failed,
     **1** when either list is not empty or an analyzer failed, **2** when
     the argument is missing, is not a manifest in a checkout's state

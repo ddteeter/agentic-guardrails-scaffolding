@@ -199,6 +199,19 @@ interface ShipConfig {
 }
 
 /**
+See `RepoConfig.fixerCheck`.
+*/
+interface FixerCheckConfig {
+  /**
+   * Repo-relative globs of test files every `fixer-check` runs, beside the
+   * tests that cover the files it judges (#338): tests the import graph
+   * cannot connect to a change, such as an architecture test that reads the
+   * filesystem rather than importing the module it checks. Empty by default.
+   */
+  alwaysRun: string[];
+}
+
+/**
 See `RepoConfig.stacks`.
 */
 interface StacksConfig {
@@ -420,6 +433,11 @@ export interface RepoConfig {
    */
   ship: ShipConfig;
   /**
+   * What `guardrails fixer-check` runs besides the checks behind a manifest
+   * (#338). See `FixerCheckConfig`.
+   */
+  fixerCheck: FixerCheckConfig;
+  /**
    * The repository's stacks: which directory is gated by which language pack
    * (`packs/pack.ts`). See `StacksConfig`.
    */
@@ -466,6 +484,7 @@ export function defaultConfig(): RepoConfig {
     denyForegroundWaits: true,
     foregroundSleepLimitSeconds: 120,
     ship: { preflight: [], warnings: [], labelGatedChecks: [] },
+    fixerCheck: { alwaysRun: [] },
     stacks: { configured: undefined, warnings: [] },
   };
 }
@@ -1028,6 +1047,14 @@ function pickShip(value: unknown): ShipConfig {
   };
 }
 
+/**
+ * `fixerCheck`, defensively: anything but an object with a list `alwaysRun`
+ * runs no extra test, and an entry that is blank or not a string is dropped.
+ */
+function pickFixerCheck(value: unknown): FixerCheckConfig {
+  return { alwaysRun: pickNames(isRecord(value) ? value.alwaysRun : []) };
+}
+
 const WHOLE_PROJECT_TRIGGERS: readonly WholeProjectTrigger[] = [
   'always',
   'stack-changes',
@@ -1308,6 +1335,7 @@ export function loadConfig(
       defaults.foregroundSleepLimitSeconds,
     ),
     ship: pickShip(raw.ship),
+    fixerCheck: pickFixerCheck(raw.fixerCheck),
     stacks: pickStacks(raw.stacks),
     ...(typeof raw.copilotFastModel === 'string' && {
       copilotFastModel: raw.copilotFastModel,
