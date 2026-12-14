@@ -295,6 +295,16 @@ export interface StackPack<Analyzer extends PackAnalyzer = PackAnalyzer> {
    */
   ownerOf(context: StackContext): (file: string) => string | undefined;
   /**
+   * Run `testFiles` (repo-relative, the stack's own) for at most `budgetMs`
+   * and say what they did (#338): what `fixer-check` runs after a fixer's
+   * edit. A pack with no test runner the guardrails can drive leaves it out.
+   */
+  runTests?(
+    run: StackRun,
+    testFiles: readonly string[],
+    budgetMs: number,
+  ): Promise<TestRun>;
+  /**
    * The tests that exercise a file. `undefined` means "not worked out" (a
    * test file, or no way to ask); an empty list means none were found. Bound
    * once per run for the same reason as `ownerOf`, and lazy: nothing is read
