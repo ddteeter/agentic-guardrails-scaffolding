@@ -15,7 +15,7 @@
  * writes it, and no git is spawned: this runs after every edit.
  */
 
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { findGitRoot } from './repo-root.js';
@@ -27,20 +27,22 @@ import {
 
 const GITDIR_PREFIX = 'gitdir: ';
 
+/**
+ * `candidate`'s real path, or `undefined` when nothing is there. Asked
+ * first rather than caught, so a missing path is a branch a test can tell
+ * apart, not a catch block whose removal returns the same `undefined`.
+ */
 function realPath(candidate: string): string | undefined {
-  try {
-    return realpathSync(candidate);
-  } catch {
-    return undefined;
-  }
+  return existsSync(candidate) ? realpathSync(candidate) : undefined;
 }
 
+/**
+The text of `file`, or `undefined` when it is not a file (missing, or a directory).
+*/
 function readText(file: string): string | undefined {
-  try {
-    return readFileSync(file, 'utf8');
-  } catch {
-    return undefined;
-  }
+  return statSync(file, { throwIfNoEntry: false })?.isFile() === true
+    ? readFileSync(file, 'utf8')
+    : undefined;
 }
 
 /**

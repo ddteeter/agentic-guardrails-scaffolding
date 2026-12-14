@@ -85,6 +85,17 @@ describe('recordEditedWorktrees (#334)', () => {
     expect(recorded()).toEqual([sibling, nested]);
   });
 
+  it('records nothing for an edited file in no repository at all', () => {
+    const lane = nestedLane();
+
+    recordEditedWorktrees(main, 'sid', [
+      path.join(base, 'loose.ts'),
+      path.join(lane, 'a.ts'),
+    ]);
+
+    expect(recorded()).toEqual([lane]);
+  });
+
   it('records nothing for an edit in the session root', () => {
     recordEditedWorktrees(main, 'sid', [path.join(main, 'src', 'a.ts')]);
 
