@@ -42,6 +42,13 @@ PostToolUse `autofix` hook now records each such worktree, and the next Stop
 checks it after the session root, one block at a time. A worktree the shell
 only `cd`'d into is still left alone.
 
+**A Stop no fixer acted on is no longer a fix attempt (#348).** On Claude
+Code, a Stop retry where no fixer has run since the last block re-issues the
+spawn pointer, saying "No <fixer> has run since the last block", and charges
+no attempt. A Stop that tells the agent to wait for another rung's fixer is a
+new `defer` outcome and charges nothing either. Neither says a fixer is
+"still running" when none was spawned.
+
 ## Behaviour that changed
 
 - **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
@@ -272,6 +279,26 @@ only `cd`'d into is still left alone.
   counts them per rung on a `waited` line, outside the delegation share. An
   older toolkit's report drops `wait` rows. The commit rung's stand-down
   writes no row.
+- **A Stop retry no fixer acted on is re-issued, uncharged (#348).** Where
+  Claude Code's Stop payload carries a `background_tasks` list, the Stop gate
+  reads its own lease: a fixer's tool call since the last block stamps it. A
+  retry with no stamp re-issues the spawn pointer at the tier the loop had
+  reached, prefixed "No <fixer> has run since the last block.", and charges
+  no attempt. Its `delegate` row carries the standing `attempt` and
+  `"reissued":true`. Codex, Copilot and a payload with no list are charged as
+  before.
+- **A new decision outcome, `defer` (#348).** A Stop whose files another
+  rung's fixer holds still blocks with "do NOT spawn a fixer yet", but its
+  outcome is now `defer`, not `delegate`. It charges no attempt and leaves
+  the manifest the next retry compares against alone, so the next Stop is
+  not read as a stall. Its row has `outcome: "defer"`, attempt 0, and the
+  holding fixer as `fixer`. `guardrails report` counts them on a `deferred`
+  line, outside the delegation share.
+- **At most two uncharged blocks per fix loop (#348).** A re-issue and a
+  deferral share the cap. Past it the block is charged as before, so a
+  session that never spawns a fixer still escalates, on the 6th Stop rather
+  than the 4th at the default `maxAttempts`. An escalation where no fixer
+  ran no longer says the last fixer "may still be running".
 - **The add-only grant.** While a session's only open fix loop is one
   manifest of duplication findings, the scope-check hook lets the
   refactorer edit outside that manifest under three rules:
@@ -384,8 +411,10 @@ from` naming the copy's file as a gained dependency, so a copy replaced
   that checkout's files by their full paths.
 - **For a direct caller of the library:** `toGateConfig(config, dialect)`
   now takes the dialect as a required second argument. `GateOutcome` gains
-  `'wait'`, and `StopGateOptions` gains an optional `fixersInFlight` and an
-  optional `isPointerAbsolute`.
+  `'wait'` and `'defer'`, `StopGateOptions` gains an optional
+  `fixersInFlight` and an optional `isPointerAbsolute`, and `GateInput`
+  gains an optional `isFixerSeen`. A `defer` decision blocks and names the
+  holding fixer as `fixerAgent`.
 
 ## What to wire
 
