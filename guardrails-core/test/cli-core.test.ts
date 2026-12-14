@@ -7348,6 +7348,64 @@ describe('the Stop gate also checks the worktrees the main thread edited (#334)'
   });
 });
 
+describe('an edited worktree the Stop gate cannot check in-process (#334)', () => {
+  let lane: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    const checkout = path.join(root, '.claude', 'worktrees', 'lane');
+    linkWorktree(path.join(root, '.git'), checkout, 'lane');
+    lane = realpathSync(checkout);
+    recordEdit(lane);
+  });
+
+  it('blocks once on an adopted worktree with no install, naming the remedy', async () => {
+    writeFileSync(path.join(lane, 'guardrails.config.json'), '{}');
+
+    const printed = await stopAtSessionRoot(failingIn([lane]));
+
+    const reason = blockReasonOf(printed);
+    expect(reason).toContain(lane);
+    expect(reason).toContain('npm ci');
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('releases it on the retry, saying why', async () => {
+    writeFileSync(path.join(lane, 'guardrails.config.json'), '{}');
+
+    const printed = await stopAtSessionRoot(failingIn([lane]), {
+      stop_hook_active: true,
+    });
+
+    expect(printed).toBe('');
+    expect(errors.join('')).toContain('npm ci');
+  });
+
+  it('checks no later worktree on the block, and moves on to it on the retry', async () => {
+    writeFileSync(path.join(lane, 'guardrails.config.json'), '{}');
+    const later = adoptedWorktree(
+      path.join(root, '.claude', 'worktrees', 'later'),
+    );
+    recordEdit(lane, later);
+
+    await stopAtSessionRoot(failingIn([later]));
+    expect(hasDecisionsIn(later)).toBe(false);
+
+    await stopAtSessionRoot(failingIn([later]), { stop_hook_active: true });
+    expect(hasDecisionsIn(later)).toBe(true);
+  });
+
+  it('skips a worktree that never adopted guardrails', async () => {
+    installStub(lane);
+
+    const printed = await stopAtSessionRoot(failingIn([lane]));
+
+    expect(printed).toBe('');
+    expect(errors.join('')).toBe('');
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+});
+
 /**
 A result that arrives only after any test has long finished.
 */

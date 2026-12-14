@@ -720,7 +720,7 @@ async function gateStopCommand(
     sessionId: input.sessionId ?? 'default',
   };
   for (const checkout of stopCheckouts(call)) {
-    if (isStopDecided(await gateCheckout(call, checkout))) {
+    if (await isCheckoutDecided(call, checkout)) {
       break;
     }
   }
@@ -728,20 +728,59 @@ async function gateStopCommand(
 }
 
 /**
+ * Gate one checkout, and say whether that decided the Stop.
+ *
+ * A worktree that adopted guardrails but has no install of its own cannot be
+ * gated in-process with its own config and bins, so the Stop blocks once
+ * with the install remedy, and on the retry moves on, as an untrusted install
+ * does for the session root.
+ */
+async function isCheckoutDecided(
+  call: StopCall,
+  checkout: string,
+): Promise<boolean> {
+  const isUninstalled =
+    checkout !== call.sessionRoot && ownCli(checkout) === undefined;
+  if (isUninstalled) {
+    blockStopOnce(
+      call.dependencies,
+      call.input,
+      worktreeInstallRemedy(checkout),
+    );
+    return call.input.stopHookActive !== true;
+  }
+  return isStopDecided(await gateCheckout(call, checkout));
+}
+
+/**
+The Stop's remedy for an edited worktree with a config and no install.
+*/
+function worktreeInstallRemedy(checkout: string): string {
+  return (
+    `guardrails: this session edited ${checkout}, which has a ` +
+    `${CONFIG_FILE_NAME} but no guardrails-core installed inside it, so its ` +
+    `Stop gate cannot run. Run \`npm ci\` in ${checkout}, then stop again.`
+  );
+}
+
+/**
  * The checkouts a Stop gates, in order: the session root, then -- for a
- * Claude Code main thread only -- each live worktree it edited, sorted. A
- * subagent, Codex and Copilot gate the one checkout they always did.
+ * Claude Code main thread only -- each live worktree it edited that adopted
+ * guardrails, sorted. A subagent, Codex and Copilot gate the one checkout
+ * they always did.
  */
 function stopCheckouts(call: StopCall): string[] {
   const isMainThread =
     claudeSessionRoot(call.dependencies, call.input, call.dialect) !==
     undefined;
-  return isMainThread
-    ? [
-        call.sessionRoot,
-        ...liveEditedWorktrees(call.sessionRoot, call.sessionId),
-      ]
-    : [call.sessionRoot];
+  // A worktree with no config never adopted guardrails: there is nothing of
+  // its own to check it against.
+  const worktrees = isMainThread
+    ? liveEditedWorktrees(call.sessionRoot, call.sessionId).filter((worktree) =>
+        existsSync(path.join(worktree, CONFIG_FILE_NAME)),
+      )
+    : [];
+  return [call.sessionRoot, ...worktrees];
 }
 
 /**
