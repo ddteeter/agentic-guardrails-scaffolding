@@ -1,25 +1,25 @@
 /**
- * `swift-imports` (GR-08): the architecture gate for a Swift stack.
- *
- * SwiftPM lets a target import a module it does not declare, as long as
- * some dependency brings it along, and it cannot ban a module at all. So
- * the boundaries are held here: each target's `import` statements, read
- * with the Swift lexer (an `import` in a comment or a string is not one),
- * against the stack's import rules file.
- *
- * The rules file names layers (a layer is a list of target-name patterns,
- * `*` standing for any run of characters) and a list of things that are
- * forbidden:
- *
- * - `{ "name", "rule": "undeclared" }`: importing a module of the stack
- *   that the target does not declare;
- * - `{ "name", "from": L, "modules": [...] }`: a target in layer `L`
- *   (`!L`: not in it) importing one of the modules;
- * - `{ "name", "from": L, "to": M }`: a target in `L` importing a target in
- *   layer `M` (`"rule": "different-target"` may say so explicitly);
- * - `{ "name", "rule": "testable-own" }`: a test target's `@testable
- *   import` of anything but the target it is named for.
- */
+`swift-imports` (GR-08): the architecture gate for a Swift stack.
+
+SwiftPM lets a target import a module it does not declare, as long as
+some dependency brings it along, and it cannot ban a module at all. So
+the boundaries are held here: each target's `import` statements, read
+with the Swift lexer (an `import` in a comment or a string is not one),
+against the stack's import rules file.
+
+The rules file names layers (a layer is a list of target-name patterns,
+`*` standing for any run of characters) and a list of things that are
+forbidden:
+
+- `{ "name", "rule": "undeclared" }`: importing a module of the stack
+  that the target does not declare;
+- `{ "name", "from": L, "modules": [...] }`: a target in layer `L`
+  (`!L`: not in it) importing one of the modules;
+- `{ "name", "from": L, "to": M }`: a target in `L` importing a target in
+  layer `M` (`"rule": "different-target"` may say so explicitly);
+- `{ "name", "rule": "testable-own" }`: a test target's `@testable
+  import` of anything but the target it is named for.
+*/
 
 import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
@@ -48,11 +48,11 @@ const DECLARATION_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The module an `import` names: the identifier after it on its line, past
- * a declaration kind when one more identifier follows that (`import struct
- * Kit.Thing` imports from `Kit`; `import struct` imports a module called
- * `struct`). `after` is the two tokens that follow the `import`.
- */
+The module an `import` names: the identifier after it on its line, past
+a declaration kind when one more identifier follows that (`import struct
+Kit.Thing` imports from `Kit`; `import struct` imports a module called
+`struct`). `after` is the two tokens that follow the `import`.
+*/
 function moduleOf(
   after: readonly SwiftToken[],
   line: number,
@@ -67,10 +67,10 @@ function moduleOf(
 }
 
 /**
- * Does the statement an `import` belongs to carry `@testable`? `before` is
- * what precedes the `import` on its line; the statement starts after the
- * last `;` there.
- */
+Does the statement an `import` belongs to carry `@testable`? `before` is
+what precedes the `import` on its line; the statement starts after the
+last `;` there.
+*/
 function isTestable(before: readonly SwiftToken[]): boolean {
   const texts = before.map((token) => token.text);
   const statement = texts.slice(texts.lastIndexOf(';') + 1).join(' ');
@@ -79,10 +79,10 @@ function isTestable(before: readonly SwiftToken[]): boolean {
 }
 
 /**
- * Every `import` statement of a Swift source file, in order. `import` is a
- * reserved word, so outside comments and strings (which the lexer keeps
- * whole) a token spelt `import` with a name after it on its line is one.
- */
+Every `import` statement of a Swift source file, in order. `import` is a
+reserved word, so outside comments and strings (which the lexer keeps
+whole) a token spelt `import` with a name after it on its line is one.
+*/
 export function importsIn(source: string): SwiftImport[] {
   const tokens = lexSwift(source).filter((token) => token.kind !== 'comment');
   const imports: SwiftImport[] = [];
@@ -91,16 +91,17 @@ export function importsIn(source: string): SwiftImport[] {
       token.text === 'import'
         ? moduleOf(tokens.slice(at + 1, at + 3), token.line)
         : undefined;
-    if (module !== undefined) {
-      const before = tokens
-        .slice(0, at)
-        .filter((earlier) => earlier.line === token.line);
-      imports.push({
-        module,
-        line: token.line,
-        isTestable: isTestable(before),
-      });
+    if (module === undefined) {
+      continue;
     }
+    const before = tokens
+      .slice(0, at)
+      .filter((earlier) => earlier.line === token.line);
+    imports.push({
+      module,
+      line: token.line,
+      isTestable: isTestable(before),
+    });
   }
   return imports;
 }
@@ -211,10 +212,10 @@ function parseForbidden(
 }
 
 /**
- * The rules file, or everything that is wrong with it. A file with one
- * entry that cannot be read yields no rules at all: a rule that was skipped
- * is not a rule that passed.
- */
+The rules file, or everything that is wrong with it. A file with one
+entry that cannot be read yields no rules at all: a rule that was skipped
+is not a rule that passed.
+*/
 export function parseImportRules(
   text: string,
 ): { rules: ImportRules } | { problems: string[] } {
@@ -359,10 +360,10 @@ function messageOf(rule: ForbiddenRule, judged: Judged): string | undefined {
 }
 
 /**
- * Every import of `targets` that a rule forbids: by target, then by import,
- * then in the order the rules are written. `modules` is every module the
- * covered packages define.
- */
+Every import of `targets` that a rule forbids: by target, then by import,
+then in the order the rules are written. `modules` is every module the
+covered packages define.
+*/
 export function importViolations(
   targets: readonly TargetImports[],
   rules: ImportRules,

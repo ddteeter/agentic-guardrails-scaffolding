@@ -1,14 +1,14 @@
 /**
- * `swift test` adapter (GR-09): failing tests, as violations.
- *
- * The two test libraries report in two places. XCTest prints a failed
- * assertion on stdout as `<path>:<line>: error: -[Module.Class test] :
- * <message>`. Swift Testing's stdout names only a file's base name, so its
- * failures are read from the event stream (`--event-stream-output-path`):
- * one JSON object per line, an `issueRecorded` event per issue, with the
- * full path. An issue marked known (`withKnownIssue`) is not a failure;
- * the diff auditor is what answers for that call.
- */
+`swift test` adapter (GR-09): failing tests, as violations.
+
+The two test libraries report in two places. XCTest prints a failed
+assertion on stdout as `<path>:<line>: error: -[Module.Class test] :
+<message>`. Swift Testing's stdout names only a file's base name, so its
+failures are read from the event stream (`--event-stream-output-path`):
+one JSON object per line, an `issueRecorded` event per issue, with the
+full path. An issue marked known (`withKnownIssue`) is not a failure;
+the diff auditor is what answers for that call.
+*/
 
 import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
@@ -35,9 +35,9 @@ const XCTEST_MARKER = ': error: ';
 const WHOLE_NUMBER = /^\d+$/;
 
 /**
- * One stdout line as an XCTest failure. The location is `<path>:<line>`
- * with no column, which is what tells it from a compiler diagnostic.
- */
+One stdout line as an XCTest failure. The location is `<path>:<line>`
+with no column, which is what tells it from a compiler diagnostic.
+*/
 function xctestFailureOf(
   text: string,
   roots: readonly string[],
@@ -92,7 +92,7 @@ function textOf(messages: unknown): string {
   const texts = Array.isArray(messages)
     ? messages.flatMap((message: unknown) =>
         isRecord(message) && typeof message.text === 'string'
-          ? [message.text]
+          ? message.text
           : [],
       )
     : [];
@@ -100,9 +100,9 @@ function textOf(messages: unknown): string {
 }
 
 /**
- * The test an issue belongs to, without the test's own source location: a
- * test id is `Module.Suite/name()/File.swift:line:column`.
- */
+The test an issue belongs to, without the test's own source location: a
+test id is `Module.Suite/name()/File.swift:line:column`.
+*/
 function testNameOf(testID: unknown): string {
   if (typeof testID !== 'string') {
     return '';
@@ -112,10 +112,10 @@ function testNameOf(testID: unknown): string {
 }
 
 /**
- * The failures in a Swift Testing event stream. An issue the stream gives
- * no usable location for is filed against `fallbackFile`, the package's
- * manifest: it still failed.
- */
+The failures in a Swift Testing event stream. An issue the stream gives
+no usable location for is filed against `fallbackFile`, the package's
+manifest: it still failed.
+*/
 export function parseTestEvents(
   stream: string,
   roots: readonly string[],

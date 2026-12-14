@@ -1,17 +1,17 @@
 /**
- * A file name as git prints it, read back to the name itself.
- *
- * git prints a name inside double quotes, C-style, when it holds a quote, a
- * backslash or a control character, and (under `core.quotePath`, on by
- * default) any byte above 0x7f: `Sources/Core/Café.swift` comes out as
- * `"Sources/Core/Caf\303\251.swift"`. Read literally, that name ends in a
- * quote, is no kind of source file to any pack, and names nothing on disk,
- * so the file was linted, tested, mutated and audited by nothing.
- *
- * Decoding here, rather than asking git not to quote (`-z`, or
- * `-c core.quotePath=false`), covers every list and every diff header the
- * same way, and the names `core.quotePath` leaves quoted as well.
- */
+A file name as git prints it, read back to the name itself.
+
+git prints a name inside double quotes, C-style, when it holds a quote, a
+backslash or a control character, and (under `core.quotePath`, on by
+default) any byte above 0x7f: `Sources/Core/Café.swift` comes out as
+`"Sources/Core/Caf\303\251.swift"`. Read literally, that name ends in a
+quote, is no kind of source file to any pack, and names nothing on disk,
+so the file was linted, tested, mutated and audited by nothing.
+
+Decoding here, rather than asking git not to quote (`-z`, or
+`-c core.quotePath=false`), covers every list and every diff header the
+same way, and the names `core.quotePath` leaves quoted as well.
+*/
 
 import { Buffer } from 'node:buffer';
 
@@ -52,10 +52,10 @@ function pieceBytes(piece: RegExpMatchArray): Buffer {
 }
 
 /**
- * `text` with git's quoting undone, or `text` itself when git did not quote
- * it. The octal escapes are bytes of UTF-8, so they are gathered before any
- * is decoded.
- */
+`text` with git's quoting undone, or `text` itself when git did not quote
+it. The octal escapes are bytes of UTF-8, so they are gathered before any
+is decoded.
+*/
 export function unquoteGitPath(text: string): string {
   if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) {
     return text;

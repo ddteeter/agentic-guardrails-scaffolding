@@ -1,14 +1,14 @@
 /**
- * `spm-lock` (GR-08): the supply-chain gate for a Swift stack. Every remote
- * package is on the stack's allowlist at one exact version, in the manifest
- * and in `Package.resolved`; nothing is pinned to a branch or a revision;
- * and the three ways a package can bring in code no gate reads (a binary
- * target, a build plugin, `unsafeFlags`) are refused.
- *
- * guardrails-core ships no allowlist. Which packages a stack may use is its
- * owner's decision, and every message here says so, because the cheapest
- * green fix of each finding is to add the entry.
- */
+`spm-lock` (GR-08): the supply-chain gate for a Swift stack. Every remote
+package is on the stack's allowlist at one exact version, in the manifest
+and in `Package.resolved`; nothing is pinned to a branch or a revision;
+and the three ways a package can bring in code no gate reads (a binary
+target, a build plugin, `unsafeFlags`) are refused.
+
+guardrails-core ships no allowlist. Which packages a stack may use is its
+owner's decision, and every message here says so, because the cheapest
+green fix of each finding is to add the entry.
+*/
 
 import { CONFIG_FILE_NAME } from '../config.js';
 import { isRecord } from '../is-record.js';
@@ -40,9 +40,9 @@ function isSameIdentity(left: string, right: string): boolean {
 }
 
 /**
- * The entry that approves `identity`, if one does: an entry for it whose
- * `via` parent, when it names one, is on the list too.
- */
+The entry that approves `identity`, if one does: an entry for it whose
+`via` parent, when it names one, is on the list too.
+*/
 function allowanceOf(
   identity: string,
   allowlist: readonly Allowance[],
@@ -289,9 +289,9 @@ function pinViolation(
 }
 
 /**
- * What a package's `Package.resolved` pins that the stack does not allow.
- * `text` is the file's content, or `undefined` when the package has none.
- */
+What a package's `Package.resolved` pins that the stack does not allow.
+`text` is the file's content, or `undefined` when the package has none.
+*/
 export function resolvedLockViolations(
   text: string | undefined,
   scope: ResolvedLockScope,

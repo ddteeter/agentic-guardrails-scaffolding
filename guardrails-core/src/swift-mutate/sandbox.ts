@@ -1,17 +1,17 @@
 /**
- * A worker's sandbox (GR-15): a mirror of the package, and of the local
- * packages it depends on, at a path that is the same from run to run.
- *
- * The path has to be stable because a warm `.build` cannot be copied to
- * another path (the module cache bakes its own in), and a cold build per
- * run would cost more than the mutants. Inside the sandbox each mirrored
- * directory sits at its path relative to the working directory, so a
- * manifest's `.package(path: "../Base")` finds `Base` where it expects it.
- *
- * Everything here reaches the machine through what it is handed: a spawn
- * and a few file operations. The runner's boundary imports no
- * `child_process`; its caller supplies the spawn.
- */
+A worker's sandbox (GR-15): a mirror of the package, and of the local
+packages it depends on, at a path that is the same from run to run.
+
+The path has to be stable because a warm `.build` cannot be copied to
+another path (the module cache bakes its own in), and a cold build per
+run would cost more than the mutants. Inside the sandbox each mirrored
+directory sits at its path relative to the working directory, so a
+manifest's `.package(path: "../Base")` finds `Base` where it expects it.
+
+Everything here reaches the machine through what it is handed: a spawn
+and a few file operations. The runner's boundary imports no
+`child_process`; its caller supplies the spawn.
+*/
 
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -32,20 +32,20 @@ export interface SpawnResult {
   */
   readonly timedOut?: true;
   /**
-   * It could not be started at all (no process, no file descriptor). Its
-   * `code` then reads 1, like a command that ran and failed.
-   */
+  It could not be started at all (no process, no file descriptor). Its
+  `code` then reads 1, like a command that ran and failed.
+  */
   readonly spawnFailed?: true;
   readonly stdout: string;
   readonly stderr: string;
 }
 
 /**
- * How the runner starts a command. A command given a `timeoutMs` must be
- * stopped with an interrupt to its process group before anything harder:
- * `swift test` runs the tests in a helper that is in a group of its own,
- * and only an interrupted `swift test` stops it.
- */
+How the runner starts a command. A command given a `timeoutMs` must be
+stopped with an interrupt to its process group before anything harder:
+`swift test` runs the tests in a helper that is in a group of its own,
+and only an interrupted `swift test` stops it.
+*/
 export type Spawn = (
   command: string,
   args: string[],
@@ -102,9 +102,9 @@ function storeOf(request: MutationRequest, cwd: string): string {
 }
 
 /**
- * Worker `worker`'s sandbox: `<sandboxRoot>/<package>/<worker>/`, the
- * package named by the last segment of its directory.
- */
+Worker `worker`'s sandbox: `<sandboxRoot>/<package>/<worker>/`, the
+package named by the last segment of its directory.
+*/
 export function sandboxFor(
   request: MutationRequest,
   cwd: string,
@@ -123,11 +123,11 @@ export function hasFailed(result: SpawnResult): boolean {
 }
 
 /**
- * The `--exclude` that keeps the sandboxes out of a mirror of `source`,
- * when they are kept somewhere inside it (a package at the repository's
- * root, with the sandboxes under its `.guardrails`). The pattern starts
- * with `/`, which anchors it to the directory being mirrored.
- */
+The `--exclude` that keeps the sandboxes out of a mirror of `source`,
+when they are kept somewhere inside it (a package at the repository's
+root, with the sandboxes under its `.guardrails`). The pattern starts
+with `/`, which anchors it to the directory being mirrored.
+*/
 function storeExclusion(source: string, store: string): string[] {
   const inside = path.relative(source, store);
   const isInside =
@@ -136,11 +136,11 @@ function storeExclusion(source: string, store: string): string[] {
 }
 
 /**
- * Bring the sandbox up to date with the working tree: the package and each
- * of its local dependencies, without their `.build` (the source's is not
- * copied, and the mirror's own is kept: rsync does not delete what it
- * excludes). Answers what went wrong, or `undefined`.
- */
+Bring the sandbox up to date with the working tree: the package and each
+of its local dependencies, without their `.build` (the source's is not
+copied, and the mirror's own is kept: rsync does not delete what it
+excludes). Answers what went wrong, or `undefined`.
+*/
 export async function syncSandbox(
   context: SpawnContext & Pick<Files, 'makeDirectory'>,
   request: MutationRequest,
@@ -195,11 +195,11 @@ function hashOf(text: string): string {
 }
 
 /**
- * Put `original` back as the package's `file` in the sandbox, and check
- * that it is back: what is on disk afterwards must hash to what the
- * original does. A sandbox that kept a mutant would answer for every later
- * mutant with some other source.
- */
+Put `original` back as the package's `file` in the sandbox, and check
+that it is back: what is on disk afterwards must hash to what the
+original does. A sandbox that kept a mutant would answer for every later
+mutant with some other source.
+*/
 export function didRestoreSource(
   files: Pick<Files, 'read' | 'write'>,
   sandbox: Sandbox,
@@ -213,11 +213,11 @@ export function didRestoreSource(
 }
 
 /**
- * Kill whatever is still running out of the worker's sandbox: every
- * process whose command line names a path under it. For after a test run
- * that was stopped for running too long, in case its helper outlived it.
- * The path is matched as text, not as the pattern `pkill -f` takes.
- */
+Kill whatever is still running out of the worker's sandbox: every
+process whose command line names a path under it. For after a test run
+that was stopped for running too long, in case its helper outlived it.
+The path is matched as text, not as the pattern `pkill -f` takes.
+*/
 export async function killLeftovers(
   context: SpawnContext,
   sandbox: Sandbox,

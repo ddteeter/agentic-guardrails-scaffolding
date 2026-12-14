@@ -1,13 +1,13 @@
 /**
- * The title a new pull request opens with (#175): `guardrails ship` used the
- * last commit's subject, so a branch ending in a docs or test commit opened
- * its code change under that commit's type -- and, squash-merged, the commit
- * on the base carried it too.
- *
- * A body file can name the title on its first line, as `# <title>`, so the
- * title and the body are written together. When ship still falls back to the
- * last commit, it compares that commit's type with the branch's prefix.
- */
+The title a new pull request opens with (#175): `guardrails ship` used the
+last commit's subject, so a branch ending in a docs or test commit opened
+its code change under that commit's type -- and, squash-merged, the commit
+on the base carried it too.
+
+A body file can name the title on its first line, as `# <title>`, so the
+title and the body are written together. When ship still falls back to the
+last commit, it compares that commit's type with the branch's prefix.
+*/
 
 export interface TitledBody {
   title: string;
@@ -26,11 +26,11 @@ function fromFirstText(text: string): string {
 }
 
 /**
- * The title a body file names on its first non-blank line, `# <title>`, and
- * the body after it without the blank lines between, or `undefined` when that
- * line is not a title line. Only `# ` counts: a `## ` heading is a section of
- * the body.
- */
+The title a body file names on its first non-blank line, `# <title>`, and
+the body after it without the blank lines between, or `undefined` when that
+line is not a title line. Only `# ` counts: a `## ` heading is a section of
+the body.
+*/
 export function splitTitleLine(text: string): TitledBody | undefined {
   const start = fromFirstText(text);
   const end = start.indexOf('\n');
@@ -103,10 +103,10 @@ function subjectType(subject: string): string | undefined {
 }
 
 /**
- * Whether `subject` has a different conventional type from the one the
- * branch's prefix names (`fix/…` titled `docs(…)`), or `undefined` when they
- * agree or either has no type to compare.
- */
+Whether `subject` has a different conventional type from the one the
+branch's prefix names (`fix/…` titled `docs(…)`), or `undefined` when they
+agree or either has no type to compare.
+*/
 export function titleTypeMismatch(
   branch: string,
   subject: string,

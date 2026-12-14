@@ -1,19 +1,19 @@
 /**
- * The clone record and the git-backed half of the evidence check (#287).
- *
- * When a gate blocks on a `fallow/code-duplication` group, it records the
- * group with a pre-image of every instance's file, stored as a git blob
- * (`git hash-object -w`) so a later `git diff` has an exact "before". On a
- * later firing of the same rung, each recorded group is checked against the
- * whole-tree report: still there, gone with no copy touched, gone because a
- * copy was removed, or gone because one copy was reshaped until the match
- * broke. Only the last raises a finding. `clone-evidence.ts` holds the rule;
- * this module gathers what the rule reads.
- *
- * Block once, then release: a false `clone-reshaped` has no honest exit (the
- * code is already fine), so a group that would raise it a second time is
- * dropped and returned as released, for the gate to print and log.
- */
+The clone record and the git-backed half of the evidence check (#287).
+
+When a gate blocks on a `fallow/code-duplication` group, it records the
+group with a pre-image of every instance's file, stored as a git blob
+(`git hash-object -w`) so a later `git diff` has an exact "before". On a
+later firing of the same rung, each recorded group is checked against the
+whole-tree report: still there, gone with no copy touched, gone because a
+copy was removed, or gone because one copy was reshaped until the match
+broke. Only the last raises a finding. `clone-evidence.ts` holds the rule;
+this module gathers what the rule reads.
+
+Block once, then release: a false `clone-reshaped` has no honest exit (the
+code is already fine), so a group that would raise it a second time is
+dropped and returned as released, for the gate to print and log.
+*/
 
 import {
   mkdirSync,
@@ -180,9 +180,9 @@ function currentText(repoRoot: string, file: string): string | undefined {
 }
 
 /**
- * What happened to one recorded instance's file since it was recorded;
- * `undefined` when a git call failed, typically on a pruned blob.
- */
+What happened to one recorded instance's file since it was recorded;
+`undefined` when a git call failed, typically on a pruned blob.
+*/
 async function instanceChange(
   context: GitContext,
   instance: RecordedInstance,
@@ -326,12 +326,12 @@ async function checkGroup(
 }
 
 /**
- * Check every recorded group against the current whole-tree report. A
- * present group is kept and its current group is named in `matched`; an
- * untouched or resolved one is dropped; a reshaped one raises
- * `clone-reshaped` once and is released the next time. `judged` counts the
- * groups no longer reported that were given one of those verdicts (#296).
- */
+Check every recorded group against the current whole-tree report. A
+present group is kept and its current group is named in `matched`; an
+untouched or resolved one is dropped; a reshaped one raises
+`clone-reshaped` once and is released the next time. `judged` counts the
+groups no longer reported that were given one of those verdicts (#296).
+*/
 export async function checkCloneRecord(
   input: CloneCheckInput,
 ): Promise<CloneCheck> {
@@ -358,8 +358,9 @@ async function recordGroup(
     }),
   );
   const hashed = instances.filter((instance) => isDefined(instance));
-  if (hashed.length < instances.length) return undefined;
-  return { lineCount: group.lineCount, isReported: false, instances: hashed };
+  return hashed.length < instances.length
+    ? undefined
+    : { lineCount: group.lineCount, isReported: false, instances: hashed };
 }
 
 function isNamedBy(group: CloneGroup, named: readonly Violation[]): boolean {
@@ -372,10 +373,10 @@ function isNamedBy(group: CloneGroup, named: readonly Violation[]): boolean {
 }
 
 /**
- * The record plus every current group a duplication violation names that is
- * not already recorded (`matched`) and whose instances all span more than
- * one line, each with its files' pre-image blobs.
- */
+The record plus every current group a duplication violation names that is
+not already recorded (`matched`) and whose instances all span more than
+one line, each with its files' pre-image blobs.
+*/
 export async function recordCloneGroups(
   input: RecordInput,
 ): Promise<RecordedGroup[]> {

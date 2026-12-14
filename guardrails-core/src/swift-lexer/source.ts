@@ -19,7 +19,10 @@ function lexLines(lines: readonly string[]): SourceLex {
   let state = SWIFT_INITIAL_STATE;
   let previous: SwiftToken | undefined;
   for (const [index, text] of lines.entries()) {
-    const lexed = lexSwiftLine(text, state, index + 1, previous);
+    const lexed = lexSwiftLine(text, state, {
+      line: index + 1,
+      previous,
+    });
     tokens.push(...lexed.tokens);
     state = lexed.state;
     previous =

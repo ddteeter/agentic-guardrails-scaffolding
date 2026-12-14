@@ -1,12 +1,12 @@
 /**
- * What a stryker run's dry run and mutant runs did (#200), as counts: how
- * many tests the dry run ran, and what the mutants stryker ran amounted to.
- *
- * Counts and stryker's own mutator and status names only: no test name and
- * no path is kept, so a run log can be shared without naming a project's
- * tests. The progress plugin writes these into its run summary; the gate and
- * the run log read them back with the readers here.
- */
+What a stryker run's dry run and mutant runs did (#200), as counts: how
+many tests the dry run ran, and what the mutants stryker ran amounted to.
+
+Counts and stryker's own mutator and status names only: no test name and
+no path is kept, so a run log can be shared without naming a project's
+tests. The progress plugin writes these into its run summary; the gate and
+the run log read them back with the readers here.
+*/
 import { isRecord } from './is-record.js';
 
 /**
@@ -21,9 +21,9 @@ export interface DryRunCounts {
 }
 
 /**
- * What the mutants stryker ran amounted to: those of this run's plan that
- * were Run, not reused from a cache or settled early.
- */
+What the mutants stryker ran amounted to: those of this run's plan that
+were Run, not reused from a cache or settled early.
+*/
 export interface MutantRuns {
   /**
   The mutants counted.
@@ -68,18 +68,17 @@ export function dryRunCountsOf(value: unknown): DryRunCounts | undefined {
 One mutator's status counts, without those that are not numbers.
 */
 function statusCountsOf(value: unknown): [string, number][] {
-  if (!isRecord(value)) {
-    return [];
-  }
-  return Object.entries(value).filter((entry): entry is [string, number] =>
-    isCount(entry[1]),
-  );
+  return isRecord(value)
+    ? Object.entries(value).filter((entry): entry is [string, number] =>
+        isCount(entry[1]),
+      )
+    : [];
 }
 
 /**
- * Mutant-run tallies with every count there, or `undefined`. A status count
- * that is not a number goes, and so does a mutator left with none.
- */
+Mutant-run tallies with every count there, or `undefined`. A status count
+that is not a number goes, and so does a mutator left with none.
+*/
 export function mutantRunsOf(value: unknown): MutantRuns | undefined {
   if (!isRecord(value) || !isRecord(value.byMutator)) {
     return undefined;

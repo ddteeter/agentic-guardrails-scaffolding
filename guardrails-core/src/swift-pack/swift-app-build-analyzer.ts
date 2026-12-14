@@ -1,19 +1,19 @@
 /**
- * `swift-app-build` (GR-10): the stack's app target, generated and built.
- *
- * A generated project is a list of files, so one that is on disk is never
- * trusted: a file added since it was generated is not in it, and the stale
- * project builds clean without it (measured). The project is generated on
- * every run, in place, where a developer's own `xcodegen generate` puts
- * it, so `SRCROOT` and every path in it are the ones the developer builds
- * with. The scheme is then built for a generic iOS device, with no
- * simulator and no signing, and the verdict is read from the build's
- * result bundle (`app-build-adapter.ts`).
- *
- * The derived data is kept between runs, under the stack root's `.build`:
- * every reader in this pack already takes `.build` as not the
- * repository's own, and Xcode checks remote packages out under it.
- */
+`swift-app-build` (GR-10): the stack's app target, generated and built.
+
+A generated project is a list of files, so one that is on disk is never
+trusted: a file added since it was generated is not in it, and the stale
+project builds clean without it (measured). The project is generated on
+every run, in place, where a developer's own `xcodegen generate` puts
+it, so `SRCROOT` and every path in it are the ones the developer builds
+with. The scheme is then built for a generic iOS device, with no
+simulator and no signing, and the verdict is read from the build's
+result bundle (`app-build-adapter.ts`).
+
+The derived data is kept between runs, under the stack root's `.build`:
+every reader in this pack already takes `.build` as not the
+repository's own, and Xcode checks remote packages out under it.
+*/
 
 import path from 'node:path';
 
@@ -92,10 +92,10 @@ function projectUnnamed(spec: string, generated: ExecResult): Violation {
 }
 
 /**
- * Generate the project: where it was written, or the violations that say
- * why there is none (none at all when XcodeGen could not be started, which
- * is the orchestrator's to report).
- */
+Generate the project: where it was written, or the violations that say
+why there is none (none at all when XcodeGen could not be started, which
+is the orchestrator's to report).
+*/
 async function generate(run: AppBuildRun): Promise<string | Violation[]> {
   const spec = run.app.xcodegen;
   const generated = await run.exec(
@@ -116,11 +116,11 @@ async function generate(run: AppBuildRun): Promise<string | Violation[]> {
 }
 
 /**
- * Build `project` and read what the build came to. A build with no
- * verdict (killed; a bundle that cannot be read; a scheme that is not
- * there, so nothing was built) is a failed check that quotes whichever
- * command failed.
- */
+Build `project` and read what the build came to. A build with no
+verdict (killed; a bundle that cannot be read; a scheme that is not
+there, so nothing was built) is a failed check that quotes whichever
+command failed.
+*/
 async function build(run: AppBuildRun, project: string): Promise<Violation[]> {
   const spawn = { cwd: run.cwd, env: run.env };
   const home = path.join(run.cwd, BUILD_HOME);

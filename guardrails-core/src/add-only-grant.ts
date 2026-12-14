@@ -1,21 +1,21 @@
 /**
- * The add-only grant (#287): what the refactorer may do outside its manifest.
- *
- * A clone is removed by extracting the shared code, and the shared code needs
- * a home: a new module, and an import or export line in a file the manifest
- * does not name. So while a session's only open loop is structural, the
- * refactorer may create up to `MAX_CREATED_FILES` source or test files and
- * insert lines into existing ones -- and nothing else. Changing a line that is
- * already there is the main agent's call, because it affects callers the
- * manifest does not know.
- *
- * The grant is a capability, so every question it asks fails closed: a probe
- * that cannot answer (git, the filesystem, the record) denies, and anything
- * thrown on the way is a denial rather than a hook crash, which a host would
- * read as "allow". `scope-check` asks it in two steps: `judgeAddOnlyGrant`
- * decides without writing anything, so the suppression lock can still refuse
- * the call, and `recordAdditions` then writes the record and the leases.
- */
+The add-only grant (#287): what the refactorer may do outside its manifest.
+
+A clone is removed by extracting the shared code, and the shared code needs
+a home: a new module, and an import or export line in a file the manifest
+does not name. So while a session's only open loop is structural, the
+refactorer may create up to `MAX_CREATED_FILES` source or test files and
+insert lines into existing ones -- and nothing else. Changing a line that is
+already there is the main agent's call, because it affects callers the
+manifest does not know.
+
+The grant is a capability, so every question it asks fails closed: a probe
+that cannot answer (git, the filesystem, the record) denies, and anything
+thrown on the way is a denial rather than a hook crash, which a host would
+read as "allow". `scope-check` asks it in two steps: `judgeAddOnlyGrant`
+decides without writing anything, so the suppression lock can still refuse
+the call, and `recordAdditions` then writes the record and the leases.
+*/
 
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -47,11 +47,11 @@ How many files one loop may create outside its manifest.
 const MAX_CREATED_FILES = 3;
 
 /**
- * The agent types the grant is for, matched EXACTLY (decision 24). The lock
- * reads any `<namespace>:guardrail-refactorer` as a fixer, which is right for
- * a lock; a grant gives a capability, so only the bare name and the plugin
- * namespace this repo ships are let in.
- */
+The agent types the grant is for, matched EXACTLY (decision 24). The lock
+reads any `<namespace>:guardrail-refactorer` as a fixer, which is right for
+a lock; a grant gives a capability, so only the bare name and the plugin
+namespace this repo ships are let in.
+*/
 const GRANTED_AGENT_TYPES: ReadonlySet<string> = new Set([
   'guardrail-refactorer',
   'guardrails-plugin:guardrail-refactorer',
@@ -130,11 +130,11 @@ const NO_ADDITIONS: LoopAdditions = {
 };
 
 /**
- * Is the caller one the grant may serve? A reported identity must be the
- * refactorer's, exactly. Where the host reported none -- Codex and Copilot
- * before the session has shown one -- the caller is confined as a fixer, and
- * the manifest alone decides.
- */
+Is the caller one the grant may serve? A reported identity must be the
+refactorer's, exactly. Where the host reported none -- Codex and Copilot
+before the session has shown one -- the caller is confined as a fixer, and
+the manifest alone decides.
+*/
 function isGrantCaller(input: HookInput): boolean {
   return input.agentId === undefined || isGrantedType(input);
 }
@@ -156,25 +156,24 @@ function holdingGrant(
 }
 
 /**
- * The grant of the innermost open checkout holding `target`, when that
- * checkout's loop is the kind the grant serves: structural-only, with its one
- * record read.
- */
+The grant of the innermost open checkout holding `target`, when that
+checkout's loop is the kind the grant serves: structural-only, with its one
+record read.
+*/
 function grantFor(
   target: EditTarget,
   grants: readonly RootGrant[],
 ): CoveredGrant | undefined {
   const holding = holdingGrant(target, grants);
-  if (holding?.record === undefined || !holding.isStructuralOnly) {
-    return undefined;
-  }
-  return { ...holding, record: holding.record };
+  return holding?.record === undefined || !holding.isStructuralOnly
+    ? undefined
+    : { ...holding, record: holding.record };
 }
 
 /**
- * May the grant cover every one of `targets`, the paths of the call the
- * manifest does not name? Decides without writing anything.
- */
+May the grant cover every one of `targets`, the paths of the call the
+manifest does not name? Decides without writing anything.
+*/
 export async function judgeAddOnlyGrant(
   request: GrantRequest,
   targets: readonly EditTarget[],
@@ -211,11 +210,11 @@ export async function judgeAddOnlyGrant(
 }
 
 /**
- * Why the grant does not cover `target`. A refactorer the grant names whose
- * checkout holds a second open loop is told that loop withdrew it (decision
- * 34): otherwise it reads the plain scope-lock text and cannot tell a grant
- * it lost from one it never had.
- */
+Why the grant does not cover `target`. A refactorer the grant names whose
+checkout holds a second open loop is told that loop withdrew it (decision
+34): otherwise it reads the plain scope-lock text and cannot tell a grant
+it lost from one it never had.
+*/
 function notCovered(
   input: HookInput,
   target: EditTarget,
@@ -296,10 +295,9 @@ async function judgeTarget(
     return { problem };
   }
   const base = { root, manifestId, loop, relative, file: target.file };
-  if (loop.created.includes(relative)) {
-    return { addition: { ...base, change: 'none' } };
-  }
-  return changeJudgement(request, target, base, isExisting, earlier);
+  return loop.created.includes(relative)
+    ? { addition: { ...base, change: 'none' } }
+    : changeJudgement(request, target, base, isExisting, earlier);
 }
 
 function changeJudgement(
@@ -333,10 +331,10 @@ function changeJudgement(
 }
 
 /**
- * Is `absolute` inside `root` as git and the filesystem see it? Its own
- * checkout must be `root`; the nearest part of it that exists must not reach
- * there through a link; and an existing target must be a regular file.
- */
+Is `absolute` inside `root` as git and the filesystem see it? Its own
+checkout must be `root`; the nearest part of it that exists must not reach
+there through a link; and an existing target must be a regular file.
+*/
 function locationProblem(root: string, absolute: string): string | undefined {
   if (findGitRoot(absolute) !== root) {
     return 'it is not in the checkout of the loop';
@@ -366,10 +364,10 @@ function namesIn(directory: string): string[] {
 }
 
 /**
- * Is the path git-ignored? Only an exit of exactly 1, from a process that
- * started and was not killed, means "not ignored"; a killed process reports
- * code 0, and git's own failure is 128.
- */
+Is the path git-ignored? Only an exit of exactly 1, from a process that
+started and was not killed, means "not ignored"; a killed process reports
+code 0, and git's own failure is 128.
+*/
 async function ignoredProblem(
   exec: Exec,
   root: string,
@@ -390,23 +388,22 @@ The paths a Codex patch deletes or moves a file onto, resolved.
 */
 function entrylessPaths(request: GrantRequest): ReadonlySet<string> {
   const { input, repoRoot } = request;
-  if (input.toolName !== 'apply_patch') {
-    return new Set<string>();
-  }
-  return new Set(
-    parseApplyPatchEntrylessPaths(input.command ?? '').map((file) =>
-      path.resolve(repoRoot, file),
-    ),
-  );
+  return input.toolName === 'apply_patch'
+    ? new Set(
+        parseApplyPatchEntrylessPaths(input.command ?? '').map((file) =>
+          path.resolve(repoRoot, file),
+        ),
+      )
+    : new Set<string>();
 }
 
 /**
- * Does the call's change to the existing file `absolute` keep every line it
- * has? Judged on the whole file after the edit: a Write's content, a
- * replacement rebuilt over the disk text, and for a Codex patch, whose
- * context lines are dropped, no removed line and no move away at all. A path
- * with no edit entry is not a change this can see.
- */
+Does the call's change to the existing file `absolute` keep every line it
+has? Judged on the whole file after the edit: a Write's content, a
+replacement rebuilt over the disk text, and for a Codex patch, whose
+context lines are dropped, no removed line and no move away at all. A path
+with no edit entry is not a change this can see.
+*/
 function isOnlyInsertion(request: GrantRequest, absolute: string): boolean {
   const { input, repoRoot } = request;
   const edits = (input.edits ?? []).filter(
@@ -429,9 +426,9 @@ function isOnlyInsertion(request: GrantRequest, absolute: string): boolean {
 }
 
 /**
- * Does a Codex patch take a line off `absolute`: a `-` line, or a `Move to`
- * that moves the whole file elsewhere?
- */
+Does a Codex patch take a line off `absolute`: a `-` line, or a `Move to`
+that moves the whole file elsewhere?
+*/
 function isPatchRemoving(request: GrantRequest, absolute: string): boolean {
   const { input, repoRoot } = request;
   return (
@@ -443,11 +440,11 @@ function isPatchRemoving(request: GrantRequest, absolute: string): boolean {
 }
 
 /**
- * Write what an allowed call adds: each loop's record, and the created files
- * into every lease the session owns there. Returns the denial when it cannot
- * -- a write that fails, or a record that reads back over the limit because
- * another hook run raced this one -- with a file of that loop to name.
- */
+Write what an allowed call adds: each loop's record, and the created files
+into every lease the session owns there. Returns the denial when it cannot
+-- a write that fails, or a record that reads back over the limit because
+another hook run raced this one -- with a file of that loop to name.
+*/
 export function recordAdditions(
   request: GrantRequest,
   additions: readonly Addition[],
@@ -483,11 +480,11 @@ const COULD_NOT_RECORD =
   HAND_BACK_SENTENCE;
 
 /**
- * Merge one loop's additions into its record, read again rather than taken
- * from what the judge saw: another hook run may have added files since, and
- * two runs that each saw room for one more would otherwise both get it. Best
- * effort, as `leases.json` is (see the plan's "Risks").
- */
+Merge one loop's additions into its record, read again rather than taken
+from what the judge saw: another hook run may have added files since, and
+two runs that each saw room for one more would otherwise both get it. Best
+effort, as `leases.json` is (see the plan's "Risks").
+*/
 function recordLoop(
   sessionId: string,
   loop: { root: string; manifestId: string },

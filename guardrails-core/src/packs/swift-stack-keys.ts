@@ -1,11 +1,11 @@
 /**
- * The keys only a Swift stack has (`guardrails.config.json` `stacks`),
- * parsed in the config's house style: a value of the wrong shape is left
- * out and named in a warning, and never fails the load.
- *
- * Each key is absent from the result when the entry does not set it, so a
- * stack that sets none reads exactly as it did before these keys existed.
- */
+The keys only a Swift stack has (`guardrails.config.json` `stacks`),
+parsed in the config's house style: a value of the wrong shape is left
+out and named in a warning, and never fails the load.
+
+Each key is absent from the result when the entry does not set it, so a
+stack that sets none reads exactly as it did before these keys existed.
+*/
 
 import path from 'node:path';
 
@@ -22,11 +22,11 @@ import type {
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 
 /**
- * Every tool a Swift stack pins in `tools`. The toolchain comes with Xcode
- * and jscpd with guardrails-core's own pin, so neither is a stack's to pin.
- * `swift-pack/tool-versions.ts` says how to ask each for its version, and
- * the compiler holds the two lists to the same names.
- */
+Every tool a Swift stack pins in `tools`. The toolchain comes with Xcode
+and jscpd with guardrails-core's own pin, so neither is a stack's to pin.
+`swift-pack/tool-versions.ts` says how to ask each for its version, and
+the compiler holds the two lists to the same names.
+*/
 const PINNED_TOOLS = [
   'ast-grep',
   'periphery',
@@ -46,9 +46,9 @@ interface Parsed<Value> {
 }
 
 /**
- * A key whose value must be an object, read by `read`: absent leaves it
- * out silently, any other shape leaves it out and is named by `problem`.
- */
+A key whose value must be an object, read by `read`: absent leaves it
+out silently, any other shape leaves it out and is named by `problem`.
+*/
 function fromObject<Value>(
   value: unknown,
   problem: string,
@@ -79,10 +79,10 @@ function parseDeveloperDirectory(
 }
 
 /**
- * `tools`: each tool's exact pinned version. A range, a prefix or a
- * pre-release tag is not a pin: the check is equality with what the tool
- * prints, and a pin that can never equal it would fail every run.
- */
+`tools`: each tool's exact pinned version. A range, a prefix or a
+pre-release tag is not a pin: the check is equality with what the tool
+prints, and a pin that can never equal it would fail every run.
+*/
 function parseTools(
   value: unknown,
   label: string,
@@ -106,14 +106,14 @@ function parseTools(
               `runs unpinned; ignored`,
           );
         } else if (
-          typeof version !== 'string' ||
-          !EXACT_VERSION.test(version.trim())
+          typeof version === 'string' &&
+          EXACT_VERSION.test(version.trim())
         ) {
+          pins[tool] = version.trim();
+        } else {
           warnings.push(
             `${label}: tools.${tool} is not an exact x.y.z version; ignored`,
           );
-        } else {
-          pins[tool] = version.trim();
         }
       }
       return { value: pins, warnings };
@@ -145,9 +145,9 @@ function allowanceOf(entry: unknown): Allowance | undefined {
 }
 
 /**
- * `allowlist`: the approved packages. An entry with no identity, or with a
- * version that is not exact, approves nothing and is named by its position.
- */
+`allowlist`: the approved packages. An entry with no identity, or with a
+version that is not exact, approves nothing and is named by its position.
+*/
 function parseAllowlist(value: unknown, label: string): Parsed<Allowance[]> {
   if (value === undefined) {
     return { value: undefined, warnings: [] };
@@ -175,11 +175,11 @@ function parseAllowlist(value: unknown, label: string): Parsed<Allowance[]> {
 }
 
 /**
- * `mutation`: how the mutation runner is run, read by the runner's own
- * rules. A setting of the wrong shape is left out, so the runner's default
- * stands; for `operators` that default is every operator, which is the
- * more-checking direction.
- */
+`mutation`: how the mutation runner is run, read by the runner's own
+rules. A setting of the wrong shape is left out, so the runner's default
+stands; for `operators` that default is every operator, which is the
+more-checking direction.
+*/
 function parseMutation(value: unknown, label: string): Parsed<RunnerSettings> {
   return fromObject(
     value,
@@ -209,11 +209,11 @@ function isCount(value: unknown): value is number {
 }
 
 /**
- * `importCounts`: how many rules and names the import rules file is held to
- * hold. A count that is not a whole number of zero or more is left out, and
- * the check then holds the file to none: a stack whose file has rules is
- * told so, which is the more-checking direction.
- */
+`importCounts`: how many rules and names the import rules file is held to
+hold. A count that is not a whole number of zero or more is left out, and
+the check then holds the file to none: a stack whose file has rules is
+told so, which is the more-checking direction.
+*/
 function parseImportCounts(
   value: unknown,
   label: string,
@@ -241,9 +241,9 @@ function parseImportCounts(
 }
 
 /**
- * `app`: the XcodeGen spec and the scheme `swift-app-build` builds. Half an
- * app builds nothing, so one without both names is dropped whole.
- */
+`app`: the XcodeGen spec and the scheme `swift-app-build` builds. Half an
+app builds nothing, so one without both names is dropped whole.
+*/
 function parseApp(value: unknown, label: string): Parsed<AppTarget> {
   return fromObject(
     value,
@@ -264,9 +264,9 @@ function parseApp(value: unknown, label: string): Parsed<AppTarget> {
 }
 
 /**
- * The keys that are plain lists of names, each present only when the entry
- * sets it to a list.
- */
+The keys that are plain lists of names, each present only when the entry
+sets it to a list.
+*/
 function parseNameLists(
   entry: Readonly<Record<string, unknown>>,
 ): Pick<
@@ -295,9 +295,9 @@ function parseNameLists(
 }
 
 /**
- * The Swift keys of one `stacks` entry, and what was dropped from them.
- * `label` names the entry in a warning (`stacks entry 2`).
- */
+The Swift keys of one `stacks` entry, and what was dropped from them.
+`label` names the entry in a warning (`stacks entry 2`).
+*/
 export function parseSwiftStackKeys(
   entry: Readonly<Record<string, unknown>>,
   label: string,

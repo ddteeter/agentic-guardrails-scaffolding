@@ -1,17 +1,17 @@
 /**
- * The code a changed line belongs to (#196): the innermost function around
- * it, or the top-level statement when it is in no function. And the exports a
- * change may have orphaned, by the names its removed lines held.
- *
- * A one-line edit can change what the rest of its function does, and stryker
- * mutates only the nodes wholly inside a range, so a range of the hunk plus a
- * few lines of padding left the rest of the function, and the mutants spanning
- * it, untested at the gate. These spans are the minimum a hunk is widened to.
- *
- * Parsed with the consumer's own `typescript`, which is error-tolerant: a file
- * mid-edit still parses, into whatever nodes it can. The parser's script kind
- * (TS, TSX, JS, JSX) comes from the file's extension, as the compiler's does.
- */
+The code a changed line belongs to (#196): the innermost function around
+it, or the top-level statement when it is in no function. And the exports a
+change may have orphaned, by the names its removed lines held.
+
+A one-line edit can change what the rest of its function does, and stryker
+mutates only the nodes wholly inside a range, so a range of the hunk plus a
+few lines of padding left the rest of the function, and the mutants spanning
+it, untested at the gate. These spans are the minimum a hunk is widened to.
+
+Parsed with the consumer's own `typescript`, which is error-tolerant: a file
+mid-edit still parses, into whatever nodes it can. The parser's script kind
+(TS, TSX, JS, JSX) comes from the file's extension, as the compiler's does.
+*/
 
 import path from 'node:path';
 
@@ -35,9 +35,9 @@ const PARSEABLE = new Set([
 ]);
 
 /**
- * `text` parsed as `fileName`, with parent links (an export list is read
- * through its parent), or `undefined` when typescript has no parser for it.
- */
+`text` parsed as `fileName`, with parent links (an export list is read
+through its parent), or `undefined` when typescript has no parser for it.
+*/
 function parseSource(
   ts: Typescript,
   fileName: string,
@@ -61,8 +61,8 @@ function isFunction(ts: Typescript, node: Ts.Node): boolean {
 }
 
 /**
- * The lines a node spans, from its decorators and JSDoc to its last token.
- */
+The lines a node spans, from its decorators and JSDoc to its last token.
+*/
 function nodeLines(source: Ts.SourceFile, node: Ts.Node): LineRange {
   const line = (position: number): number =>
     source.getLineAndCharacterOfPosition(position).line + 1;
@@ -70,9 +70,9 @@ function nodeLines(source: Ts.SourceFile, node: Ts.Node): LineRange {
 }
 
 /**
- * The innermost function holding `position`, else the top-level statement
- * holding it, else `undefined` (a comment between statements).
- */
+The innermost function holding `position`, else the top-level statement
+holding it, else `undefined` (a comment between statements).
+*/
 function enclosingNode(
   ts: Typescript,
   source: Ts.SourceFile,
@@ -97,9 +97,9 @@ function enclosingNode(
 }
 
 /**
- * The node line `line` (1-based, inside the file) belongs to, read at its
- * first character that is not whitespace. A blank line belongs to none.
- */
+The node line `line` (1-based, inside the file) belongs to, read at its
+first character that is not whitespace. A blank line belongs to none.
+*/
 function enclosingNodeOfLine(
   ts: Typescript,
   source: Ts.SourceFile,
@@ -113,10 +113,10 @@ function enclosingNodeOfLine(
 }
 
 /**
- * The lines of every function (or top-level statement) a line of `hunks`
- * sits in, each once, in source order. `undefined` when typescript has no
- * parser for `fileName`, so the caller falls back to padding alone.
- */
+The lines of every function (or top-level statement) a line of `hunks`
+sits in, each once, in source order. `undefined` when typescript has no
+parser for `fileName`, so the caller falls back to padding alone.
+*/
 export function enclosingSpans(
   ts: Typescript,
   fileName: string,
@@ -176,28 +176,27 @@ function isNamedExport(ts: Typescript, declaration: Declaration): boolean {
 }
 
 /**
- * Does `declaration` declare a name `isWanted` accepts? A destructured
- * variable is read as its pattern's text, so it never matches a name.
- */
+Does `declaration` declare a name `isWanted` accepts? A destructured
+variable is read as its pattern's text, so it never matches a name.
+*/
 function isDeclaring(
   ts: Typescript,
   source: Ts.SourceFile,
   declaration: Declaration,
   isWanted: (name: string) => boolean,
 ): boolean {
-  if (ts.isVariableStatement(declaration)) {
-    return declaration.declarationList.declarations.some((variable) =>
-      isWanted(variable.name.getText(source)),
-    );
-  }
-  return declaration.name !== undefined && isWanted(declaration.name.text);
+  return ts.isVariableStatement(declaration)
+    ? declaration.declarationList.declarations.some((variable) =>
+        isWanted(variable.name.getText(source)),
+      )
+    : declaration.name !== undefined && isWanted(declaration.name.text);
 }
 
 /**
- * Adds to `locals` the local names an `export { a, b as c }` in `statement`
- * exports, when `names` holds either name. A re-export
- * (`export { a } from …`) exports nothing declared here.
- */
+Adds to `locals` the local names an `export { a, b as c }` in `statement`
+exports, when `names` holds either name. A re-export
+(`export { a } from …`) exports nothing declared here.
+*/
 function addLocallyExported(
   ts: Typescript,
   statement: Ts.Statement,
@@ -220,16 +219,16 @@ function addLocallyExported(
 }
 
 /**
- * The lines of every export of `fileName` named in `names` (the identifiers a
- * change removed, `removedIdentifiers`): an exported function, class or
- * variable statement, or the local declaration an `export { a }` names. A
- * change that removed an export's last caller left its mutants uncovered, and
- * outside every hunk the gate would never have seen them.
- *
- * A deliberate superset: a name that was removed in one place and is still
- * called in another brings its export in all the same. `export default`,
- * `export *`, re-exports and destructured exports are not followed.
- */
+The lines of every export of `fileName` named in `names` (the identifiers a
+change removed, `removedIdentifiers`): an exported function, class or
+variable statement, or the local declaration an `export { a }` names. A
+change that removed an export's last caller left its mutants uncovered, and
+outside every hunk the gate would never have seen them.
+
+A deliberate superset: a name that was removed in one place and is still
+called in another brings its export in all the same. `export default`,
+`export *`, re-exports and destructured exports are not followed.
+*/
 export function orphanedExportSpans(
   ts: Typescript,
   fileName: string,

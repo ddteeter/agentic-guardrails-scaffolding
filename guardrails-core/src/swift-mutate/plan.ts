@@ -1,8 +1,8 @@
 /**
- * What a run will do (GR-15), worked out before anything is built: each
- * requested file's mutants, which worker takes which file, and how the
- * workers' outcomes are put back beside the mutants they belong to.
- */
+What a run will do (GR-15), worked out before anything is built: each
+requested file's mutants, which worker takes which file, and how the
+workers' outcomes are put back beside the mutants they belong to.
+*/
 
 import path from 'node:path';
 
@@ -61,11 +61,11 @@ function withItem<Item extends { load: number }>(
 }
 
 /**
- * Share `items` between at most `workers` lanes. Mutants are assigned by
- * file, because a file's mutants share a sandbox's incremental build:
- * largest file first (ties by path), each to the lane with the least load
- * so far (ties to the first). No lane is made that would stay empty.
- */
+Share `items` between at most `workers` lanes. Mutants are assigned by
+file, because a file's mutants share a sandbox's incremental build:
+largest file first (ties by path), each to the lane with the least load
+so far (ties to the first). No lane is made that would stay empty.
+*/
 export function assignToWorkers<Item extends { path: string; load: number }>(
   items: readonly Item[],
   workers: number,
@@ -84,11 +84,11 @@ export function assignToWorkers<Item extends { path: string; load: number }>(
 }
 
 /**
- * Why a run over files no mutant can be placed in stops. A file with no
- * mutants is otherwise a file with nothing to catch, so one the generator
- * could not read would pass untested; the run ends instead, and says how to
- * get past it.
- */
+Why a run over files no mutant can be placed in stops. A file with no
+mutants is otherwise a file with nothing to catch, so one the generator
+could not read would pass untested; the run ends instead, and says how to
+get past it.
+*/
 function unbalancedProblem(
   request: MutationRequest,
   places: readonly string[],
@@ -104,10 +104,10 @@ function unbalancedProblem(
 }
 
 /**
- * The plan of `request`, or the problem that stops it. `read` answers a
- * file's text by its path relative to the working directory: the mutants
- * are generated from the package itself, not from a sandbox.
- */
+The plan of `request`, or the problem that stops it. `read` answers a
+file's text by its path relative to the working directory: the mutants
+are generated from the package itself, not from a sandbox.
+*/
 export function planRun(
   request: MutationRequest,
   read: (file: string) => string | undefined,
@@ -165,14 +165,14 @@ export interface MutantResult {
 }
 
 /**
- * Every mutant of `file` with its outcome, in order: an ignored mutant's is
- * its directive's reason, and the others take `ran`'s in turn (`ran` being
- * what the file's worker answered, absent when it had nothing to run).
- *
- * A mutant to run with no outcome throws. It cannot happen while a worker
- * answers one outcome per mutant, and if it ever did, a report with the
- * mutant left out would read as a clean one.
- */
+Every mutant of `file` with its outcome, in order: an ignored mutant's is
+its directive's reason, and the others take `ran`'s in turn (`ran` being
+what the file's worker answered, absent when it had nothing to run).
+
+A mutant to run with no outcome throws. It cannot happen while a worker
+answers one outcome per mutant, and if it ever did, a report with the
+mutant left out would read as a clean one.
+*/
 export function resultsOf(
   file: Pick<GeneratedFile, 'path' | 'mutants'>,
   ran: readonly Outcome[] | undefined,

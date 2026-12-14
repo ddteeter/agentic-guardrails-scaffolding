@@ -1,23 +1,23 @@
 /**
- * Fixer scope-lock (§2.3). The fixer must touch only the files named in the
- * violations manifest. This turns "touch only listed files" into a hard
- * PreToolUse gate rather than a prompt request: the fixer's Edit/Write hook
- * calls `guardrails scope-check`, which denies any write to a path absent from
- * the manifest.
- *
- * Scope resolves to the hook payload's exact session manifest while its
- * `.pre-fix.json` loop marker exists. If a runtime omits the session id, one
- * active manifest is unambiguous; several active manifests fail closed with an
- * empty scope instead of unioning concurrent permissions. Stale manifests do
- * not confine later main-agent turns. `DENIED_FILE_NAMES` are removed in every
- * case.
- *
- * The result reports `active` separately from `files` because the two empty
- * cases mean opposite things: NO manifest means no fixer is running and the
- * lock must stand aside, while an active manifest that yields no editable files
- * means the fixer has nothing it may legitimately touch — which must deny every
- * write, not disengage the lock.
- */
+Fixer scope-lock (§2.3). The fixer must touch only the files named in the
+violations manifest. This turns "touch only listed files" into a hard
+PreToolUse gate rather than a prompt request: the fixer's Edit/Write hook
+calls `guardrails scope-check`, which denies any write to a path absent from
+the manifest.
+
+Scope resolves to the hook payload's exact session manifest while its
+`.pre-fix.json` loop marker exists. If a runtime omits the session id, one
+active manifest is unambiguous; several active manifests fail closed with an
+empty scope instead of unioning concurrent permissions. Stale manifests do
+not confine later main-agent turns. `DENIED_FILE_NAMES` are removed in every
+case.
+
+The result reports `active` separately from `files` because the two empty
+cases mean opposite things: NO manifest means no fixer is running and the
+lock must stand aside, while an active manifest that yields no editable files
+means the fixer has nothing it may legitimately touch — which must deny every
+write, not disengage the lock.
+*/
 
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -37,38 +37,38 @@ import type { Rung } from './verify/analyzer-policy.js';
 import { isViolation, type Violation } from './violation.js';
 
 /**
- * Files the fixer may never edit, whatever a manifest names — matched on the
- * basename, so a workspace member's `packages/a/package.json` is denied exactly
- * like the root one.
- *
- * Three rule-ids point at a policy/manifest file rather than at code:
- * `guardrails/analyzer-missing` and `guardrails/analyzer-failed` (both
- * `package.json`), and `guardrails/analyzer-unknown`
- * (`guardrails.config.json`). Without this denylist, handing a fixer any of
- * them would make that file editable, and the diff-auditor would not catch the
- * abuse — it scans code for suppression syntax, and these are data edits.
- * Deleting a provider from `devDependencies`
- * flips its analyzer from `auto`+declared to `auto`+undeclared, so the missing
- * error vanishes and `verify` reads green with the guard silently not running;
- * `guardrails.config.json` holds `sanctionedSuppressions`, `sanctionedFiles`,
- * `maxAttempts`, `analyzers` and `enforcement`, so a fixer could grant itself
- * an exemption of either kind, or switch a gate off.
- *
- * The Swift tools' own configs are here for the same reason (GR-04):
- * `.swiftlint.yml`, `.swiftformat` and `.periphery.yml` each hold the list of
- * rules a tool does NOT apply, `sgconfig.yml` says where ast-grep's rules are
- * loaded from, `guardrails-imports.json` is the import policy, and
- * `.jscpd.json` and `.config/jscpd.json` say what the Swift duplication scan
- * leaves out. A finding filed against one of them must not make it editable; the
- * auditor's `tool-config-escape` row is what holds the main agent.
- *
- * Nothing legitimate is lost: the fixer's job is to fix code, and no honest fix
- * to either violation is an edit to these files — installing a dependency is
- * not something the fixer can do at all (its shell runs only read-only
- * guardrails commands: `fixer-check`, #287, and `search`, `list` and `read`,
- * #319). The correct outcome is that it edits nothing and the attempt
- * escalates to the main agent.
- */
+Files the fixer may never edit, whatever a manifest names — matched on the
+basename, so a workspace member's `packages/a/package.json` is denied exactly
+like the root one.
+
+Three rule-ids point at a policy/manifest file rather than at code:
+`guardrails/analyzer-missing` and `guardrails/analyzer-failed` (both
+`package.json`), and `guardrails/analyzer-unknown`
+(`guardrails.config.json`). Without this denylist, handing a fixer any of
+them would make that file editable, and the diff-auditor would not catch the
+abuse — it scans code for suppression syntax, and these are data edits.
+Deleting a provider from `devDependencies`
+flips its analyzer from `auto`+declared to `auto`+undeclared, so the missing
+error vanishes and `verify` reads green with the guard silently not running;
+`guardrails.config.json` holds `sanctionedSuppressions`, `sanctionedFiles`,
+`maxAttempts`, `analyzers` and `enforcement`, so a fixer could grant itself
+an exemption of either kind, or switch a gate off.
+
+The Swift tools' own configs are here for the same reason (GR-04):
+`.swiftlint.yml`, `.swiftformat` and `.periphery.yml` each hold the list of
+rules a tool does NOT apply, `sgconfig.yml` says where ast-grep's rules are
+loaded from, `guardrails-imports.json` is the import policy, and
+`.jscpd.json` and `.config/jscpd.json` say what the Swift duplication scan
+leaves out. A finding filed against one of them must not make it editable; the
+auditor's `tool-config-escape` row is what holds the main agent.
+
+Nothing legitimate is lost: the fixer's job is to fix code, and no honest fix
+to either violation is an edit to these files — installing a dependency is
+not something the fixer can do at all (its shell runs only read-only
+guardrails commands: `fixer-check`, #287, and `search`, `list` and `read`,
+#319). The correct outcome is that it edits nothing and the attempt
+escalates to the main agent.
+*/
 const DENIED_FILE_NAMES: ReadonlySet<string> = new Set([
   'package.json',
   'guardrails.config.json',
@@ -96,23 +96,23 @@ export interface ManifestScope {
   */
   readonly files: ReadonlySet<string>;
   /**
-   * The rule ids of every violation in the selected manifests, denied files
-   * included: what the fixer was handed, for the refusal log.
-   */
+  The rule ids of every violation in the selected manifests, denied files
+  included: what the fixer was handed, for the refusal log.
+  */
   readonly ruleIds: ReadonlySet<string>;
   /**
   Whether any manifest exists at all — distinct from an empty `files`.
   */
   readonly active: boolean;
   /**
-   * The ids of the selected open manifests, sorted: what the one shell line a
-   * fixer may run is built from (#287).
-   */
+  The ids of the selected open manifests, sorted: what the one shell line a
+  fixer may run is built from (#287).
+  */
   readonly manifestIds: readonly string[];
   /**
-   * Whether every selected manifest holds at least one finding and only
-   * structural ones (#287): the condition for the add-only grant.
-   */
+  Whether every selected manifest holds at least one finding and only
+  structural ones (#287): the condition for the add-only grant.
+  */
   readonly isStructuralOnly: boolean;
 }
 
@@ -120,14 +120,14 @@ const MANIFEST_SUFFIX = '.last.json';
 const ACTIVE_SUFFIX = '.pre-fix.json';
 
 /**
- * The rung suffixes a gate appends to the session id when it writes its own
- * manifest (`<session>-commit.last.json`). The stop rung writes the bare
- * `<session>.last.json`.
- *
- * Spelled out rather than matched as "anything after a hyphen": session ids are
- * UUIDs, which are full of hyphens, so a loose suffix match would let a
- * manifest named for one session's rung read as belonging to another.
- */
+The rung suffixes a gate appends to the session id when it writes its own
+manifest (`<session>-commit.last.json`). The stop rung writes the bare
+`<session>.last.json`.
+
+Spelled out rather than matched as "anything after a hyphen": session ids are
+UUIDs, which are full of hyphens, so a loose suffix match would let a
+manifest named for one session's rung read as belonging to another.
+*/
 const RUNG_SUFFIXES: readonly Rung[] = ['commit', 'push', 'ci'];
 
 function isSessionManifest(id: string, sessionId: string): boolean {
@@ -138,43 +138,43 @@ function isSessionManifest(id: string, sessionId: string): boolean {
 }
 
 /**
- * The rung that wrote the manifest `id`, read from its suffix: a manifest
- * records its rung only in its file name, and the bare session id is Stop's.
- */
+The rung that wrote the manifest `id`, read from its suffix: a manifest
+records its rung only in its file name, and the bare session id is Stop's.
+*/
 export function manifestRung(id: string): Rung {
   return RUNG_SUFFIXES.find((rung) => id.endsWith(`-${rung}`)) ?? 'stop';
 }
 
 /**
- * Is this manifest's fix loop still open?
- *
- * Its marker has to exist. A RUNG marker must also be younger than the lease
- * TTL, because nothing else would ever clear it: the stop rung's marker is
- * refreshed or removed by the very next Stop, but a commit-rung marker is only
- * cleared by the next commit attempt that passes, which an agent may never make.
- * On Codex and Copilot, which cannot say which agent is calling, a live marker
- * confines the WHOLE session, so a marker that outlived its fixer would lock the
- * main agent to a handful of files for days.
- */
+Is this manifest's fix loop still open?
+
+Its marker has to exist. A RUNG marker must also be younger than the lease
+TTL, because nothing else would ever clear it: the stop rung's marker is
+refreshed or removed by the very next Stop, but a commit-rung marker is only
+cleared by the next commit attempt that passes, which an agent may never make.
+On Codex and Copilot, which cannot say which agent is calling, a live marker
+confines the WHOLE session, so a marker that outlived its fixer would lock the
+main agent to a handful of files for days.
+*/
 function isLoopOpen(directory: string, id: string, now: number): boolean {
   const marker = statSync(path.join(directory, `${id}${ACTIVE_SUFFIX}`), {
     throwIfNoEntry: false,
   });
-  if (marker === undefined) {
-    return false;
-  }
-  return manifestRung(id) === 'stop' || now - marker.mtimeMs < LEASE_TTL_MS;
+  return (
+    marker !== undefined &&
+    (manifestRung(id) === 'stop' || now - marker.mtimeMs < LEASE_TTL_MS)
+  );
 }
 
 /**
- * The violations recorded in ONE manifest, read by that manifest's own path.
- * Reading the entry the loop inspected — rather than rebuilding a path from a
- * session id sliced back out of its name — is what makes the suffix filter
- * load-bearing: a stray `notes.json` dropped in the state directory is skipped
- * because it is skipped, not because the rebuilt path happened not to exist.
- * A missing, malformed, or non-array file yields nothing, so a corrupt manifest
- * narrows the fixer's scope rather than widening it.
- */
+The violations recorded in ONE manifest, read by that manifest's own path.
+Reading the entry the loop inspected — rather than rebuilding a path from a
+session id sliced back out of its name — is what makes the suffix filter
+load-bearing: a stray `notes.json` dropped in the state directory is skipped
+because it is skipped, not because the rebuilt path happened not to exist.
+A missing, malformed, or non-array file yields nothing, so a corrupt manifest
+narrows the fixer's scope rather than widening it.
+*/
 function readManifest(file: string): Violation[] {
   const { parsed } = readJsonFile(file);
   return Array.isArray(parsed)
@@ -183,9 +183,9 @@ function readManifest(file: string): Violation[] {
 }
 
 /**
- * Which open manifests the caller's session owns: with no session id, one open
- * manifest is unambiguous and several select none.
- */
+Which open manifests the caller's session owns: with no session id, one open
+manifest is unambiguous and several select none.
+*/
 function selectManifests(
   open: readonly string[],
   sessionId: string | undefined,
@@ -197,14 +197,14 @@ function selectManifests(
 }
 
 /**
- * The fixer's editable surface in one state directory.
- *
- * With a session id, every open loop of THAT session counts -- its stop
- * manifest and any rung manifest (`<session>-commit`) -- and their files are
- * unioned: they are the same session's work, and a fixer handed either one is
- * a fixer of this session. Without a session id, one open manifest is
- * unambiguous and several fail closed with an empty active scope, as before.
- */
+The fixer's editable surface in one state directory.
+
+With a session id, every open loop of THAT session counts -- its stop
+manifest and any rung manifest (`<session>-commit`) -- and their files are
+unioned: they are the same session's work, and a fixer handed either one is
+a fixer of this session. Without a session id, one open manifest is
+unambiguous and several fail closed with an empty active scope, as before.
+*/
 export function collectManifestScope(
   directory: string,
   sessionId?: string,
@@ -284,9 +284,9 @@ function isStructuralManifest(violations: readonly Violation[]): boolean {
 }
 
 /**
- * What the add-only grant (#287) may use in one checkout with an open loop
- * of the session.
- */
+What the add-only grant (#287) may use in one checkout with an open loop
+of the session.
+*/
 interface RootGrant {
   /**
   The checkout, resolved.
@@ -298,16 +298,16 @@ interface RootGrant {
   readonly isStructuralOnly: boolean;
   readonly manifestIds: readonly string[];
   /**
-   * The lowercased extensions of the files the manifests name: the only
-   * kinds of file the grant may add.
-   */
+  The lowercased extensions of the files the manifests name: the only
+  kinds of file the grant may add.
+  */
   readonly extensions: ReadonlySet<string>;
   /**
-   * The loop's record, read only where the grant can apply: structural-only,
-   * with exactly ONE open manifest, since a record belongs to one loop. A
-   * closed record is an earlier loop's, so it reads as an empty open one: it
-   * grants nothing and counts nothing. `undefined` means no grant here.
-   */
+  The loop's record, read only where the grant can apply: structural-only,
+  with exactly ONE open manifest, since a record belongs to one loop. A
+  closed record is an earlier loop's, so it reads as an empty open one: it
+  grants nothing and counts nothing. `undefined` means no grant here.
+  */
   readonly record: LoopAdditionsRead | undefined;
 }
 
@@ -328,9 +328,9 @@ function rootGrant(root: string, scope: ManifestScope): RootGrant {
 }
 
 /**
- * The record of the loop now open on manifest `id`; a closed one is past, so
- * it reads as an empty open one.
- */
+The record of the loop now open on manifest `id`; a closed one is past, so
+it reads as an empty open one.
+*/
 export function currentLoopRecord(
   directory: string,
   id: string,
@@ -342,8 +342,8 @@ export function currentLoopRecord(
 }
 
 /**
- * The scope-lock's view across every checkout a hook call touches.
- */
+The scope-lock's view across every checkout a hook call touches.
+*/
 export interface SessionScope {
   /**
   Whether any of the checkouts holds an open fix loop for this session.
@@ -354,18 +354,18 @@ export interface SessionScope {
   */
   readonly ruleIds: readonly string[];
   /**
-   * The one shell line a fixer may run for each open manifest of the caller's
-   * OWN checkout (`roots[0]`), in manifest-id order (#287). A line names its
-   * manifest by a path relative to its checkout, so a line for another root
-   * would be wrong when run from this cwd.
-   */
+  The one shell line a fixer may run for each open manifest of the caller's
+  OWN checkout (`roots[0]`), in manifest-id order (#287). A line names its
+  manifest by a path relative to its checkout, so a line for another root
+  would be wrong when run from this cwd.
+  */
   readonly checkLines: readonly string[];
   /**
-   * The line for each open manifest of EVERY checkout, naming it by its
-   * absolute path (decision 11), which means the same from any cwd. What a
-   * refactorer's pointer prints, and how it runs its check from the parent
-   * checkout while its manifest lives in a nested worktree.
-   */
+  The line for each open manifest of EVERY checkout, naming it by its
+  absolute path (decision 11), which means the same from any cwd. What a
+  refactorer's pointer prints, and how it runs its check from the parent
+  checkout while its manifest lives in a nested worktree.
+  */
   readonly absoluteCheckLines: readonly string[];
   /**
   The add-only grant's view of each checkout with an open loop (#287).
@@ -382,20 +382,20 @@ export interface SessionScope {
 }
 
 /**
- * Collect the session's scope from several repository roots at once.
- *
- * One root is not enough once worktrees nest. Claude Code puts subagent
- * worktrees under `.claude/worktrees/` INSIDE the project, and a fixer a lane
- * agent spawns can run with the parent checkout as its cwd while the manifest
- * it was handed -- and the files it edits -- live in the lane's worktree.
- * Looking only at the cwd's root read that as "no fixer running" and left the
- * fixer unconfined in exactly the place it was working.
- *
- * `roots[0]` is the caller's own checkout and is always readable. Every other
- * root counts only if it holds an open loop for this session: a target path's
- * root is a candidate, never a grant, so a read of some unrelated repository
- * cannot widen the read-lock just by naming a file inside it.
- */
+Collect the session's scope from several repository roots at once.
+
+One root is not enough once worktrees nest. Claude Code puts subagent
+worktrees under `.claude/worktrees/` INSIDE the project, and a fixer a lane
+agent spawns can run with the parent checkout as its cwd while the manifest
+it was handed -- and the files it edits -- live in the lane's worktree.
+Looking only at the cwd's root read that as "no fixer running" and left the
+fixer unconfined in exactly the place it was working.
+
+`roots[0]` is the caller's own checkout and is always readable. Every other
+root counts only if it holds an open loop for this session: a target path's
+root is a candidate, never a grant, so a read of some unrelated repository
+cannot widen the read-lock just by naming a file inside it.
+*/
 export function collectSessionScope(
   roots: readonly string[],
   sessionId: string | undefined,
@@ -435,9 +435,9 @@ export function collectSessionScope(
 }
 
 /**
- * The check lines for `ids`, each naming its manifest by `pathOf`, leaving
- * out an id no line can carry.
- */
+The check lines for `ids`, each naming its manifest by `pathOf`, leaving
+out an id no line can carry.
+*/
 function checkLinesOf(
   ids: readonly string[],
   pathOf: (id: string) => string,
@@ -448,12 +448,12 @@ function checkLinesOf(
 }
 
 /**
- * Read-scope guard (Finding 3 from the dogfooding proof): is `candidate` inside
- * the repo? The fixer may read anything *within* the repo (the manifest, the
- * files it edits, even `node_modules` rule sources — that in-repo exploration is
- * how the thorough tier diagnoses subtle rules), but never *outside* it (e.g.
- * the user's `~/.claude` project memory).
- */
+Read-scope guard (Finding 3 from the dogfooding proof): is `candidate` inside
+the repo? The fixer may read anything *within* the repo (the manifest, the
+files it edits, even `node_modules` rule sources — that in-repo exploration is
+how the thorough tier diagnoses subtle rules), but never *outside* it (e.g.
+the user's `~/.claude` project memory).
+*/
 export function isWithinRepo(repoRoot: string, candidate: string): boolean {
   // `path.relative(root, root)` is '', which already satisfies both clauses
   // below — it starts with neither '..' nor a root — so an explicit

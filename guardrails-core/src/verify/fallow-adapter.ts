@@ -1,54 +1,54 @@
 /**
- * fallow adapter: maps `fallow dupes --format json` and `fallow health
- * --complexity --format json` output into `Violation[]`. The complexity half is
- * documented at its own section below; this header covers dupes.
- *
- * fallow reports duplication as CLONE GROUPS — a set of two or more locations
- * sharing a normalized token sequence. That is the shape the whole analyzer
- * exists for: `eslint-plugin-sonarjs` ships `sonarjs/no-identical-functions`,
- * which reads as copy-paste coverage and is not, because ESLint is per-file. A
- * rule receives one file's AST at a time and holds no cross-file state, so two
- * identical functions in two files are invisible to it (measured both
- * directions — see issue #40).
- *
- * ## Diff scoping, and why it happens here
- *
- * A clone detector needs the WHOLE tree to find a pair, but must only REPORT
- * pairs where at least one side is in the diff — otherwise every commit
- * re-reports every pre-existing clone, which is the problem `--mode=commit`
- * already solves for the other analyzers.
- *
- * fallow implements exactly that in `--changed-since`, and it was measured
- * doing so. We nonetheless scope here rather than pass the flag, for three
- * reasons recorded in the design doc:
- *
- * 1. `verify` has TWO change sets — `changedScope: 'staged'` at the pre-commit
- *    rung, `'branch'` everywhere else. `--changed-since <ref>` can only express
- *    the branch one, so at the commit rung it would report clones the commit
- *    does not touch.
- * 2. The flag makes fallow re-derive the base with its own rules, which can
- *    disagree with `resolveBaseReference`'s `baseBranch` → `origin/baseBranch`
- *    fallback. One source of truth for "what changed" beats one saved filter.
- * 3. It keeps the scoping rule unit-testable without a git repository, and the
- *    invocation config-agnostic (see `runDupes`).
- *
- * A kept group emits a violation for EVERY instance, unchanged sides included.
- * A fixer shown only the changed half of a clone pair has no way to dedupe it.
- *
- * ## What is deliberately not read
- *
- * `stats.duplication_percentage` — fallow's own `--threshold` gate reads it,
- * and it is tempting to wire that to the `warn`/`block` model. It is not a
- * project metric under a diff-scoped run: measured at 71.4% on a two-file
- * fixture, because the denominator is the scoped file set. One violation per
- * clone instance is what the manifest, the recurrence tally and the fixer all
- * want anyway.
- *
- * Every violation is `fixable: false`: deduplication is a judgment — extract
- * when the behaviour should evolve together, leave it when the similarity is
- * accidental — never a silent autofix. fallow emits repo-relative POSIX paths
- * already, so no `path.relative` is applied.
- */
+fallow adapter: maps `fallow dupes --format json` and `fallow health
+--complexity --format json` output into `Violation[]`. The complexity half is
+documented at its own section below; this header covers dupes.
+
+fallow reports duplication as CLONE GROUPS — a set of two or more locations
+sharing a normalized token sequence. That is the shape the whole analyzer
+exists for: `eslint-plugin-sonarjs` ships `sonarjs/no-identical-functions`,
+which reads as copy-paste coverage and is not, because ESLint is per-file. A
+rule receives one file's AST at a time and holds no cross-file state, so two
+identical functions in two files are invisible to it (measured both
+directions — see issue #40).
+
+## Diff scoping, and why it happens here
+
+A clone detector needs the WHOLE tree to find a pair, but must only REPORT
+pairs where at least one side is in the diff — otherwise every commit
+re-reports every pre-existing clone, which is the problem `--mode=commit`
+already solves for the other analyzers.
+
+fallow implements exactly that in `--changed-since`, and it was measured
+doing so. We nonetheless scope here rather than pass the flag, for three
+reasons recorded in the design doc:
+
+1. `verify` has TWO change sets — `changedScope: 'staged'` at the pre-commit
+   rung, `'branch'` everywhere else. `--changed-since <ref>` can only express
+   the branch one, so at the commit rung it would report clones the commit
+   does not touch.
+2. The flag makes fallow re-derive the base with its own rules, which can
+   disagree with `resolveBaseReference`'s `baseBranch` → `origin/baseBranch`
+   fallback. One source of truth for "what changed" beats one saved filter.
+3. It keeps the scoping rule unit-testable without a git repository, and the
+   invocation config-agnostic (see `runDupes`).
+
+A kept group emits a violation for EVERY instance, unchanged sides included.
+A fixer shown only the changed half of a clone pair has no way to dedupe it.
+
+## What is deliberately not read
+
+`stats.duplication_percentage` — fallow's own `--threshold` gate reads it,
+and it is tempting to wire that to the `warn`/`block` model. It is not a
+project metric under a diff-scoped run: measured at 71.4% on a two-file
+fixture, because the denominator is the scoped file set. One violation per
+clone instance is what the manifest, the recurrence tally and the fixer all
+want anyway.
+
+Every violation is `fixable: false`: deduplication is a judgment — extract
+when the behaviour should evolve together, leave it when the similarity is
+accidental — never a silent autofix. fallow emits repo-relative POSIX paths
+already, so no `path.relative` is applied.
+*/
 
 import type {
   CloneGroup as EvidenceGroup,
@@ -60,14 +60,14 @@ import { isRecord } from './report-shape.js';
 import { DUPLICATION_RULE, type Violation } from '../violation.js';
 
 /** fallow's own rule id for a clone group, verbatim from its published
- *  `issue-registry.json`. Pinned by the drift guard in
- *  `test/drift/registry.test.ts` so an upstream rename fails the build rather
- *  than silently routing findings nowhere. */
+`issue-registry.json`. Pinned by the drift guard in
+`test/drift/registry.test.ts` so an upstream rename fails the build rather
+than silently routing findings nowhere. */
 const RULE_ID = DUPLICATION_RULE;
 
 /** Appended to every fallow clone message. Only this detector's groups go
- *  through the gate's clone evidence check (`clone-check.ts`), so the
- *  sentence lives here rather than in the shared `clone-message.ts`. */
+through the gate's clone evidence check (`clone-check.ts`), so the
+sentence lives here rather than in the shared `clone-message.ts`. */
 const RESHAPE_IS_NOT_A_FIX =
   'Editing a copy until the match breaks is not a fix: the gate checks that ' +
   'a copy was removed.';
@@ -92,11 +92,11 @@ function isCloneInstance(value: unknown): value is CloneInstance {
 }
 
 /**
- * A group is usable only when EVERY instance parses. A partially-read group
- * would silently under-report the sites a fixer needs — the failure mode that
- * matters most here, since the whole value of a clone finding is knowing all
- * of its locations.
- */
+A group is usable only when EVERY instance parses. A partially-read group
+would silently under-report the sites a fixer needs — the failure mode that
+matters most here, since the whole value of a clone finding is knowing all
+of its locations.
+*/
 function isCloneGroup(value: unknown): value is CloneGroup {
   return (
     isRecord(value) &&
@@ -114,14 +114,15 @@ Every usable group of a dupes report; `undefined` when stdout is not one.
 */
 function usableGroups(stdout: string): CloneGroup[] | undefined {
   const { parsed } = parseJsonText(stdout);
-  if (!isDupesReport(parsed)) return undefined;
-  return parsed.clone_groups.filter((group) => isCloneGroup(group));
+  return isDupesReport(parsed)
+    ? parsed.clone_groups.filter((group) => isCloneGroup(group))
+    : undefined;
 }
 
 /**
- * One violation per instance, each naming the OTHER sites in its group, in
- * the words every clone detector's findings share (`clone-message.ts`).
- */
+One violation per instance, each naming the OTHER sites in its group, in
+the words every clone detector's findings share (`clone-message.ts`).
+*/
 function toViolations(group: CloneGroup): Violation[] {
   // `line_count` is documented but not depended on: a report that drops it
   // still yields an actionable violation, just without the size.
@@ -141,12 +142,12 @@ function toViolations(group: CloneGroup): Violation[] {
 }
 
 /**
- * Parse a `fallow dupes --format json` report, keeping only clone groups with
- * at least one instance in `changedFiles`.
- *
- * `changedFiles` are repo-relative POSIX paths, matching what fallow emits, so
- * membership is a plain set lookup rather than a path comparison.
- */
+Parse a `fallow dupes --format json` report, keeping only clone groups with
+at least one instance in `changedFiles`.
+
+`changedFiles` are repo-relative POSIX paths, matching what fallow emits, so
+membership is a plain set lookup rather than a path comparison.
+*/
 export function parseFallowDupesJson(
   stdout: string,
   changedFiles: readonly string[],
@@ -160,9 +161,9 @@ export function parseFallowDupesJson(
 }
 
 /**
- * An instance's 1-based, inclusive span: to `end_line`, else across the
- * group's `line_count`, else its start line alone.
- */
+An instance's 1-based, inclusive span: to `end_line`, else across the
+group's `line_count`, else its start line alone.
+*/
 function spanOf(
   instance: CloneInstance,
   lineCount: number | undefined,
@@ -190,12 +191,12 @@ function toEvidenceGroup(group: CloneGroup): EvidenceGroup {
 }
 
 /**
- * Every usable clone group of a `fallow dupes --format json` report, with
- * each instance's span, for the clone record (#287). Not diff-scoped: a
- * group that only left the changed-file set has not gone away. `undefined`
- * when stdout is not a dupes report, because "no report" is not "every group
- * is gone".
- */
+Every usable clone group of a `fallow dupes --format json` report, with
+each instance's span, for the clone record (#287). Not diff-scoped: a
+group that only left the changed-file set has not gone away. `undefined`
+when stdout is not a dupes report, because "no report" is not "every group
+is gone".
+*/
 export function parseFallowCloneGroups(
   stdout: string,
 ): EvidenceGroup[] | undefined {
@@ -226,8 +227,8 @@ export function parseFallowCloneGroups(
  */
 
 /** `exceeded` → rule id, verbatim from fallow's `issue-registry.json` and
- *  pinned by the drift guard. A Map, not an object literal, so an `exceeded`
- *  value that happens to be a prototype key (`constructor`) cannot resolve. */
+pinned by the drift guard. A Map, not an object literal, so an `exceeded`
+value that happens to be a prototype key (`constructor`) cannot resolve. */
 const COMPLEXITY_RULE_IDS: ReadonlyMap<string, string> = new Map([
   ['cyclomatic', 'fallow/high-cyclomatic-complexity'],
   ['cyclomatic_crap', 'fallow/high-cyclomatic-complexity'],
@@ -260,15 +261,15 @@ const FINDING_STRING_FIELDS = ['path', 'name', 'exceeded'] as const;
 const FINDING_NUMBER_FIELDS = ['line', 'cyclomatic', 'cognitive'] as const;
 
 /**
- * The finding guard checks its fields as two lists rather than six inline
- * clauses, for a mutation-testing reason. Inline, `typeof path === 'string'`
- * and `typeof exceeded === 'string'` are EQUIVALENT mutants: a non-string
- * `path` fails the changed-set lookup and a non-string `exceeded` fails the
- * rule-id lookup, so removing either check changes nothing observable. As
- * list entries they share one predicate with `name`, whose check nothing
- * downstream repeats — so every mutant here is killable and none needs a
- * sanctioned exemption.
- */
+The finding guard checks its fields as two lists rather than six inline
+clauses, for a mutation-testing reason. Inline, `typeof path === 'string'`
+and `typeof exceeded === 'string'` are EQUIVALENT mutants: a non-string
+`path` fails the changed-set lookup and a non-string `exceeded` fails the
+rule-id lookup, so removing either check changes nothing observable. As
+list entries they share one predicate with `name`, whose check nothing
+downstream repeats — so every mutant here is killable and none needs a
+sanctioned exemption.
+*/
 function isHealthFinding(value: unknown): value is HealthFinding {
   return (
     isRecord(value) &&
@@ -278,11 +279,11 @@ function isHealthFinding(value: unknown): value is HealthFinding {
 }
 
 /**
- * The thresholds are part of the report's shape, not decoration: the message
- * states them, and a report without them is not one this adapter knows how to
- * read. Rejecting it makes the runner report analyzer-failed on a schema
- * change rather than read it as a clean tree.
- */
+The thresholds are part of the report's shape, not decoration: the message
+states them, and a report without them is not one this adapter knows how to
+read. Rejecting it makes the runner report analyzer-failed on a schema
+change rather than read it as a clean tree.
+*/
 function isHealthReport(value: unknown): value is HealthReport {
   return (
     isRecord(value) &&
@@ -315,15 +316,15 @@ function toComplexityViolation(
 }
 
 /**
- * Parse a `fallow health --complexity --format json` report, keeping only
- * cyclomatic/cognitive findings in `changedFiles`.
- *
- * `isReport` says whether stdout was a health report at all, independent of
- * whether anything survived the filter. fallow exits 1 whenever it has ANY
- * finding — including CRAP-only and out-of-diff ones this drops — so the
- * runner needs "it parsed" rather than "it produced violations" to tell a
- * finding-bearing run from a crash.
- */
+Parse a `fallow health --complexity --format json` report, keeping only
+cyclomatic/cognitive findings in `changedFiles`.
+
+`isReport` says whether stdout was a health report at all, independent of
+whether anything survived the filter. fallow exits 1 whenever it has ANY
+finding — including CRAP-only and out-of-diff ones this drops — so the
+runner needs "it parsed" rather than "it produced violations" to tell a
+finding-bearing run from a crash.
+*/
 export function parseFallowHealthJson(
   stdout: string,
   changedFiles: readonly string[],

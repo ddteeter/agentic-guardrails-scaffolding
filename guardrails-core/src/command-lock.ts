@@ -1,13 +1,13 @@
 /**
- * `guardrails lock [--timeout=<s>] -- <cmd> [args…]` (#201): run any command
- * under the machine-wide gate lock, name it to whoever queues behind it, and
- * log it to the run log as a `kind: lock` row.
- *
- * The lock is the one `mutation-lock.ts` takes around stryker, by the same
- * lockers. What this adds is a holder for anything else: a whole-repo
- * mutation run, a build or a benchmark that takes the lock by hand would
- * otherwise read, to a gate queued behind it, as "another checkout holds it".
- */
+`guardrails lock [--timeout=<s>] -- <cmd> [args…]` (#201): run any command
+under the machine-wide gate lock, name it to whoever queues behind it, and
+log it to the run log as a `kind: lock` row.
+
+The lock is the one `mutation-lock.ts` takes around stryker, by the same
+lockers. What this adds is a holder for anything else: a whole-repo
+mutation run, a build or a benchmark that takes the lock by hand would
+otherwise read, to a gate queued behind it, as "another checkout holds it".
+*/
 import { createHash, randomUUID } from 'node:crypto';
 import { rmSync, statSync } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
@@ -27,7 +27,7 @@ import {
   projectName,
   startRun,
 } from './gate-run-log.js';
-import { type JsonFileResult, readJsonFile } from './json-file.js';
+import { readJsonFile } from './json-file.js';
 import { isRecord } from './is-record.js';
 import { holderPath } from './lock-holder.js';
 import {
@@ -60,9 +60,9 @@ const NO_COMMAND = 'put the command after --: guardrails lock -- <cmd> [args…]
 const TIMEOUT_PREFIX = '--timeout=';
 
 /**
- * The flags before `--`, and the command after it. Nothing after `--` is read
- * as a flag: those are the command's own, `--` included.
- */
+The flags before `--`, and the command after it. Nothing after `--` is read
+as a flag: those are the command's own, `--` included.
+*/
 export function parseLockArguments(rest: readonly string[]): LockArguments {
   const separator = rest.indexOf('--');
   const argv = rest.slice(separator + 1);
@@ -84,10 +84,10 @@ export function parseLockArguments(rest: readonly string[]): LockArguments {
 }
 
 /**
- * How the run log names a command: the basename of its program, and a hash of
- * the whole command line. Never the argument values -- the log is
- * machine-wide, and a command line can carry a token or a home-directory path.
- */
+How the run log names a command: the basename of its program, and a hash of
+the whole command line. Never the argument values -- the log is
+machine-wide, and a command line can carry a token or a home-directory path.
+*/
 export function commandIdentity(argv: readonly string[]): {
   command: string;
   commandHash: string;
@@ -108,20 +108,20 @@ The shim's exit when it could not write the start mark (sysexits'
 const START_MARK_EXIT = 73;
 
 /**
- * The script the locker runs once it holds the lock. It marks the start (the
- * file whose existence tells a real exit 75 from a timeout, and whose mtime is
- * when the lock was taken), writes the holder file -- to a temporary name,
- * then renamed, so a waiter never reads half of it -- and then `exec`s the
- * command, which keeps the pid the holder file names. A holder file that
- * cannot be written costs only its label: the command runs regardless. A
- * start mark that cannot be written stops the run before the command: without
- * it, the command's own exit 75 would read as a lock timeout, so the shim
- * exits `START_MARK_EXIT` instead.
- *
- * `$1` is the start mark, `$2` the holder file, `$3` the holder record up to
- * its `pid`; the command follows. `printf`, not `:`, makes the mark: a failed
- * redirection on a special built-in would end the shell.
- */
+The script the locker runs once it holds the lock. It marks the start (the
+file whose existence tells a real exit 75 from a timeout, and whose mtime is
+when the lock was taken), writes the holder file -- to a temporary name,
+then renamed, so a waiter never reads half of it -- and then `exec`s the
+command, which keeps the pid the holder file names. A holder file that
+cannot be written costs only its label: the command runs regardless. A
+start mark that cannot be written stops the run before the command: without
+it, the command's own exit 75 would read as a lock timeout, so the shim
+exits `START_MARK_EXIT` instead.
+
+`$1` is the start mark, `$2` the holder file, `$3` the holder record up to
+its `pid`; the command follows. `printf`, not `:`, makes the mark: a failed
+redirection on a special built-in would end the shell.
+*/
 const HOLDER_SHIM =
   `{ printf "" > "$1" || exit ${String(START_MARK_EXIT)}; ` +
   String.raw`printf '%s%s,"startedAt":%s000}\n' "$3" "$$" "$(date +%s)" > "$2.$$" && ` +
@@ -137,10 +137,10 @@ interface HolderRecord {
 }
 
 /**
- * `argv` run under the lock by the holder shim: the locker, then `sh -c` with
- * the shim, then the command, each argument its own word -- nothing is
- * re-parsed by a shell.
- */
+`argv` run under the lock by the holder shim: the locker, then `sh -c` with
+the shim, then the command, each argument its own word -- nothing is
+re-parsed by a shell.
+*/
 export function holderShimArgv(input: {
   locker: Locker;
   lockPath: string;
@@ -165,9 +165,9 @@ export function holderShimArgv(input: {
 type LockPart = NonNullable<LockRow['lock']>;
 
 /**
- * How far a `guardrails lock` run has got with the lock, kept up to date as
- * it goes, so a run killed part-way can still be logged with what it knew.
- */
+How far a `guardrails lock` run has got with the lock, kept up to date as
+it goes, so a run killed part-way can still be logged with what it knew.
+*/
 interface LockTracker {
   /**
   When the lock was asked for; absent until then.
@@ -183,10 +183,10 @@ interface LockTracker {
 }
 
 /**
- * The lock part of the row, from when the lock was asked for, taken (the start
- * mark, or never) and given up. The mark is clamped into that span: its mtime
- * is the filesystem's clock, at the filesystem's granularity.
- */
+The lock part of the row, from when the lock was asked for, taken (the start
+mark, or never) and given up. The mark is clamped into that span: its mtime
+is the filesystem's clock, at the filesystem's granularity.
+*/
 function lockPartOf(
   tracker: LockTracker,
   acquiredAt: number | undefined,
@@ -215,19 +215,15 @@ function startMarkTime(file: string): number | undefined {
 }
 
 /**
- * Remove the start mark, and the holder file when this run wrote it -- its
- * token says so. One another run has written since is left alone.
- */
-function cleanUpHolder(
-  lockPath: string,
-  tracker: LockTracker,
-  readJson: (filePath: string) => JsonFileResult = readJsonFile,
-): void {
+Remove the start mark, and the holder file when this run wrote it -- its
+token says so. One another run has written since is left alone.
+*/
+function cleanUpHolder(lockPath: string, tracker: LockTracker): void {
   if (tracker.startedFile !== undefined) {
     removeIfPresent(tracker.startedFile);
   }
   const file = holderPath(lockPath);
-  const { parsed } = readJson(file);
+  const { parsed } = readJsonFile(file);
   if (
     tracker.token !== undefined &&
     isRecord(parsed) &&
@@ -238,9 +234,9 @@ function cleanUpHolder(
 }
 
 /**
- * Remove `file`, which may be gone already: a start mark that was never made,
- * or a holder file another run has replaced since it was read.
- */
+Remove `file`, which may be gone already: a start mark that was never made,
+or a holder file another run has replaced since it was read.
+*/
 function removeIfPresent(file: string): void {
   rmSync(file, { force: true });
 }
@@ -322,14 +318,14 @@ function arrive(tracker: LockTracker, sighting: LockSighting): void {
 }
 
 /**
- * Run `argv` under the machine-wide gate lock, waiting at most `waitSeconds`
- * (0: try once), or report that the wait ran out.
- *
- * As with the gate's own lock, a lock that cannot be taken -- no locker, a
- * lock file that cannot be opened -- RUNS the command unserialized and says
- * so. Unlike the gate's, a command whose program is missing is never re-run:
- * the shim's `exec` exits 127, and that is the answer.
- */
+Run `argv` under the machine-wide gate lock, waiting at most `waitSeconds`
+(0: try once), or report that the wait ran out.
+
+As with the gate's own lock, a lock that cannot be taken -- no locker, a
+lock file that cannot be opened -- RUNS the command unserialized and says
+so. Unlike the gate's, a command whose program is missing is never re-run:
+the shim's `exec` exits 127, and that is the answer.
+*/
 export async function runCommandUnderLock(
   options: CommandLockOptions,
 ): Promise<CommandLockRun> {
@@ -434,10 +430,9 @@ async function runLocked(
     const { holding } = await look();
     return { outcome: 'lock-timeout', holding, lock: part };
   }
-  if (acquiredAt === undefined && result.code === START_MARK_EXIT) {
-    return { outcome: 'no-start-mark', startedFile, lock: part };
-  }
-  return { outcome: 'ran', result, lock: part };
+  return acquiredAt === undefined && result.code === START_MARK_EXIT
+    ? { outcome: 'no-start-mark', startedFile, lock: part }
+    : { outcome: 'ran', result, lock: part };
 }
 
 const LOCK_USAGE =
@@ -501,13 +496,13 @@ const TERMINATION_EXITS: Readonly<Record<TerminationSignal, number>> = {
 };
 
 /**
- * `guardrails lock [--timeout=<s>] -- <cmd> [args…]`: run the command under
- * the gate lock and exit with its code -- 75, with the gate's lock-timeout
- * line, when the wait ran out; 73, naming the file, when the start mark could
- * not be written; 127 for a program that could not start; 2 for a command
- * line it cannot read. One `kind: lock` row goes to the run log,
- * from the signal handler when the run is stopped part-way.
- */
+`guardrails lock [--timeout=<s>] -- <cmd> [args…]`: run the command under
+the gate lock and exit with its code -- 75, with the gate's lock-timeout
+line, when the wait ran out; 73, naming the file, when the start mark could
+not be written; 127 for a program that could not start; 2 for a command
+line it cannot read. One `kind: lock` row goes to the run log,
+from the signal handler when the run is stopped part-way.
+*/
 export async function lockCommand(
   dependencies: LockCommandDependencies,
   rest: readonly string[],

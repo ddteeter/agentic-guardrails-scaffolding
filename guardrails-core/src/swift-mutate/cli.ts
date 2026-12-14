@@ -1,8 +1,8 @@
 /**
- * The runner's command line (GR-15): `swift-mutate --request <file>`, and
- * the three ways a run ends. Also the file operations the runner uses when
- * its caller hands it none.
- */
+The runner's command line (GR-15): `swift-mutate --request <file>`, and
+the three ways a run ends. Also the file operations the runner uses when
+its caller hands it none.
+*/
 
 import {
   appendFileSync,
@@ -35,9 +35,9 @@ export const EXIT_ERROR = 3;
 const FLAG = '--request';
 
 /**
- * The request file the arguments name, as `--request <file>` or
- * `--request=<file>`; `undefined` when they name none.
- */
+The request file the arguments name, as `--request <file>` or
+`--request=<file>`; `undefined` when they name none.
+*/
 export function requestPathIn(args: readonly string[]): string | undefined {
   const at = args.indexOf(FLAG);
   const named =

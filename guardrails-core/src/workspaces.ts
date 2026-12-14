@@ -1,17 +1,17 @@
 /**
- * Which package owns a file, in a monorepo.
- *
- * `Violation.package` and `recurrenceKey`'s `package:ruleId` form have existed
- * since Phase A with nothing to set them, so a rule recurring in one package was
- * diluted across the whole repo. Attribution is per-FILE, which is why it lives
- * here rather than as a single id threaded into each adapter.
- *
- * Both modes are one walk: ancestors of the file, deepest first, stopping at
- * `repoRoot`. Declared mode additionally gates each candidate on the root
- * `workspaces` globs; fallback mode takes the first ancestor with a
- * `package.json`. Everything degrades to `undefined` rather than throwing —
- * attribution is an enrichment and must never fail a gate that would pass.
- */
+Which package owns a file, in a monorepo.
+
+`Violation.package` and `recurrenceKey`'s `package:ruleId` form have existed
+since Phase A with nothing to set them, so a rule recurring in one package was
+diluted across the whole repo. Attribution is per-FILE, which is why it lives
+here rather than as a single id threaded into each adapter.
+
+Both modes are one walk: ancestors of the file, deepest first, stopping at
+`repoRoot`. Declared mode additionally gates each candidate on the root
+`workspaces` globs; fallback mode takes the first ancestor with a
+`package.json`. Everything degrades to `undefined` rather than throwing —
+attribution is an enrichment and must never fail a gate that would pass.
+*/
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -64,20 +64,20 @@ function readWorkspaceGlobs(repoRoot: string): ParsedGlob[] {
 }
 
 /** Repo-relative ancestor directories of `file`, deepest first, excluding the
- *  root itself. Empty when the path escapes `repoRoot`.
- *
- * Both guards below drop a check that is redundant with `path.dirname('.') ===
- * '.'`, not merely hard to observe: `relative === ''` is the only string with
- * `length === 0`, and `path.dirname('')` is also `'.'` — so `relative.length
- * === 0` never distinguishes an outcome the `while` loop's own entry
- * condition doesn't already produce on its own. Likewise, `current === '.'`
- * is one specific case of `current === path.dirname(current)` (since
- * `path.dirname('.') === '.'`), so the fixed-point check alone subsumes it
- * for every possible string, not just the ones this function can reach.
- * Dropped rather than suppressed: a mutation-testing directive here would
- * necessarily also silence the *other*, genuinely-load-bearing mutants
- * Stryker generates for the same compound condition (Stryker's ignore
- * comments match by mutator name and line only, not by sub-expression). */
+ root itself. Empty when the path escapes `repoRoot`.
+
+Both guards below drop a check that is redundant with `path.dirname('.') ===
+'.'`, not merely hard to observe: `relative === ''` is the only string with
+`length === 0`, and `path.dirname('')` is also `'.'` — so `relative.length
+=== 0` never distinguishes an outcome the `while` loop's own entry
+condition doesn't already produce on its own. Likewise, `current === '.'`
+is one specific case of `current === path.dirname(current)` (since
+`path.dirname('.') === '.'`), so the fixed-point check alone subsumes it
+for every possible string, not just the ones this function can reach.
+Dropped rather than suppressed: a mutation-testing directive here would
+necessarily also silence the *other*, genuinely-load-bearing mutants
+Stryker generates for the same compound condition (Stryker's ignore
+comments match by mutator name and line only, not by sub-expression). */
 function ancestorDirectories(repoRoot: string, file: string): string[] {
   const relative = path.relative(repoRoot, path.resolve(repoRoot, file));
   if (relative.startsWith('..')) {
@@ -130,10 +130,10 @@ export function loadWorkspaceResolver(repoRoot: string): PackageResolver {
 }
 
 /**
- * Return `violations` with `package` set where an owning package is known.
- * Mirrors `withGuidance`: preserve-existing, add no key when there is nothing to
- * add, and therefore idempotent — safe to apply in both `runVerify` and the gate.
- */
+Return `violations` with `package` set where an owning package is known.
+Mirrors `withGuidance`: preserve-existing, add no key when there is nothing to
+add, and therefore idempotent — safe to apply in both `runVerify` and the gate.
+*/
 export function withPackages(
   violations: readonly Violation[],
   resolve: PackageResolver,

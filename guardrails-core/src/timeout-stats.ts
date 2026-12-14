@@ -1,13 +1,13 @@
 /**
- * What a rung's timeouts cost, for `guardrails stats` (#236): the part of a
- * run's lock time its timed-out mutants took, and what that time was made of.
- *
- * Read from the run-log rows' `timeoutCost` and `timeoutSettings`, which the
- * progress plugin measured. Nothing observes a worker restart directly --
- * stryker logs one only at debug level -- so the restart is stated as what
- * stryker does after every wall-clock timeout, which
- * `test/drift/stryker-timeout.test.ts` pins against the real tool.
- */
+What a rung's timeouts cost, for `guardrails stats` (#236): the part of a
+run's lock time its timed-out mutants took, and what that time was made of.
+
+Read from the run-log rows' `timeoutCost` and `timeoutSettings`, which the
+progress plugin measured. Nothing observes a worker restart directly --
+stryker logs one only at debug level -- so the restart is stated as what
+stryker does after every wall-clock timeout, which
+`test/drift/stryker-timeout.test.ts` pins against the real tool.
+*/
 import type { TimeoutFile } from './lock-holder.js';
 import type { GateRow } from './run-log.js';
 import { countOccurrences } from './tally.js';
@@ -100,16 +100,16 @@ function overheadOf(runs: readonly MeasuredRun[]): Spent | undefined {
       const { wallClock, budgetMs } = run.timeoutCost;
       return overheadMs === undefined || wallClock === 0
         ? []
-        : [{ ms: overheadMs * wallClock, timeouts: wallClock, budgetMs }];
+        : { ms: overheadMs * wallClock, timeouts: wallClock, budgetMs };
     }),
   );
 }
 
 /**
- * The time a run's wall-clock timeouts took: measured at concurrency 1, and
- * above it estimated as their budget shared by the workers, at most the
- * whole mutating time. `undefined` when the run cannot say.
- */
+The time a run's wall-clock timeouts took: measured at concurrency 1, and
+above it estimated as their budget shared by the workers, at most the
+whole mutating time. `undefined` when the run cannot say.
+*/
 function timeoutTime(
   run: MeasuredRun,
 ): { ms: number; mutatingMs: number; isEstimate: boolean } | undefined {
@@ -156,13 +156,11 @@ function retestOf(runs: readonly MeasuredRun[]): Spent | undefined {
         retestTimedOut === undefined ||
         retestTimedOut <= 0
         ? []
-        : [
-            {
-              ms: retestMutatingMs,
-              timeouts: retestTimedOut,
-              budgetMs: retestBudgetMs,
-            },
-          ];
+        : {
+            ms: retestMutatingMs,
+            timeouts: retestTimedOut,
+            budgetMs: retestBudgetMs,
+          };
     }),
   );
 }
@@ -246,13 +244,10 @@ function budgetLine(
 ): string {
   const average = `    budget per wall-clock timeout: ${duration(summary.budgetMs / summary.wallClock)} on average`;
   const { overhead } = summary;
-  if (overhead === undefined) {
-    return average;
-  }
-  return (
-    `${average}, ${duration(overhead.ms / overhead.timeouts)} ` +
-    `(${percent(overhead.ms, overhead.budgetMs)}) of it the dry run’s overhead`
-  );
+  return overhead === undefined
+    ? average
+    : `${average}, ${duration(overhead.ms / overhead.timeouts)} ` +
+        `(${percent(overhead.ms, overhead.budgetMs)}) of it the dry run’s overhead`;
 }
 
 function shareLine(share: NonNullable<TimeoutSummary['share']>): string {

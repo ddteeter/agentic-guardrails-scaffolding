@@ -1,9 +1,9 @@
 /**
- * Silent mechanical autofix (the PostToolUse class). Each edited file goes to
- * the pack of the stack that owns it, which runs that language's fixer
- * without spending any agent context: `eslint --fix` for TypeScript, and
- * later `swiftformat` then `swiftlint --fix` for Swift.
- */
+Silent mechanical autofix (the PostToolUse class). Each edited file goes to
+the pack of the stack that owns it, which runs that language's fixer
+without spending any agent context: `eslint --fix` for TypeScript, and
+later `swiftformat` then `swiftlint --fix` for Swift.
+*/
 
 import type { Exec } from './exec.js';
 import type { StackConfig, StackPack } from './packs/pack.js';

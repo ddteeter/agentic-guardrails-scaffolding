@@ -83,12 +83,12 @@ function statusOf(
 }
 
 /**
- * True when mutants can be placed in `source`: its brackets balance. When
- * they do not, either it does not compile or it was lexed wrongly, and in
- * both cases a mutant could land anywhere. `generateMutants` makes none of
- * such a source, so a caller that reads "no mutants" as "nothing to catch"
- * must ask this first.
- */
+True when mutants can be placed in `source`: its brackets balance. When
+they do not, either it does not compile or it was lexed wrongly, and in
+both cases a mutant could land anywhere. `generateMutants` makes none of
+such a source, so a caller that reads "no mutants" as "nothing to catch"
+must ask this first.
+*/
 export function canPlaceMutants(source: string): boolean {
   return readDocument(source).isBalanced;
 }

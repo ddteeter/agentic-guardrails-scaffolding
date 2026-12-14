@@ -1,14 +1,14 @@
 /**
- * The Swift mutation runner's entry point (GR-15): a request file in, a
- * report file out, and an exit code that says which of three things
- * happened. This and `request.ts` are the only files the rest of
- * guardrails may import from the runner.
- *
- * The loop: generate the mutants of each requested file; share the files
- * between workers; each worker syncs its sandbox, takes a baseline and
- * runs its mutants; the outcomes become one report and one ledger row.
- * Workers run at once. A run with no mutant to run builds nothing.
- */
+The Swift mutation runner's entry point (GR-15): a request file in, a
+report file out, and an exit code that says which of three things
+happened. This and `request.ts` are the only files the rest of
+guardrails may import from the runner.
+
+The loop: generate the mutants of each requested file; share the files
+between workers; each worker syncs its sandbox, takes a baseline and
+runs its mutants; the outcomes become one report and one ledger row.
+Workers run at once. A run with no mutant to run builds nothing.
+*/
 
 import path from 'node:path';
 
@@ -71,10 +71,10 @@ type RunOutcome =
   Failure | { readonly kind: 'report'; report: MutationReport; row: LedgerRow };
 
 /**
- * The workers that finished, or the failure the run ends with if any
- * worker had one: an error before a failed baseline, since an error says
- * nothing can be trusted.
- */
+The workers that finished, or the failure the run ends with if any
+worker had one: an error before a failed baseline, since an error says
+nothing can be trusted.
+*/
 function settle(results: readonly WorkerResult[]): Done[] | Failure {
   const done: Done[] = [];
   const failures: Failure[] = [];
@@ -106,10 +106,10 @@ function timeoutsIn(ran: readonly Ran[]): number {
 }
 
 /**
- * What running again did, beside what the first run found. Running again
- * replaces a mutant's verdict and keeps the mutant, so a mutant of `after`
- * is known by being the same one as in `before`.
- */
+What running again did, beside what the first run found. Running again
+replaces a mutant's verdict and keeps the mutant, so a mutant of `after`
+is known by being the same one as in `before`.
+*/
 function rerunsOf(
   request: MutationRequest,
   before: readonly Ran[],
@@ -224,9 +224,9 @@ function rerunLines(row: LedgerRow): string[] {
 }
 
 /**
- * Append the run's row to the ledger, if the request names one. A row that
- * cannot be written is said and fails nothing: the report is the verdict.
- */
+Append the run's row to the ledger, if the request names one. A row that
+cannot be written is said and fails nothing: the report is the verdict.
+*/
 function appendRow(
   request: MutationRequest,
   seams: WorkerSeams & Pick<RunSeams, 'log'>,
@@ -297,10 +297,10 @@ async function run(
 }
 
 /**
- * `swift-mutate --request <file>`. Answers the exit code: 0 when a report
- * was written, 2 when the package's baseline failed, 3 for anything else,
- * a thrown error included.
- */
+`swift-mutate --request <file>`. Answers the exit code: 0 when a report
+was written, 2 when the package's baseline failed, 3 for anything else,
+a thrown error included.
+*/
 export async function swiftMutate(
   args: readonly string[],
   seams: RunSeams,

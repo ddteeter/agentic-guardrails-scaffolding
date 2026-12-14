@@ -1,9 +1,9 @@
 /**
- * Diff-scoping helpers. `verify` runs only over the files a turn actually
- * touched, so a Stop-boundary check stays cheap. The changed set is the union
- * of tracked changes since the base branch and untracked files — the agent's
- * edits are typically uncommitted, so a base-only diff would miss them.
- */
+Diff-scoping helpers. `verify` runs only over the files a turn actually
+touched, so a Stop-boundary check stays cheap. The changed set is the union
+of tracked changes since the base branch and untracked files — the agent's
+edits are typically uncommitted, so a base-only diff would miss them.
+*/
 
 import path from 'node:path';
 
@@ -12,24 +12,24 @@ import { unquoteGitPath } from '../git-path.js';
 import { TEST_DIRECTORIES, isConfigFile } from '../packs/typescript-files.js';
 
 /**
- * Resolve the configured base branch to a ref that actually exists, preferring
- * the local branch and falling back to its origin-qualified form.
- *
- * A CI checkout is the reason this is needed. GitHub Actions checks a pull
- * request out as a detached merge ref and populates `refs/remotes/origin/*`
- * without ever creating the base branch LOCALLY, so `git diff main` fails with
- * exit 128 "unknown revision" while `origin/main` resolves. Before this, that
- * failure was silent — no changed files meant every diff-scoped analyzer was
- * skipped and the run read clean — which is exactly the fail-open the
- * exit-code checks closed. Resolving here rather than in each consumer's
- * workflow keeps the fix with the tool: every repo running `verify` in Actions
- * has this problem.
- *
- * An empty `ref` means neither form resolves, which is a real misconfiguration
- * (wrong `baseBranch`, or a clone too shallow to contain it). `spawnFailed`
- * means git itself could not be started — a different failure with a different
- * remedy — reported separately so it never masquerades as a bad base branch.
- */
+Resolve the configured base branch to a ref that actually exists, preferring
+the local branch and falling back to its origin-qualified form.
+
+A CI checkout is the reason this is needed. GitHub Actions checks a pull
+request out as a detached merge ref and populates `refs/remotes/origin/*`
+without ever creating the base branch LOCALLY, so `git diff main` fails with
+exit 128 "unknown revision" while `origin/main` resolves. Before this, that
+failure was silent — no changed files meant every diff-scoped analyzer was
+skipped and the run read clean — which is exactly the fail-open the
+exit-code checks closed. Resolving here rather than in each consumer's
+workflow keeps the fix with the tool: every repo running `verify` in Actions
+has this problem.
+
+An empty `ref` means neither form resolves, which is a real misconfiguration
+(wrong `baseBranch`, or a clone too shallow to contain it). `spawnFailed`
+means git itself could not be started — a different failure with a different
+remedy — reported separately so it never masquerades as a bad base branch.
+*/
 export interface BaseReferenceResolution {
   /**
   The ref to diff against; absent when nothing resolved.
@@ -42,8 +42,8 @@ export interface BaseReferenceResolution {
 }
 
 /** git's "peel to a commit" suffix. Bound to a name because it reads as a
- *  botched template interpolation to `unicorn/no-incorrect-template-string-interpolation`,
- *  and because a reader who does not know gitrevisions(7) needs telling. */
+botched template interpolation to `unicorn/no-incorrect-template-string-interpolation`,
+and because a reader who does not know gitrevisions(7) needs telling. */
 const COMMIT_PEEL = '^{commit}';
 
 export async function resolveBaseReference(
@@ -68,29 +68,29 @@ export async function resolveBaseReference(
 }
 
 /** A full object id, SHA-1 or SHA-256 — the only answer `merge-base` gives
- *  that this accepts. */
+that this accepts. */
 const OBJECT_ID = /^[\da-f]{40}(?:[\da-f]{24})?$/;
 
 /**
- * The commit the branch's change set is measured from (#179): the newest one
- * HEAD shares with the base branch, locally or on `origin`.
- *
- * A diff against the base REF measures from wherever that ref happens to be.
- * When local `main` is behind the commit the branch forked from, the diff holds
- * every upstream change the branch inherited; when it is ahead, every change
- * main gained since reads as the branch's own. Either way the diff-scoped
- * analyzers run over files the branch never touched, and stryker can block on
- * survivors that are not its.
- *
- * Both forms of the base are passed to one `merge-base`, which reads the second
- * and later commits as one hypothetical merge of them: the answer is the
- * newest commit HEAD shares with EITHER, so a local `main` that never pulled
- * cannot pull the base back behind `origin/main`'s fork point.
- *
- * Anything but an object id falls back to the resolved ref — a shallow clone
- * with no common history, a killed or failed `merge-base` — which is what the
- * gate measured from before this, never something narrower.
- */
+The commit the branch's change set is measured from (#179): the newest one
+HEAD shares with the base branch, locally or on `origin`.
+
+A diff against the base REF measures from wherever that ref happens to be.
+When local `main` is behind the commit the branch forked from, the diff holds
+every upstream change the branch inherited; when it is ahead, every change
+main gained since reads as the branch's own. Either way the diff-scoped
+analyzers run over files the branch never touched, and stryker can block on
+survivors that are not its.
+
+Both forms of the base are passed to one `merge-base`, which reads the second
+and later commits as one hypothetical merge of them: the answer is the
+newest commit HEAD shares with EITHER, so a local `main` that never pulled
+cannot pull the base back behind `origin/main`'s fork point.
+
+Anything but an object id falls back to the resolved ref — a shallow clone
+with no common history, a killed or failed `merge-base` — which is what the
+gate measured from before this, never something narrower.
+*/
 export async function resolveDiffBase(
   exec: Exec,
   repoRoot: string,
@@ -144,21 +144,21 @@ export function parseFileList(stdout: string): string[] {
 }
 
 /**
- * True for a path inside an installed dependency tree, at any depth.
- *
- * `node_modules` is untracked but only ignored if the consumer's `.gitignore`
- * says so, and `init` writes that file from scratch on a greenfield repo — so
- * the changed set can legitimately arrive carrying every installed file.
- * Measured on a bare `npm init` adoption: 12,669 of 12,699 untracked paths were
- * dependencies, and eslint died walking up from one of them into
- * `node_modules/fast-uri/eslint.config.js`, reporting `analyzer-failed` on
- * every turn instead of linting.
- *
- * Filtering here rather than only seeding the `.gitignore` line is the same
- * two-layer answer nested worktrees get: the seed covers the common case, and
- * this covers a consumer who edits the seed back out. Matched as a whole path
- * SEGMENT — a `src/node_modules_shim/` directory is the repo's own code.
- */
+True for a path inside an installed dependency tree, at any depth.
+
+`node_modules` is untracked but only ignored if the consumer's `.gitignore`
+says so, and `init` writes that file from scratch on a greenfield repo — so
+the changed set can legitimately arrive carrying every installed file.
+Measured on a bare `npm init` adoption: 12,669 of 12,699 untracked paths were
+dependencies, and eslint died walking up from one of them into
+`node_modules/fast-uri/eslint.config.js`, reporting `analyzer-failed` on
+every turn instead of linting.
+
+Filtering here rather than only seeding the `.gitignore` line is the same
+two-layer answer nested worktrees get: the seed covers the common case, and
+this covers a consumer who edits the seed back out. Matched as a whole path
+SEGMENT — a `src/node_modules_shim/` directory is the repo's own code.
+*/
 export function isDependencyPath(file: string): boolean {
   return file.split('/').includes('node_modules');
 }
@@ -173,12 +173,12 @@ export function mergeChangedFiles(
 }
 
 /**
- * A file that declares tests of its own: `*.test.*` / `*.spec.*`, in any
- * JavaScript or TypeScript flavour. Narrower than `isTestFile`, which also
- * counts every helper under a test directory — the distinction the
- * incremental-cache rewriter needs, because only a spec file can be the file a
- * killing test sits in.
- */
+A file that declares tests of its own: `*.test.*` / `*.spec.*`, in any
+JavaScript or TypeScript flavour. Narrower than `isTestFile`, which also
+counts every helper under a test directory — the distinction the
+incremental-cache rewriter needs, because only a spec file can be the file a
+killing test sits in.
+*/
 export function isTestSpecFile(file: string): boolean {
   return /\.(test|spec)\.[cm]?[jt]sx?$/.test(file);
 }
@@ -195,9 +195,9 @@ const TEST_SUPPORT_DIRECTORIES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A base name read as WORDS (split on separators and on camelCase humps), so
- * `contest.ts` holds no `test` and `setupTests.ts` holds `setup`.
- */
+A base name read as WORDS (split on separators and on camelCase humps), so
+`contest.ts` holds no `test` and `setupTests.ts` holds `setup`.
+*/
 function nameWords(name: string): string[] {
   return name
     .split(/[^A-Za-z]|(?<=[a-z])(?=[A-Z])/)
@@ -205,20 +205,20 @@ function nameWords(name: string): string[] {
 }
 
 /**
- * Does a base name read as a setup file — `vitest.setup.ts`,
- * `setupTests.ts`, `test/setup.ts`?
- */
+Does a base name read as a setup file — `vitest.setup.ts`,
+`setupTests.ts`, `test/setup.ts`?
+*/
 function isSetupName(name: string): boolean {
   return nameWords(name).includes('setup');
 }
 
 /**
- * Does a base name read as a setup file or a test-utility module —
- * `vitest.setup.ts`, `setupTests.ts`, `test-utils.ts`, `testHelpers.ts`?
- *
- * Deliberately broad: a false positive costs one cold mutation run, a false
- * negative keeps a verdict nothing re-checked.
- */
+Does a base name read as a setup file or a test-utility module —
+`vitest.setup.ts`, `setupTests.ts`, `test-utils.ts`, `testHelpers.ts`?
+
+Deliberately broad: a false positive costs one cold mutation run, a false
+negative keeps a verdict nothing re-checked.
+*/
 function isTestSupportName(name: string): boolean {
   const words = nameWords(name);
   return (
@@ -238,14 +238,14 @@ const TEST_UTILITY_WORDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Code the suite runs that is not itself a test: a helper or fixture under a
- * test directory, a manual mock, a snapshot, a setup file, a `test-utils`
- * module, or a tool config (`vitest.config.ts`) the runner reads.
- *
- * A change to one can weaken a test without touching that test's file, which
- * is the one thing the incremental-cache rewriter's targeted rule checks — so
- * a change here discards the whole cache instead.
- */
+Code the suite runs that is not itself a test: a helper or fixture under a
+test directory, a manual mock, a snapshot, a setup file, a `test-utils`
+module, or a tool config (`vitest.config.ts`) the runner reads.
+
+A change to one can weaken a test without touching that test's file, which
+is the one thing the incremental-cache rewriter's targeted rule checks — so
+a change here discards the whole cache instead.
+*/
 export function isTestSupportFile(file: string): boolean {
   if (isTestSpecFile(file)) {
     return false;
@@ -263,27 +263,27 @@ export function isTestSupportFile(file: string): boolean {
 }
 
 /**
- * Directories whose contents reach a test without the test importing them: a
- * manual mock is substituted by the runner, a snapshot is read by
- * `toMatchSnapshot`.
- */
+Directories whose contents reach a test without the test importing them: a
+manual mock is substituted by the runner, a snapshot is read by
+`toMatchSnapshot`.
+*/
 const WIRED_DIRECTORIES: ReadonlySet<string> = new Set([
   '__mocks__',
   '__snapshots__',
 ]);
 
 /**
- * A test-support file that reaches tests some way no import graph shows, so
- * the tests it affects cannot be traced (#197): a setup file or config the
- * runner loads for every test, a manual mock or snapshot it substitutes, or a
- * file that is not JavaScript or TypeScript at all — a `fixtures/*.json` a test
- * reads as data.
- *
- * A change to one still discards the whole cache under every invalidation
- * rule. Every other test-support file — a helper, a fixture module, a
- * `test-utils` — reaches a test only through an import, and under `targeted`
- * costs only the verdicts of the tests that import it.
- */
+A test-support file that reaches tests some way no import graph shows, so
+the tests it affects cannot be traced (#197): a setup file or config the
+runner loads for every test, a manual mock or snapshot it substitutes, or a
+file that is not JavaScript or TypeScript at all — a `fixtures/*.json` a test
+reads as data.
+
+A change to one still discards the whole cache under every invalidation
+rule. Every other test-support file — a helper, a fixture module, a
+`test-utils` — reaches a test only through an import, and under `targeted`
+costs only the verdicts of the tests that import it.
+*/
 export function isWiredToEveryTest(file: string): boolean {
   const segments = file.split(/[/\\]/);
   const name = segments.at(-1) ?? '';
@@ -300,20 +300,20 @@ export function isWiredToEveryTest(file: string): boolean {
 const WORKTREE_PREFIX = 'worktree ';
 
 /**
- * Repo-relative POSIX prefixes for every git worktree checked out INSIDE
- * `repoRoot`.
- *
- * A nested worktree is untracked but NOT ignored, so whole-graph analyzers
- * (knip, dependency-cruiser) walk into it and report a second checkout of the
- * repository as if it were part of this one. Claude Code creates worktrees
- * under `.claude/worktrees/` by default, so the recommended workflow produces
- * this state; measured here, it was 661 phantom violations and a commit gate
- * that refused every commit.
- *
- * Parsing is separated from running git so the record-shape rules — the first
- * record is always the main checkout, `HEAD`/`branch`/`locked` lines are noise
- * — are provable without a repository.
- */
+Repo-relative POSIX prefixes for every git worktree checked out INSIDE
+`repoRoot`.
+
+A nested worktree is untracked but NOT ignored, so whole-graph analyzers
+(knip, dependency-cruiser) walk into it and report a second checkout of the
+repository as if it were part of this one. Claude Code creates worktrees
+under `.claude/worktrees/` by default, so the recommended workflow produces
+this state; measured here, it was 661 phantom violations and a commit gate
+that refused every commit.
+
+Parsing is separated from running git so the record-shape rules — the first
+record is always the main checkout, `HEAD`/`branch`/`locked` lines are noise
+— are provable without a repository.
+*/
 export function parseNestedWorktrees(
   stdout: string,
   repoRoot: string,
@@ -350,11 +350,11 @@ export function parseNestedWorktrees(
 }
 
 /**
- * Is this repo-relative file inside one of `prefixes`?
- *
- * The `/` in the second test is load-bearing: without it, a worktree named
- * `feature` would also swallow a sibling directory named `feature-old`.
- */
+Is this repo-relative file inside one of `prefixes`?
+
+The `/` in the second test is load-bearing: without it, a worktree named
+`feature` would also swallow a sibling directory named `feature-old`.
+*/
 export function isInsideNestedWorktree(
   file: string,
   prefixes: readonly string[],
@@ -365,13 +365,13 @@ export function isInsideNestedWorktree(
 }
 
 /**
- * Nested worktrees for `repoRoot`, or none if git cannot answer.
- *
- * Degrading to `[]` is the STRICT choice here, not a fail-open: this list only
- * ever removes violations, so filtering nothing leaves the gate exactly as
- * strict as it is today. A genuinely missing git is already reported by
- * `changedTypeScriptFiles`, so this must not report it a second time.
- */
+Nested worktrees for `repoRoot`, or none if git cannot answer.
+
+Degrading to `[]` is the STRICT choice here, not a fail-open: this list only
+ever removes violations, so filtering nothing leaves the gate exactly as
+strict as it is today. A genuinely missing git is already reported by
+`changedTypeScriptFiles`, so this must not report it a second time.
+*/
 export async function nestedWorktreePaths(
   exec: Exec,
   repoRoot: string,
@@ -379,8 +379,7 @@ export async function nestedWorktreePaths(
   const result = await exec('git', ['worktree', 'list', '--porcelain'], {
     cwd: repoRoot,
   });
-  if (result.spawnFailed === true || result.code !== 0) {
-    return [];
-  }
-  return parseNestedWorktrees(result.stdout, repoRoot);
+  return result.spawnFailed === true || result.code !== 0
+    ? []
+    : parseNestedWorktrees(result.stdout, repoRoot);
 }

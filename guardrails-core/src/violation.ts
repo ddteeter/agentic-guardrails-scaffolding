@@ -1,11 +1,11 @@
 /**
- * The normalized violation contract — the linchpin of the guardrail system.
- *
- * Every check, in every language, funnels into this one schema so that
- * rule-ID tallying is deterministic and language-agnostic. Adapters
- * (eslint, tsc, knip, pmd, pitest, ...) are responsible for mapping their
- * native output into `Violation[]`.
- */
+The normalized violation contract — the linchpin of the guardrail system.
+
+Every check, in every language, funnels into this one schema so that
+rule-ID tallying is deterministic and language-agnostic. Adapters
+(eslint, tsc, knip, pmd, pitest, ...) are responsible for mapping their
+native output into `Violation[]`.
+*/
 
 import type { StackPackId } from './packs/pack.js';
 
@@ -15,19 +15,19 @@ A violation is either a hard failure (`error`) or advisory (`warn`).
 export type Severity = 'error' | 'warn';
 
 /**
- * What a run adds to each violation in a repository that configures
- * `stacks`. Its own interface rather than one more optional member of
- * `Violation`: with a fifth optional member the `dupes` analyzer read
- * `Violation` and the unrelated `HookInput` as a 71-line clone of each
- * other (two interfaces whose member lists rhyme), and the stamp is a
- * separate fact from the contract an adapter fills in anyway.
- */
+What a run adds to each violation in a repository that configures
+`stacks`. Its own interface rather than one more optional member of
+`Violation`: with a fifth optional member the `dupes` analyzer read
+`Violation` and the unrelated `HookInput` as a 71-line clone of each
+other (two interfaces whose member lists rhyme), and the stamp is a
+separate fact from the contract an adapter fills in anyway.
+*/
 interface StackStamp {
   /**
-   * The pack whose analyzer produced this (`typescript`, `swift`). Absent
-   * in a repository with no `stacks` key, which therefore reads exactly the
-   * violations it always has.
-   */
+  The pack whose analyzer produced this (`typescript`, `swift`). Absent
+  in a repository with no `stacks` key, which therefore reads exactly the
+  violations it always has.
+  */
   stack?: StackPackId;
 }
 
@@ -59,69 +59,69 @@ export interface Violation extends StackStamp {
   */
   package?: string;
   /**
-   * Repo-relative paths of the test files that import this violation's file,
-   * when any do.
-   *
-   * Carried ON the violation for the same reason `guidance` is: the manifest
-   * is the one channel every runtime shares, and a fixer that must strengthen
-   * a test has to find it first. Two recorded fixer runs failed at exactly
-   * that step — one guessing filenames that did not exist, one paging a
-   * 4000-line file by eye (plan.md, "fixer-loop hardening").
-   *
-   * Absent when nothing imports the file, and absent on a violation that is
-   * already in a test file.
-   */
+  Repo-relative paths of the test files that import this violation's file,
+  when any do.
+  
+  Carried ON the violation for the same reason `guidance` is: the manifest
+  is the one channel every runtime shares, and a fixer that must strengthen
+  a test has to find it first. Two recorded fixer runs failed at exactly
+  that step — one guessing filenames that did not exist, one paging a
+  4000-line file by eye (plan.md, "fixer-loop hardening").
+  
+  Absent when nothing imports the file, and absent on a violation that is
+  already in a test file.
+  */
   relatedTests?: readonly string[];
   /**
-   * Repo-relative path to guidance for this violation class, when one exists.
-   * Carried ON the violation so it survives into the manifest the fixer reads —
-   * that is the only channel every runtime shares. Instruction files, skills and
-   * index docs are all per-surface and cooperative; this is neither.
-   */
+  Repo-relative path to guidance for this violation class, when one exists.
+  Carried ON the violation so it survives into the manifest the fixer reads —
+  that is the only channel every runtime shares. Instruction files, skills and
+  index docs are all per-surface and cooperative; this is neither.
+  */
   guidance?: string;
 }
 
 /**
- * Rule id the gate raises for a suppression the fix loop ADDED — the one
- * violation class whose resolution may legitimately be a config grant rather
- * than a code change.
- *
- * Named here, in the shared contract module, rather than spelled as a literal
- * at each end: the gate emits it and `guardrails sanction` selects on it to
- * derive the grant entry, so the two must not be able to drift apart.
- */
+Rule id the gate raises for a suppression the fix loop ADDED — the one
+violation class whose resolution may legitimately be a config grant rather
+than a code change.
+
+Named here, in the shared contract module, rather than spelled as a literal
+at each end: the gate emits it and `guardrails sanction` selects on it to
+derive the grant entry, so the two must not be able to drift apart.
+*/
 export const ADDED_SUPPRESSION_RULE = 'guardrails/added-suppression';
 
 /**
- * Rule id the gate raises when a clone group it blocked on stopped being
- * reported while every copy is still there (#287): one copy was edited until
- * the match broke. Named here because the gate raises it and routes on it,
- * and the guidance index maps it, so the spellings must not drift apart.
- */
+Rule id the gate raises when a clone group it blocked on stopped being
+reported while every copy is still there (#287): one copy was edited until
+the match broke. Named here because the gate raises it and routes on it,
+and the guidance index maps it, so the spellings must not drift apart.
+*/
 export const CLONE_RESHAPED_RULE = 'guardrails/clone-reshaped';
 
 /**
- * Rule id of the advisory a rung raises for a changed file it did NOT mutate
- * because the machine-wide mutation lock was busy. `verify` emits it and the
- * commit gate counts it to say what was left unmeasured (#229), so it is named
- * once here for the same reason `ADDED_SUPPRESSION_RULE` is.
- */
+Rule id of the advisory a rung raises for a changed file it did NOT mutate
+because the machine-wide mutation lock was busy. `verify` emits it and the
+commit gate counts it to say what was left unmeasured (#229), so it is named
+once here for the same reason `ADDED_SUPPRESSION_RULE` is.
+*/
 export const MUTATION_DEFERRED_RULE = 'guardrails/mutation-deferred';
 
 /**
- * Rule id of a duplication finding: fallow's own id for a clone group, which
- * the `dupes` analyzer emits verbatim. Named here because the gate's pointer
- * reads it too -- a duplication fix is the one that can need a file the fixer
- * may not create -- and the two must not drift apart.
- */
+Rule id of a duplication finding: fallow's own id for a clone group, which
+the `dupes` analyzer emits verbatim. Named here because the gate's pointer
+reads it too -- a duplication fix is the one that can need a file the fixer
+may not create -- and the two must not drift apart.
+*/
 export const DUPLICATION_RULE = 'fallow/code-duplication';
 
 /**
- * Rule id of a staged file whose content on disk is not what is staged.
- * `verify` raises it at the commit rung and the commit pointers read it: it is
- * about the index, which no fixer can touch, so a block for it alone must not
- * send the agent to one.
- */
+Rule id of a staged file whose content on disk is not what is staged.
+`verify` raises it at the commit rung and the commit pointers read it: it is
+about the index, which no fixer can touch, so a block for it alone must not
+send the agent to one.
+*/
 export const STAGED_DIFFERS_RULE = 'guardrails/staged-differs';
 
 const SEVERITIES = new Set<Severity>(['error', 'warn']);
@@ -138,7 +138,7 @@ function isNonEmptyString(value: unknown): boolean {
 }
 
 /** The always-present string fields. `ruleId`/`file` must also be non-empty —
- *  an empty id would collapse distinct rules into one recurrence bucket. */
+an empty id would collapse distinct rules into one recurrence bucket. */
 function hasRequiredFields(v: Record<string, unknown>): boolean {
   return (
     isNonEmptyString(v.ruleId) &&
@@ -187,12 +187,12 @@ export function isViolation(value: unknown): value is Violation {
 `verify` exits non-zero when any error-severity violation exists.
 */
 /**
- * Fill one optional key on every violation that lacks it, from `derive`.
- * Violations that already carry the key are left alone, and one whose derived
- * value is `undefined` gets no key at all: absent means "not computed", which
- * is not the same claim as an empty value. Idempotent by construction, so it
- * is safe to apply at every layer that attributes violations.
- */
+Fill one optional key on every violation that lacks it, from `derive`.
+Violations that already carry the key are left alone, and one whose derived
+value is `undefined` gets no key at all: absent means "not computed", which
+is not the same claim as an empty value. Idempotent by construction, so it
+is safe to apply at every layer that attributes violations.
+*/
 export function withDerived(
   violations: readonly Violation[],
   key: 'guidance' | 'package',
@@ -212,10 +212,10 @@ export function hasErrors(violations: readonly Violation[]): boolean {
 }
 
 /**
- * The violations that BLOCK: the error-severity ones. A warning is printed
- * for whoever is reading, and is neither counted in a block's pointer nor
- * written to the manifest a fixer is handed -- there is nothing in it to fix.
- */
+The violations that BLOCK: the error-severity ones. A warning is printed
+for whoever is reading, and is neither counted in a block's pointer nor
+written to the manifest a fixer is handed -- there is nothing in it to fix.
+*/
 export function blockingViolations(
   violations: readonly Violation[],
 ): Violation[] {
@@ -223,10 +223,10 @@ export function blockingViolations(
 }
 
 /**
- * The violations that do NOT block: the advisories. Printed where there is a
- * terminal to print them to; where there is only a pointer, counted in it, so
- * that a warning set aside from the manifest is not set aside from view.
- */
+The violations that do NOT block: the advisories. Printed where there is a
+terminal to print them to; where there is only a pointer, counted in it, so
+that a warning set aside from the manifest is not set aside from view.
+*/
 export function advisoryViolations(
   violations: readonly Violation[],
 ): Violation[] {
@@ -234,10 +234,10 @@ export function advisoryViolations(
 }
 
 /**
- * Recurrence memory keys on `package:ruleId` in workspace layouts so a
- * recurring mistake in one package isn't diluted across the repo; on the
- * bare `ruleId` in single-repo layouts.
- */
+Recurrence memory keys on `package:ruleId` in workspace layouts so a
+recurring mistake in one package isn't diluted across the repo; on the
+bare `ruleId` in single-repo layouts.
+*/
 export function recurrenceKey(violation: Violation): string {
   return violation.package === undefined
     ? violation.ruleId

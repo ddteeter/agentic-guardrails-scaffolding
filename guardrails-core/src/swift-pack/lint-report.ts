@@ -1,9 +1,9 @@
 /**
- * The report SwiftLint and SwiftFormat share: a JSON array of
- * `{ file, line, reason, rule_id }` objects with absolute paths (SwiftLint
- * adds a severity). One walk for both: parse, keep what has the shape, make
- * each path repository-relative and drop what is outside the repository.
- */
+The report SwiftLint and SwiftFormat share: a JSON array of
+`{ file, line, reason, rule_id }` objects with absolute paths (SwiftLint
+adds a severity). One walk for both: parse, keep what has the shape, make
+each path repository-relative and drop what is outside the repository.
+*/
 
 import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
@@ -52,19 +52,16 @@ export function parseLintReport<Finding extends LintFinding>(
   );
   return findings.flatMap((finding) => {
     const file = repoPathOf(finding.file, roots);
-    if (file === undefined) {
-      return [];
-    }
-    return [
-      {
-        ruleId: `${spec.tool}/${finding.rule_id}`,
-        file,
-        line: finding.line,
-        message: finding.reason,
-        severity: spec.severityOf(finding),
-        fixable: spec.fixable,
-        tool: spec.tool,
-      },
-    ];
+    return file === undefined
+      ? []
+      : {
+          ruleId: `${spec.tool}/${finding.rule_id}`,
+          file,
+          line: finding.line,
+          message: finding.reason,
+          severity: spec.severityOf(finding),
+          fixable: spec.fixable,
+          tool: spec.tool,
+        };
   });
 }

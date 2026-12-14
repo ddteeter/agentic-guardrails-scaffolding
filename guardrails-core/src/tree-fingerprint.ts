@@ -1,25 +1,25 @@
 /**
- * A content fingerprint of the working tree, so the Stop gate can tell "nothing
- * changed since the last clean verify" without running verify (F5 in the
- * 2026-10-09 worktree plan).
- *
- * The Stop gate runs at the end of EVERY turn, including the many turns that
- * edit nothing: an orchestrating session in the dialed.run adoption ran it
- * about 750 times at a median of 26 seconds, and 583 of the 586 decisions it
- * logged were clean.
- *
- * The fingerprint is the tree git WOULD commit if everything were staged:
- * tracked edits, untracked files, and nothing `.gitignore` excludes -- exactly
- * the set the Stop gate verifies. It is built in a throwaway copy of the index
- * (`GIT_INDEX_FILE`), so the real index -- what the developer has staged -- is
- * never touched. `git add` does write loose blobs into the object store; that
- * is the same footprint as `git stash create`, and `git gc` collects them.
- *
- * The merge-base is part of the key because the gate's changed set is a diff
- * against it, and the package version because a new guardrails-core can find
- * what an old one did not. Any failure yields `undefined`, which means "no
- * cache": the gate then runs verify, as it always did.
- */
+A content fingerprint of the working tree, so the Stop gate can tell "nothing
+changed since the last clean verify" without running verify (F5 in the
+2026-10-09 worktree plan).
+
+The Stop gate runs at the end of EVERY turn, including the many turns that
+edit nothing: an orchestrating session in the dialed.run adoption ran it
+about 750 times at a median of 26 seconds, and 583 of the 586 decisions it
+logged were clean.
+
+The fingerprint is the tree git WOULD commit if everything were staged:
+tracked edits, untracked files, and nothing `.gitignore` excludes -- exactly
+the set the Stop gate verifies. It is built in a throwaway copy of the index
+(`GIT_INDEX_FILE`), so the real index -- what the developer has staged -- is
+never touched. `git add` does write loose blobs into the object store; that
+is the same footprint as `git stash create`, and `git gc` collects them.
+
+The merge-base is part of the key because the gate's changed set is a diff
+against it, and the package version because a new guardrails-core can find
+what an old one did not. Any failure yields `undefined`, which means "no
+cache": the gate then runs verify, as it always did.
+*/
 
 import {
   copyFileSync,
@@ -37,11 +37,11 @@ import { packageVersion } from './package-root.js';
 import { resolveBaseReference } from './verify/git.js';
 
 /**
- * `environment` minus every `GIT_*` variable. A hook process can inherit
- * `GIT_DIR`/`GIT_INDEX_FILE` from git itself, which would point git -- run
- * here, or by a command a hook runs -- at whatever repository invoked the
- * hook rather than at the one it is working in.
- */
+`environment` minus every `GIT_*` variable. A hook process can inherit
+`GIT_DIR`/`GIT_INDEX_FILE` from git itself, which would point git -- run
+here, or by a command a hook runs -- at whatever repository invoked the
+hook rather than at the one it is working in.
+*/
 export function withoutGitVariables(
   environment: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
@@ -58,11 +58,11 @@ function cleanEnvironment(): NodeJS.ProcessEnv {
 }
 
 /**
- * Build the tree git WOULD commit in a private copy of the index, then hand
- * its id, and the environment that points git at that index, to `then`.
- * `undefined` when the tree could not be built. The copy is removed after
- * `then` settles.
- */
+Build the tree git WOULD commit in a private copy of the index, then hand
+its id, and the environment that points git at that index, to `then`.
+`undefined` when the tree could not be built. The copy is removed after
+`then` settles.
+*/
 async function withWorkingTree(
   exec: Exec,
   repoRoot: string,
@@ -109,19 +109,18 @@ async function withWorkingTree(
       env: environment,
     });
     const treeId = tree.stdout.trim();
-    if (treeId === '' || added.code !== 0 || tree.code !== 0) {
-      return undefined;
-    }
-    return await then(treeId, environment);
+    return treeId === '' || added.code !== 0 || tree.code !== 0
+      ? undefined
+      : await then(treeId, environment);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
 /**
- * The tree, the merge-base with `baseBranch`, and the package version: the
- * key for a check whose scope is the diff against the base (see the header).
- */
+The tree, the merge-base with `baseBranch`, and the package version: the
+key for a check whose scope is the diff against the base (see the header).
+*/
 export async function treeFingerprint(
   exec: Exec,
   repoRoot: string,
@@ -137,12 +136,12 @@ export async function treeFingerprint(
 }
 
 /**
- * The id of the tree git WOULD commit, with no base in it (#263): the key for
- * a check that reads the working tree alone, whose verdict cannot change when
- * the base branch moves. A lagging local `main` that fast-forwards past the
- * branch's fork point moves the merge-base, and so `treeFingerprint`, while
- * this stays put.
- */
+The id of the tree git WOULD commit, with no base in it (#263): the key for
+a check that reads the working tree alone, whose verdict cannot change when
+the base branch moves. A lagging local `main` that fast-forwards past the
+branch's fork point moves the merge-base, and so `treeFingerprint`, while
+this stays put.
+*/
 export async function workingTreeId(
   exec: Exec,
   repoRoot: string,
@@ -151,11 +150,11 @@ export async function workingTreeId(
 }
 
 /**
- * The tree fingerprint taken against the RESOLVED base ref (`origin/main` in a
- * checkout with no local `main`), with that ref. `undefined` when the tree
- * could not be fingerprinted, which means "no memo". The push gate's pass
- * memo; the preflight record keys on `workingTreeId` instead (#263).
- */
+The tree fingerprint taken against the RESOLVED base ref (`origin/main` in a
+checkout with no local `main`), with that ref. `undefined` when the tree
+could not be fingerprinted, which means "no memo". The push gate's pass
+memo; the preflight record keys on `workingTreeId` instead (#263).
+*/
 export async function fingerprintAgainstBase(
   exec: Exec,
   repoRoot: string,

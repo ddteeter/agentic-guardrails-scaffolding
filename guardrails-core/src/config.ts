@@ -1,9 +1,9 @@
 /**
- * Per-repo policy (`guardrails.config.json`, §3.3/§10.3). Records the choices
- * that let the solo→team transition be a config flip, not a rewrite. Every
- * field has a safe default so a missing or partial file still yields a working
- * config; unknown or wrongly-typed values are ignored defensively.
- */
+Per-repo policy (`guardrails.config.json`, §3.3/§10.3). Records the choices
+that let the solo→team transition be a config flip, not a rewrite. Every
+field has a safe default so a missing or partial file still yields a working
+config; unknown or wrongly-typed values are ignored defensively.
+*/
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -56,21 +56,21 @@ export interface SanctionedSuppression {
 }
 
 /**
- * One reviewed exemption covering a whole FILE and one suppression kind, for
- * generated code (#39). Deliberately narrower in config surface than
- * `SanctionedSuppression` and broader in effect:
- *
- * - no `count`, because a generated file's occurrence count changes on every
- *   regeneration and `sanctionCountDrift` would fail the build each time. That
- *   churn is the defect this exists to remove.
- * - no suppression TEXT, because a generator that changes its cast shape
- *   across versions would silently invalidate a text-pinned grant.
- * - an exact `path`, never a glob: a glob can start covering a hand-written
- *   file added later, widening the grant with nobody re-reviewing it.
- *
- * Its only safeguard is review, which is why `reason` matters more here than on
- * a keyed grant, not less.
- */
+One reviewed exemption covering a whole FILE and one suppression kind, for
+generated code (#39). Deliberately narrower in config surface than
+`SanctionedSuppression` and broader in effect:
+
+- no `count`, because a generated file's occurrence count changes on every
+  regeneration and `sanctionCountDrift` would fail the build each time. That
+  churn is the defect this exists to remove.
+- no suppression TEXT, because a generator that changes its cast shape
+  across versions would silently invalidate a text-pinned grant.
+- an exact `path`, never a glob: a glob can start covering a hand-written
+  file added later, widening the grant with nobody re-reviewing it.
+
+Its only safeguard is review, which is why `reason` matters more here than on
+a keyed grant, not less.
+*/
 export interface SanctionedFile {
   /**
   Exact repo-relative, POSIX-separated path, as `AuditFinding.file` carries it.
@@ -87,12 +87,12 @@ export interface SanctionedFile {
 }
 
 /**
- * Outcome of parsing a `sanctionedSuppressions` array: the entries that
- * validated, and a human-readable reason for each that did not. Splitting the
- * result (rather than silently dropping malformed entries, as the gate's
- * `valid`-only consumers must) lets the CI sanctions check surface mistakes
- * instead of hiding them.
- */
+Outcome of parsing a `sanctionedSuppressions` array: the entries that
+validated, and a human-readable reason for each that did not. Splitting the
+result (rather than silently dropping malformed entries, as the gate's
+`valid`-only consumers must) lets the CI sanctions check surface mistakes
+instead of hiding them.
+*/
 export interface SanctionParseResult {
   valid: SanctionedSuppression[];
   /**
@@ -114,11 +114,11 @@ export interface MutationLockConfig {
   commitWaitSeconds: number;
   pushWaitSeconds: number;
   /**
-   * How long a locked stryker run that the gate stops -- on a forwarded
-   * signal, or at the hook deadline -- gets to write its partial incremental
-   * report and exit after its one SIGINT, before its process group is
-   * SIGKILLed (`exec.ts`, `stopGroup`).
-   */
+  How long a locked stryker run that the gate stops -- on a forwarded
+  signal, or at the hook deadline -- gets to write its partial incremental
+  report and exit after its one SIGINT, before its process group is
+  SIGKILLed (`exec.ts`, `stopGroup`).
+  */
   stopGraceSeconds: number;
 }
 
@@ -128,36 +128,36 @@ See `RepoConfig.mutationCache`.
 interface MutationCacheConfig {
   invalidation: CacheInvalidation;
   /**
-   * A shell command that fetches a seed for a missing cache into
-   * `$GUARDRAILS_SEED_DIR` (#157); `undefined`, the default, seeds nothing.
-   */
+  A shell command that fetches a seed for a missing cache into
+  `$GUARDRAILS_SEED_DIR` (#157); `undefined`, the default, seeds nothing.
+  */
   seedFrom: string | undefined;
   /**
   How long `seedFrom` may run before the gate gives up on it and runs cold.
   */
   seedTimeoutSeconds: number;
   /**
-   * Packages whose installed versions count in the mutation-cache
-   * fingerprint beyond the runtime dependencies and the built-in test stack
-   * (#177) -- a test-time plugin that list does not know, say. Each is
-   * followed transitively, like the rest.
-   */
+  Packages whose installed versions count in the mutation-cache
+  fingerprint beyond the runtime dependencies and the built-in test stack
+  (#177) -- a test-time plugin that list does not know, say. Each is
+  followed transitively, like the rest.
+  */
   verdictDependencies: string[];
   /**
-   * How many modules the import graph may trace to find the tests a changed
-   * test-support file reaches (#197, `verify/importing-tests.ts`). Past it,
-   * the change discards the whole cache, as an untraceable one does. A
-   * positive integer; anything else keeps the default, 5000.
-   */
+  How many modules the import graph may trace to find the tests a changed
+  test-support file reaches (#197, `verify/importing-tests.ts`). Past it,
+  the change discards the whole cache, as an untraceable one does. A
+  positive integer; anything else keeps the default, 5000.
+  */
   maxTracedModules: number;
   /**
-   * Module specifiers the runtime provides with no file behind them, such as
-   * workerd's `cloudflare:workers` (#265). TypeScript cannot resolve one, so
-   * a test that reaches it could not be traced, and a changed test-support
-   * file discarded the whole cache. Each listed name, matched exactly, is
-   * passed over like a built-in. The non-blank strings of an array, trimmed;
-   * anything else is none.
-   */
+  Module specifiers the runtime provides with no file behind them, such as
+  workerd's `cloudflare:workers` (#265). TypeScript cannot resolve one, so
+  a test that reaches it could not be traced, and a changed test-support
+  file discarded the whole cache. Each listed name, matched exactly, is
+  passed over like a built-in. The non-blank strings of an array, trimmed;
+  anything else is none.
+  */
   runtimeModules: string[];
 }
 
@@ -166,10 +166,10 @@ See `RepoConfig.mutationTimeouts`.
 */
 interface MutationTimeoutsConfig {
   /**
-   * How many timed-out mutants one stryker run re-tests alone before counting
-   * them killed. A whole number; `0` re-tests none. Anything else keeps the
-   * default, 10.
-   */
+  How many timed-out mutants one stryker run re-tests alone before counting
+  them killed. A whole number; `0` re-tests none. Anything else keeps the
+  default, 10.
+  */
   retestLimit: number;
 }
 
@@ -178,23 +178,23 @@ See `RepoConfig.ship`.
 */
 interface ShipConfig {
   /**
-   * Shell commands run in order, from the repository root, before the push
-   * gate; the first to fail stops the push. Empty by default, which runs
-   * nothing. See `preflight.ts`.
-   */
+  Shell commands run in order, from the repository root, before the push
+  gate; the first to fail stops the push. Empty by default, which runs
+  nothing. See `preflight.ts`.
+  */
   preflight: string[];
   /**
-   * What was dropped from `preflight` because it was not a command, one line
-   * each, for ship and `guardrails preflight` to report. A malformed entry is
-   * skipped rather than failing the push: the gate after it still runs.
-   */
+  What was dropped from `preflight` because it was not a command, one line
+  each, for ship and `guardrails preflight` to report. A malformed entry is
+  skipped rather than failing the push: the gate after it still runs.
+  */
   warnings: string[];
   /**
-   * The names of checks that are human gates (#264): a check that fails
-   * until someone adds a label or an approval, and that re-runs when they
-   * do. When every failed check of a `ci-red` is one of these, ship
-   * advises `wait` rather than a rebase. Empty by default.
-   */
+  The names of checks that are human gates (#264): a check that fails
+  until someone adds a label or an approval, and that re-runs when they
+  do. When every failed check of a `ci-red` is one of these, ship
+  advises `wait` rather than a rebase. Empty by default.
+  */
   labelGatedChecks: string[];
 }
 
@@ -203,18 +203,18 @@ See `RepoConfig.stacks`.
 */
 interface StacksConfig {
   /**
-   * The `stacks` block, entry by entry, or `undefined` when the repository
-   * configured none it can use. `undefined` is not an empty list: it means
-   * the one implicit TypeScript stack at the root, which is the behaviour
-   * from before stacks existed, so a broken block can never turn the
-   * TypeScript gates off.
-   */
+  The `stacks` block, entry by entry, or `undefined` when the repository
+  configured none it can use. `undefined` is not an empty list: it means
+  the one implicit TypeScript stack at the root, which is the behaviour
+  from before stacks existed, so a broken block can never turn the
+  TypeScript gates off.
+  */
   configured: StackConfig[] | undefined;
   /**
-   * What was dropped from `stacks` and why, one line each. Every rung
-   * reports each as an error (`guardrails/stack-malformed`): what was
-   * dropped gates nothing.
-   */
+  What was dropped from `stacks` and why, one line each. Every rung
+  reports each as an error (`guardrails/stack-malformed`): what was
+  dropped gates nothing.
+  */
   warnings: string[];
 }
 
@@ -226,206 +226,206 @@ export interface RepoConfig {
   fastFixer: string;
   thoroughFixer: string;
   /**
-   * The agent a structural finding (`isStructural`, a fallow clone group) is
-   * handed to: it removes the copy, where the fixers may only edit lines.
-   */
+  The agent a structural finding (`isStructural`, a fallow clone group) is
+  handed to: it removes the copy, where the fixers may only edit lines.
+  */
   structuralFixer: string;
   /**
-   * Exact rule-ids to treat as loose (route to the thorough fixer from attempt
-   * 1), *extending* the built-in default classification in `loose-rules.ts`.
-   * For house rules the built-in set doesn't know about.
-   */
+  Exact rule-ids to treat as loose (route to the thorough fixer from attempt
+  1), *extending* the built-in default classification in `loose-rules.ts`.
+  For house rules the built-in set doesn't know about.
+  */
   looseRules: string[];
   /**
-   * Per-analyzer opt-in (Phase E piece 1). Keyed by the analyzer's `tool` name
-   * (`eslint`, `tsc`, `knip`, `dependency-cruiser`, `stryker`). An unlisted
-   * analyzer is `auto`: it runs if its binary resolves, and a failure to
-   * resolve is an error only when the repo's own `package.json` declares the
-   * provider. `required` restores the unconditional hard error; `off` skips it
-   * entirely. Empty by default. See `verify/analyzer-policy.ts`.
-   */
+  Per-analyzer opt-in (Phase E piece 1). Keyed by the analyzer's `tool` name
+  (`eslint`, `tsc`, `knip`, `dependency-cruiser`, `stryker`). An unlisted
+  analyzer is `auto`: it runs if its binary resolves, and a failure to
+  resolve is an error only when the repo's own `package.json` declares the
+  provider. `required` restores the unconditional hard error; `off` skips it
+  entirely. Empty by default. See `verify/analyzer-policy.ts`.
+  */
   analyzers: Record<string, AnalyzerMode>;
   /**
-   * Per-analyzer cadence overrides, from the object form of an `analyzers`
-   * entry: `{"stryker": {"mode": "required", "rung": "push"}}`.
-   *
-   * Separate from `analyzers` rather than folded into it because the mode is
-   * consumed by `decideAnalyzer` and the rung by `selectAnalyzers` — two
-   * decisions, in two places, that happen to share a config key. Empty by
-   * default, which leaves every analyzer on the rung the built-in table
-   * declares. See `VerifyOptions.analyzerRungs` for why this is a choice rather
-   * than a moved default (#61).
-   */
+  Per-analyzer cadence overrides, from the object form of an `analyzers`
+  entry: `{"stryker": {"mode": "required", "rung": "push"}}`.
+  
+  Separate from `analyzers` rather than folded into it because the mode is
+  consumed by `decideAnalyzer` and the rung by `selectAnalyzers` — two
+  decisions, in two places, that happen to share a config key. Empty by
+  default, which leaves every analyzer on the rung the built-in table
+  declares. See `VerifyOptions.analyzerRungs` for why this is a choice rather
+  than a moved default (#61).
+  */
   analyzerRungs: Record<string, Rung>;
   /**
-   * Reviewed, checked-in escape hatch for the diff-auditor: exact
-   * `file|kind|text` keys of suppressions a human has deliberately sanctioned
-   * (e.g. a mutation-exclusion around a hand-written lexer). ONLY the commit
-   * gate consults it — the Stop gate has a tighter, per-fix-loop snapshot
-   * baseline, so a fixer still cannot add one mid-loop. Empty by default.
-   *
-   * Every entry carries a written `reason`: a bare key is unreviewable, and a
-   * reviewer cannot tell a proven-equivalent mutant from "the agent got stuck".
-   * Entries missing a key, a non-blank reason, or (when present) a positive
-   * integer `count` are DROPPED — failing closed, so a malformed or unjustified
-   * exemption simply does not apply. The gate spends `count` as a budget (one
-   * grant exempts exactly that many occurrences of the finding, not every
-   * occurrence in the file) — see `runCommitGate` in `gate.ts`. Adding an entry,
-   * or raising an existing one's `count`, is a new grant that a human approves
-   * by merging the pull request (`guardrails sanctions-check`); it cannot be
-   * self-granted.
-   */
+  Reviewed, checked-in escape hatch for the diff-auditor: exact
+  `file|kind|text` keys of suppressions a human has deliberately sanctioned
+  (e.g. a mutation-exclusion around a hand-written lexer). ONLY the commit
+  gate consults it — the Stop gate has a tighter, per-fix-loop snapshot
+  baseline, so a fixer still cannot add one mid-loop. Empty by default.
+  
+  Every entry carries a written `reason`: a bare key is unreviewable, and a
+  reviewer cannot tell a proven-equivalent mutant from "the agent got stuck".
+  Entries missing a key, a non-blank reason, or (when present) a positive
+  integer `count` are DROPPED — failing closed, so a malformed or unjustified
+  exemption simply does not apply. The gate spends `count` as a budget (one
+  grant exempts exactly that many occurrences of the finding, not every
+  occurrence in the file) — see `runCommitGate` in `gate.ts`. Adding an entry,
+  or raising an existing one's `count`, is a new grant that a human approves
+  by merging the pull request (`guardrails sanctions-check`); it cannot be
+  self-granted.
+  */
   sanctionedSuppressions: SanctionedSuppression[];
   /**
-   * Path-scoped exemptions for generated files (#39). Unlike
-   * `sanctionedSuppressions` these carry no occurrence budget — a generated
-   * file's count changes on every regeneration, and making the adopter track it
-   * was the defect. Broader in effect and narrower in config surface; see
-   * `SanctionedFile`. Empty by default.
-   */
+  Path-scoped exemptions for generated files (#39). Unlike
+  `sanctionedSuppressions` these carry no occurrence budget — a generated
+  file's count changes on every regeneration, and making the adopter track it
+  was the defect. Broader in effect and narrower in config surface; see
+  `SanctionedFile`. Empty by default.
+  */
   sanctionedFiles: SanctionedFile[];
   /**
-   * MCP tools a capability-locked fixer may call (#319); see `FixerTool`.
-   * Malformed and duplicated entries are dropped, failing closed. Empty by
-   * default.
-   */
+  MCP tools a capability-locked fixer may call (#319); see `FixerTool`.
+  Malformed and duplicated entries are dropped, failing closed. Empty by
+  default.
+  */
   fixerTools: FixerTool[];
   distribution: 'solo' | 'team';
   /**
-   * Consumed by exactly two commands in `cli-core.ts`: `gateCommitCommand`
-   * (`gate --mode=commit`, run by `.husky/pre-commit`) and
-   * `gatePreToolUseCommand` (`gate --mode=pretooluse`, the Copilot commit/push
-   * gate). It governs whether a *failing gate on those two surfaces* blocks
-   * (`block` → non-zero exit from `gate --mode=commit`; a deny payload from
-   * `gate --mode=pretooluse`) or only warns (`warn` → zero exit; an allow with
-   * a stderr note from `gate --mode=pretooluse`, since a deny payload IS the
-   * block on both hook dialects — there is no "allow, but say this" channel).
-   * Under `warn`, both commands still print every violation and every added
-   * suppression in full — `gateCommitCommand` before returning 0,
-   * `gatePreToolUseCommand` on stderr — and both then state outright that they
-   * are not blocking and which setting makes them enforce, so a passing result
-   * is never mistakable for a clean gate.
-   * This repo's own CI does not currently invoke either command — its
-   * `Guardrails verify` step calls bare `verify`, which does not consult this
-   * field at all and always fails the build on an error-severity violation.
-   *
-   * Enforcement lives entirely in those two commands' exit code / deny
-   * payload: no hook definition or workflow template encodes the policy
-   * separately, so config and wiring cannot drift apart — anything that later
-   * shells out to `gate --mode=commit` (a CI step, a different git hook)
-   * inherits the enforcement decision for free, without reading this field.
-   *
-   * It deliberately does NOT gate the Claude Code Stop loop — that loop is the
-   * flagship local feature and always runs regardless of `enforcement`; its
-   * safety comes from the bounded attempt counter and the `--no-verify`
-   * bypass, not from this flag. Softening the Stop loop under `warn` would be
-   * switching the feature off rather than making it advisory, which is a
-   * different decision than this field exists to make. `toGateConfig`
-   * intentionally does not forward it.
-   *
-   * Parsed asymmetrically: absent → `warn`, present but invalid → `block`.
-   * See `pickEnforcement`.
-   */
+  Consumed by exactly two commands in `cli-core.ts`: `gateCommitCommand`
+  (`gate --mode=commit`, run by `.husky/pre-commit`) and
+  `gatePreToolUseCommand` (`gate --mode=pretooluse`, the Copilot commit/push
+  gate). It governs whether a *failing gate on those two surfaces* blocks
+  (`block` → non-zero exit from `gate --mode=commit`; a deny payload from
+  `gate --mode=pretooluse`) or only warns (`warn` → zero exit; an allow with
+  a stderr note from `gate --mode=pretooluse`, since a deny payload IS the
+  block on both hook dialects — there is no "allow, but say this" channel).
+  Under `warn`, both commands still print every violation and every added
+  suppression in full — `gateCommitCommand` before returning 0,
+  `gatePreToolUseCommand` on stderr — and both then state outright that they
+  are not blocking and which setting makes them enforce, so a passing result
+  is never mistakable for a clean gate.
+  This repo's own CI does not currently invoke either command — its
+  `Guardrails verify` step calls bare `verify`, which does not consult this
+  field at all and always fails the build on an error-severity violation.
+  
+  Enforcement lives entirely in those two commands' exit code / deny
+  payload: no hook definition or workflow template encodes the policy
+  separately, so config and wiring cannot drift apart — anything that later
+  shells out to `gate --mode=commit` (a CI step, a different git hook)
+  inherits the enforcement decision for free, without reading this field.
+  
+  It deliberately does NOT gate the Claude Code Stop loop — that loop is the
+  flagship local feature and always runs regardless of `enforcement`; its
+  safety comes from the bounded attempt counter and the `--no-verify`
+  bypass, not from this flag. Softening the Stop loop under `warn` would be
+  switching the feature off rather than making it advisory, which is a
+  different decision than this field exists to make. `toGateConfig`
+  intentionally does not forward it.
+  
+  Parsed asymmetrically: absent → `warn`, present but invalid → `block`.
+  See `pickEnforcement`.
+  */
   enforcement: 'warn' | 'block';
   /**
-   * How long a hook-driven gate (`gate --mode=stop|pretooluse`) may run before
-   * it stops its analyzers and decides on what it has.
-   *
-   * Every host treats a hook TIMEOUT as fail-open -- Claude Code, Codex and
-   * Copilot all let the tool through, or the turn end -- so a gate that is
-   * still running when the host gives up has decided nothing. Finishing first
-   * is the only way to fail closed. Keep it below the hook `timeout` in the
-   * host wiring (300 in every template guardrails scaffolds); a consumer who
-   * raises one raises both.
-   */
+  How long a hook-driven gate (`gate --mode=stop|pretooluse`) may run before
+  it stops its analyzers and decides on what it has.
+  
+  Every host treats a hook TIMEOUT as fail-open -- Claude Code, Codex and
+  Copilot all let the tool through, or the turn end -- so a gate that is
+  still running when the host gives up has decided nothing. Finishing first
+  is the only way to fail closed. Keep it below the hook `timeout` in the
+  host wiring (300 in every template guardrails scaffolds); a consumer who
+  raises one raises both.
+  */
   hookDeadlineSeconds: number;
   /**
-   * How long a stryker run waits for the machine-wide mutation lock, per rung
-   * (see `mutation-lock.ts`). Commit is short because a commit cannot wait
-   * hours and a deferred commit escapes nothing -- push and CI re-mutate the
-   * whole branch. Push is long because it is the rung that must not defer.
-   * The lock PATH is deliberately not here: which lock to share is a property
-   * of the machine (`GUARDRAILS_GATE_LOCK`), and a per-repo path would split
-   * the one queue the lock exists for. `stopGraceSeconds` is how long a
-   * stopped holder gets to save its partial report before it is killed.
-   */
+  How long a stryker run waits for the machine-wide mutation lock, per rung
+  (see `mutation-lock.ts`). Commit is short because a commit cannot wait
+  hours and a deferred commit escapes nothing -- push and CI re-mutate the
+  whole branch. Push is long because it is the rung that must not defer.
+  The lock PATH is deliberately not here: which lock to share is a property
+  of the machine (`GUARDRAILS_GATE_LOCK`), and a per-repo path would split
+  the one queue the lock exists for. `stopGraceSeconds` is how long a
+  stopped holder gets to save its partial report before it is killed.
+  */
   mutationLock: MutationLockConfig;
   /**
-   * How stryker's incremental cache survives a change to the tests (#156).
-   * `targeted`, the default, keeps a cached kill whose killing tests all sit
-   * in unchanged test files and re-tests everything else. Under it a changed
-   * test-support file (#197) costs only the kills of the tests that import
-   * it, traced through at most `maxTracedModules` modules (default 5000); a
-   * setup file, config, mock, snapshot or data fixture, a helper no test
-   * imports, or a graph that cannot be traced still discards everything; a
-   * module the runtime provides with no file behind it goes in
-   * `runtimeModules` (#265), or every trace that reaches it fails.
-   * `any-test-change` discards the whole cache once any test or test-support
-   * file changed, which is the behaviour before #156. An unknown value keeps
-   * the default. See
-   * `verify/prepare-cache.ts`, and docs/adoption.md ("The mutation cache
-   * between runs").
-   *
-   * `seedFrom` (#157) is opt-in: a command that fetches CI's report when a
-   * worktree has no cache, run for at most `seedTimeoutSeconds` (default 120).
-   * See `verify/seed-cache.ts`.
-   */
+  How stryker's incremental cache survives a change to the tests (#156).
+  `targeted`, the default, keeps a cached kill whose killing tests all sit
+  in unchanged test files and re-tests everything else. Under it a changed
+  test-support file (#197) costs only the kills of the tests that import
+  it, traced through at most `maxTracedModules` modules (default 5000); a
+  setup file, config, mock, snapshot or data fixture, a helper no test
+  imports, or a graph that cannot be traced still discards everything; a
+  module the runtime provides with no file behind it goes in
+  `runtimeModules` (#265), or every trace that reaches it fails.
+  `any-test-change` discards the whole cache once any test or test-support
+  file changed, which is the behaviour before #156. An unknown value keeps
+  the default. See
+  `verify/prepare-cache.ts`, and docs/adoption.md ("The mutation cache
+  between runs").
+  
+  `seedFrom` (#157) is opt-in: a command that fetches CI's report when a
+  worktree has no cache, run for at most `seedTimeoutSeconds` (default 120).
+  See `verify/seed-cache.ts`.
+  */
   mutationCache: MutationCacheConfig;
   /**
-   * What the gate does with a stryker `Timeout` (#202). After the run, each
-   * timeout this run measured that no test is named as killing -- a
-   * hit-limit timeout excepted -- is re-tested once more, alone, in one extra
-   * stryker run, and only one that times out again stays killed; the rest
-   * are scored as the re-run found them. At most `retestLimit` (default 10)
-   * are re-tested per run, and `0` turns the re-test off. See
-   * `verify/timeout-retest.ts`, and docs/adoption.md ("Timed-out mutants").
-   */
+  What the gate does with a stryker `Timeout` (#202). After the run, each
+  timeout this run measured that no test is named as killing -- a
+  hit-limit timeout excepted -- is re-tested once more, alone, in one extra
+  stryker run, and only one that times out again stays killed; the rest
+  are scored as the re-run found them. At most `retestLimit` (default 10)
+  are re-tested per run, and `0` turns the re-test off. See
+  `verify/timeout-retest.ts`, and docs/adoption.md ("Timed-out mutants").
+  */
   mutationTimeouts: MutationTimeoutsConfig;
   /**
-   * How far stryker's `--mutate` narrows to the lines a change touched (#155).
-   * `lines` (default `true`) mutates each changed file's diff hunks, padded by
-   * `padding` lines (default 5) on each side, and mutates the file whole once
-   * those ranges cover more than `wholeFileAbove` of it (default 0.4).
-   * `enclosing` (default `true`, #196) widens each hunk to the function or
-   * top-level statement around it and adds the declarations of exports whose
-   * callers the change removed; `false` keeps the padded hunks alone. Files
-   * new since the base are always whole. `lines: false` mutates every changed
-   * file whole, the behaviour before #155. A value of the wrong type or out of
-   * range keeps that key's default. See `verify/mutate-ranges.ts`, and
-   * docs/adoption.md ("Mutating changed lines").
-   */
+  How far stryker's `--mutate` narrows to the lines a change touched (#155).
+  `lines` (default `true`) mutates each changed file's diff hunks, padded by
+  `padding` lines (default 5) on each side, and mutates the file whole once
+  those ranges cover more than `wholeFileAbove` of it (default 0.4).
+  `enclosing` (default `true`, #196) widens each hunk to the function or
+  top-level statement around it and adds the declarations of exports whose
+  callers the change removed; `false` keeps the padded hunks alone. Files
+  new since the base are always whole. `lines: false` mutates every changed
+  file whole, the behaviour before #155. A value of the wrong type or out of
+  range keeps that key's default. See `verify/mutate-ranges.ts`, and
+  docs/adoption.md ("Mutating changed lines").
+  */
   mutationScope: MutationScopeSettings;
   /**
-   * Deny a Claude Code Bash call that WAITS in the foreground -- `gh pr checks
-   * --watch`, `gh run watch`, a `kill -0`/`pgrep` wait loop, a long `sleep`,
-   * `guardrails ship` -- unless it runs with `run_in_background`. See
-   * `foreground-wait.ts` for why: a foreground wait hits the tool timeout and
-   * re-wakes the agent every ten minutes, and each wake after the five-minute
-   * prompt-cache window re-pays its whole context. Backgrounded, the host wakes
-   * it once, when the command exits.
-   *
-   * On unless set to exactly `false` -- a typo keeps the denial, the
-   * more-checking direction like every other field here.
-   */
+  Deny a Claude Code Bash call that WAITS in the foreground -- `gh pr checks
+  --watch`, `gh run watch`, a `kill -0`/`pgrep` wait loop, a long `sleep`,
+  `guardrails ship` -- unless it runs with `run_in_background`. See
+  `foreground-wait.ts` for why: a foreground wait hits the tool timeout and
+  re-wakes the agent every ten minutes, and each wake after the five-minute
+  prompt-cache window re-pays its whole context. Backgrounded, the host wakes
+  it once, when the command exits.
+  
+  On unless set to exactly `false` -- a typo keeps the denial, the
+  more-checking direction like every other field here.
+  */
   denyForegroundWaits: boolean;
   /**
-   * The longest foreground `sleep` allowed, in seconds, when
-   * `denyForegroundWaits` is on. A short sleep is a pause; a long one is a wait.
-   */
+  The longest foreground `sleep` allowed, in seconds, when
+  `denyForegroundWaits` is on. A short sleep is a pause; a long one is a wait.
+  */
   foregroundSleepLimitSeconds: number;
   /**
-   * What `guardrails ship` and the pre-push hook run before the push gate
-   * (#243): cheap checks whose failure should not cost a wait for the gate
-   * lock. See `ShipConfig`.
-   */
+  What `guardrails ship` and the pre-push hook run before the push gate
+  (#243): cheap checks whose failure should not cost a wait for the gate
+  lock. See `ShipConfig`.
+  */
   ship: ShipConfig;
   /**
-   * The repository's stacks: which directory is gated by which language pack
-   * (`packs/pack.ts`). See `StacksConfig`.
-   */
+  The repository's stacks: which directory is gated by which language pack
+  (`packs/pack.ts`). See `StacksConfig`.
+  */
   stacks: StacksConfig;
   /** Copilot model id for the fast/thorough fixer .agent.md (the tier ladder on
-   * Copilot). Unset → omit `model` so the agent loads on Copilot's default. */
+  Copilot). Unset → omit `model` so the agent loads on Copilot's default. */
   copilotFastModel?: string;
   copilotThoroughModel?: string;
 }
@@ -471,12 +471,12 @@ export function defaultConfig(): RepoConfig {
 }
 
 /**
- * Parse a `guardrails.config.json` TEXT into its sanction list, defensively.
- * Shared by `loadConfig` (which keeps only `.valid`, so the gate still fails
- * closed on a malformed entry) and the CI sanctions check, which reads the
- * base revision of the file out of git rather than off disk and additionally
- * reports `.malformed` so a mistake is visible instead of silently dropped.
- */
+Parse a `guardrails.config.json` TEXT into its sanction list, defensively.
+Shared by `loadConfig` (which keeps only `.valid`, so the gate still fails
+closed on a malformed entry) and the CI sanctions check, which reads the
+base revision of the file out of git rather than off disk and additionally
+reports `.malformed` so a mistake is visible instead of silently dropped.
+*/
 export function parseSanctionsJson(text: string): SanctionParseResult {
   let raw: unknown;
   try {
@@ -506,16 +506,16 @@ export function parseSanctionsJson(text: string): SanctionParseResult {
 }
 
 /**
- * True when `value` is present and NOT a positive integer — i.e. malformed.
- * `Number.isInteger` never coerces (it returns `false`, never throws, for any
- * non-number type), so it alone already implies "not a valid count" for a
- * non-number `value` — a separate `typeof value !== 'number'` clause would be
- * fully subsumed by it and is deliberately omitted. The cast on the second
- * operand is sound (not merely convenient): `||` only evaluates it once
- * `!Number.isInteger(value)` is false, i.e. once `value` is already known, at
- * runtime, to be a number — `Number.isInteger`'s signature just can't express
- * that as a type guard for TypeScript to narrow on.
- */
+True when `value` is present and NOT a positive integer — i.e. malformed.
+`Number.isInteger` never coerces (it returns `false`, never throws, for any
+non-number type), so it alone already implies "not a valid count" for a
+non-number `value` — a separate `typeof value !== 'number'` clause would be
+fully subsumed by it and is deliberately omitted. The cast on the second
+operand is sound (not merely convenient): `||` only evaluates it once
+`!Number.isInteger(value)` is false, i.e. once `value` is already known, at
+runtime, to be a number — `Number.isInteger`'s signature just can't express
+that as a type guard for TypeScript to narrow on.
+*/
 function isMalformedCount(value: unknown): boolean {
   return (
     value !== undefined &&
@@ -524,7 +524,7 @@ function isMalformedCount(value: unknown): boolean {
 }
 
 /** Parse one raw sanction entry: either a valid suppression, or a
- * human-readable reason it is malformed (`entry <position>: ...`). */
+human-readable reason it is malformed (`entry <position>: ...`). */
 function parseSanctionEntry(
   entry: unknown,
   position: number,
@@ -550,34 +550,34 @@ function parseSanctionEntry(
 }
 
 /**
- * A string carrying something. Written as a type guard rather than inline
- * `typeof x !== 'string' || !x.trim()` checks so the `typeof` half stays
- * KILLABLE: forcing it true makes `.trim()` run on a non-string and throw,
- * which a test observes. Inline behind an `||`, the same clause is a provably
- * equivalent mutant, because a non-string fails the check that follows anyway
- * — the shape this repo has had to sanction repeatedly elsewhere.
- */
+A string carrying something. Written as a type guard rather than inline
+`typeof x !== 'string' || !x.trim()` checks so the `typeof` half stays
+KILLABLE: forcing it true makes `.trim()` run on a non-string and throw,
+which a test observes. Inline behind an `||`, the same clause is a provably
+equivalent mutant, because a non-string fails the check that follows anyway
+— the shape this repo has had to sanction repeatedly elsewhere.
+*/
 function isNonBlankString(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
 }
 
 /**
- * One parsed entry: the value, or a human-readable reason it was rejected.
- */
+One parsed entry: the value, or a human-readable reason it was rejected.
+*/
 type ParsedEntry<T> = { value: T } | { malformed: string };
 
 /**
- * Walk a config array, splitting entries into the ones that validated and the
- * reasons the rest did not.
- *
- * Shared by both sanction forms. The two used to carry a copy each of this
- * loop, which the `dupes` analyzer reported as 17 duplicated lines the moment
- * the second one was written — the duplication was introduced and removed in
- * the same change, which is the analyzer working exactly as intended.
- *
- * Positions are 1-based, because the message is read by a human counting
- * entries in a JSON array.
- */
+Walk a config array, splitting entries into the ones that validated and the
+reasons the rest did not.
+
+Shared by both sanction forms. The two used to carry a copy each of this
+loop, which the `dupes` analyzer reported as 17 duplicated lines the moment
+the second one was written — the duplication was introduced and removed in
+the same change, which is the analyzer working exactly as intended.
+
+Positions are 1-based, because the message is read by a human counting
+entries in a JSON array.
+*/
 function parseEntryList<T>(
   value: unknown,
   parseEntry: (entry: unknown, position: number) => ParsedEntry<T>,
@@ -599,11 +599,11 @@ function parseEntryList<T>(
 }
 
 /**
- * Parse one `sanctionedFiles` entry. A `count` is REJECTED rather than ignored:
- * removing the count churn is the whole reason this grant exists (#39), and
- * silently dropping one would leave an adopter believing they had bounded a
- * grant that is in fact unbounded.
- */
+Parse one `sanctionedFiles` entry. A `count` is REJECTED rather than ignored:
+removing the count churn is the whole reason this grant exists (#39), and
+silently dropping one would leave an adopter believing they had bounded a
+grant that is in fact unbounded.
+*/
 function parseSanctionedFile(
   entry: unknown,
   position: number,
@@ -645,13 +645,13 @@ function pickSanctionedFiles(value: unknown): {
 }
 
 /**
- * One MCP tool the developer lets a capability-locked fixer call (#319). The
- * lock denies a fixer every MCP tool; this is the grant that opens one, and
- * `init` writes the name into each generated fixer's tool list.
- *
- * A grant of the same nature as a sanction: the developer gives it, nobody
- * self-grants it, and the fixer scope-lock denies edits to the policy file.
- */
+One MCP tool the developer lets a capability-locked fixer call (#319). The
+lock denies a fixer every MCP tool; this is the grant that opens one, and
+`init` writes the name into each generated fixer's tool list.
+
+A grant of the same nature as a sanction: the developer gives it, nobody
+self-grants it, and the fixer scope-lock denies edits to the policy file.
+*/
 export interface FixerTool {
   /**
   The host's full tool name, `mcp__<server>__<tool>`.
@@ -662,28 +662,28 @@ export interface FixerTool {
   */
   reason: string;
   /**
-   * `name` split by `mcpToolParts`, for a host that spells the tool
-   * `<server>/<tool>` (Copilot). Derived, never read from the file.
-   */
+  `name` split by `mcpToolParts`, for a host that spells the tool
+  `<server>/<tool>` (Copilot). Derived, never read from the file.
+  */
   server: string;
   tool: string;
 }
 
 /**
- * An MCP tool's full name as Claude and Codex spell it, as one run of word
- * characters and hyphens. Anchored at both ends so a newline cannot carry a
- * second name past the check.
- */
+An MCP tool's full name as Claude and Codex spell it, as one run of word
+characters and hyphens. Anchored at both ends so a newline cannot carry a
+second name past the check.
+*/
 const MCP_TOOL_CHARACTERS = /^mcp__[\w-]+$/;
 
 /**
- * Split `mcp__<server>__<tool>` into its server and tool, or `undefined` when
- * the name is not that shape. The server ends at the first `__` after its
- * first character, the way the host joins the two.
- *
- * A scan rather than one `^mcp__[\w-]+__[\w-]+$` pattern: `\w` holds `_`, so
- * that pattern backtracks over every way to place the separator.
- */
+Split `mcp__<server>__<tool>` into its server and tool, or `undefined` when
+the name is not that shape. The server ends at the first `__` after its
+first character, the way the host joins the two.
+
+A scan rather than one `^mcp__[\w-]+__[\w-]+$` pattern: `\w` holds `_`, so
+that pattern backtracks over every way to place the separator.
+*/
 export function mcpToolParts(
   name: string,
 ): { server: string; tool: string } | undefined {
@@ -692,17 +692,16 @@ export function mcpToolParts(
   }
   const rest = name.slice('mcp__'.length);
   const separator = rest.indexOf('__', 1);
-  if (separator === -1 || separator + 2 === rest.length) {
-    return undefined;
-  }
-  return { server: rest.slice(0, separator), tool: rest.slice(separator + 2) };
+  return separator === -1 || separator + 2 === rest.length
+    ? undefined
+    : { server: rest.slice(0, separator), tool: rest.slice(separator + 2) };
 }
 
 /**
- * Parse one `fixerTools` entry. `granted` holds the names already accepted, so
- * a second entry for one name is reported rather than kept: two reasons for
- * one grant leave a reviewer unsure which was agreed.
- */
+Parse one `fixerTools` entry. `granted` holds the names already accepted, so
+a second entry for one name is reported rather than kept: two reasons for
+one grant leave a reviewer unsure which was agreed.
+*/
 function parseFixerTool(
   entry: unknown,
   position: number,
@@ -733,9 +732,9 @@ function parseFixerTool(
 }
 
 /**
- * The valid `fixerTools` entries, and a complaint for each dropped one.
- * Exported for `init`, which writes the granted tools into the fixer files.
- */
+The valid `fixerTools` entries, and a complaint for each dropped one.
+Exported for `init`, which writes the granted tools into the fixer files.
+*/
 export function pickFixerTools(value: unknown): {
   tools: FixerTool[];
   malformed: string[];
@@ -765,11 +764,11 @@ function pickStringArray(value: unknown): string[] {
 }
 
 /** Module-local on purpose. The shared `is-record.ts` is what other modules
- *  import; this copy stays unexported because it carries a sanctioned mutation
- *  suppression whose equivalence argument is about THIS file's `pick*`
- *  fallbacks, and because exporting a second `isRecord` into the graph is an
- *  ambiguity the dead-code analyzer reports (it surfaced when `verify/` grew an
- *  edge to this module in #103). */
+import; this copy stays unexported because it carries a sanctioned mutation
+suppression whose equivalence argument is about THIS file's `pick*`
+fallbacks, and because exporting a second `isRecord` into the graph is an
+ambiguity the dead-code analyzer reports (it surfaced when `verify/` grew an
+edge to this module in #103). */
 function isRecord(value: unknown): value is Record<string, unknown> {
   // Equivalent mutant on the `typeof value === 'object'` half: a primitive that
   // slips through is still read field-by-field with `pick*` fallbacks, so every
@@ -793,7 +792,7 @@ function pickString<T extends string>(
 }
 
 /** The three modes, as a list rather than three comparisons -- the type is the
- *  authority, this is the runtime witness of it. */
+authority, this is the runtime witness of it. */
 const ANALYZER_MODES: ReadonlySet<AnalyzerMode> = new Set([
   'off',
   'auto',
@@ -805,14 +804,14 @@ function isAnalyzerMode(value: unknown): value is AnalyzerMode {
 }
 
 /**
- * Walk the `analyzers` block, resolving each tool's raw entry through `pick` —
- * `undefined` drops the entry. Shared by `pickAnalyzers` and
- * `pickAnalyzerRungs`, which read two different fields (the mode/boolean
- * shorthand vs the cadence rung) out of the same per-tool shape; the `dupes`
- * analyzer flagged the record-walking skeleton itself as a 7-line clone the
- * moment the second one was written, in the same spirit `parseEntryList`
- * already does for the sanction lists below.
- */
+Walk the `analyzers` block, resolving each tool's raw entry through `pick` —
+`undefined` drops the entry. Shared by `pickAnalyzers` and
+`pickAnalyzerRungs`, which read two different fields (the mode/boolean
+shorthand vs the cadence rung) out of the same per-tool shape; the `dupes`
+analyzer flagged the record-walking skeleton itself as a 7-line clone the
+moment the second one was written, in the same spirit `parseEntryList`
+already does for the sanction lists below.
+*/
 function pickAnalyzerField<T>(
   value: unknown,
   pick: (raw: unknown) => T | undefined,
@@ -831,12 +830,12 @@ function pickAnalyzerField<T>(
 }
 
 /**
- * Parse the `analyzers` block. `true`/`false` are accepted as the natural
- * shorthand for `required`/`off`. Anything else is DROPPED rather than
- * defaulted, so a typo'd value falls back to `auto` (the analyzer keeps
- * running) instead of silently disabling a guard — failing toward more
- * checking, like every other defensive path in this file.
- */
+Parse the `analyzers` block. `true`/`false` are accepted as the natural
+shorthand for `required`/`off`. Anything else is DROPPED rather than
+defaulted, so a typo'd value falls back to `auto` (the analyzer keeps
+running) instead of silently disabling a guard — failing toward more
+checking, like every other defensive path in this file.
+*/
 export function pickAnalyzers(value: unknown): Record<string, AnalyzerMode> {
   return pickAnalyzerField(value, (raw) => {
     if (raw === true) {
@@ -856,14 +855,14 @@ export function pickAnalyzers(value: unknown): Record<string, AnalyzerMode> {
 }
 
 /**
- * Parse the cadence rung out of the object form of each `analyzers` entry.
- *
- * A rung this does not recognise is DROPPED rather than defaulted, so a typo
- * leaves the built-in table's floor in place. That is the more-checking
- * direction here and it is worth being explicit about: the failure mode of
- * guessing would be silently moving a guard to a rung that runs it LESS often,
- * which is the one outcome an adopter would not notice.
- */
+Parse the cadence rung out of the object form of each `analyzers` entry.
+
+A rung this does not recognise is DROPPED rather than defaulted, so a typo
+leaves the built-in table's floor in place. That is the more-checking
+direction here and it is worth being explicit about: the failure mode of
+guessing would be silently moving a guard to a rung that runs it LESS often,
+which is the one outcome an adopter would not notice.
+*/
 function pickAnalyzerRungs(value: unknown): Record<string, Rung> {
   return pickAnalyzerField(value, (raw) =>
     isRecord(raw) && isRung(raw.rung) ? raw.rung : undefined,
@@ -871,15 +870,15 @@ function pickAnalyzerRungs(value: unknown): Record<string, Rung> {
 }
 
 /**
- * Parse `enforcement`, asymmetrically and on purpose. ABSENT falls back to the
- * caller's default (`'warn'`): a new adopter should not be blocked by a gate
- * they never asked for, and that humane default is deliberate. PRESENT but not
- * one of the two valid values — `"Block"`, `"blocked"`, `true` — resolves to
- * `'block'` instead, because an author who typed the field meant to configure
- * enforcement, and a typo must never be the thing that silently turns a gate
- * advisory. Both directions fail toward more checking, like every other
- * defensive path in this file; only the absent case can produce `'warn'`.
- */
+Parse `enforcement`, asymmetrically and on purpose. ABSENT falls back to the
+caller's default (`'warn'`): a new adopter should not be blocked by a gate
+they never asked for, and that humane default is deliberate. PRESENT but not
+one of the two valid values — `"Block"`, `"blocked"`, `true` — resolves to
+`'block'` instead, because an author who typed the field meant to configure
+enforcement, and a typo must never be the thing that silently turns a gate
+advisory. Both directions fail toward more checking, like every other
+defensive path in this file; only the absent case can produce `'warn'`.
+*/
 function pickEnforcement(
   value: unknown,
   fallback: RepoConfig['enforcement'],
@@ -935,11 +934,11 @@ function pickMutationTimeouts(
 }
 
 /**
- * `mutationLock`, key by key. `GUARDRAILS_GATE_LOCK_TIMEOUT` was the push
- * wait's only knob while the lock lived in the shell hook, so it is still
- * read -- below the config key, above the default -- and a setup that relied
- * on it keeps working.
- */
+`mutationLock`, key by key. `GUARDRAILS_GATE_LOCK_TIMEOUT` was the push
+wait's only knob while the lock lived in the shell hook, so it is still
+read -- below the config key, above the default -- and a setup that relied
+on it keeps working.
+*/
 function pickMutationLock(
   value: unknown,
   defaults: MutationLockConfig,
@@ -999,11 +998,11 @@ function pickNames(value: unknown): string[] {
 }
 
 /**
- * `ship`, defensively: anything but an object with an array `preflight`
- * runs nothing. Each entry that is not a non-blank string is dropped, and
- * named by its 1-based position in a warning. `labelGatedChecks` keeps the
- * non-blank strings of its list, trimmed; anything else names none.
- */
+`ship`, defensively: anything but an object with an array `preflight`
+runs nothing. Each entry that is not a non-blank string is dropped, and
+named by its 1-based position in a warning. `labelGatedChecks` keeps the
+non-blank strings of its list, trimmed; anything else names none.
+*/
 function pickShip(value: unknown): ShipConfig {
   const section = isRecord(value) ? value : {};
   const entries: unknown[] = Array.isArray(section.preflight)
@@ -1034,11 +1033,11 @@ const WHOLE_PROJECT_TRIGGERS: readonly WholeProjectTrigger[] = [
 ];
 
 /**
- * A stack's `root` as a repo-relative POSIX directory with no trailing
- * slash (`.` for the repository itself), or `undefined` for anything that
- * is not a path inside the repository: an absolute path, or one that climbs
- * out of it.
- */
+A stack's `root` as a repo-relative POSIX directory with no trailing
+slash (`.` for the repository itself), or `undefined` for anything that
+is not a path inside the repository: an absolute path, or one that climbs
+out of it.
+*/
 function pickStackRoot(value: unknown): string | undefined {
   if (!isNonBlankString(value)) {
     return undefined;
@@ -1063,13 +1062,13 @@ interface ParsedStack {
 }
 
 /**
- * One `stacks` entry. `pack` and `root` decide whether the entry can be
- * used at all; every other key keeps its default unless it is the right
- * type. A Swift stack's own keys are read by `parseSwiftStackKeys`, which
- * names what it drops. Keys a later package will read (`mutate`,
- * `allowlist`, …) are accepted and ignored here: each is parsed where its
- * analyzer arrives, beside the code that gives it meaning.
- */
+One `stacks` entry. `pack` and `root` decide whether the entry can be
+used at all; every other key keeps its default unless it is the right
+type. A Swift stack's own keys are read by `parseSwiftStackKeys`, which
+names what it drops. Keys a later package will read (`mutate`,
+`allowlist`, …) are accepted and ignored here: each is parsed where its
+analyzer arrives, beside the code that gives it meaning.
+*/
 function parseStackEntry(
   entry: unknown,
   position: number,
@@ -1118,10 +1117,10 @@ function parseStackEntry(
 const TYPESCRIPT_DEFAULT_APPLIES = 'the TypeScript default applies';
 
 /**
- * `stacks`, defensively. An absent key configures nothing and warns of
- * nothing. A key that is not a list, or a list with no usable entry, also
- * configures nothing — the implicit TypeScript stack applies — and says so.
- */
+`stacks`, defensively. An absent key configures nothing and warns of
+nothing. A key that is not a list, or a list with no usable entry, also
+configures nothing — the implicit TypeScript stack applies — and says so.
+*/
 function pickStacks(value: unknown): StacksConfig {
   if (value === undefined) {
     return { configured: undefined, warnings: [] };
@@ -1157,10 +1156,10 @@ function isWholeNumber(value: unknown): value is number {
 }
 
 /**
- * `mutationScope`, key by key. Each key keeps its default unless it is the
- * right type and in range: a whole number of padding lines from 0, and a
- * share from 0 to 1. `lines` and `enclosing` stay on unless exactly `false`.
- */
+`mutationScope`, key by key. Each key keeps its default unless it is the
+right type and in range: a whole number of padding lines from 0, and a
+share from 0 to 1. `lines` and `enclosing` stay on unless exactly `false`.
+*/
 function pickMutationScope(
   value: unknown,
   defaults: MutationScopeSettings,
@@ -1182,9 +1181,9 @@ function pickMutationScope(
 }
 
 /**
- * `mutationCache.seedFrom` with its timeout, as the gate runs it, or
- * `undefined` when the project seeds nothing.
- */
+`mutationCache.seedFrom` with its timeout, as the gate runs it, or
+`undefined` when the project seeds nothing.
+*/
 export function seedSettingsOf(
   config: RepoConfig,
 ): { command: string; timeoutSeconds: number } | undefined {
@@ -1202,12 +1201,12 @@ function pickCommand(value: unknown): string | undefined {
 }
 
 /**
- * The stacks a `guardrails.config.json` TEXT configures, for a caller that
- * reads the file out of git rather than off disk (`sanctions-check`, which
- * compares a branch's stacks with its merge base's). Empty when the text
- * configures none, whatever the reason: no key, no usable entry, or a text
- * that is not a config at all.
- */
+The stacks a `guardrails.config.json` TEXT configures, for a caller that
+reads the file out of git rather than off disk (`sanctions-check`, which
+compares a branch's stacks with its merge base's). Empty when the text
+configures none, whatever the reason: no key, no usable entry, or a text
+that is not a config at all.
+*/
 export function parseStacksJson(text: string): StackConfig[] {
   const { parsed } = parseJsonText(text);
   const { configured } = pickStacks(
@@ -1220,18 +1219,18 @@ export function parseStacksJson(text: string): StackConfig[] {
 }
 
 /** The policy file's name, exported so the modules that read it, name it in a
- *  message, or file a violation against it cannot drift on the spelling. */
+message, or file a violation against it cannot drift on the spelling. */
 export const CONFIG_FILE_NAME = 'guardrails.config.json';
 
 /**
- * Read `guardrails.config.json` TEXT off disk, or `undefined` if it is
- * missing. Exported so the CI sanctions check can run `parseSanctionsJson`
- * against the same head-revision text `loadConfig` reads, to recover the
- * malformed entries `loadConfig` itself drops. Checks existence explicitly
- * (rather than a try/catch around the read) so a missing file is the only
- * `undefined` path — an unexpected read error still throws, instead of
- * silently reading as "no config".
- */
+Read `guardrails.config.json` TEXT off disk, or `undefined` if it is
+missing. Exported so the CI sanctions check can run `parseSanctionsJson`
+against the same head-revision text `loadConfig` reads, to recover the
+malformed entries `loadConfig` itself drops. Checks existence explicitly
+(rather than a try/catch around the read) so a missing file is the only
+`undefined` path — an unexpected read error still throws, instead of
+silently reading as "no config".
+*/
 export function readConfigText(repoRoot: string): string | undefined {
   const filePath = path.join(repoRoot, CONFIG_FILE_NAME);
   return existsSync(filePath) ? readFileSync(filePath, 'utf8') : undefined;

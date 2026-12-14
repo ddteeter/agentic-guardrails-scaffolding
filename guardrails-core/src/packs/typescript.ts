@@ -1,14 +1,14 @@
 /**
- * The TypeScript pack (GR-02): today's behaviour, behind the seam.
- *
- * Built by a function that is HANDED its analyzer table rather than owning
- * it. The runners (`runEslint` … `runStryker`) are some two thousand lines
- * of `verify/index.ts`; moving them here would mark every line as changed,
- * the push gate mutates changed lines, and a move that changes no behaviour
- * would cost a whole-file mutation run and risk a verdict for nothing. So
- * the table stays beside its runners and the orchestrator builds the pack
- * from it. Everything else TypeScript-specific is reached through here.
- */
+The TypeScript pack (GR-02): today's behaviour, behind the seam.
+
+Built by a function that is HANDED its analyzer table rather than owning
+it. The runners (`runEslint` … `runStryker`) are some two thousand lines
+of `verify/index.ts`; moving them here would mark every line as changed,
+the push gate mutates changed lines, and a move that changes no behaviour
+would cost a whole-file mutation run and risk a verdict for nothing. So
+the table stays beside its runners and the orchestrator builds the pack
+from it. Everything else TypeScript-specific is reached through here.
+*/
 
 import { coveringTestsFinder, readTestCorpus } from '../covering-tests.js';
 import { createImportResolver } from '../import-graph.js';
@@ -22,10 +22,10 @@ import {
 } from './typescript-files.js';
 
 /**
- * How an npm-provided tool is installed, as a violation shows it. Exported
- * because `git` is reported missing in the same words: it is nobody's
- * analyzer, and the message predates the seam.
- */
+How an npm-provided tool is installed, as a violation shows it. Exported
+because `git` is reported missing in the same words: it is nobody's
+analyzer, and the message predates the seam.
+*/
 export function npmInstallHint(provider: string): string {
   return `\`npm install --save-dev ${provider}\``;
 }

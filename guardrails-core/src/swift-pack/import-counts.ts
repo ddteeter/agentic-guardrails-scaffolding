@@ -1,16 +1,16 @@
 /**
- * The held counts of a Swift stack's import rules (the Swift pack design,
- * Owner decisions 10 and 21). The diff auditor flags every added line of the rules file,
- * but a deleted rule, layer member or module adds none. So the stack
- * declares how many rules and how many names the file holds, in
- * `guardrails.config.json`, and a file that no longer matches fails every
- * rung: the deletion then needs an edit to the count, which is made where
- * a sanction is granted and is the developer's to approve.
- *
- * Two files read, nothing spawned, so it runs wherever the sanction counts
- * do. Counted from the raw JSON, not through the rules' own parser: a rule
- * that parser rejects is still a rule someone wrote.
- */
+The held counts of a Swift stack's import rules (the Swift pack design,
+Owner decisions 10 and 21). The diff auditor flags every added line of the rules file,
+but a deleted rule, layer member or module adds none. So the stack
+declares how many rules and how many names the file holds, in
+`guardrails.config.json`, and a file that no longer matches fails every
+rung: the deletion then needs an edit to the count, which is made where
+a sanction is granted and is the developer's to approve.
+
+Two files read, nothing spawned, so it runs wherever the sanction counts
+do. Counted from the raw JSON, not through the rules' own parser: a rule
+that parser rejects is still a rule someone wrote.
+*/
 
 import path from 'node:path';
 
@@ -44,11 +44,11 @@ function sum(numbers: readonly number[]): number {
 }
 
 /**
- * The names a rule holds: one for each of its keys (`name`, `rule`, `from`,
- * `to`), and for a key that holds a list (`modules`), one for each entry.
- * So a key deleted as a line of its own changes the count, as a deleted
- * module does. An entry that is not an object holds none.
- */
+The names a rule holds: one for each of its keys (`name`, `rule`, `from`,
+`to`), and for a key that holds a list (`modules`), one for each entry.
+So a key deleted as a line of its own changes the count, as a deleted
+module does. An entry that is not an object holds none.
+*/
 function namesIn(rule: unknown): number {
   return isRecord(rule)
     ? sum(
@@ -60,10 +60,10 @@ function namesIn(rule: unknown): number {
 }
 
 /**
- * What a rules file holds: `rules`, the entries of `forbidden`; and
- * `names`, every layer's members and every name of every rule, added up.
- * Text that is not a JSON object holds none of either.
- */
+What a rules file holds: `rules`, the entries of `forbidden`; and
+`names`, every layer's members and every name of every rule, added up.
+Text that is not a JSON object holds none of either.
+*/
 export function countImportRules(text: string): Required<ImportCounts> {
   const { parsed } = parseJsonText(text);
   const file = isRecord(parsed) ? parsed : {};
@@ -100,11 +100,11 @@ export interface ImportCountDrift {
 const COUNTED = ['rules', 'names'] as const;
 
 /**
- * Each declared count of each Swift stack that differs from its rules
- * file. A count the stack does not declare is held to zero, so a file with
- * rules and no count is a drift too; a file that cannot be read holds
- * nothing, which is what deleting it amounts to.
- */
+Each declared count of each Swift stack that differs from its rules
+file. A count the stack does not declare is held to zero, so a file with
+rules and no count is a drift too; a file that cannot be read holds
+nothing, which is what deleting it amounts to.
+*/
 export function importCountDrift(
   stacks: readonly StackConfig[],
   readSource: (file: string) => string | undefined,
@@ -137,29 +137,24 @@ function messageOf(drift: ImportCountDrift): string {
   const { counted, one, detail } = WHAT[drift.what];
   const key = `importCounts.${drift.what}`;
   const where = `The Swift stack at "${drift.root}" declares`;
-  if (drift.declared === undefined) {
-    return (
-      `${where} no count of ${counted} (${key}) and ${drift.file} has ` +
-      `${String(drift.found)}${detail}. A count nobody wrote protects ` +
-      `nothing: a name deleted from the file would loosen a boundary with ` +
-      `no line added for the diff auditor to see. Ask the developer before ` +
-      `adding it, as for a sanction.`
-    );
-  }
-  return (
-    `${where} ${String(drift.declared)} ${counted} (${key}) and ` +
-    `${drift.file} has ${String(drift.found)}. ${one} was removed or added ` +
-    `without the count being changed with it. Removing one loosens a ` +
-    `boundary, and the count is where that is approved: ask the developer ` +
-    `before changing it, as for a sanction.`
-  );
+  return drift.declared === undefined
+    ? `${where} no count of ${counted} (${key}) and ${drift.file} has ` +
+        `${String(drift.found)}${detail}. A count nobody wrote protects ` +
+        `nothing: a name deleted from the file would loosen a boundary with ` +
+        `no line added for the diff auditor to see. Ask the developer before ` +
+        `adding it, as for a sanction.`
+    : `${where} ${String(drift.declared)} ${counted} (${key}) and ` +
+        `${drift.file} has ${String(drift.found)}. ${one} was removed or added ` +
+        `without the count being changed with it. Removing one loosens a ` +
+        `boundary, and the count is where that is approved: ask the developer ` +
+        `before changing it, as for a sanction.`;
 }
 
 /**
- * The drifts as violations, each against the config file: that is where
- * the count is, the fixer scope-lock denies it, and re-counting a boundary
- * is the developer's decision.
- */
+The drifts as violations, each against the config file: that is where
+the count is, the fixer scope-lock denies it, and re-counting a boundary
+is the developer's decision.
+*/
 export function toImportCountViolations(
   drifts: readonly ImportCountDrift[],
   configPath: string,

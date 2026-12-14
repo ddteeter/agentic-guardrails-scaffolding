@@ -1,14 +1,14 @@
 /**
- * The app build's adapter (GR-10): what XcodeGen and a build's result
- * bundle said, as the analyzer reads them.
- *
- * The verdict comes from `xcrun xcresulttool get build-results`, one JSON
- * document with a schema, and not from the build log: the log is some
- * hundreds of command lines, and a link failure has no located line in it
- * at all. Each issue has an `issueType`, a `message` and, when it is
- * somewhere, a `sourceURL` (`file://<path>#…&StartingLineNumber=<n>`, the
- * line counted from zero).
- */
+The app build's adapter (GR-10): what XcodeGen and a build's result
+bundle said, as the analyzer reads them.
+
+The verdict comes from `xcrun xcresulttool get build-results`, one JSON
+document with a schema, and not from the build log: the log is some
+hundreds of command lines, and a link failure has no located line in it
+at all. Each issue has an `issueType`, a `message` and, when it is
+somewhere, a `sourceURL` (`file://<path>#…&StartingLineNumber=<n>`, the
+line counted from zero).
+*/
 
 import path from 'node:path';
 
@@ -22,9 +22,9 @@ export const APP_BUILD = 'swift-app-build';
 const CREATED = 'Created project at ';
 
 /**
- * Where `xcodegen generate` said it wrote the project: its own last word
- * on a path that the spec's `name` and options decide.
- */
+Where `xcodegen generate` said it wrote the project: its own last word
+on a path that the spec's `name` and options decide.
+*/
 export function projectFrom(stdout: string): string | undefined {
   const line = stdout.split('\n').find((text) => text.startsWith(CREATED));
   const project = line?.slice(CREATED.length).trim();
@@ -70,10 +70,10 @@ interface Place {
 }
 
 /**
- * The file of the repository an issue is in, and its line when it has one;
- * `undefined` for an issue that is nowhere, outside the repository, under a
- * `.build`, or against the generated project.
- */
+The file of the repository an issue is in, and its line when it has one;
+`undefined` for an issue that is nowhere, outside the repository, under a
+`.build`, or against the generated project.
+*/
 function placeOf(
   sourceURL: unknown,
   roots: readonly string[],
@@ -105,24 +105,23 @@ function ruleOf(issueType: string): string {
 }
 
 /**
- * The violations of a build's report, or `undefined` when `text` is not
- * the report of a build that ran to a verdict (the caller then has no
- * verdict, and says so).
- *
- * Every error is a violation, filed against `spec` when it is in no file.
- * A warning is one only where it is in a file of the repository: a build
- * raises warnings of its own that are in none.
- */
+The violations of a build's report, or `undefined` when `text` is not
+the report of a build that ran to a verdict (the caller then has no
+verdict, and says so).
+
+Every error is a violation, filed against `spec` when it is in no file.
+A warning is one only where it is in a file of the repository: a build
+raises warnings of its own that are in none.
+*/
 export function parseBuildResults(
   text: string,
   roots: readonly string[],
   spec: string,
 ): Violation[] | undefined {
   const { parsed } = parseJsonText(text);
-  if (!isRecord(parsed) || !BUILT.has(parsed.status)) {
-    return undefined;
-  }
-  return violationsOf(parsed, roots, spec);
+  return isRecord(parsed) && BUILT.has(parsed.status)
+    ? violationsOf(parsed, roots, spec)
+    : undefined;
 }
 
 function violationOf({ issueType, message }: Issue, place: Place): Violation {
@@ -137,9 +136,9 @@ function violationOf({ issueType, message }: Issue, place: Place): Violation {
 }
 
 /**
- * The violations of a report's lists, each issue once; `undefined` when a
- * list is not a list of issues.
- */
+The violations of a report's lists, each issue once; `undefined` when a
+list is not a list of issues.
+*/
 function violationsOf(
   report: Record<string, unknown>,
   roots: readonly string[],
@@ -157,10 +156,12 @@ function violationsOf(
         placeOf(issue.sourceURL, roots) ??
         (isAlwaysFinding ? { file: spec } : undefined);
       const key = JSON.stringify([place, issue.message]);
-      if (place !== undefined && !seen.has(key)) {
-        seen.add(key);
-        violations.push(violationOf(issue, place));
+      if (place === undefined || seen.has(key)) {
+        continue;
       }
+
+      seen.add(key);
+      violations.push(violationOf(issue, place));
     }
   }
   return violations;

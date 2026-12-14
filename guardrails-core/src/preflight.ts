@@ -1,22 +1,22 @@
 /**
- * `ship.preflight` (#243): cheap checks run before the push gate, by
- * `guardrails ship` and by the pre-push hook (`guardrails preflight
- * --mode=hook`).
- *
- * The push gate queues behind a machine-wide lock and can take most of an
- * hour. A repository's own cheap checks -- a build, a fast test run, a graph
- * check -- used to run in the hook AFTER it, so a red build was found only
- * once the lane had paid for the wait. Run first, a failure costs seconds.
- *
- * A pass is remembered by the tree it ran on, like the push gate's own pass
- * (`push-pass.json`), so the hook that ship's push fires -- and a ship retried
- * after a dropped connection -- skips commands that already passed on this
- * tree. The record is written only when the tree was the same before and
- * after the run: a command that edits files has not checked what it left.
- * It cannot see the environment, the network, or tools outside the
- * repository, so commands that depend on those do not belong here; CI stays
- * authoritative.
- */
+`ship.preflight` (#243): cheap checks run before the push gate, by
+`guardrails ship` and by the pre-push hook (`guardrails preflight
+--mode=hook`).
+
+The push gate queues behind a machine-wide lock and can take most of an
+hour. A repository's own cheap checks -- a build, a fast test run, a graph
+check -- used to run in the hook AFTER it, so a red build was found only
+once the lane had paid for the wait. Run first, a failure costs seconds.
+
+A pass is remembered by the tree it ran on, like the push gate's own pass
+(`push-pass.json`), so the hook that ship's push fires -- and a ship retried
+after a dropped connection -- skips commands that already passed on this
+tree. The record is written only when the tree was the same before and
+after the run: a command that edits files has not checked what it left.
+It cannot see the environment, the network, or tools outside the
+repository, so commands that depend on those do not belong here; CI stays
+authoritative.
+*/
 
 import { createHash } from 'node:crypto';
 import process from 'node:process';
@@ -37,37 +37,37 @@ export interface PreflightOptions {
   repoRoot: string;
   commands: readonly string[];
   /**
-   * The environment the commands run in, less its `GIT_*` variables: a
-   * pre-push hook carries `GIT_DIR` and the like, which would point a
-   * command's git -- or a test's git in a temporary repository -- elsewhere.
-   */
+  The environment the commands run in, less its `GIT_*` variables: a
+  pre-push hook carries `GIT_DIR` and the like, which would point a
+  command's git -- or a test's git in a temporary repository -- elsewhere.
+  */
   env: NodeJS.ProcessEnv;
   /**
-   * Skip the commands when the pass record covers this tree. Off for a
-   * `guardrails preflight` run by hand, which always runs and refreshes it.
-   */
+  Skip the commands when the pass record covers this tree. Off for a
+  `guardrails preflight` run by hand, which always runs and refreshes it.
+  */
   remember: boolean;
 }
 
 /**
- * How a preflight ended: every command passed, the record covered the tree,
- * there was nothing to run, a command failed, or a command reached no
- * verdict (killed, or never started).
- */
+How a preflight ended: every command passed, the record covered the tree,
+there was nothing to run, a command failed, or a command reached no
+verdict (killed, or never started).
+*/
 export type PreflightRun =
   | { verdict: 'passed' | 'remembered' | 'empty' }
   | { verdict: 'failed'; command: string; result: ExecResult }
   | { verdict: 'error'; command: string; result: ExecResult; why: string };
 
 /**
- * What the pass record is keyed by: the working tree with the package
- * version, the command list, and the Node that runs it. No base (#263): the
- * commands build and test the working tree, so where the base branch points
- * cannot change their verdict, and a key holding the merge-base re-ran the
- * whole preflight whenever a shared local `main` fast-forwarded. `undefined`
- * when the tree could not be read, which means "no record": the commands run
- * and nothing is written.
- */
+What the pass record is keyed by: the working tree with the package
+version, the command list, and the Node that runs it. No base (#263): the
+commands build and test the working tree, so where the base branch points
+cannot change their verdict, and a key holding the merge-base re-ran the
+whole preflight whenever a shared local `main` fast-forwarded. `undefined`
+when the tree could not be read, which means "no record": the commands run
+and nothing is written.
+*/
 export async function preflightKey(
   options: Pick<PreflightOptions, 'exec' | 'repoRoot' | 'commands'>,
 ): Promise<PreflightPass | undefined> {
@@ -99,11 +99,11 @@ export function isRememberedPreflight(
 }
 
 /**
- * What one command's run says: `undefined` to go on, or how the preflight
- * ends. The signal is read BEFORE the exit code: the exec seam reports a
- * killed child as exit 0, and a command that never finished must never read
- * as a pass.
- */
+What one command's run says: `undefined` to go on, or how the preflight
+ends. The signal is read BEFORE the exit code: the exec seam reports a
+killed child as exit 0, and a command that never finished must never read
+as a pass.
+*/
 function preflightVerdict(
   command: string,
   result: ExecResult,
@@ -143,9 +143,9 @@ async function runCommands(
 }
 
 /**
- * Run the preflight commands, or skip them when the record covers this tree
- * and `remember` is on. An empty list runs nothing and asks git nothing.
- */
+Run the preflight commands, or skip them when the record covers this tree
+and `remember` is on. An empty list runs nothing and asks git nothing.
+*/
 export async function runPreflight(
   options: PreflightOptions,
 ): Promise<PreflightRun> {
@@ -174,23 +174,23 @@ export async function runPreflight(
 }
 
 /**
- * The start of the line `guardrails preflight` prints when a command fails,
- * which ship reads back out of a failed push (`classifyPushFailure`).
- */
+The start of the line `guardrails preflight` prints when a command fails,
+which ship reads back out of a failed push (`classifyPushFailure`).
+*/
 export const PREFLIGHT_FAILED_MARKER = 'guardrails: push stopped — preflight';
 
 /**
- * The start of the line `guardrails preflight` prints when a command reached
- * no verdict (killed, or never started). It does not begin with
- * `PREFLIGHT_FAILED_MARKER`, so ship reads a push it stopped as `error`.
- */
+The start of the line `guardrails preflight` prints when a command reached
+no verdict (killed, or never started). It does not begin with
+`PREFLIGHT_FAILED_MARKER`, so ship reads a push it stopped as `error`.
+*/
 export const PREFLIGHT_ERROR_MARKER =
   'guardrails: push stopped — no preflight verdict from';
 
 /**
- * The command is JSON-encoded, so one holding a newline or a quote stays on
- * one line and reads back whole.
- */
+The command is JSON-encoded, so one holding a newline or a quote stays on
+one line and reads back whole.
+*/
 export function preflightFailedLine(command: string): string {
   return `${PREFLIGHT_FAILED_MARKER} ${JSON.stringify(command)} failed`;
 }

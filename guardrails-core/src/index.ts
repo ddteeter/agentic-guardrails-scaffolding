@@ -1,8 +1,8 @@
 /**
- * Public library surface of guardrails-core. The CLI (`src/cli.ts`) and the
- * shipped machinery are re-exported here; runtimes call the compiled
- * `dist/index.mjs` (or the `guardrails` bin) — never the TypeScript source.
- */
+Public library surface of guardrails-core. The CLI (`src/cli.ts`) and the
+shipped machinery are re-exported here; runtimes call the compiled
+`dist/index.mjs` (or the `guardrails` bin) — never the TypeScript source.
+*/
 export {
   hasErrors,
   isViolation,

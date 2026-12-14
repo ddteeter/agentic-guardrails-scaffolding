@@ -1,27 +1,27 @@
 /**
- * The installed packages whose versions can change a mutation verdict (#177),
- * as `name@version` pins for the cache fingerprint.
- *
- * The fingerprint used to hash every lockfile, so a formatter or linter bump
- * threw away every cached and seeded verdict. What can change whether a mutant
- * is killed is the code the project runs and the stack that runs its tests:
- *
- * - every `dependencies` and required `peerDependencies` entry of every tracked
- *   `package.json` (the root and each workspace member, whatever the package
- *   manager calls its workspaces);
- * - the `devDependencies` that run the tests (`TEST_STACK`), and any names the
- *   project adds with `mutationCache.verdictDependencies`;
- * - and, transitively, what each of those depends on, resolved through
- *   `node_modules` as Node resolves it.
- *
- * Versions come from the installed manifests, not a lockfile, so npm, pnpm,
- * yarn and bun are one code path, and a resolution follows a package's REAL
- * path so pnpm's symlinked store resolves its siblings. `optionalDependencies`
- * are not followed: they are where platform binaries live, and a macOS
- * checkout and Linux CI install different ones, so counting them would make a
- * CI seed never match a local checkout. The parent's version, which those
- * binaries follow, still counts.
- */
+The installed packages whose versions can change a mutation verdict (#177),
+as `name@version` pins for the cache fingerprint.
+
+The fingerprint used to hash every lockfile, so a formatter or linter bump
+threw away every cached and seeded verdict. What can change whether a mutant
+is killed is the code the project runs and the stack that runs its tests:
+
+- every `dependencies` and required `peerDependencies` entry of every tracked
+  `package.json` (the root and each workspace member, whatever the package
+  manager calls its workspaces);
+- the `devDependencies` that run the tests (`TEST_STACK`), and any names the
+  project adds with `mutationCache.verdictDependencies`;
+- and, transitively, what each of those depends on, resolved through
+  `node_modules` as Node resolves it.
+
+Versions come from the installed manifests, not a lockfile, so npm, pnpm,
+yarn and bun are one code path, and a resolution follows a package's REAL
+path so pnpm's symlinked store resolves its siblings. `optionalDependencies`
+are not followed: they are where platform binaries live, and a macOS
+checkout and Linux CI install different ones, so counting them would make a
+CI seed never match a local checkout. The parent's version, which those
+binaries follow, still counts.
+*/
 
 import { readFile as fsReadFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -32,12 +32,12 @@ import { parseJsonText } from '../json-file.js';
 import { upwardFrom } from '../path-walk.js';
 
 /**
- * The devDependencies that run the tests, so their versions can change a
- * verdict. Every other devDependency -- linters, formatters, build tools --
- * cannot. `typescript` is here because stryker's TypeScript checker turns a
- * type error into `CompileError`; `tsx` and `esbuild` because they transpile
- * the code under test.
- */
+The devDependencies that run the tests, so their versions can change a
+verdict. Every other devDependency -- linters, formatters, build tools --
+cannot. `typescript` is here because stryker's TypeScript checker turns a
+type error into `CompileError`; `tsx` and `esbuild` because they transpile
+the code under test.
+*/
 const TEST_STACK_NAMES = new Set([
   'vitest',
   'jest',
@@ -65,10 +65,11 @@ const TEST_STACK_SCOPES = [
 ];
 
 function isTestStack(name: string): boolean {
-  if (TEST_STACK_NAMES.has(name) || /^karma(?:-.+)?$/.test(name)) {
-    return true;
-  }
-  return TEST_STACK_SCOPES.some((scope) => name.startsWith(scope));
+  return (
+    TEST_STACK_NAMES.has(name) ||
+    /^karma(?:-.+)?$/.test(name) ||
+    TEST_STACK_SCOPES.some((scope) => name.startsWith(scope))
+  );
 }
 
 export interface DependencySeams {
@@ -97,10 +98,10 @@ export function nodeDependencySeams(
 }
 
 /**
- * The tracked `package.json` files, from git: the same set in every checkout
- * of a commit, and never a nested worktree's or a sandbox's. `undefined` when
- * git cannot answer.
- */
+The tracked `package.json` files, from git: the same set in every checkout
+of a commit, and never a nested worktree's or a sandbox's. `undefined` when
+git cannot answer.
+*/
 export function gitManifestLister(
   exec: Exec,
   repoRoot: string,
@@ -140,11 +141,11 @@ function isOptionalPeer(manifest: Fields, name: string): boolean {
 }
 
 /**
- * What a package's own manifest makes it depend on at runtime. Optional peers
- * are left out: one flips from missing to installed whenever an unrelated
- * tool happens to pull it in, and a project that really uses one lists it
- * itself, where it counts.
- */
+What a package's own manifest makes it depend on at runtime. Optional peers
+are left out: one flips from missing to installed whenever an unrelated
+tool happens to pull it in, and a project that really uses one lists it
+itself, where it counts.
+*/
 function runtimeNames(manifest: Fields): string[] {
   return [
     ...namesIn(manifest, 'dependencies'),
@@ -163,9 +164,9 @@ interface Resolved {
 }
 
 /**
- * `name` as Node resolves it from `from`: the nearest `node_modules/<name>` at
- * or above it, at its real path. `undefined` when none is installed.
- */
+`name` as Node resolves it from `from`: the nearest `node_modules/<name>` at
+or above it, at its real path. `undefined` when none is installed.
+*/
 async function resolvePackage(
   seams: DependencySeams,
   from: string,
@@ -235,9 +236,9 @@ function pinOf(name: string, resolved: Resolved | undefined): string {
 }
 
 /**
- * The requests a resolved package makes, or none when it did not resolve or
- * was already walked.
- */
+The requests a resolved package makes, or none when it did not resolve or
+was already walked.
+*/
 function expand(found: Resolved | undefined, walked: Set<string>): Request[] {
   if (found === undefined || walked.has(found.directory)) {
     return [];
@@ -250,10 +251,10 @@ function expand(found: Resolved | undefined, walked: Set<string>): Request[] {
 }
 
 /**
- * Every pin the walk reaches from the tracked manifests and `extraNames`,
- * sorted, or `undefined` when the manifests cannot be listed or none could be
- * read -- the caller then falls back to the lockfiles.
- */
+Every pin the walk reaches from the tracked manifests and `extraNames`,
+sorted, or `undefined` when the manifests cannot be listed or none could be
+read -- the caller then falls back to the lockfiles.
+*/
 export async function verdictDependencyPins(
   seams: DependencySeams,
   repoRoot: string,

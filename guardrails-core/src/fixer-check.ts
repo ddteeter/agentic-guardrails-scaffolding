@@ -1,13 +1,13 @@
 /**
- * `fixer-check` (#287): the read-only re-check a fixer runs on its own work.
- *
- * It re-runs `eslint`, `tsc` and the analyzers behind one manifest, never
- * mutation testing, plus the clone evidence check, and says which of the
- * manifest's findings are still there and what is new since. It writes no
- * guardrails state: it calls `runVerify` and the clone record's read-only
- * half, and none of the gate functions, which is where every side effect of
- * a gate firing lives.
- */
+`fixer-check` (#287): the read-only re-check a fixer runs on its own work.
+
+It re-runs `eslint`, `tsc` and the analyzers behind one manifest, never
+mutation testing, plus the clone evidence check, and says which of the
+manifest's findings are still there and what is new since. It writes no
+guardrails state: it calls `runVerify` and the clone record's read-only
+half, and none of the gate functions, which is where every side effect of
+a gate firing lives.
+*/
 
 import {
   type RecordedGroup,
@@ -24,10 +24,10 @@ import { type VerifyOptions, runVerify, stackPacks } from './verify/index.js';
 import { type Violation, blockingViolations } from './violation.js';
 
 /**
- * The analyzers that take the machine-wide mutation lock. A fixer that waits
- * minutes on a lock, or holds it, is the cost this command exists to avoid;
- * the gate's own re-verify measures mutants.
- */
+The analyzers that take the machine-wide mutation lock. A fixer that waits
+minutes on a lock, or holds it, is the cost this command exists to avoid;
+the gate's own re-verify measures mutants.
+*/
 const MUTATION_TOOLS: ReadonlySet<string> = new Set([
   'stryker',
   'swift-mutate',
@@ -39,11 +39,11 @@ Run whatever the manifest names, because a fix in one file can break another.
 const ALWAYS_RUN = ['eslint', 'tsc'];
 
 /**
- * The analyzer behind a finding whose `tool` is not the analyzer's name.
- * `npm-peers` files its findings as `npm`, the binary it runs; the parity
- * goldens and the pointers read that field, so it is mapped here rather than
- * renamed.
- */
+The analyzer behind a finding whose `tool` is not the analyzer's name.
+`npm-peers` files its findings as `npm`, the binary it runs; the parity
+goldens and the pointers read that field, so it is mapped here rather than
+renamed.
+*/
 const ANALYZER_OF_TOOL: ReadonlyMap<string, string> = new Map([
   ['npm', 'npm-peers'],
 ]);
@@ -57,9 +57,9 @@ const MAX_LISTED = 15;
 const MAX_MESSAGE = 200;
 
 /**
- * The repository's verify settings: what `runVerify` takes from config. The
- * run's own shape (rung, change set, analyzers, callbacks) is this module's.
- */
+The repository's verify settings: what `runVerify` takes from config. The
+run's own shape (rung, change set, analyzers, callbacks) is this module's.
+*/
 type FixerCheckSettings = Omit<
   VerifyOptions,
   | 'exec'
@@ -108,10 +108,10 @@ export interface FixerCheckReport {
   */
   notRechecked: Violation[];
   /**
-   * The analyzers that ran and gave no verdict (decision 19): failed, killed,
-   * or required and not installed. Each is filed on `package.json`, which the
-   * file filter would drop, so they are kept apart and always printed.
-   */
+  The analyzers that ran and gave no verdict (decision 19): failed, killed,
+  or required and not installed. Each is filed on `package.json`, which the
+  file filter would drop, so they are kept apart and always printed.
+  */
   failed: Violation[];
   /**
   Nothing still there, nothing new, and every analyzer gave a verdict.
@@ -129,27 +129,27 @@ const NO_VERDICT_RULES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The files the fixer loop added since the manifest was written, under the
- * add-only grant (#287): the open record's created and added-to files. A
- * closed or unreadable record adds none.
- */
+The files the fixer loop added since the manifest was written, under the
+add-only grant (#287): the open record's created and added-to files. A
+closed or unreadable record adds none.
+*/
 function loopAddedFiles(directory: string, manifestId: string): string[] {
   const { created, addedTo } = openLoopAdditions(directory, manifestId);
   return [...created, ...addedTo];
 }
 
 /**
- * What a new module trips (decision 14): an export nobody imports, an import
- * pointing the wrong way. Run once a loop has added a file, at the
- * repository's own modes.
- */
+What a new module trips (decision 14): an export nobody imports, an import
+pointing the wrong way. Run once a loop has added a file, at the
+repository's own modes.
+*/
 const AFTER_ADDING = ['knip', 'dependency-cruiser'];
 
 /**
- * Every analyzer of every pack passed as `off` unless it is in the run set,
- * which keeps the repository's own mode. The mutation analyzers are off by
- * name, whatever the config or the manifest says.
- */
+Every analyzer of every pack passed as `off` unless it is in the run set,
+which keeps the repository's own mode. The mutation analyzers are off by
+name, whatever the config or the manifest says.
+*/
 function analyzerModes(
   input: FixerCheckInput,
   hasCloneRecord: boolean,
@@ -192,10 +192,10 @@ function judgedFiles(
 }
 
 /**
- * The `clone-reshaped` findings the record and the report give now, with
- * every group read as not yet reported, so a reshaped one always yields its
- * findings and none is released. Nothing is saved, recorded or logged.
- */
+The `clone-reshaped` findings the record and the report give now, with
+every group read as not yet reported, so a reshaped one always yields its
+findings and none is released. Nothing is saved, recorded or logged.
+*/
 async function cloneEvidence(
   input: FixerCheckInput,
   record: readonly RecordedGroup[],
@@ -218,11 +218,11 @@ function fileRuleKey(violation: Violation): string {
 }
 
 /**
- * `current` split against `previous` as multisets of file and rule: as many
- * of a key as the manifest held are still there, the surplus is new. A
- * finding on the line the manifest named claims its place first, so an
- * unmoved finding is not shown as new beside one added in the same file.
- */
+`current` split against `previous` as multisets of file and rule: as many
+of a key as the manifest held are still there, the surplus is new. A
+finding on the line the manifest named claims its place first, so an
+unmoved finding is not shown as new beside one added in the same file.
+*/
 function split(
   previous: readonly Violation[],
   current: readonly Violation[],

@@ -1,13 +1,13 @@
 /**
- * `guardrails stats` (#176): what the machine-wide run log says about a
- * window of gates and ships. Pure: the command reads the log and the clock,
- * and this turns rows into a summary and a summary into text.
- *
- * What it answers is what the dialed.run throughput review had to rebuild
- * from transcripts: how long gates queue for the lock and hold it, how often
- * stryker runs seeded and why it runs cold, where a ship's time goes, and
- * whether dry runs slow down as more runs queue or the machine loads up.
- */
+`guardrails stats` (#176): what the machine-wide run log says about a
+window of gates and ships. Pure: the command reads the log and the clock,
+and this turns rows into a summary and a summary into text.
+
+What it answers is what the dialed.run throughput review had to rebuild
+from transcripts: how long gates queue for the lock and hold it, how often
+stryker runs seeded and why it runs cold, where a ship's time goes, and
+whether dry runs slow down as more runs queue or the machine loads up.
+*/
 import {
   type CheckedSummary,
   checkedLines,
@@ -180,9 +180,9 @@ The seed states that mean no seed was tried.
 const SEED_NOT_TRIED = ['skipped', 'off'];
 
 /**
- * The cold runs whose seed was never tried, per seed state, with why (#236).
- * A row from before the reason was recorded says so.
- */
+The cold runs whose seed was never tried, per seed state, with why (#236).
+A row from before the reason was recorded says so.
+*/
 function seedNotTried(cold: readonly StrykerPart[]): SeedNotTried[] {
   const caches = present(cold.map((stryker) => stryker.cache));
   return SEED_NOT_TRIED.flatMap((seed) => {
@@ -191,7 +191,7 @@ function seedNotTried(cold: readonly StrykerPart[]): SeedNotTried[] {
       .map((cache) => cache.seedWhy ?? 'reason not recorded');
     return reasons.length === 0
       ? []
-      : [{ seed, runs: reasons.length, reasons: ranked(reasons) }];
+      : { seed, runs: reasons.length, reasons: ranked(reasons) };
   }).toSorted((left, right) => right.runs - left.runs);
 }
 
@@ -421,9 +421,7 @@ function bucketText(title: string, rows: readonly Bucket[]): string[] {
   const lines = rows.flatMap(({ bucket, runs, dryRunMs }) =>
     dryRunMs === undefined
       ? []
-      : [
-          `  ${bucket}: ${String(runs)} run(s), median ${duration(dryRunMs.median)}`,
-        ],
+      : `  ${bucket}: ${String(runs)} run(s), median ${duration(dryRunMs.median)}`,
   );
   return lines.length === 0 ? [] : [title, ...lines];
 }
@@ -442,10 +440,10 @@ function projectsLine(projects: readonly ProjectSummary[]): string {
 }
 
 /**
- * The dry-run tables: one pair for the window with a single project in it,
- * else one per project -- a mix of suites in one table reads as contention.
- * `--json` keeps the mixed pair either way.
- */
+The dry-run tables: one pair for the window with a single project in it,
+else one per project -- a mix of suites in one table reads as contention.
+`--json` keeps the mixed pair either way.
+*/
 function bucketTables(stats: RunStats): string[] {
   if (stats.projects.length <= 1) {
     return [

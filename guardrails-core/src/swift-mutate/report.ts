@@ -1,8 +1,8 @@
 /**
- * What the runner writes (GR-15): a report in the mutation-testing-elements
- * JSON schema, the format Stryker writes, so whatever reads a Stryker report
- * reads this one; and one row for the ledger, which is what a run cost.
- */
+What the runner writes (GR-15): a report in the mutation-testing-elements
+JSON schema, the format Stryker writes, so whatever reads a Stryker report
+reads this one; and one row for the ledger, which is what a run cost.
+*/
 
 import type { Location, Mutant } from './types.js';
 
@@ -12,11 +12,11 @@ What a mutant's build and test came to.
 type RunStatus = 'Killed' | 'Survived' | 'Timeout' | 'CompileError';
 
 /**
- * What became of one mutant. `Ignored` is the generator's (a disable
- * directive); the rest are the loop's. `NoCoverage` is never written: the
- * runner has no coverage data, so a mutant on a line no test runs is
- * `Survived`.
- */
+What became of one mutant. `Ignored` is the generator's (a disable
+directive); the rest are the loop's. `NoCoverage` is never written: the
+runner has no coverage data, so a mutant on a line no test runs is
+`Survived`.
+*/
 export interface Outcome {
   readonly status: RunStatus | 'Ignored';
   readonly statusReason?: string;
@@ -61,10 +61,10 @@ export interface MutationReport {
 }
 
 /**
- * The report of a run. A mutant's id is its place in the whole report: the
- * generator numbers each file's mutants from zero, and the schema wants an
- * id no other mutant of the report has.
- */
+The report of a run. A mutant's id is its place in the whole report: the
+generator numbers each file's mutants from zero, and the schema wants an
+id no other mutant of the report has.
+*/
 export function buildReport(files: readonly MutatedFile[]): MutationReport {
   let next = 0;
   const entries = files.map((file): [string, ReportFile] => [
@@ -93,15 +93,15 @@ export function buildReport(files: readonly MutatedFile[]): MutationReport {
 }
 
 /**
- * Why a mutant whose build ran out of time, and ran out of it again when it
- * was built alone after the workers had finished, has the status it has.
- *
- * It is a `CompileError` by status, the nearest the schema has, but it is not
- * one: no test ever ran against it, and nothing showed it does not compile.
- * Dropped like a compile error, it would be a green gate over a mutant nobody
- * tested, so the analyzer fails the gate on it, and knows it by these words
- * (`isUnbuilt`); the report is all that crosses from the runner's process.
- */
+Why a mutant whose build ran out of time, and ran out of it again when it
+was built alone after the workers had finished, has the status it has.
+
+It is a `CompileError` by status, the nearest the schema has, but it is not
+one: no test ever ran against it, and nothing showed it does not compile.
+Dropped like a compile error, it would be a green gate over a mutant nobody
+tested, so the analyzer fails the gate on it, and knows it by these words
+(`isUnbuilt`); the report is all that crosses from the runner's process.
+*/
 export function unbuiltReason(limitMs: number): string {
   return (
     `swift build --build-tests did not finish in ${String(limitMs)} ms, ` +
@@ -159,11 +159,11 @@ export interface RunMeasure {
 }
 
 /**
- * One run in the ledger: what it measured, and its mutants by status. A
- * mutant whose build ran out of time even alone is `buildTimeout`, not
- * `compileError`: the compile-error share is a measure of the operators, and
- * such a mutant says nothing about them.
- */
+One run in the ledger: what it measured, and its mutants by status. A
+mutant whose build ran out of time even alone is `buildTimeout`, not
+`compileError`: the compile-error share is a measure of the operators, and
+such a mutant says nothing about them.
+*/
 export type LedgerRow = RunMeasure &
   Readonly<
     Record<

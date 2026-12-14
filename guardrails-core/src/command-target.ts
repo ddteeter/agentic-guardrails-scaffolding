@@ -1,18 +1,18 @@
 /**
- * Which directory a shell command's git write runs in (#123).
- *
- * A hook payload's `cwd` is where the shell stood BEFORE the command ran, so
- * `cd ../other && git commit` commits in `../other` while the payload names
- * the session's repository. The commit gate has to check the repository the
- * commit lands in, so it needs this answer first.
- *
- * Not a shell parser. It reads a narrow set of literal shapes -- a `cd` chain
- * joined to the write by `&&`, `;` or a newline -- and answers `unknown` for
- * everything it cannot be sure of, because a wrong directory here gates the
- * wrong repository: the very bug it exists to fix. Text that is only ever
- * mentioned (quoted strings, heredoc bodies, command substitutions inside a
- * word, comments) never moves the answer.
- */
+Which directory a shell command's git write runs in (#123).
+
+A hook payload's `cwd` is where the shell stood BEFORE the command ran, so
+`cd ../other && git commit` commits in `../other` while the payload names
+the session's repository. The commit gate has to check the repository the
+commit lands in, so it needs this answer first.
+
+Not a shell parser. It reads a narrow set of literal shapes -- a `cd` chain
+joined to the write by `&&`, `;` or a newline -- and answers `unknown` for
+everything it cannot be sure of, because a wrong directory here gates the
+wrong repository: the very bug it exists to fix. Text that is only ever
+mentioned (quoted strings, heredoc bodies, command substitutions inside a
+word, comments) never moves the answer.
+*/
 import path from 'node:path';
 
 export type CommandTarget =
@@ -80,9 +80,9 @@ function cursorOver(text: string): Cursor {
 }
 
 /**
- * Note on the cursor whether a substitution's tokens hold a git write. Its
- * directory is never resolved: the write is answered `unknown` instead.
- */
+Note on the cursor whether a substitution's tokens hold a git write. Its
+directory is never resolved: the write is answered `unknown` instead.
+*/
 function noteHiddenWrite(cursor: Cursor, tokens: readonly Token[]): void {
   cursor.isWriteHidden ||= simpleCommands(tokens).some(
     (command) => gitWrite(command) !== undefined,
@@ -107,9 +107,9 @@ function peek(cursor: Cursor, offset = 0): string {
 }
 
 /**
- * Skip from an opening backtick past its closing one, reading the command
- * between them for a git write.
- */
+Skip from an opening backtick past its closing one, reading the command
+between them for a git write.
+*/
 function skipBackticks(cursor: Cursor): void {
   cursor.index += 1;
   let body = '';
@@ -126,10 +126,10 @@ function skipBackticks(cursor: Cursor): void {
 }
 
 /**
- * Skip a `$(`, `` ` `` or plain `$` expansion starting at the cursor. A `$(`
- * is read with the full scanner, so quotes, heredocs and parentheses inside
- * it cannot end it early, and a git write inside it is noted.
- */
+Skip a `$(`, `` ` `` or plain `$` expansion starting at the cursor. A `$(`
+is read with the full scanner, so quotes, heredocs and parentheses inside
+it cannot end it early, and a git write inside it is noted.
+*/
 function skipExpansion(cursor: Cursor): void {
   if (peek(cursor) === '`') {
     skipBackticks(cursor);
@@ -154,9 +154,9 @@ function readSingleQuoted(cursor: Cursor): string {
 }
 
 /**
- * Read one plain character, or the character a backslash escapes, and step
- * past it.
- */
+Read one plain character, or the character a backslash escapes, and step
+past it.
+*/
 function readCharacter(cursor: Cursor): string {
   const isEscape = peek(cursor) === '\\';
   const character = peek(cursor, Number(isEscape));
@@ -248,17 +248,18 @@ function readRedirect(cursor: Cursor, scan: Scan): void {
     ) ?? peek(cursor);
   cursor.index += operator.length;
   scan.tokens.push({ kind: 'redirect', operator });
-  if (operator.startsWith('<<')) {
-    while (BLANK.has(peek(cursor))) {
-      cursor.index += 1;
-    }
-    const delimiter = readWord(cursor);
-    scan.tokens.push({ kind: 'word', word: delimiter });
-    scan.heredocs.push({
-      delimiter: delimiter.text,
-      isIndented: operator === '<<-',
-    });
+  if (!operator.startsWith('<<')) {
+    return;
   }
+  while (BLANK.has(peek(cursor))) {
+    cursor.index += 1;
+  }
+  const delimiter = readWord(cursor);
+  scan.tokens.push({ kind: 'word', word: delimiter });
+  scan.heredocs.push({
+    delimiter: delimiter.text,
+    isIndented: operator === '<<-',
+  });
 }
 
 /**
@@ -270,9 +271,9 @@ interface Scan {
 }
 
 /**
- * Read a word -- dropping a file-descriptor number, which belongs to the
- * redirection right after it (`2>`).
- */
+Read a word -- dropping a file-descriptor number, which belongs to the
+redirection right after it (`2>`).
+*/
 function readWordToken(cursor: Cursor, scan: Scan): void {
   const word = readWord(cursor);
   if (!/^\d+$/.test(word.text) || !'<>'.includes(peek(cursor))) {
@@ -281,9 +282,9 @@ function readWordToken(cursor: Cursor, scan: Scan): void {
 }
 
 /**
- * Read an operator. Answers true when it is the `)` that closes the `$(` being
- * scanned.
- */
+Read an operator. Answers true when it is the `)` that closes the `$(` being
+scanned.
+*/
 function isClosedByOperator(
   cursor: Cursor,
   scan: Scan,
@@ -309,9 +310,9 @@ function isClosedByOperator(
 }
 
 /**
- * Read the next token, or skip a blank or a comment. Answers true when the
- * `$(` being scanned has closed.
- */
+Read the next token, or skip a blank or a comment. Answers true when the
+`$(` being scanned has closed.
+*/
 function isClosedByToken(
   cursor: Cursor,
   scan: Scan,
@@ -337,9 +338,9 @@ function isClosedByToken(
 }
 
 /**
- * The command's tokens, read up to its end -- or, inside a `$(`, up to the
- * `)` that closes it.
- */
+The command's tokens, read up to its end -- or, inside a `$(`, up to the
+`)` that closes it.
+*/
 function scanTokens(cursor: Cursor, isSubstitution: boolean): Token[] {
   const scan: Scan = { tokens: [], heredocs: [] };
   while (cursor.index < cursor.text.length) {
@@ -445,10 +446,10 @@ function unknown(reason: string): CommandTarget {
 }
 
 /**
- * A literal path, resolved the way the shell expands it: `~` and `~/…` from
- * `home`, anything else from `directory`. `what` names the command for the
- * reason it cannot be.
- */
+A literal path, resolved the way the shell expands it: `~` and `~/…` from
+`home`, anything else from `directory`. `what` names the command for the
+reason it cannot be.
+*/
 function literalPath(
   word: Word | undefined,
   directory: string,
@@ -671,10 +672,10 @@ function resolveWrites(
 }
 
 /**
- * The directory every git write in `command` runs in, or why it cannot be
- * known. `cwd` is where the shell starts; `home` is what `~` and a bare `cd`
- * mean.
- */
+The directory every git write in `command` runs in, or why it cannot be
+known. `cwd` is where the shell starts; `home` is what `~` and a bare `cd`
+mean.
+*/
 export function commandTarget(
   command: string,
   cwd: string,
@@ -697,15 +698,15 @@ export function commandTarget(
 }
 
 /**
- * How many of `command`'s simple commands run git, as THIS reader places
- * them: `git` as the word a command runs, past any assignments and reserved
- * words. None when the command cannot be read.
- *
- * For a caller that has to know whether every git in a command is one whose
- * directory `commandTarget` resolved. A git this does not count -- behind a
- * wrapper (`env git`), named by a path, or inside a string, a heredoc or a
- * substitution -- runs somewhere this reader never followed.
- */
+How many of `command`'s simple commands run git, as THIS reader places
+them: `git` as the word a command runs, past any assignments and reserved
+words. None when the command cannot be read.
+
+For a caller that has to know whether every git in a command is one whose
+directory `commandTarget` resolved. A git this does not count -- behind a
+wrapper (`env git`), named by a path, or inside a string, a heredoc or a
+substitution -- runs somewhere this reader never followed.
+*/
 export function placedGitCommands(command: string): number {
   try {
     const tokens = scanTokens(cursorOver(command), false);

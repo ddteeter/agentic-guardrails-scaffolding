@@ -1,21 +1,21 @@
 /**
- * Builds the `desired` map `planScaffold` decides over: every path
- * `guardrails init` wants to scaffold, mapped to the exact bytes it wants there.
- *
- * Two rules live HERE and nowhere else, because nothing downstream can express
- * them:
- *
- * 1. ANALYZER GATING (spec §6.4 SEED-ONCE). `.dependency-cruiser.cjs` and
- *    `stryker.conf.json` are written "only when those analyzers are enabled and
- *    no config already exists". `planScaffold` is pure and reads only the
- *    manifest, so the only way to express "do not write this at all" is to
- *    leave the path out of this map.
- * 2. CANONICAL KEYS. `plan.ts`'s `classifyFile` matches SEED_ONCE_PATHS
- *    (and, via `merge.ts`'s `isSharedPath`, `SHARED_MERGERS`) by exact
- *    string, so a `./`-prefixed or backslash-separated key silently
- *    classifies as OWNED — where `--force` would overwrite a file that must
- *    never be overwritten. Every key goes through `canonicalKey`.
- */
+Builds the `desired` map `planScaffold` decides over: every path
+`guardrails init` wants to scaffold, mapped to the exact bytes it wants there.
+
+Two rules live HERE and nowhere else, because nothing downstream can express
+them:
+
+1. ANALYZER GATING (spec §6.4 SEED-ONCE). `.dependency-cruiser.cjs` and
+   `stryker.conf.json` are written "only when those analyzers are enabled and
+   no config already exists". `planScaffold` is pure and reads only the
+   manifest, so the only way to express "do not write this at all" is to
+   leave the path out of this map.
+2. CANONICAL KEYS. `plan.ts`'s `classifyFile` matches SEED_ONCE_PATHS
+   (and, via `merge.ts`'s `isSharedPath`, `SHARED_MERGERS`) by exact
+   string, so a `./`-prefixed or backslash-separated key silently
+   classifies as OWNED — where `--force` would overwrite a file that must
+   never be overwritten. Every key goes through `canonicalKey`.
+*/
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -44,26 +44,26 @@ import {
 } from './seeds.js';
 
 /**
- * Spec §7.1's bootstrapping split, by name: `adopting-guardrails` explains
- * HOW to adopt guardrails, so it cannot itself be delivered BY adoption. It
- * ships in the tarball -- readable at
- * `node_modules/guardrails-core/guidance/adopting-guardrails.md` before
- * `init` has scaffolded anything -- and is deliberately excluded from every
- * path `init` writes into a consumer repo: `docs/guardrails/` doc bodies
- * (`guidanceEntries`), `.claude/skills/<name>/SKILL.md` (`claudeSkillEntries`),
- * and the `.github/copilot-instructions.md` index (`copilotInstructionsBlock`,
- * via `runtimeSkillIndex` -- an index entry pointing at a doc that is never
- * installed would be a dead link).
- * Do NOT remove this filter to "fix" a skill that looks missing from a
- * scaffolded repo -- installing this doc would put "how to adopt" inside the
- * very thing it explains how to adopt. A run-time skill that should be
- * installed needs a NEW name, not this one un-excluded.
- *
- * `upgrading-guardrails` (#151) is tarball-only for a sibling reason: it is
- * read right after a version bump, when an installed copy would still be the
- * PREVIOUS release's -- a skill that has never heard of the upgrade notes it
- * exists to read. The copy in the tarball just installed is the new one.
- */
+Spec §7.1's bootstrapping split, by name: `adopting-guardrails` explains
+HOW to adopt guardrails, so it cannot itself be delivered BY adoption. It
+ships in the tarball -- readable at
+`node_modules/guardrails-core/guidance/adopting-guardrails.md` before
+`init` has scaffolded anything -- and is deliberately excluded from every
+path `init` writes into a consumer repo: `docs/guardrails/` doc bodies
+(`guidanceEntries`), `.claude/skills/<name>/SKILL.md` (`claudeSkillEntries`),
+and the `.github/copilot-instructions.md` index (`copilotInstructionsBlock`,
+via `runtimeSkillIndex` -- an index entry pointing at a doc that is never
+installed would be a dead link).
+Do NOT remove this filter to "fix" a skill that looks missing from a
+scaffolded repo -- installing this doc would put "how to adopt" inside the
+very thing it explains how to adopt. A run-time skill that should be
+installed needs a NEW name, not this one un-excluded.
+
+`upgrading-guardrails` (#151) is tarball-only for a sibling reason: it is
+read right after a version bump, when an installed copy would still be the
+PREVIOUS release's -- a skill that has never heard of the upgrade notes it
+exists to read. The copy in the tarball just installed is the new one.
+*/
 const TARBALL_ONLY_SKILLS: ReadonlySet<string> = new Set([
   'adopting-guardrails',
   'upgrading-guardrails',
@@ -77,15 +77,15 @@ export function templatesRoot(): string {
 }
 
 /**
- * Exact checksum -> fingerprint for every owned file a release up to 0.11.1
- * could have written, for manifests from before fingerprints were recorded
- * (see manifest.ts `modificationOf`). Generated once from the release tags by
- * `scripts/legacy-fingerprints.mjs`, and shipped in `scaffold-data/` because
- * the build regenerates `templates/` and `guidance/` from scratch.
- *
- * A missing or malformed table reads as empty: every reformat then reads as
- * an edit, which is the behaviour before the table existed.
- */
+Exact checksum -> fingerprint for every owned file a release up to 0.11.1
+could have written, for manifests from before fingerprints were recorded
+(see manifest.ts `modificationOf`). Generated once from the release tags by
+`scripts/legacy-fingerprints.mjs`, and shipped in `scaffold-data/` because
+the build regenerates `templates/` and `guidance/` from scratch.
+
+A missing or malformed table reads as empty: every reformat then reads as
+an edit, which is the behaviour before the table existed.
+*/
 export function legacyFingerprints(
   file = path.join(packageRoot(), 'scaffold-data', 'legacy-fingerprints.json'),
 ): Record<string, string> {
@@ -94,8 +94,8 @@ export function legacyFingerprints(
 }
 
 /** Run-time guidance docs, shipped in the tarball and copied INTO the consumer
- *  repo (spec §6.7): the Copilot cloud agent reads the default branch, where
- *  `node_modules` does not exist. */
+repo (spec §6.7): the Copilot cloud agent reads the default branch, where
+`node_modules` does not exist. */
 export function guidanceRoot(): string {
   return path.join(packageRoot(), 'guidance');
 }
@@ -106,10 +106,10 @@ One entry of the desired map: a canonical repo-relative path and its bytes.
 type DesiredEntry = readonly [string, string];
 
 /**
- * Packaged template file -> where it lands in the consumer repo. An explicit
- * table rather than a directory walk: these destinations are what `plan.ts`
- * classifies by exact string, so they are contract, not discovery.
- */
+Packaged template file -> where it lands in the consumer repo. An explicit
+table rather than a directory walk: these destinations are what `plan.ts`
+classifies by exact string, so they are contract, not discovery.
+*/
 const TEMPLATE_FILES: readonly DesiredEntry[] = [
   ['claude/agents/guardrail-fixer.md', '.claude/agents/guardrail-fixer.md'],
   [
@@ -157,23 +157,23 @@ const TEMPLATE_FILES: readonly DesiredEntry[] = [
 ];
 
 /**
- * SHARED paths whose merger derives the whole result from what is already on
- * disk: `mergeGitignore` takes no desired content at all, and `package.json`'s
- * merger touches only `scripts.prepare`. `planScaffold` still needs the path
- * present in `desired` for an action to be planned, and `applyScaffold` warns
- * on a planned path with no recorded content — so they carry this marker.
- *
- * It is never written anywhere given a path that STAYS classified `shared`:
- * `applyScaffold` routes every SHARED path to its merger and throws on one it
- * does not recognise. That throw does NOT cover every way this string could
- * leak, though — it fires only for a path `plan.ts` already calls `shared`.
- * REMOVING an entry from `merge.ts`'s `SHARED_MERGERS` instead demotes that
- * path to OWNED (see `plan.ts`'s `classifyFile`), where this marker would be
- * written to the consumer's file verbatim, silently. Typing this array as
- * `readonly SharedPath[]` (not `string[]`) closes that gap at compile time:
- * a path removed from `SHARED_MERGERS` also leaves the `SharedPath` union,
- * so listing it here stops compiling instead of failing silently at runtime.
- */
+SHARED paths whose merger derives the whole result from what is already on
+disk: `mergeGitignore` takes no desired content at all, and `package.json`'s
+merger touches only `scripts.prepare`. `planScaffold` still needs the path
+present in `desired` for an action to be planned, and `applyScaffold` warns
+on a planned path with no recorded content — so they carry this marker.
+
+It is never written anywhere given a path that STAYS classified `shared`:
+`applyScaffold` routes every SHARED path to its merger and throws on one it
+does not recognise. That throw does NOT cover every way this string could
+leak, though — it fires only for a path `plan.ts` already calls `shared`.
+REMOVING an entry from `merge.ts`'s `SHARED_MERGERS` instead demotes that
+path to OWNED (see `plan.ts`'s `classifyFile`), where this marker would be
+written to the consumer's file verbatim, silently. Typing this array as
+`readonly SharedPath[]` (not `string[]`) closes that gap at compile time:
+a path removed from `SHARED_MERGERS` also leaves the `SharedPath` union,
+so listing it here stops compiling instead of failing silently at runtime.
+*/
 const MERGER_DERIVED = '(derived from the file already in the repository)';
 
 const SHARED_DERIVED_PATHS: readonly SharedPath[] = [
@@ -182,16 +182,16 @@ const SHARED_DERIVED_PATHS: readonly SharedPath[] = [
 ];
 
 /**
- * The analyzers whose config `init` seeds. `hasConfig` reads the DETECTED
- * fact, never a filename: `detect` probes `.dependency-cruiser.{cjs,js,json}`
- * while the seed-once key is `.cjs` only, so a consumer whose config is
- * `.dependency-cruiser.js` would otherwise be handed a second, silently ignored
- * dependency-cruiser config.
- *
- * `tool` and `provider` mirror verify's `ANALYZERS` table; a test holds them
- * against `ANALYZER_TOOLS` / `ANALYZER_PROVIDERS` so a rename there cannot
- * silently disable seeding here.
- */
+The analyzers whose config `init` seeds. `hasConfig` reads the DETECTED
+fact, never a filename: `detect` probes `.dependency-cruiser.{cjs,js,json}`
+while the seed-once key is `.cjs` only, so a consumer whose config is
+`.dependency-cruiser.js` would otherwise be handed a second, silently ignored
+dependency-cruiser config.
+
+`tool` and `provider` mirror verify's `ANALYZERS` table; a test holds them
+against `ANALYZER_TOOLS` / `ANALYZER_PROVIDERS` so a rename there cannot
+silently disable seeding here.
+*/
 export interface SeedOnceAnalyzer {
   readonly tool: string;
   readonly provider: string;
@@ -236,11 +236,11 @@ export const SEED_ONCE_ANALYZERS: readonly SeedOnceAnalyzer[] = [
 ];
 
 /**
- * Repo-relative, POSIX-separated, no `./` prefix — the precondition
- * `classifyFile` matches against. Exported so the normalisation itself has a
- * direct test: every key this module builds is already canonical, which would
- * otherwise make the normaliser unobservable.
- */
+Repo-relative, POSIX-separated, no `./` prefix — the precondition
+`classifyFile` matches against. Exported so the normalisation itself has a
+direct test: every key this module builds is already canonical, which would
+otherwise make the normaliser unobservable.
+*/
 export function canonicalKey(key: string): string {
   return key.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
 }
@@ -257,10 +257,10 @@ function templateEntries(tools: readonly FixerTool[]): DesiredEntry[] {
 }
 
 /**
- * Rewrite a fixer file's `tools:` line. A fixer file holds one, its
- * frontmatter's (a test holds that), so every line is read rather than the
- * first found.
- */
+Rewrite a fixer file's `tools:` line. A fixer file holds one, its
+frontmatter's (a test holds that), so every line is read rather than the
+first found.
+*/
 function onToolsLine(
   content: string,
   render: (line: string) => string,
@@ -277,25 +277,25 @@ How a scaffolded file carries the `fixerTools` grant.
 type ToolSpelling = (content: string, tools: readonly FixerTool[]) => string;
 
 /**
- * Copilot's spelling of a granted MCP tool: "Tool names from specific MCP
- * servers can be prefixed with the server name followed by a `/`", for
- * servers configured in the agent profile or the repository settings.
- * https://docs.github.com/en/copilot/reference/custom-agents-configuration
- */
+Copilot's spelling of a granted MCP tool: "Tool names from specific MCP
+servers can be prefixed with the server name followed by a `/`", for
+servers configured in the agent profile or the repository settings.
+https://docs.github.com/en/copilot/reference/custom-agents-configuration
+*/
 function copilotToolName(tool: FixerTool): string {
   return `${tool.server}/${tool.tool}`;
 }
 
 /**
- * How each host spells the `fixerTools` grant (#319) on a fixer's `tools:`
- * line, keyed by the directory its fixer files land in.
- *
- * - Claude names an MCP tool `mcp__<server>__<tool>`, in a comma list.
- * - Copilot names it `<server>/<tool>` (`copilotToolName`), in a YAML flow
- *   list.
- * - Codex declares no tool list, so it is absent here; its lock is the hook
- *   alone, which reads the grant from `guardrails.config.json` itself.
- */
+How each host spells the `fixerTools` grant (#319) on a fixer's `tools:`
+line, keyed by the directory its fixer files land in.
+
+- Claude names an MCP tool `mcp__<server>__<tool>`, in a comma list.
+- Copilot names it `<server>/<tool>` (`copilotToolName`), in a YAML flow
+  list.
+- Codex declares no tool list, so it is absent here; its lock is the hook
+  alone, which reads the grant from `guardrails.config.json` itself.
+*/
 const TOOL_SPELLINGS: ReadonlyMap<string, ToolSpelling> = new Map<
   string,
   ToolSpelling
@@ -326,9 +326,9 @@ Every other scaffolded file: the grant does not touch it.
 const AS_TEMPLATED: ToolSpelling = (content) => content;
 
 /**
- * A scaffolded file with the `fixerTools` grant written in its host's
- * spelling; byte-identical to the template when nothing is granted.
- */
+A scaffolded file with the `fixerTools` grant written in its host's
+spelling; byte-identical to the template when nothing is granted.
+*/
 function withFixerTools(
   destination: string,
   content: string,
@@ -343,18 +343,18 @@ function withFixerTools(
 }
 
 /**
- * Every RUN-TIME guidance doc in `directory`, as desired entries under
- * `docs/guardrails/`. Takes the directory rather than calling `guidanceRoot()`
- * itself so the non-`.md` filter is provable against a fixture -- the packaged
- * tree happens to hold only Markdown (plus `index.json`, itself proof the
- * filter does something), which would otherwise make the filter invisible.
- *
- * Excludes `TARBALL_ONLY_SKILLS` -- see that constant's comment; this is
- * install path 1 of 2 for spec §7.1's bootstrapping split.
- *
- * Deliberately unsorted: `planScaffold` sorts the whole desired map before it
- * plans, so ordering here would be a second, unobservable sort.
- */
+Every RUN-TIME guidance doc in `directory`, as desired entries under
+`docs/guardrails/`. Takes the directory rather than calling `guidanceRoot()`
+itself so the non-`.md` filter is provable against a fixture -- the packaged
+tree happens to hold only Markdown (plus `index.json`, itself proof the
+filter does something), which would otherwise make the filter invisible.
+
+Excludes `TARBALL_ONLY_SKILLS` -- see that constant's comment; this is
+install path 1 of 2 for spec §7.1's bootstrapping split.
+
+Deliberately unsorted: `planScaffold` sorts the whole desired map before it
+plans, so ordering here would be a second, unobservable sort.
+*/
 export function guidanceEntries(directory: string): DesiredEntry[] {
   return readdirSync(directory)
     .filter(
@@ -369,12 +369,12 @@ export function guidanceEntries(directory: string): DesiredEntry[] {
 }
 
 /**
- * `guidance/index.json`, parsed. Trusted as-authored rather than
- * runtime-validated: it is self-authored packaged data written by this
- * repo's own `scripts/sync-agents.mjs`, never consumer- or network-supplied
- * -- the same convention `merge.ts`'s `HooksTemplate` documents for its own
- * `JSON.parse(...) as` cast.
- */
+`guidance/index.json`, parsed. Trusted as-authored rather than
+runtime-validated: it is self-authored packaged data written by this
+repo's own `scripts/sync-agents.mjs`, never consumer- or network-supplied
+-- the same convention `merge.ts`'s `HooksTemplate` documents for its own
+`JSON.parse(...) as` cast.
+*/
 function skillIndex(directory: string): Record<string, string> {
   return JSON.parse(
     readFileSync(path.join(directory, 'index.json'), 'utf8'),
@@ -382,10 +382,10 @@ function skillIndex(directory: string): Record<string, string> {
 }
 
 /**
- * `skillIndex`, minus `TARBALL_ONLY_SKILLS` -- the one lookup both
- * `claudeSkillEntries` and the Copilot index block need, so the exclusion is
- * applied once rather than separately at each of the two call sites.
- */
+`skillIndex`, minus `TARBALL_ONLY_SKILLS` -- the one lookup both
+`claudeSkillEntries` and the Copilot index block need, so the exclusion is
+applied once rather than separately at each of the two call sites.
+*/
 function runtimeSkillIndex(directory: string): Record<string, string> {
   const runtime: Record<string, string> = {};
   const indexed = Object.entries(skillIndex(directory));
@@ -398,24 +398,24 @@ function runtimeSkillIndex(directory: string): Record<string, string> {
 }
 
 /**
- * A guidance doc opens with a `<!-- Generated by scripts/sync-agents.mjs
- * from guardrails-plugin/skills/<name>/SKILL.md -->` provenance comment (see
- * that script). True of `docs/guardrails/*.md` and
- * `guardrails-core/guidance/*.md` alike -- both say the doc came from THIS
- * repo's own build. Reused inside a CONSUMER's installed
- * `.claude/skills/<name>/SKILL.md`, that claim is false: the consumer never
- * ran `scripts/sync-agents.mjs` and has no `guardrails-plugin/` directory.
- * So the comment (the doc's first line, followed by the blank line the
- * writer always inserts after it) is stripped before the body is reused as a
- * skill's content.
- */
+A guidance doc opens with a `<!-- Generated by scripts/sync-agents.mjs
+from guardrails-plugin/skills/<name>/SKILL.md -->` provenance comment (see
+that script). True of `docs/guardrails/*.md` and
+`guardrails-core/guidance/*.md` alike -- both say the doc came from THIS
+repo's own build. Reused inside a CONSUMER's installed
+`.claude/skills/<name>/SKILL.md`, that claim is false: the consumer never
+ran `scripts/sync-agents.mjs` and has no `guardrails-plugin/` directory.
+So the comment (the doc's first line, followed by the blank line the
+writer always inserts after it) is stripped before the body is reused as a
+skill's content.
+*/
 function stripProvenanceComment(guidanceDocument: string): string {
   const bodyAt = guidanceDocument.indexOf('\n\n');
   return bodyAt === -1 ? guidanceDocument : guidanceDocument.slice(bodyAt + 2);
 }
 
 /** One skill's installed `.claude/skills/<name>/SKILL.md`: frontmatter
- *  rebuilt from `index.json`'s description, plus the guidance doc's body. */
+rebuilt from `index.json`'s description, plus the guidance doc's body. */
 function skillMarkdown(
   name: string,
   description: string,
@@ -432,18 +432,18 @@ function skillMarkdown(
 }
 
 /**
- * Spec §6.4 OWNED / §7.1 run-time half: `crushing-mutants` and
- * `boundary-validation` installed as `.claude/skills/<name>/SKILL.md`,
- * install path 2 of 2 for the bootstrapping split (`TARBALL_ONLY_SKILLS` is
- * excluded via `runtimeSkillIndex`). The packaged `guidance/` tree is the
- * source: it ships each skill's body plus (since Task 3) an `index.json` of
- * descriptions, which is exactly enough to reconstruct a loadable SKILL.md
- * without shipping the whole plugin source tree a second time.
- *
- * Exported (like `guidanceEntries`) so `stripProvenanceComment`'s
- * no-leading-comment fallback -- never exercised by the real packaged tree,
- * which always carries the comment -- is provable against a fixture.
- */
+Spec §6.4 OWNED / §7.1 run-time half: `crushing-mutants` and
+`boundary-validation` installed as `.claude/skills/<name>/SKILL.md`,
+install path 2 of 2 for the bootstrapping split (`TARBALL_ONLY_SKILLS` is
+excluded via `runtimeSkillIndex`). The packaged `guidance/` tree is the
+source: it ships each skill's body plus (since Task 3) an `index.json` of
+descriptions, which is exactly enough to reconstruct a loadable SKILL.md
+without shipping the whole plugin source tree a second time.
+
+Exported (like `guidanceEntries`) so `stripProvenanceComment`'s
+no-leading-comment fallback -- never exercised by the real packaged tree,
+which always carries the comment -- is provable against a fixture.
+*/
 export function claudeSkillEntries(directory: string): DesiredEntry[] {
   return Object.entries(runtimeSkillIndex(directory)).map(
     ([name, description]): DesiredEntry => [
@@ -458,23 +458,23 @@ export function claudeSkillEntries(directory: string): DesiredEntry[] {
 }
 
 /**
- * The `.github/copilot-instructions.md` marker block, in the exact dialect
- * `merge.ts`'s `mergeCopilotInstructions` expects (its `block` argument
- * already carries its own markers) -- reusing `COPILOT_SKILLS_START/END`
- * rather than restating the literal strings, so this and that module cannot
- * grow two dialects of the same idea. Excludes `TARBALL_ONLY_SKILLS` (via
- * `runtimeSkillIndex`): an index entry linking to
- * `docs/guardrails/adopting-guardrails.md` would be a dead link, since that
- * doc is never installed (see `guidanceEntries`).
- *
- * Not re-sorted here: `skillIndex` reads `index.json` back via `JSON.parse`,
- * which preserves the file's own key order, and `scripts/sync-agents.mjs`
- * already writes that file with sorted keys (the same "trusted as-authored"
- * reasoning `skillIndex`'s own comment gives for skipping validation applies
- * to its order too -- re-deriving an invariant the writer already guarantees
- * would be a second, unobservable sort, the same reason `guidanceEntries`
- * stays unsorted).
- */
+The `.github/copilot-instructions.md` marker block, in the exact dialect
+`merge.ts`'s `mergeCopilotInstructions` expects (its `block` argument
+already carries its own markers) -- reusing `COPILOT_SKILLS_START/END`
+rather than restating the literal strings, so this and that module cannot
+grow two dialects of the same idea. Excludes `TARBALL_ONLY_SKILLS` (via
+`runtimeSkillIndex`): an index entry linking to
+`docs/guardrails/adopting-guardrails.md` would be a dead link, since that
+doc is never installed (see `guidanceEntries`).
+
+Not re-sorted here: `skillIndex` reads `index.json` back via `JSON.parse`,
+which preserves the file's own key order, and `scripts/sync-agents.mjs`
+already writes that file with sorted keys (the same "trusted as-authored"
+reasoning `skillIndex`'s own comment gives for skipping validation applies
+to its order too -- re-deriving an invariant the writer already guarantees
+would be a second, unobservable sort, the same reason `guidanceEntries`
+stays unsorted).
+*/
 function copilotInstructionsBlock(directory: string): string {
   return [
     COPILOT_SKILLS_START,
@@ -495,27 +495,27 @@ function copilotInstructionsBlock(directory: string): string {
 }
 
 /**
- * The prohibitions every host must state UNCONDITIONALLY, in the instruction
- * file it always loads.
- *
- * The doc index these blocks are mostly made of is trigger-gated on purpose
- * ("read this when that applies"), which is right for method and wrong for a
- * prohibition: an agent about to write `eslint-disable` has no reason to open
- * a mutation-testing doc, so a rule that only lives behind a trigger is a rule
- * it never reads. `crushing-mutants` carried the sanction protocol, and only
- * for Stryker directives.
- *
- * The sanction paragraph is the load-bearing one, and it must name EVERY
- * escape hatch the config has — a hatch the contract does not mention is one
- * the agent was never told to ask about. (Missed once already: `sanctionedFiles`
- * shipped while this text still said `sanctionedSuppressions` was the only one;
- * `templates.test.ts` now pins both.) `scope.ts`'s
- * `DENIED_FILE_NAMES` stops the FIXER from reaching `guardrails.config.json`;
- * nothing stops the main agent, and `sanctions-check` reports a new grant and
- * exits 0 by design (the pull request is the review). In a `solo` repo there
- * may be no pull request at all. So the ask is the whole control, and the text
- * must not imply a backstop that does not exist.
- */
+The prohibitions every host must state UNCONDITIONALLY, in the instruction
+file it always loads.
+
+The doc index these blocks are mostly made of is trigger-gated on purpose
+("read this when that applies"), which is right for method and wrong for a
+prohibition: an agent about to write `eslint-disable` has no reason to open
+a mutation-testing doc, so a rule that only lives behind a trigger is a rule
+it never reads. `crushing-mutants` carried the sanction protocol, and only
+for Stryker directives.
+
+The sanction paragraph is the load-bearing one, and it must name EVERY
+escape hatch the config has — a hatch the contract does not mention is one
+the agent was never told to ask about. (Missed once already: `sanctionedFiles`
+shipped while this text still said `sanctionedSuppressions` was the only one;
+`templates.test.ts` now pins both.) `scope.ts`'s
+`DENIED_FILE_NAMES` stops the FIXER from reaching `guardrails.config.json`;
+nothing stops the main agent, and `sanctions-check` reports a new grant and
+exits 0 by design (the pull request is the review). In a `solo` repo there
+may be no pull request at all. So the ask is the whole control, and the text
+must not imply a backstop that does not exist.
+*/
 const GATE_CONTRACT: readonly string[] = [
   '### Never satisfy a gate by weakening it',
   '',
@@ -594,14 +594,14 @@ function agentsInstructionsBlock(directory: string): string {
 }
 
 /**
- * True when the repo actually asked for this analyzer — `required`, or an
- * unlisted/`auto` analyzer whose provider package the repo's own
- * `package.json` declares. That is exactly `decideAnalyzer`'s `reportMissing`
- * rule ("a declared-but-unresolvable tool is a broken install, not an
- * opt-out"), reused rather than restated so the two cannot drift. Seeding a
- * config for an analyzer nobody asked for would leave a file in the consumer's
- * repo that `init`, being seed-once, will never clean up.
- */
+True when the repo actually asked for this analyzer — `required`, or an
+unlisted/`auto` analyzer whose provider package the repo's own
+`package.json` declares. That is exactly `decideAnalyzer`'s `reportMissing`
+rule ("a declared-but-unresolvable tool is a broken install, not an
+opt-out"), reused rather than restated so the two cannot drift. Seeding a
+config for an analyzer nobody asked for would leave a file in the consumer's
+repo that `init`, being seed-once, will never clean up.
+*/
 function isAnalyzerAsked(
   analyzer: SeedOnceAnalyzer,
   facts: RepoFacts,

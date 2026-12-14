@@ -1,13 +1,13 @@
 /**
- * Reads the world `guardrails init` will act on: what the target repo already
- * has, so `planScaffold` (pure) can decide what to do with it without ever
- * touching a filesystem or a spawn itself.
- *
- * Every probe is injectable (`isFilePresent`, `readJson`) precisely so this
- * module's own tests build a fake world instead of touching the real
- * filesystem — the same reasoning that keeps `planScaffold` pure applies here
- * one layer up: I/O is a seam, not a detail buried inside the function.
- */
+Reads the world `guardrails init` will act on: what the target repo already
+has, so `planScaffold` (pure) can decide what to do with it without ever
+touching a filesystem or a spawn itself.
+
+Every probe is injectable (`isFilePresent`, `readJson`) precisely so this
+module's own tests build a fake world instead of touching the real
+filesystem — the same reasoning that keeps `planScaffold` pure applies here
+one layer up: I/O is a seam, not a detail buried inside the function.
+*/
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
@@ -21,15 +21,15 @@ import { declaredProviders } from '../verify/analyzer-policy.js';
 import { parseManifest, type ScaffoldManifest } from './manifest.js';
 
 /**
- * Every field here has a production reader, and that is the rule rather than
- * an accident: a fact nothing consults is an `existsSync` per `init` and a
- * line of fixture boilerplate in four test files, bought for a decision no
- * code makes. Five such fields were removed once (`hasTypeScriptConfig`,
- * `hasEslintConfig`, `hasGuardrailsConfig`, `prepareScript`, and, until it was
- * wired up, `hooksPath`) — they are invisible to knip, because the tests
- * assert them directly, so nothing but this rule catches them. Detect the fact
- * when something needs it.
- */
+Every field here has a production reader, and that is the rule rather than
+an accident: a fact nothing consults is an `existsSync` per `init` and a
+line of fixture boilerplate in four test files, bought for a decision no
+code makes. Five such fields were removed once (`hasTypeScriptConfig`,
+`hasEslintConfig`, `hasGuardrailsConfig`, `prepareScript`, and, until it was
+wired up, `hooksPath`) — they are invisible to knip, because the tests
+assert them directly, so nothing but this rule catches them. Detect the fact
+when something needs it.
+*/
 export interface RepoFacts {
   readonly repoRoot: string;
   readonly baseBranch: string;
@@ -47,15 +47,15 @@ export interface RepoFacts {
   */
   readonly hooksPath: string | undefined;
   /**
-   * The `analyzers` block of an existing `guardrails.config.json`, or
-   * `undefined` when the repo has none yet. Read by `effectiveAnalyzers`.
-   *
-   * The distinction is the point: absent means this run is the one that seeds
-   * the file, so the CLI flags decide. Present means the file exists, and
-   * `guardrails.config.json` is SEED-ONCE -- `--analyzers` can no longer
-   * change it, `--force` included -- so the file, not the flags, is the
-   * authority for everything derived from it.
-   */
+  The `analyzers` block of an existing `guardrails.config.json`, or
+  `undefined` when the repo has none yet. Read by `effectiveAnalyzers`.
+  
+  The distinction is the point: absent means this run is the one that seeds
+  the file, so the CLI flags decide. Present means the file exists, and
+  `guardrails.config.json` is SEED-ONCE -- `--analyzers` can no longer
+  change it, `--force` included -- so the file, not the flags, is the
+  authority for everything derived from it.
+  */
   readonly existingAnalyzers:
     Readonly<Record<string, AnalyzerMode>> | undefined;
   /**
@@ -71,9 +71,9 @@ export interface RepoFacts {
 
 interface SwiftFacts {
   /**
-   * The top-level directory of each tracked `Package.swift`, sorted; `.` for
-   * a manifest at the top of the repository. Empty when there is none.
-   */
+  The top-level directory of each tracked `Package.swift`, sorted; `.` for
+  a manifest at the top of the repository. Empty when there is none.
+  */
   readonly roots: readonly string[];
   /**
   Does `guardrails.config.json` already configure a `swift` stack?
@@ -82,15 +82,15 @@ interface SwiftFacts {
 }
 
 /**
- * The analyzer policy in force, which is the repo's own config once it has
- * one and the CLI flags only until then.
- *
- * Without this, `--analyzers=stryker=required` on an already-configured repo
- * left every unnamed analyzer at `auto`, so `init` seeded a
- * `.dependency-cruiser.cjs` for an analyzer the real config had set `off` --
- * and orphan files are never removed, so it stayed. The same mismatch would
- * make the silent-skip warning describe a policy the repo does not have.
- */
+The analyzer policy in force, which is the repo's own config once it has
+one and the CLI flags only until then.
+
+Without this, `--analyzers=stryker=required` on an already-configured repo
+left every unnamed analyzer at `auto`, so `init` seeded a
+`.dependency-cruiser.cjs` for an analyzer the real config had set `off` --
+and orphan files are never removed, so it stayed. The same mismatch would
+make the silent-skip warning describe a policy the repo does not have.
+*/
 export function effectiveAnalyzers(
   facts: RepoFacts,
   flagged: Readonly<Record<string, AnalyzerMode>>,
@@ -112,13 +112,13 @@ export interface DetectOptions {
 }
 
 /**
- * One field of a parsed `guardrails.config.json`, narrowed rather
- * than cast. The file is consumer-authored JSON -- a trust boundary -- so an
- * `as` here would assert a shape nothing checked. `isRecord` is `config.ts`'s
- * own predicate, reused rather than restated: `pickAnalyzers` and
- * `pickFixerTools` are already total over `unknown`, so all this has to do is
- * reach the field.
- */
+One field of a parsed `guardrails.config.json`, narrowed rather
+than cast. The file is consumer-authored JSON -- a trust boundary -- so an
+`as` here would assert a shape nothing checked. `isRecord` is `config.ts`'s
+own predicate, reused rather than restated: `pickAnalyzers` and
+`pickFixerTools` are already total over `unknown`, so all this has to do is
+reach the field.
+*/
 function configField(config: unknown, key: string): unknown {
   return isRecord(config) ? config[key] : undefined;
 }
@@ -137,10 +137,10 @@ function hasAny(
 }
 
 /**
- * The Swift roots of the repository: where its tracked package manifests
- * are, by top-level directory. Asked of git, so an ignored `.build`
- * checkout's manifests are not found. A git that cannot answer finds none.
- */
+The Swift roots of the repository: where its tracked package manifests
+are, by top-level directory. Asked of git, so an ignored `.build`
+checkout's manifests are not found. A git that cannot answer finds none.
+*/
 async function detectSwiftRoots(exec: Exec, cwd: string): Promise<string[]> {
   const result = await exec(
     'git',
@@ -182,10 +182,7 @@ async function detectBaseBranch(exec: Exec, cwd: string): Promise<string> {
     return 'main';
   }
   const trimmed = result.stdout.trim();
-  if (trimmed === '') {
-    return 'main';
-  }
-  return trimmed.replace(/^origin\//, '');
+  return trimmed === '' ? 'main' : trimmed.replace(/^origin\//, '');
 }
 
 async function detectHooksPath(

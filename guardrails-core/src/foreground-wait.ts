@@ -1,40 +1,40 @@
 /**
- * Waiting in the foreground is the most expensive thing an agent does while
- * doing nothing.
- *
- * Measured on an adopting repo, background lane agents spent about 27% of a
- * weekly usage limit WAITING: on the pre-push gate queued behind a machine-wide
- * lock, and on CI. They waited in foreground loops -- `until ! kill -0 <pid>;
- * do sleep 20; done`, `gh pr checks --watch` -- which hit the shell tool's
- * ten-minute timeout, so the agent woke every ten minutes. A prompt cache lasts
- * five, so every wake re-paid a 400-540k-token context.
- *
- * Claude Code already wakes an agent exactly once when a `run_in_background`
- * command exits. So the cheap shape exists; this module names the expensive
- * one, narrowly, so the PreToolUse hook can deny it and say which to use.
- *
- * Narrow on purpose: an explicit list of commands whose ONLY job is to wait.
- * A denial an agent cannot predict is a tax on every command it runs.
- */
+Waiting in the foreground is the most expensive thing an agent does while
+doing nothing.
+
+Measured on an adopting repo, background lane agents spent about 27% of a
+weekly usage limit WAITING: on the pre-push gate queued behind a machine-wide
+lock, and on CI. They waited in foreground loops -- `until ! kill -0 <pid>;
+do sleep 20; done`, `gh pr checks --watch` -- which hit the shell tool's
+ten-minute timeout, so the agent woke every ten minutes. A prompt cache lasts
+five, so every wake re-paid a 400-540k-token context.
+
+Claude Code already wakes an agent exactly once when a `run_in_background`
+command exits. So the cheap shape exists; this module names the expensive
+one, narrowly, so the PreToolUse hook can deny it and say which to use.
+
+Narrow on purpose: an explicit list of commands whose ONLY job is to wait.
+A denial an agent cannot predict is a tax on every command it runs.
+*/
 
 import { COMMAND_START, withoutQuotedHeredocBodies } from './shell-command.js';
 
 /**
- * An escaped quote or backslash outside quotes -- the only escapes there that
- * change where a string starts -- a single-quoted string, or a double-quoted
- * one (whose own escapes are skipped over), each possibly unterminated. The alternatives start on different characters and the
- * double-quoted body's two branches are disjoint, so there is one parse.
- */
+An escaped quote or backslash outside quotes -- the only escapes there that
+change where a string starts -- a single-quoted string, or a double-quoted
+one (whose own escapes are skipped over), each possibly unterminated. The alternatives start on different characters and the
+double-quoted body's two branches are disjoint, so there is one parse.
+*/
 const QUOTED = /\\[\\'"]|'[^']*'?|"(?:\\[\s\S]|[^"\\])*"?/g;
 
 /**
- * The command with the CONTENTS of its quoted strings removed, quotes kept.
- *
- * A wait named inside an argument -- a commit message, an `echo` -- runs
- * nothing. Double quotes honour a backslash escape, single quotes do not, as in
- * the shell. An unterminated quote drops the rest of the command: a guess here
- * can only cost a missed denial, never a spurious one.
- */
+The command with the CONTENTS of its quoted strings removed, quotes kept.
+
+A wait named inside an argument -- a commit message, an `echo` -- runs
+nothing. Double quotes honour a backslash escape, single quotes do not, as in
+the shell. An unterminated quote drops the rest of the command: a guess here
+can only cost a missed denial, never a spurious one.
+*/
 export function withoutQuotedText(command: string): string {
   return command.replaceAll(QUOTED, (quoted) => {
     const [open = ''] = quoted;
@@ -46,13 +46,13 @@ export function withoutQuotedText(command: string): string {
 }
 
 /**
- * Words that run the command after them in the same process tree, so a wait
- * behind them is still a wait: `nice`, `time`, `env`, `command`, `exec`,
- * `timeout`, `stdbuf`, `ionice`, `caffeinate`, `nohup`, `setsid`, each with
- * any flags or numeric arguments, and a bare `VAR=value`. `nohup`/`setsid` are
- * here too: on their own they detach nothing a foreground wait needs, and only
- * together with a trailing `&` do they hand the job off (see `DETACHED_JOB`).
- */
+Words that run the command after them in the same process tree, so a wait
+behind them is still a wait: `nice`, `time`, `env`, `command`, `exec`,
+`timeout`, `stdbuf`, `ionice`, `caffeinate`, `nohup`, `setsid`, each with
+any flags or numeric arguments, and a bare `VAR=value`. `nohup`/`setsid` are
+here too: on their own they detach nothing a foreground wait needs, and only
+together with a trailing `&` do they hand the job off (see `DETACHED_JOB`).
+*/
 const WRAPPERS = String.raw`(?:(?:(?:nice|time|env|command|exec|timeout|stdbuf|ionice|caffeinate|nohup|setsid)(?:[ \t]+(?:-\S*|\d+(?:\.\d+)?[smhd]?))*|[A-Za-z_]\w*=\S*)[ \t]+)*`;
 
 /**
@@ -61,25 +61,25 @@ Command position, past any wrapper words.
 const AT_COMMAND = `${COMMAND_START}${WRAPPERS}`;
 
 /**
- * A job handed off for good: `nohup` or `setsid` at command position (past any
- * wrappers), and a lone `&` closing that same command -- not the `&` of a
- * `2>&1` or `&>`. Only that pair outlives the agent's shell, so only it is
- * taken out before matching.
- *
- * The scan stops at every command boundary (`|`, `&&`, `||`, a backtick, a
- * bracket): `nohup` covers its own command, so in `nohup true | gh run watch &`
- * the watch is still attached and must stay visible.
- */
+A job handed off for good: `nohup` or `setsid` at command position (past any
+wrappers), and a lone `&` closing that same command -- not the `&` of a
+`2>&1` or `&>`. Only that pair outlives the agent's shell, so only it is
+taken out before matching.
+
+The scan stops at every command boundary (`|`, `&&`, `||`, a backtick, a
+bracket): `nohup` covers its own command, so in `nohup true | gh run watch &`
+the watch is still attached and must stay visible.
+*/
 const DETACHED_JOB = new RegExp(
   String.raw`(${COMMAND_START})${WRAPPERS}(?:nohup|setsid)\b(?:[^\n;|&\`(){}]|(?<=[<>])&|&(?=>))*(?<![<>&])&(?![&>])`,
   'g',
 );
 
 /**
- * `gh pr checks` with `--watch` among its own arguments. Captures the rest of
- * that one command, up to the next boundary, so a help argument before or
- * after `--watch` is seen.
- */
+`gh pr checks` with `--watch` among its own arguments. Captures the rest of
+that one command, up to the next boundary, so a help argument before or
+after `--watch` is seen.
+*/
 const GH_PR_CHECKS_WATCH = new RegExp(
   String.raw`${AT_COMMAND}gh[ \t]+pr[ \t]+checks\b(?=[^\n;&|]*[ \t]--watch\b)([^\n;&|]*)`,
   'g',
@@ -94,9 +94,9 @@ const GH_RUN_WATCH = new RegExp(
 );
 
 /**
- * An `until`/`while` loop, capturing its condition: everything up to the `;`
- * or newline before its `do`.
- */
+An `until`/`while` loop, capturing its condition: everything up to the `;`
+or newline before its `do`.
+*/
 const WAIT_LOOP = new RegExp(
   String.raw`${AT_COMMAND}(?:until|while)[ \t]([^;\n]*)`,
   'g',
@@ -108,18 +108,18 @@ A condition that polls a process for liveness.
 const PROCESS_POLL = /\bkill[ \t]+-0\b|\bpgrep\b/;
 
 /**
- * A `sleep` in command position -- also straight after `do`, `then` or `else`,
- * where a polling loop puts it. Captures the number and its unit.
- */
+A `sleep` in command position -- also straight after `do`, `then` or `else`,
+where a polling loop puts it. Captures the number and its unit.
+*/
 const SLEEP = new RegExp(
   String.raw`${COMMAND_START}(?:(?:do|then|else)[ \t]+)?${WRAPPERS}sleep[ \t]+(\d+(?:\.\d+)?)([smhd]?)(?![\w.])`,
   'g',
 );
 
 /**
- * Seconds per `sleep` unit. A bare number is seconds, which is the fallback
- * below rather than an entry here.
- */
+Seconds per `sleep` unit. A bare number is seconds, which is the fallback
+below rather than an entry here.
+*/
 const SECONDS_PER_UNIT: Readonly<Record<string, number>> = {
   s: 1,
   m: 60,
@@ -128,29 +128,29 @@ const SECONDS_PER_UNIT: Readonly<Record<string, number>> = {
 };
 
 /**
- * `guardrails ship`, however the CLI is reached: by bin name, through `npx`,
- * or as `node <path>/cli.mjs` (the `node -e "import(...)"` form reads as
- * `node -e "" guardrails ship` once its quoted text is gone). Captures the
- * rest of that one command, up to the next boundary, as its arguments.
- */
+`guardrails ship`, however the CLI is reached: by bin name, through `npx`,
+or as `node <path>/cli.mjs` (the `node -e "import(...)"` form reads as
+`node -e "" guardrails ship` once its quoted text is gone). Captures the
+rest of that one command, up to the next boundary, as its arguments.
+*/
 const SHIP = new RegExp(
   String.raw`${AT_COMMAND}(?:npx[ \t]+|node[ \t]+[^\n;&|]*[ \t/])?(?:guardrails(?:-core)?|cli\.mjs)[ \t]+ship\b([^\n;&|]*)`,
   'g',
 );
 
 /**
- * `--help` or `-h` as a whole argument. `ship --help` prints its usage and
- * pushes nothing (#151), and `gh run watch --help` watches nothing (#297), so
- * neither waits. The text it tests is what follows the command's name, so an
- * argument always has a space or tab before it.
- */
+`--help` or `-h` as a whole argument. `ship --help` prints its usage and
+pushes nothing (#151), and `gh run watch --help` watches nothing (#297), so
+neither waits. The text it tests is what follows the command's name, so an
+argument always has a space or tab before it.
+*/
 const HELP_ARGUMENT = /[ \t](?:--help|-h)(?=[ \t]|$)/;
 
 /**
- * Whether any command `pattern` finds would really run, not print its help.
- * `pattern` captures that one command's arguments. Every occurrence must ask
- * for help to pass: one help call does not excuse a real wait beside it.
- */
+Whether any command `pattern` finds would really run, not print its help.
+`pattern` captures that one command's arguments. Every occurrence must ask
+for help to pass: one help call does not excuse a real wait beside it.
+*/
 function hasRealCall(text: string, pattern: RegExp): boolean {
   return text
     .matchAll(pattern)
@@ -173,16 +173,16 @@ function isPollingLoop(text: string): boolean {
 }
 
 /**
- * The foreground wait this command would run, named for the denial message, or
- * `undefined` when it runs none. `sleepLimitSeconds` is the longest `sleep`
- * that still counts as a pause.
- *
- * A job started detached -- `nohup node ./node_modules/guardrails-core/dist/cli.mjs ship … &`,
- * `setsid gh run watch … &` -- is taken out first (`DETACHED_JOB`), so it is
- * not a wait. Nothing else is: a bare `… &` ties the job to the shell, and on
- * a host with no wake-on-exit the agent still has to poll it; a wrapper such
- * as `nice` or `time`, or `nohup` without the `&`, is seen through.
- */
+The foreground wait this command would run, named for the denial message, or
+`undefined` when it runs none. `sleepLimitSeconds` is the longest `sleep`
+that still counts as a pause.
+
+A job started detached -- `nohup node ./node_modules/guardrails-core/dist/cli.mjs ship … &`,
+`setsid gh run watch … &` -- is taken out first (`DETACHED_JOB`), so it is
+not a wait. Nothing else is: a bare `… &` ties the job to the shell, and on
+a host with no wake-on-exit the agent still has to poll it; a wrapper such
+as `nice` or `time`, or `nohup` without the `&`, is seen through.
+*/
 export function foregroundWait(
   command: string,
   sleepLimitSeconds: number,

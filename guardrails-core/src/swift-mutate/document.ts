@@ -59,7 +59,7 @@ function lexLines(lines: readonly string[]): LexedLine[] {
   let state = SWIFT_INITIAL_STATE;
   return lines.map((text, index) => {
     const isInString = state.at(-1)?.kind === 'string';
-    const lexed = lexSwiftLine(text, state, index + 1);
+    const lexed = lexSwiftLine(text, state, { line: index + 1 });
     state = lexed.state;
     return { line: index + 1, isInString, lexed };
   });

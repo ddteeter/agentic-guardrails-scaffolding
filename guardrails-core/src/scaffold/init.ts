@@ -1,23 +1,23 @@
 /**
- * `guardrails init` — detect, plan, apply.
- *
- * This is the assembly point for the whole scaffolder: `detect` reads the
- * consumer's repo, `buildDesiredFiles` says what should be in it, `planScaffold`
- * decides what to do with each path, and `applyScaffold` does it. Nothing here
- * makes a classification or a merge decision of its own — those belong to the
- * pure modules that can be proven without a filesystem.
- *
- * THE safety property, stated once: `init` writes nothing unless `--apply` was
- * passed. There is no interactive mode and no TTY probe — spec §6.2 makes a
- * non-TTY `init` identical to `--plan`, and the judgement layer that would ask
- * the questions is the adoption skill (§7), which drives this command through
- * `--plan --json` and then `--apply`. So the read-only path is simply the
- * default, and `--apply` is the only way past it.
- *
- * `InitDependencies` restates the slice of `cli-core.ts`'s `CliDependencies` this command
- * needs, rather than importing it: `cli-core` dispatches to here, and importing
- * back would be a dependency cycle. `CliDependencies` satisfies it structurally.
- */
+`guardrails init` — detect, plan, apply.
+
+This is the assembly point for the whole scaffolder: `detect` reads the
+consumer's repo, `buildDesiredFiles` says what should be in it, `planScaffold`
+decides what to do with each path, and `applyScaffold` does it. Nothing here
+makes a classification or a merge decision of its own — those belong to the
+pure modules that can be proven without a filesystem.
+
+THE safety property, stated once: `init` writes nothing unless `--apply` was
+passed. There is no interactive mode and no TTY probe — spec §6.2 makes a
+non-TTY `init` identical to `--plan`, and the judgement layer that would ask
+the questions is the adoption skill (§7), which drives this command through
+`--plan --json` and then `--apply`. So the read-only path is simply the
+default, and `--apply` is the only way past it.
+
+`InitDependencies` restates the slice of `cli-core.ts`'s `CliDependencies` this command
+needs, rather than importing it: `cli-core` dispatches to here, and importing
+back would be a dependency cycle. `CliDependencies` satisfies it structurally.
+*/
 import {
   chmodSync,
   existsSync,
@@ -67,10 +67,10 @@ const INIT_USAGE =
   '[--enforcement=warn|block] [--distribution=solo|team]\n';
 
 /**
- * Scaffolded files that must carry the executable bit. git silently SKIPS a
- * hook it cannot execute, which looks exactly like a working install right up
- * until the gate never fires — so this is not cosmetic.
- */
+Scaffolded files that must carry the executable bit. git silently SKIPS a
+hook it cannot execute, which looks exactly like a working install right up
+until the gate never fires — so this is not cosmetic.
+*/
 const EXECUTABLE_PATHS: ReadonlySet<string> = new Set([
   HOOKS_SCRIPT_PATH,
   PUSH_HOOK_SCRIPT_PATH,
@@ -93,17 +93,17 @@ const VALUE_FLAG_PREFIXES: readonly string[] = [
 ];
 
 /**
- * `adopting-guardrails` is deliberately excluded from every path `init` writes
- * -- a document explaining how to adopt guardrails cannot be delivered BY
- * adoption (see `templates.ts`'s ADOPTION_TIME_SKILL). It ships in the tarball
- * instead, readable the moment `npm install` finishes.
- *
- * That left a narrow but real gap: nothing ever NAMED it, so an agent had to
- * already know the file existed to read the document explaining what to do.
- * Printing the path on both human paths puts it exactly where an agent is
- * deciding which analyzers and enforcement level to choose. It is not printed
- * under `--json`, whose consumers parse the payload.
- */
+`adopting-guardrails` is deliberately excluded from every path `init` writes
+-- a document explaining how to adopt guardrails cannot be delivered BY
+adoption (see `templates.ts`'s ADOPTION_TIME_SKILL). It ships in the tarball
+instead, readable the moment `npm install` finishes.
+
+That left a narrow but real gap: nothing ever NAMED it, so an agent had to
+already know the file existed to read the document explaining what to do.
+Printing the path on both human paths puts it exactly where an agent is
+deciding which analyzers and enforcement level to choose. It is not printed
+under `--json`, whose consumers parse the payload.
+*/
 const GUIDANCE_POINTER =
   'Next: read node_modules/guardrails-core/guidance/adopting-guardrails.md ' +
   'for how to choose analyzers and enforcement, and which configs init ' +
@@ -120,7 +120,7 @@ interface InitOptions {
 }
 
 /** A discriminated union rather than two optional fields: it is what lets the
- *  caller read `options` without a guard whose false branch cannot happen. */
+caller read `options` without a guard whose false branch cannot happen. */
 type FlagParse =
   | { readonly kind: 'options'; readonly options: InitOptions }
   | { readonly kind: 'error'; readonly message: string };
@@ -142,10 +142,10 @@ function isKnownArgument(argument: string): boolean {
 }
 
 /**
- * One `tool=mode` pair. Both halves are validated against the real analyzer
- * registry, so a typo fails loudly here instead of leaving an analyzer running
- * that the author believes they turned off.
- */
+One `tool=mode` pair. Both halves are validated against the real analyzer
+registry, so a typo fails loudly here instead of leaving an analyzer running
+that the author believes they turned off.
+*/
 function parseAnalyzerPair(
   pair: string,
 ): readonly [string, AnalyzerMode] | undefined {
@@ -154,10 +154,9 @@ function parseAnalyzerPair(
   const mode = ANALYZER_MODES.find(
     (choice) => choice === pair.slice(separatorAt + 1),
   );
-  if (mode === undefined || !ANALYZER_TOOLS.includes(tool)) {
-    return undefined;
-  }
-  return [tool, mode];
+  return mode === undefined || !ANALYZER_TOOLS.includes(tool)
+    ? undefined
+    : [tool, mode];
 }
 
 /**
@@ -181,18 +180,18 @@ function parseAnalyzers(
 }
 
 /**
- * No `--enforcement` seeds `block`, matching what `docs/adoption.md` and the
- * `adopting-guardrails` skill already tell adopters to choose: a greenfield or
- * already-clean repo starts enforcing, and `warn` is a migration tool for an
- * existing backlog.
- *
- * It defaulted to `warn`, which made the README's own `init --apply` produce
- * advisory commit/push/CI gates -- and `guardrails.config.json` is SEED-ONCE,
- * so the flag cannot repair that afterwards. `warn` fails quiet (a type error
- * commits, and the first violation reaches the base branch where diff-scoped
- * checks no longer see it); `block` fails loud, and a loud first run is the one
- * an adopter can act on. Same direction as every other defensive default here.
- */
+No `--enforcement` seeds `block`, matching what `docs/adoption.md` and the
+`adopting-guardrails` skill already tell adopters to choose: a greenfield or
+already-clean repo starts enforcing, and `warn` is a migration tool for an
+existing backlog.
+
+It defaulted to `warn`, which made the README's own `init --apply` produce
+advisory commit/push/CI gates -- and `guardrails.config.json` is SEED-ONCE,
+so the flag cannot repair that afterwards. `warn` fails quiet (a type error
+commits, and the first violation reaches the base branch where diff-scoped
+checks no longer see it); `block` fails loud, and a loud first run is the one
+an adopter can act on. Same direction as every other defensive default here.
+*/
 function parseEnforcement(value: string | undefined): Enforcement | undefined {
   return value === undefined
     ? 'block'
@@ -258,14 +257,14 @@ function readIfPresent(filePath: string): string | undefined {
 }
 
 /**
- * What is on disk today, for exactly the paths `init` intends to write.
- *
- * The existence check guards the READ rather than filtering an already-read
- * value: `current[key] = undefined` and an absent key are indistinguishable to
- * `planScaffold`, so a post-read filter would be a branch no test could
- * observe -- whereas skipping the read is provable, since reading a file that
- * is not there throws.
- */
+What is on disk today, for exactly the paths `init` intends to write.
+
+The existence check guards the READ rather than filtering an already-read
+value: `current[key] = undefined` and an absent key are indistinguishable to
+`planScaffold`, so a post-read filter would be a branch no test could
+observe -- whereas skipping the read is provable, since reading a file that
+is not there throws.
+*/
 function readCurrent(
   repoRoot: string,
   desired: Readonly<Record<string, string>>,
@@ -281,18 +280,18 @@ function readCurrent(
 }
 
 /**
- * `applyScaffold`'s `setHooksPath` seam is synchronous, but repointing
- * `core.hooksPath` is a `git` call through the async `Exec` seam (only
- * `src/exec.ts` may touch `node:child_process`). So apply RECORDS the request
- * through `onHooksPath` and the command performs it afterwards.
- *
- * A latch object rather than a bare `let` in the caller: TypeScript narrows a
- * `let` initialised to `false` and never *visibly* reassigned, so the check
- * after the run reads as statically dead. A latch whose reads and writes both
- * cross a function boundary states the same thing without the false alarm --
- * and unlike a plain mutable holder (`{ requested: false }`), its initial
- * value is observable, so "starts unset" is a property a test can prove.
- */
+`applyScaffold`'s `setHooksPath` seam is synchronous, but repointing
+`core.hooksPath` is a `git` call through the async `Exec` seam (only
+`src/exec.ts` may touch `node:child_process`). So apply RECORDS the request
+through `onHooksPath` and the command performs it afterwards.
+
+A latch object rather than a bare `let` in the caller: TypeScript narrows a
+`let` initialised to `false` and never *visibly* reassigned, so the check
+after the run reads as statically dead. A latch whose reads and writes both
+cross a function boundary states the same thing without the false alarm --
+and unlike a plain mutable holder (`{ requested: false }`), its initial
+value is observable, so "starts unset" is a property a test can prove.
+*/
 interface HooksPathLatch {
   /**
   True once apply has asked for `core.hooksPath` to be repointed.

@@ -1,30 +1,30 @@
 /**
- * Re-test a timed-out mutant once, alone, before counting it killed (#202).
- *
- * Stryker scores a `Timeout` as detected, and the gate keeps it as a kill
- * (#180). On a loaded machine a mutant can time out because the machine was
- * slow rather than because the mutant hangs: a kill no test earned. So after
- * the run, the timeouts this run MEASURED and no test is named as killing are
- * run once more, in one extra stryker run with no sibling workers, and only
- * one that times out again stays killed. Everything else takes the re-run's
- * verdict.
- *
- * Left out of the re-test, on purpose:
- *
- * - **A Timeout a test is named as killing** — a test failed on it.
- * - **A hit-limit Timeout** (`statusReason: "Hit limit reached (n/limit)"`):
- *   stryker counted the mutant's own executions past the limit its dry run
- *   set. Load changes how long a run takes, not how many times a line runs.
- * - **A Timeout the cache held before this run** — reused, not measured, so
- *   a real hang is not re-paid by every run after the one that found it. A
- *   reused Timeout whose lines moved keys differently and is re-tested once;
- *   the cache stryker writes afterwards holds it at its new lines.
- *
- * Mutants are matched by stryker's own identifying key (file, span, mutator,
- * replacement — `mutantToIdentifyingKey` in its incremental differ), which is
- * also how its cache decides what it can reuse. Pure: the caller reads and
- * writes the files and runs stryker.
- */
+Re-test a timed-out mutant once, alone, before counting it killed (#202).
+
+Stryker scores a `Timeout` as detected, and the gate keeps it as a kill
+(#180). On a loaded machine a mutant can time out because the machine was
+slow rather than because the mutant hangs: a kill no test earned. So after
+the run, the timeouts this run MEASURED and no test is named as killing are
+run once more, in one extra stryker run with no sibling workers, and only
+one that times out again stays killed. Everything else takes the re-run's
+verdict.
+
+Left out of the re-test, on purpose:
+
+- **A Timeout a test is named as killing** — a test failed on it.
+- **A hit-limit Timeout** (`statusReason: "Hit limit reached (n/limit)"`):
+  stryker counted the mutant's own executions past the limit its dry run
+  set. Load changes how long a run takes, not how many times a line runs.
+- **A Timeout the cache held before this run** — reused, not measured, so
+  a real hang is not re-paid by every run after the one that found it. A
+  reused Timeout whose lines moved keys differently and is re-tested once;
+  the cache stryker writes afterwards holds it at its new lines.
+
+Mutants are matched by stryker's own identifying key (file, span, mutator,
+replacement — `mutantToIdentifyingKey` in its incremental differ), which is
+also how its cache decides what it can reuse. Pure: the caller reads and
+writes the files and runs stryker.
+*/
 import { isRecord } from '../is-record.js';
 import { isHitLimitReason } from '../timeout-reason.js';
 import {
@@ -36,17 +36,17 @@ import type { LineRange } from './line-range.js';
 import { isLocationInRanges } from './mutate-ranges.js';
 
 /**
- * What a re-scored mutant's `statusReason` says, and so what its violation
- * message says (`stryker-adapter.ts`).
- */
+What a re-scored mutant's `statusReason` says, and so what its violation
+message says (`stryker-adapter.ts`).
+*/
 export const RETESTED_REASON =
   'it timed out in the full run but not when re-tested alone, so that ' +
   'timeout was the machine’s load, not this mutant';
 
 /**
- * One end of a mutant's location as stryker's report writes it, or
- * `undefined` when it is not all there.
- */
+One end of a mutant's location as stryker's report writes it, or
+`undefined` when it is not all there.
+*/
 function positionOf(
   location: unknown,
   side: 'start' | 'end',
@@ -74,9 +74,9 @@ interface ParsedMutant {
 }
 
 /**
- * Stryker's identifying key for a mutant of `file`, with the lines it spans,
- * or `undefined` for one whose location or replacement is not all there.
- */
+Stryker's identifying key for a mutant of `file`, with the lines it spans,
+or `undefined` for one whose location or replacement is not all there.
+*/
 function identify(
   file: string,
   mutant: ParsedMutant,
@@ -128,9 +128,9 @@ function keyedMutants(cache: IncrementalCache | undefined): KeyedMutant[] {
 }
 
 /**
- * The key of every `Timeout` in a cache's text: what this run could reuse
- * rather than measure. Empty for no cache.
- */
+The key of every `Timeout` in a cache's text: what this run could reuse
+rather than measure. Empty for no cache.
+*/
 export function timeoutKeys(cacheJson: string): Set<string> {
   return new Set(
     keyedMutants(parseIncrementalCache(cacheJson))
@@ -193,9 +193,9 @@ function byFileThenLine(left: KeyedMutant, right: KeyedMutant): number {
 }
 
 /**
- * Which of a finished run's timeouts to re-test: in scope, unattributed, not
- * hit-limit, measured this run — the first `limit` of them by file and line.
- */
+Which of a finished run's timeouts to re-test: in scope, unattributed, not
+hit-limit, measured this run — the first `limit` of them by file and line.
+*/
 export function planRetest(reportJson: string, scope: RetestScope): RetestPlan {
   const inScope = new Set(scope.inScope);
   const candidates = keyedMutants(parseIncrementalCache(reportJson))
@@ -235,21 +235,20 @@ function filterMutants(
 }
 
 /**
- * The cache's text with exactly the keyed mutants removed, so stryker's
- * `--incremental` re-tests them and reuses everything else; `undefined` for
- * a cache that cannot be read.
- */
+The cache's text with exactly the keyed mutants removed, so stryker's
+`--incremental` re-tests them and reuses everything else; `undefined` for
+a cache that cannot be read.
+*/
 export function dropMutants(
   cacheJson: string,
   keys: ReadonlySet<string | undefined>,
 ): string | undefined {
   const cache = parseIncrementalCache(cacheJson);
-  if (cache === undefined) {
-    return undefined;
-  }
-  return serializeIncrementalCache(
-    filterMutants(cache, (file, each) => !keys.has(mutantKey(file, each))),
-  );
+  return cache === undefined
+    ? undefined
+    : serializeIncrementalCache(
+        filterMutants(cache, (file, each) => !keys.has(mutantKey(file, each))),
+      );
 }
 
 export interface Rescored {
@@ -300,11 +299,11 @@ function rescoredMutant(
 }
 
 /**
- * The first run's report with each re-tested mutant scored as the re-run
- * scored it. A mutant that timed out again, or that the re-run's report does
- * not hold, keeps its `Timeout`: a re-test that did not happen is no
- * evidence against the first verdict.
- */
+The first run's report with each re-tested mutant scored as the re-run
+scored it. A mutant that timed out again, or that the re-run's report does
+not hold, keeps its `Timeout`: a re-test that did not happen is no
+evidence against the first verdict.
+*/
 export function rescore(
   firstReport: string,
   secondReport: string,
@@ -330,10 +329,9 @@ export function rescore(
       verdicts.set(key, again.raw);
     }
   }
-  if (first === undefined || verdicts.size === 0) {
-    return { report: firstReport, ...counts };
-  }
-  return { report: replaceVerdicts(first, verdicts), ...counts };
+  return first === undefined || verdicts.size === 0
+    ? { report: firstReport, ...counts }
+    : { report: replaceVerdicts(first, verdicts), ...counts };
 }
 
 function replaceVerdicts(

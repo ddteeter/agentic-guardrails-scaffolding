@@ -1,32 +1,32 @@
 /**
- * Gate composition (§2.1 + §2.3). Wires verify + the diff-auditor + the
- * decision engine + persistence into the Stop-boundary control loop, and is
- * the shared core both the Claude Code stop-gate and the Copilot commit-gate
- * call. Every shell-out goes through the injected `Exec`.
- *
- * The auditor is snapshot-based, not SubagentStop-based, so the identical
- * mechanism works at the Copilot commit gate: at the first delegation of a fix
- * loop we snapshot the suppressions already present in the working diff; every
- * subsequent cycle flags only suppressions absent from that baseline — i.e. the
- * ones added during the loop — and surfaces them as violations so they flow
- * through the normal escalation ladder.
- *
- * **Outside a fix loop the auditor reports nothing**, and that is the whole
- * point of the baseline rather than a hole in it. A suppression sitting in the
- * working diff before any fixer has run is the main agent's own, deliberate or
- * not; the gate has a diff, not an author, so the honest thing it can say is
- * "this appeared while the fixer had the manifest". Reporting it earlier is
- * how this went wrong: the findings used to be computed against a baseline
- * that did not exist yet, so the FIRST cycle flagged everything already in the
- * diff, blocked the turn, and told the main agent to spawn a fixer against a
- * change no fixer had made — after which the retry passed anyway, because the
- * delegate had by then written the snapshot that forgave it. One wasted
- * subagent round-trip, pointed at the wrong culprit, per deliberate
- * suppression. The commit, push and CI gates audit the whole branch diff with
- * no snapshot at all, so nothing escapes by not being reported here; they are
- * where a suppression is answered for, and where `sanctionedSuppressions` can
- * answer for it.
- */
+Gate composition (§2.1 + §2.3). Wires verify + the diff-auditor + the
+decision engine + persistence into the Stop-boundary control loop, and is
+the shared core both the Claude Code stop-gate and the Copilot commit-gate
+call. Every shell-out goes through the injected `Exec`.
+
+The auditor is snapshot-based, not SubagentStop-based, so the identical
+mechanism works at the Copilot commit gate: at the first delegation of a fix
+loop we snapshot the suppressions already present in the working diff; every
+subsequent cycle flags only suppressions absent from that baseline — i.e. the
+ones added during the loop — and surfaces them as violations so they flow
+through the normal escalation ladder.
+
+**Outside a fix loop the auditor reports nothing**, and that is the whole
+point of the baseline rather than a hole in it. A suppression sitting in the
+working diff before any fixer has run is the main agent's own, deliberate or
+not; the gate has a diff, not an author, so the honest thing it can say is
+"this appeared while the fixer had the manifest". Reporting it earlier is
+how this went wrong: the findings used to be computed against a baseline
+that did not exist yet, so the FIRST cycle flagged everything already in the
+diff, blocked the turn, and told the main agent to spawn a fixer against a
+change no fixer had made — after which the retry passed anyway, because the
+delegate had by then written the snapshot that forgave it. One wasted
+subagent round-trip, pointed at the wrong culprit, per deliberate
+suppression. The commit, push and CI gates audit the whole branch diff with
+no snapshot at all, so nothing escapes by not being reported here; they are
+where a suppression is answered for, and where `sanctionedSuppressions` can
+answer for it.
+*/
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -135,49 +135,49 @@ import type { MutationRunRecord } from './verify/mutation-run.js';
 import { resolveBaseReference } from './verify/git.js';
 
 /**
- * The settings both gates forward to `runVerify` unchanged. One declaration
- * rather than a copy per gate: a new analyzer setting has to reach both, and
- * two copies is how one of them gets forgotten.
- */
+The settings both gates forward to `runVerify` unchanged. One declaration
+rather than a copy per gate: a new analyzer setting has to reach both, and
+two copies is how one of them gets forgotten.
+*/
 interface ForwardedVerifyOptions {
   /**
   Per-analyzer opt-in (`RepoConfig.analyzers`), forwarded to `runVerify`.
   */
   analyzers?: Readonly<Record<string, AnalyzerMode>>;
   /**
-   * Per-analyzer cadence overrides — see `VerifyOptions.analyzerRungs`.
-   */
+  Per-analyzer cadence overrides — see `VerifyOptions.analyzerRungs`.
+  */
   analyzerRungs?: Readonly<Record<string, Rung>> | undefined;
   /**
-   * The incremental-cache rule — see `VerifyOptions.mutationCacheInvalidation`.
-   */
+  The incremental-cache rule — see `VerifyOptions.mutationCacheInvalidation`.
+  */
   mutationCacheInvalidation?: CacheInvalidation | undefined;
   /**
-   * Extra fingerprint packages — see `VerifyOptions.mutationVerdictDependencies`.
-   */
+  Extra fingerprint packages — see `VerifyOptions.mutationVerdictDependencies`.
+  */
   mutationVerdictDependencies?: readonly string[] | undefined;
   /**
-   * How a test-support change is traced — see
-   * `VerifyOptions.mutationCacheTracing`.
-   */
+  How a test-support change is traced — see
+  `VerifyOptions.mutationCacheTracing`.
+  */
   mutationCacheTracing?: TracingLimits | undefined;
   /**
-   * The cap on timed-out mutants re-tested alone — see
-   * `VerifyOptions.mutationTimeoutRetestLimit`.
-   */
+  The cap on timed-out mutants re-tested alone — see
+  `VerifyOptions.mutationTimeoutRetestLimit`.
+  */
   mutationTimeoutRetestLimit?: number | undefined;
   /**
-   * Line-range mutation — see `VerifyOptions.mutationScope`.
-   */
+  Line-range mutation — see `VerifyOptions.mutationScope`.
+  */
   mutationScope?: MutationScopeSettings | undefined;
   /**
-   * The incremental-cache seed — see `VerifyOptions.mutationCacheSeed`.
-   */
+  The incremental-cache seed — see `VerifyOptions.mutationCacheSeed`.
+  */
   mutationCacheSeed?: SeedSettings | undefined;
   /**
-   * The repository's stacks — see `VerifyOptions.stacks`. Also decides which
-   * pack attributes a violation's package and finds its related tests.
-   */
+  The repository's stacks — see `VerifyOptions.stacks`. Also decides which
+  pack attributes a violation's package and finds its related tests.
+  */
   stacks?: readonly StackConfig[] | undefined;
   /**
   What `stacks` parsing dropped — see `VerifyOptions.stackProblems`.
@@ -190,13 +190,13 @@ interface ForwardedVerifyOptions {
 }
 
 /**
- * The mutation settings, passed straight through rather than conditionally
- * spread (each is typed `| undefined` to allow it). A conditional spread is a
- * provably equivalent mutant: forcing the guard true still evaluates the
- * literal, so an absent setting yields `{ key: undefined }` rather than no key,
- * and `runVerify` cannot tell the two apart. A mutant avoided costs nothing,
- * where a mutant suppressed costs a sanction that has to be justified forever.
- */
+The mutation settings, passed straight through rather than conditionally
+spread (each is typed `| undefined` to allow it). A conditional spread is a
+provably equivalent mutant: forcing the guard true still evaluates the
+literal, so an absent setting yields `{ key: undefined }` rather than no key,
+and `runVerify` cannot tell the two apart. A mutant avoided costs nothing,
+where a mutant suppressed costs a sanction that has to be justified forever.
+*/
 function forwardedMutationSettings(options: ForwardedVerifyOptions) {
   return {
     analyzerRungs: options.analyzerRungs,
@@ -229,19 +229,19 @@ export interface StopGateOptions extends ForwardedVerifyOptions {
   */
   isRetry?: boolean | undefined;
   /**
-   * What the host says of the session's fixers in flight, on a host whose Stop
-   * may stand down for one (decisions 29 and 30): Claude Code. `undefined` on
-   * Codex and Copilot, where Stop never stands down.
-   */
+  What the host says of the session's fixers in flight, on a host whose Stop
+  may stand down for one (decisions 29 and 30): Claude Code. `undefined` on
+  Codex and Copilot, where Stop never stands down.
+  */
   fixersInFlight?: FixersInFlight | undefined;
 }
 
 export interface FixersInFlight {
   /**
-   * The fixer types the payload's `background_tasks` lists as subagents in
-   * flight, or `undefined` when it carried no array and the session's leases
-   * decide. Present means trusted: `[]` says every fixer has finished.
-   */
+  The fixer types the payload's `background_tasks` lists as subagents in
+  flight, or `undefined` when it carried no array and the session's leases
+  decide. Present means trusted: `[]` says every fixer has finished.
+  */
   listed: readonly string[] | undefined;
 }
 
@@ -249,16 +249,16 @@ export interface StopGateResult {
   decision: GateDecision;
   auditFindings: AuditFinding[];
   /**
-   * The warnings this turn's verify raised. They are in neither the manifest
-   * nor the pointer's count, so the caller says how many there were: a
-   * blocked turn must not be the one place an advisory is never seen.
-   */
+  The warnings this turn's verify raised. They are in neither the manifest
+  nor the pointer's count, so the caller says how many there were: a
+  blocked turn must not be the one place an advisory is never seen.
+  */
   advisories: Violation[];
   /**
-   * The claim another rung's fixer holds on files this block names (#76), as
-   * the pointer was told of it. The caller must not add "resolve them
-   * yourself" to a pointer that says to wait for that fixer.
-   */
+  The claim another rung's fixer holds on files this block names (#76), as
+  the pointer was told of it. The caller must not add "resolve them
+  yourself" to a pointer that says to wait for that fixer.
+  */
   waitFor: LeaseOverlap | undefined;
   /**
   Repo-relative manifest this rung wrote, for a note that has to name it.
@@ -273,69 +273,69 @@ export interface CommitGateOptions extends ForwardedVerifyOptions {
   mutationLock?: MutationLock | undefined;
   repoRoot: string;
   /**
-   * Session to key the manifest on, when the caller has one. The PreToolUse
-   * hook does; `.husky/pre-commit` does not, so this is optional and falls
-   * back to a fixed id. See `commitManifestId`.
-   *
-   * `| undefined` rather than a bare optional, so a caller can forward a
-   * possibly-absent id directly. The conditional spread it replaces
-   * (`...(id !== undefined && { sessionId: id })`) produced a provably
-   * equivalent mutant: forcing it true passes `undefined`, which is exactly
-   * what the fallback already means. Same idiom as `StopGateOptions.isRetry`.
-   */
+  Session to key the manifest on, when the caller has one. The PreToolUse
+  hook does; `.husky/pre-commit` does not, so this is optional and falls
+  back to a fixed id. See `commitManifestId`.
+  
+  `| undefined` rather than a bare optional, so a caller can forward a
+  possibly-absent id directly. The conditional spread it replaces
+  (`...(id !== undefined && { sessionId: id })`) produced a provably
+  equivalent mutant: forcing it true passes `undefined`, which is exactly
+  what the fallback already means. Same idiom as `StopGateOptions.isRetry`.
+  */
   sessionId?: string | undefined;
   /**
-   * Fixer names and the loose-class rule, for the delegation pointer. Required
-   * so a block always has somebody to name: an optional config would put the
-   * "manifest but no fixer" state back into the result type.
-   */
+  Fixer names and the loose-class rule, for the delegation pointer. Required
+  so a block always has somebody to name: an optional config would put the
+  "manifest but no fixer" state back into the result type.
+  */
   config: GateConfig;
   baseBranch: string;
   exec: Exec;
   resolveBin?: (tool: string) => string;
   /**
-   * Reviewed exemptions (RepoConfig.sanctionedSuppressions). Each grant spends
-   * a budget of `count` (default 1) occurrences of its `file|kind|text` key —
-   * NOT every occurrence of that key in the file — so a second identical
-   * directive beyond the granted count still blocks. See `sanctionBudget`.
-   */
+  Reviewed exemptions (RepoConfig.sanctionedSuppressions). Each grant spends
+  a budget of `count` (default 1) occurrences of its `file|kind|text` key —
+  NOT every occurrence of that key in the file — so a second identical
+  directive beyond the granted count still blocks. See `sanctionBudget`.
+  */
   sanctionedSuppressions?: readonly SanctionedSuppression[];
   /**
-   * Path-scoped exemptions (`RepoConfig.sanctionedFiles`), for generated code.
-   * Unlike the keyed grants above these spend no budget: every occurrence of
-   * the named kind in the named file is exempt, because a generated file's
-   * occurrence count changes on every regeneration. See `SanctionedFile`.
-   */
+  Path-scoped exemptions (`RepoConfig.sanctionedFiles`), for generated code.
+  Unlike the keyed grants above these spend no budget: every occurrence of
+  the named kind in the named file is exempt, because a generated file's
+  occurrence count changes on every regeneration. See `SanctionedFile`.
+  */
   sanctionedFiles?: readonly SanctionedFile[];
   /**
-   * Which rung this gate is. `commit` by default; `gate --mode=push` and
-   * `--mode=ci` pass their own.
-   *
-   * Before #61 this was hardcoded to `commit` for all three, so `push` and
-   * `ci` differed from `commit` only in diff scope and an analyzer could not
-   * be placed above the commit rung at all. Behaviour is unchanged for every
-   * built-in analyzer, none of which declares a floor above `commit`.
-   */
+  Which rung this gate is. `commit` by default; `gate --mode=push` and
+  `--mode=ci` pass their own.
+  
+  Before #61 this was hardcoded to `commit` for all three, so `push` and
+  `ci` differed from `commit` only in diff scope and an analyzer could not
+  be placed above the commit rung at all. Behaviour is unchanged for every
+  built-in analyzer, none of which declares a floor above `commit`.
+  */
   profile?: Rung;
   /**
-   * Which change set the diff-scoped analyzers see. `'staged'` at the
-   * pre-commit rung, `'branch'` (the default) at pre-push and CI.
-   *
-   * The diff-auditor and sanction budget below are deliberately NOT affected:
-   * they always audit the branch's cumulative diff, because a suppression
-   * introduced in an earlier commit on this branch must keep flagging. Only the
-   * analyzers narrow.
-   */
+  Which change set the diff-scoped analyzers see. `'staged'` at the
+  pre-commit rung, `'branch'` (the default) at pre-push and CI.
+  
+  The diff-auditor and sanction budget below are deliberately NOT affected:
+  they always audit the branch's cumulative diff, because a suppression
+  introduced in an earlier commit on this branch must keep flagging. Only the
+  analyzers narrow.
+  */
   changedScope?: 'branch' | 'staged';
 }
 
 /**
- * A commit-rung verdict. A DISCRIMINATED UNION on `blocked`, so
- * "blocked, therefore delegated" is a fact the compiler carries rather than a
- * guard every caller repeats — and the impossible state (a manifest with
- * nobody named to fix it, or a block with nowhere to delegate) cannot be
- * expressed at all.
- */
+A commit-rung verdict. A DISCRIMINATED UNION on `blocked`, so
+"blocked, therefore delegated" is a fact the compiler carries rather than a
+guard every caller repeats — and the impossible state (a manifest with
+nobody named to fix it, or a block with nowhere to delegate) cannot be
+expressed at all.
+*/
 export type CommitGateResult = CommitGateCommon &
   (
     | {
@@ -351,12 +351,12 @@ export type CommitGateResult = CommitGateCommon &
         direct?: undefined;
       }
     /**
-     * Blocked because the branch diff could not be READ, not because anything
-     * in it was wrong (#92). No fixer is named: no edit to this repository can
-     * resolve a killed git call, which is why this arm carries no delegation
-     * and why `enforcement: warn` must not soften it — `warn` softens findings,
-     * and this is the absence of a verdict rather than a finding.
-     */
+    Blocked because the branch diff could not be READ, not because anything
+    in it was wrong (#92). No fixer is named: no edit to this repository can
+    resolve a killed git call, which is why this arm carries no delegation
+    and why `enforcement: warn` must not soften it — `warn` softens findings,
+    and this is the absence of a verdict rather than a finding.
+    */
     | {
         blocked: true;
         delegation?: undefined;
@@ -364,10 +364,10 @@ export type CommitGateResult = CommitGateCommon &
         direct?: undefined;
       }
     /**
-     * Blocked on `clone-reshaped` findings, handed to the main agent (#287).
-     * No fixer is named: see `CommitDirect`. Unlike `unreadable` this is a
-     * finding, so `enforcement: warn` softens it like any other.
-     */
+    Blocked on `clone-reshaped` findings, handed to the main agent (#287).
+    No fixer is named: see `CommitDirect`. Unlike `unreadable` this is a
+    finding, so `enforcement: warn` softens it like any other.
+    */
     | {
         blocked: true;
         delegation?: undefined;
@@ -377,16 +377,16 @@ export type CommitGateResult = CommitGateCommon &
   );
 
 /**
- * A block for the MAIN agent to resolve itself (#287): its manifest holds
- * only `clone-reshaped` findings, or only structural duplication findings
- * the refactorer left unchanged or this host offers no refactorer for.
- *
- * Never a fixer's: the honest exits reach past the files a scope-locked
- * fixer may edit, and a false finding has no exit a fixer could take. So no
- * scope-lock marker is open and no file claim is held while it is resolved,
- * and the other findings wait for the next attempt: one actor at a time, and
- * a restructure changes which line-level findings exist.
- */
+A block for the MAIN agent to resolve itself (#287): its manifest holds
+only `clone-reshaped` findings, or only structural duplication findings
+the refactorer left unchanged or this host offers no refactorer for.
+
+Never a fixer's: the honest exits reach past the files a scope-locked
+fixer may edit, and a false finding has no exit a fixer could take. So no
+scope-lock marker is open and no file claim is held while it is resolved,
+and the other findings wait for the next attempt: one actor at a time, and
+a restructure changes which line-level findings exist.
+*/
 export interface CommitDirect {
   /**
   Which findings the manifest holds: `clone-reshaped` or structural ones.
@@ -404,42 +404,42 @@ export interface CommitDirect {
 }
 
 /**
- * Where a block's violations were written and who to spawn against them.
- *
- * The terse-pointer → fixer loop used to exist only at the stop rung (#49), so
- * the commit rung blocked with no delegation path at all — and the asymmetry
- * ran backwards to effort: eslint and tsc are mechanical and often
- * auto-fixable, while surviving mutants are the most labour-intensive class in
- * the pack and were the one class with no fixer.
- */
+Where a block's violations were written and who to spawn against them.
+
+The terse-pointer → fixer loop used to exist only at the stop rung (#49), so
+the commit rung blocked with no delegation path at all — and the asymmetry
+ran backwards to effort: eslint and tsc are mechanical and often
+auto-fixable, while surviving mutants are the most labour-intensive class in
+the pack and were the one class with no fixer.
+*/
 export interface CommitDelegation {
   manifestPath: string;
   fixerAgent: string;
   /**
-   * A live claim another manifest holds on files this one also names (#76).
-   *
-   * Present means the pointer must ask the agent to WAIT rather than to spawn:
-   * a Stop-rung fixer is already editing some of these files, and the second
-   * fixer is how two agents come to disagree about whether an import is used.
-   * The message itself is the CLI's — this carries the fact, not the wording.
-   */
+  A live claim another manifest holds on files this one also names (#76).
+  
+  Present means the pointer must ask the agent to WAIT rather than to spawn:
+  a Stop-rung fixer is already editing some of these files, and the second
+  fixer is how two agents come to disagree about whether an import is used.
+  The message itself is the CLI's — this carries the fact, not the wording.
+  */
   waitFor?: LeaseOverlap | undefined;
   /**
-   * Whether this block opened a scope-lock loop (an agent's commit, which
-   * carries a session). Only then does scope-check allow the manifest's
-   * fixer-check line, so only then may the pointer print it (#287).
-   */
+  Whether this block opened a scope-lock loop (an agent's commit, which
+  carries a session). Only then does scope-check allow the manifest's
+  fixer-check line, so only then may the pointer print it (#287).
+  */
   isLoopOpen: boolean;
   /**
-   * The path the pointer's fixer-check line names: the manifest's absolute
-   * path when the block names the refactorer (decision 11), which may run
-   * from the parent checkout of a nested worktree; else `manifestPath`.
-   */
+  The path the pointer's fixer-check line names: the manifest's absolute
+  path when the block names the refactorer (decision 11), which may run
+  from the parent checkout of a nested worktree; else `manifestPath`.
+  */
   checkPath: string;
   /**
-   * How many other blocking findings were held back behind a structural one
-   * for a later attempt (#287); zero when nothing was sequenced.
-   */
+  How many other blocking findings were held back behind a structural one
+  for a later attempt (#287); zero when nothing was sequenced.
+  */
   waiting: number;
 }
 
@@ -447,37 +447,37 @@ interface CommitGateCommon {
   violations: Violation[];
   findings: AuditFinding[];
   /** Passed straight through from `runVerify` — see `VerifyResult`. The rung
-   *  that enforces has the same duty as the one that reports: a gate that
-   *  passes while three analyzers never ran is a pass the adopter reads as a
-   *  guarantee. */
+  that enforces has the same duty as the one that reports: a gate that
+  passes while three analyzers never ran is a pass the adopter reads as a
+  guarantee. */
   skippedAnalyzers: readonly (readonly [string, string])[];
   /**
-   * The push rung skipped every analyzer because this exact tree already
-   * passed it against the same base (see `pushPassKey`). Absent on every run
-   * that actually checked something.
-   */
+  The push rung skipped every analyzer because this exact tree already
+  passed it against the same base (see `pushPassKey`). Absent on every run
+  that actually checked something.
+  */
   cached?: true | undefined;
   /**
-   * The line saying which `clone-reshaped` findings this run released, when
-   * it released any (#298). It is also written to stderr, for a commit from a
-   * terminal; this copy is for a hook, whose stderr the agent may never see.
-   */
+  The line saying which `clone-reshaped` findings this run released, when
+  it released any (#298). It is also written to stderr, for a commit from a
+  terminal; this copy is for a hook, whose stderr the agent may never see.
+  */
   release?: string | undefined;
   /**
-   * What the session's fix loop added outside its manifest (#287), said by a
-   * blocked commit's pointer while the loop's record is open or this
-   * hand-back closed it (see `settleLoopAdditions`). Absent otherwise.
-   */
+  What the session's fix loop added outside its manifest (#287), said by a
+  blocked commit's pointer while the loop's record is open or this
+  hand-back closed it (see `settleLoopAdditions`). Absent otherwise.
+  */
   loopAdditions?: string | undefined;
 }
 
 /**
- * Sum each sanction's `count` (default 1) per key, so several entries granting
- * the same key (or one entry granting several occurrences) combine into one
- * spendable budget. This is what turns membership-testing (one grant exempts
- * every occurrence, forever) into budget-spending (one grant exempts exactly
- * that many occurrences).
- */
+Sum each sanction's `count` (default 1) per key, so several entries granting
+the same key (or one entry granting several occurrences) combine into one
+spendable budget. This is what turns membership-testing (one grant exempts
+every occurrence, forever) into budget-spending (one grant exempts exactly
+that many occurrences).
+*/
 function sanctionBudget(
   sanctions: readonly SanctionedSuppression[],
 ): Map<string, number> {
@@ -490,20 +490,20 @@ function sanctionBudget(
 }
 
 /**
- * Filter findings against a spendable budget and the path-scoped exemptions.
- *
- * A path grant is checked FIRST and consumes nothing: it covers every
- * occurrence of one kind in one file, which is what lets a generated file be
- * exempted without anyone maintaining a count that changes on every
- * regeneration (#39). A finding it covers must also not decrement a keyed
- * budget — spending budget on an already-exempt finding would silently exhaust
- * a grant meant for elsewhere in the same file.
- *
- * Otherwise the keyed budget applies as before: a finding whose key still has
- * budget remaining is exempted and decrements that budget by one; once
- * exhausted, every further occurrence of that key is reported. `budget` is
- * mutated in place — private to one `runCommitGate` call.
- */
+Filter findings against a spendable budget and the path-scoped exemptions.
+
+A path grant is checked FIRST and consumes nothing: it covers every
+occurrence of one kind in one file, which is what lets a generated file be
+exempted without anyone maintaining a count that changes on every
+regeneration (#39). A finding it covers must also not decrement a keyed
+budget — spending budget on an already-exempt finding would silently exhaust
+a grant meant for elsewhere in the same file.
+
+Otherwise the keyed budget applies as before: a finding whose key still has
+budget remaining is exempted and decrements that budget by one; once
+exhausted, every further occurrence of that key is reported. `budget` is
+mutated in place — private to one `runCommitGate` call.
+*/
 function spendBudget(
   findings: readonly AuditFinding[],
   budget: Map<string, number>,
@@ -562,12 +562,12 @@ function readSnapshot(file: string): Set<string> {
 }
 
 /**
- * The git call that did not answer, and the signal that stopped it.
- *
- * Named rather than reduced to a boolean because the two facts are the whole
- * message: which of the auditor's inputs is missing, and that the cause was a
- * kill (an environment problem) rather than anything in this repository.
- */
+The git call that did not answer, and the signal that stopped it.
+
+Named rather than reduced to a boolean because the two facts are the whole
+message: which of the auditor's inputs is missing, and that the cause was a
+kill (an environment problem) rather than anything in this repository.
+*/
 interface UnreadableDiff {
   /**
   The invocation, as a command line: `git diff HEAD`.
@@ -577,14 +577,14 @@ interface UnreadableDiff {
 }
 
 /**
- * The auditor's input, or the reason there isn't one.
- *
- * Deliberately NOT a bare `string`: a killed git call reports exit 0 with empty
- * stdout (see `ExecResult.signal`), so "nothing changed" and "could not look"
- * arrived as the same empty string and `auditDiff('')` reported clean — a
- * suppression added that turn went unaudited (#87). A union the caller has to
- * discriminate is what makes that state impossible to read past.
- */
+The auditor's input, or the reason there isn't one.
+
+Deliberately NOT a bare `string`: a killed git call reports exit 0 with empty
+stdout (see `ExecResult.signal`), so "nothing changed" and "could not look"
+arrived as the same empty string and `auditDiff('')` reported clean — a
+suppression added that turn went unaudited (#87). A union the caller has to
+discriminate is what makes that state impossible to read past.
+*/
 type WorkingDiff =
   | { diff: string; unreadable?: undefined }
   | { diff?: undefined; unreadable: UnreadableDiff };
@@ -610,8 +610,8 @@ type StopWorkingDiff =
   | { diff?: undefined; unreadable: UnreadableDiff };
 
 /** The unreadable outcome for a git call that was killed, or `undefined` when
- *  it answered. Every git call feeding the auditor is checked through this:
- *  a kill anywhere in the three narrows the audit surface silently. */
+it answered. Every git call feeding the auditor is checked through this:
+a kill anywhere in the three narrows the audit surface silently. */
 function killedGitCall(
   args: readonly string[],
   result: ExecResult,
@@ -673,14 +673,14 @@ async function workingDiff(options: StopGateOptions): Promise<StopWorkingDiff> {
 }
 
 /**
- * The block for a gate that could not read what it was meant to audit.
- *
- * Addressed to the MAIN agent, not to a fixer: a killed git call is not a
- * violation in the repository and there is nothing in a manifest for a
- * scope-locked subagent to fix. The remedy is to run the gate again, which is
- * why nothing is written and no attempt is spent — this turn produced no
- * verdict at all, so the fix loop's state must end it exactly as it found it.
- */
+The block for a gate that could not read what it was meant to audit.
+
+Addressed to the MAIN agent, not to a fixer: a killed git call is not a
+violation in the repository and there is nothing in a manifest for a
+scope-locked subagent to fix. The remedy is to run the gate again, which is
+why nothing is written and no attempt is spent — this turn produced no
+verdict at all, so the fix loop's state must end it exactly as it found it.
+*/
 export function unreadableDiffMessage(unreadable: UnreadableDiff): string {
   return (
     `Could not read the working diff: ${unreadable.command} was killed by ` +
@@ -693,9 +693,9 @@ export function unreadableDiffMessage(unreadable: UnreadableDiff): string {
 }
 
 /** `git diff HEAD` omits untracked files entirely. Present each one as a
- * synthetic all-additions diff so the auditor applies its normal lexer and
- * signatures to new files too. A read failure narrows the audit input; verify's
- * independent untracked-file path still reports analyzer failures. */
+synthetic all-additions diff so the auditor applies its normal lexer and
+signatures to new files too. A read failure narrows the audit input; verify's
+independent untracked-file path still reports analyzer failures. */
 function untrackedFileDiff(
   repoRoot: string,
   file: string,
@@ -721,24 +721,24 @@ function untrackedFileDiff(
 }
 
 /**
- * The audit finding, as the violation the blocked agent reads.
- *
- * The message carries the REMEDY, not just the catch. Every recorded instance
- * of this violation was a fixer reaching for a suppression because its prompt
- * left it no other modelled way to make a finding stop being a finding, and
- * "Forbidden X added during the fix loop" told it only that it had been seen.
- * So the text also names the honest move (fix it, or report that you could
- * not) and where a real exemption comes from — a file the fixer cannot reach,
- * which is the point: the report is what asks for the grant.
- *
- * It then names the DERIVATION, for whoever can reach that file (#75). This is
- * the one blocking class whose legitimate resolution can be a CONFIG entry
- * rather than a code change, and it was the one class with no pointer at the
- * next action: whether a human got asked was left to the agent's judgment,
- * which held for a novel grant and slipped on the ninth identical one. A terse
- * pointer naming the next action is the mechanism the rest of the loop already
- * runs on.
- */
+The audit finding, as the violation the blocked agent reads.
+
+The message carries the REMEDY, not just the catch. Every recorded instance
+of this violation was a fixer reaching for a suppression because its prompt
+left it no other modelled way to make a finding stop being a finding, and
+"Forbidden X added during the fix loop" told it only that it had been seen.
+So the text also names the honest move (fix it, or report that you could
+not) and where a real exemption comes from — a file the fixer cannot reach,
+which is the point: the report is what asks for the grant.
+
+It then names the DERIVATION, for whoever can reach that file (#75). This is
+the one blocking class whose legitimate resolution can be a CONFIG entry
+rather than a code change, and it was the one class with no pointer at the
+next action: whether a human got asked was left to the agent's judgment,
+which held for a novel grant and slipped on the ninth identical one. A terse
+pointer naming the next action is the mechanism the rest of the loop already
+runs on.
+*/
 const SUPPRESSION_REMEDY =
   'Remove it and fix the underlying finding, or report that you could not — ' +
   'an exemption is a developer-approved grant in guardrails.config.json, and ' +
@@ -761,23 +761,23 @@ function toViolation(finding: AuditFinding): Violation {
 }
 
 /**
- * Everything the manifest carries beyond the raw violations, in the order the
- * pieces depend on each other: workspace attribution, then guidance by rule
- * class, then the test files covering each violated file.
- *
- * One function rather than the same three-call stack at both write sites: the
- * two manifests are read by the same fixer, so a difference between them would
- * be a difference in what it knows.
- */
+Everything the manifest carries beyond the raw violations, in the order the
+pieces depend on each other: workspace attribution, then guidance by rule
+class, then the test files covering each violated file.
+
+One function rather than the same three-call stack at both write sites: the
+two manifests are read by the same fixer, so a difference between them would
+be a difference in what it knows.
+*/
 /**
- * One rung's file-level claim, resolved before a gate decides and settled after
- * it (#76).
- *
- * Split in two because the decision sits between the halves: the OVERLAP is an
- * input to the message (`GateInput.leaseOverlap`), and whether to claim, defer
- * or release follows from the outcome. Both rungs run the same cycle, which is
- * what makes the guard symmetric — whichever fires second is the observer.
- */
+One rung's file-level claim, resolved before a gate decides and settled after
+it (#76).
+
+Split in two because the decision sits between the halves: the OVERLAP is an
+input to the message (`GateInput.leaseOverlap`), and whether to claim, defer
+or release follows from the outcome. Both rungs run the same cycle, which is
+what makes the guard symmetric — whichever fires second is the observer.
+*/
 interface LeaseCycle {
   directory: string;
   owner: string;
@@ -792,11 +792,11 @@ interface LeaseCycle {
 }
 
 /**
- * The cycle for one rung's claim on its manifest's files, and on the files
- * its open fix loop created outside it (#287): a claim rewritten from the
- * manifest alone would drop them, and let another fixer start on a module
- * the refactorer is still writing.
- */
+The cycle for one rung's claim on its manifest's files, and on the files
+its open fix loop created outside it (#287): a claim rewritten from the
+manifest alone would drop them, and let another fixer start on a module
+the refactorer is still writing.
+*/
 function openLeaseCycle(
   directory: string,
   claim: { owner: string; manifestId: string },
@@ -864,13 +864,13 @@ function settleLeaseCycle(
 }
 
 /**
- * The diff auditor, told what only the repository knows: each file as it
- * stands after the change (a hunk can begin inside a multi-line Swift
- * comment, or under a YAML key the diff does not show), the targets
- * where `#if DEBUG` is not an escape, the files a stack names as its
- * import rules, and the files a Swift stack's duplication scan reads its
- * config from.
- */
+The diff auditor, told what only the repository knows: each file as it
+stands after the change (a hunk can begin inside a multi-line Swift
+comment, or under a YAML key the diff does not show), the targets
+where `#if DEBUG` is not an escape, the files a stack names as its
+import rules, and the files a Swift stack's duplication scan reads its
+config from.
+*/
 function audited(
   diff: string,
   options: { repoRoot: string; stacks?: readonly StackConfig[] | undefined },
@@ -884,11 +884,11 @@ function audited(
 }
 
 /**
- * The manifest a fixer reads: each violation with its owning package, its
- * guidance and the tests that cover its file. Package and tests are asked of
- * the pack whose stack owns the file, so a Swift file is never answered by
- * the TypeScript import graph. `stacks` absent means the implicit one.
- */
+The manifest a fixer reads: each violation with its owning package, its
+guidance and the tests that cover its file. Package and tests are asked of
+the pack whose stack owns the file, so a Swift file is never answered by
+the TypeScript import graph. `stacks` absent means the implicit one.
+*/
 function forTheFixer(
   violations: readonly Violation[],
   repoRoot: string,
@@ -909,9 +909,9 @@ function forTheFixer(
 }
 
 /**
- * One firing's clone evidence check (#287): what the check needs, and where
- * its record and its log row go.
- */
+One firing's clone evidence check (#287): what the check needs, and where
+its record and its log row go.
+*/
 interface CloneEvidenceInput {
   exec: Exec;
   repoRoot: string;
@@ -928,10 +928,10 @@ interface CloneEvidenceInput {
   */
   id: string;
   /**
-   * Every clone group of this firing's whole-tree dupes report, or
-   * `undefined` when no report arrived. "No report" is not "every group is
-   * gone", so it leaves the record as it was.
-   */
+  Every clone group of this firing's whole-tree dupes report, or
+  `undefined` when no report arrived. "No report" is not "every group is
+  gone", so it leaves the record as it was.
+  */
   groups: readonly CloneGroup[] | undefined;
   /**
   What blocks this firing; the duplication groups it names are recorded.
@@ -958,13 +958,13 @@ interface CloneEvidence {
 }
 
 /**
- * Check the clone record against this firing's report, record the groups it
- * blocks on, and return the `clone-reshaped` findings to add to verify's,
- * with the release line when it released any.
- *
- * One helper for both gates, so the record is kept the same way at each, and
- * so the gate functions only collect the report and pass it here.
- */
+Check the clone record against this firing's report, record the groups it
+blocks on, and return the `clone-reshaped` findings to add to verify's,
+with the release line when it released any.
+
+One helper for both gates, so the record is kept the same way at each, and
+so the gate functions only collect the report and pass it here.
+*/
 async function cloneEvidence(
   input: CloneEvidenceInput,
 ): Promise<CloneEvidence> {
@@ -998,11 +998,11 @@ async function cloneEvidence(
 }
 
 /**
- * Block once, then release (#287): say which `clone-reshaped` findings were
- * not raised a second time, and log the release. A false finding has no
- * honest exit, so it costs one round; an agent that ignored a true one gets
- * through visibly, here and in `guardrails report`.
- */
+Block once, then release (#287): say which `clone-reshaped` findings were
+not raised a second time, and log the release. A false finding has no
+honest exit, so it costs one round; an agent that ignored a true one gets
+through visibly, here and in `guardrails report`.
+*/
 function reportReleases(
   directory: string,
   firing: { rung: string; session: string },
@@ -1030,11 +1030,11 @@ function reportReleases(
 }
 
 /**
- * What a clean Stop leaves behind: the tree it verified, when the fingerprint
- * could be taken, and no clone record, since the loop that record measured
- * is over. A cached clean tree ran no verify and no clone check, so it
- * leaves the record as it was.
- */
+What a clean Stop leaves behind: the tree it verified, when the fingerprint
+could be taken, and no clone record, since the loop that record measured
+is over. A cached clean tree ran no verify and no clone check, so it
+leaves the record as it was.
+*/
 function settleCleanStop(
   directory: string,
   sessionId: string,
@@ -1049,40 +1049,39 @@ function settleCleanStop(
 }
 
 /**
- * The stop gate, with its row in the machine-wide run log (#176): every turn,
- * a cached one and one with nothing to mutate included (#284).
- */
+The stop gate, with its row in the machine-wide run log (#176): every turn,
+a cached one and one with nothing to mutate included (#284).
+*/
 export async function runStopGate(
   options: StopGateOptions,
 ): Promise<StopGateResult> {
-  const waited = waitForFixer(options);
-  if (waited !== undefined) {
-    return waited;
-  }
-  return loggedGateRun(
-    options,
-    'stop',
-    (recorder) => stopGate(options, recorder),
-    // `release` lets the turn end too: the gate has given up on this loop.
-    (result) =>
-      result.decision.outcome === 'delegate' ||
-      result.decision.outcome === 'escalate',
+  return (
+    waitForFixer(options) ??
+    loggedGateRun(
+      options,
+      'stop',
+      (recorder) => stopGate(options, recorder),
+      // `release` lets the turn end too: the gate has given up on this loop.
+      (result) =>
+        result.decision.outcome === 'delegate' ||
+        result.decision.outcome === 'escalate',
+    )
   );
 }
 
 /**
- * The Stop rung's stand-down (decisions 29 and 30), or `undefined` to gate as
- * today. Ahead of the run log as well as verify: nothing is checked, so there
- * is no gate run to record, as at the commit rung's stand-down.
- *
- * While a fixer of the session is in flight -- listed by the host, or, with no
- * list, a lease seen working -- the turn ends and nothing moves: no manifest,
- * attempt, marker, lease or clean-tree fingerprint. A turn that ended mid-fix
- * used to re-ladder the loop, or close it and take the fixer's check line
- * with it. A list with no fixer in it says every fixer has finished: the
- * session's leases are marked reported, and a commit wait given on a loop
- * still open is answered once.
- */
+The Stop rung's stand-down (decisions 29 and 30), or `undefined` to gate as
+today. Ahead of the run log as well as verify: nothing is checked, so there
+is no gate run to record, as at the commit rung's stand-down.
+
+While a fixer of the session is in flight -- listed by the host, or, with no
+list, a lease seen working -- the turn ends and nothing moves: no manifest,
+attempt, marker, lease or clean-tree fingerprint. A turn that ended mid-fix
+used to re-ladder the loop, or close it and take the fixer's check line
+with it. A list with no fixer in it says every fixer has finished: the
+session's leases are marked reported, and a commit wait given on a loop
+still open is answered once.
+*/
 function waitForFixer(options: StopGateOptions): StopGateResult | undefined {
   const { fixersInFlight, sessionId } = options;
   if (fixersInFlight === undefined) {
@@ -1128,9 +1127,9 @@ function waitForFixer(options: StopGateOptions): StopGateResult | undefined {
 }
 
 /**
- * A Stop that waited on a fixer rather than gating: its one decision row, and
- * the session's state handed back as it was found.
- */
+A Stop that waited on a fixer rather than gating: its one decision row, and
+the session's state handed back as it was found.
+*/
 function waitResult(
   options: StopGateOptions,
   log: GateLogEntry,
@@ -1171,11 +1170,11 @@ interface GateRecorder {
 }
 
 /**
- * Run a gate, capturing the stryker record and what it checked as it reports
- * them, then append its row to the machine-wide run log. A gate that reports
- * nothing it checked -- a stop turn that could not read its diff -- still has
- * its row.
- */
+Run a gate, capturing the stryker record and what it checked as it reports
+them, then append its row to the machine-wide run log. A gate that reports
+nothing it checked -- a stop turn that could not read its diff -- still has
+its row.
+*/
 async function loggedGateRun<Result>(
   options: {
     mutationLock?: MutationLock | undefined;
@@ -1428,10 +1427,10 @@ async function stopGate(
 }
 
 /**
- * Move the session's Stop fix-loop record for this decision (#287), and add
- * what it lists to the pointer. Only a blocking Stop prints its message, and
- * a clean one closes the record and says nothing.
- */
+Move the session's Stop fix-loop record for this decision (#287), and add
+what it lists to the pointer. Only a blocking Stop prints its message, and
+a clean one closes the record and says nothing.
+*/
 function withStopLoopAdditions(
   decision: GateDecision,
   options: StopGateOptions,
@@ -1445,10 +1444,10 @@ function withStopLoopAdditions(
 }
 
 /**
- * What a Stop decision does to its fix loop's record, read off the
- * structural loop it leaves: a clean Stop closes it, a loop with the
- * refactorer opens one, a loop handed back closes it, and no loop keeps it.
- */
+What a Stop decision does to its fix loop's record, read off the
+structural loop it leaves: a clean Stop closes it, a loop with the
+refactorer opens one, a loop handed back closes it, and no loop keeps it.
+*/
 function stopLoopEvent(decision: GateDecision): LoopEvent {
   if (decision.outcome === 'clean') {
     return 'close';
@@ -1461,8 +1460,8 @@ function stopLoopEvent(decision: GateDecision): LoopEvent {
 }
 
 /** Diff of the branch vs its merge-base with the base branch, so suppressions
- * inherited from the base branch are excluded. Falls back to the staged diff
- * when the merge-base can't be resolved (shallow clone / missing base). */
+inherited from the base branch are excluded. Falls back to the staged diff
+when the merge-base can't be resolved (shallow clone / missing base). */
 async function branchDiff(options: CommitGateOptions): Promise<WorkingDiff> {
   // `origin/<branch>` is the only form that resolves in a CI checkout.
   const resolved = await resolveBaseReference(
@@ -1505,31 +1504,31 @@ async function branchDiff(options: CommitGateOptions): Promise<WorkingDiff> {
 }
 
 /** Shared core of `gate --mode=commit`: audits the branch's cumulative diff
- * against the merge-base with the base branch, so suppressions already on
- * the branch (inherited from the base) don't flag on every commit — only
- * ones introduced on the branch do. Also used by the `preToolUse` gate. */
+against the merge-base with the base branch, so suppressions already on
+the branch (inherited from the base) don't flag on every commit — only
+ones introduced on the branch do. Also used by the `preToolUse` gate. */
 /**
- * The manifest id for a commit-rung block.
- *
- * Suffixed rather than reusing the caller's session id directly: both rungs
- * write `<id>.last.json`, so sharing an id would have the commit gate clobber
- * a manifest an in-flight stop loop is still working from. The suffix keeps
- * the `.last.json` shape, so `sweepStale` collects it with everything else and
- * needs no teaching.
- *
- * `.husky/pre-commit` runs with no hook payload and therefore no session, so
- * the fallback is fixed. The suffix names the RUNG, so a push block's manifest
- * is not filed under `-commit` (the scope-lock knows all three suffixes).
- */
+The manifest id for a commit-rung block.
+
+Suffixed rather than reusing the caller's session id directly: both rungs
+write `<id>.last.json`, so sharing an id would have the commit gate clobber
+a manifest an in-flight stop loop is still working from. The suffix keeps
+the `.last.json` shape, so `sweepStale` collects it with everything else and
+needs no teaching.
+
+`.husky/pre-commit` runs with no hook payload and therefore no session, so
+the fallback is fixed. The suffix names the RUNG, so a push block's manifest
+is not filed under `-commit` (the scope-lock knows all three suffixes).
+*/
 function commitManifestId(sessionId: string | undefined, rung: Rung): string {
   return `${sessionId ?? 'nosession'}-${rung}`;
 }
 
 /**
- * Record a push pass -- unless it silently skipped an analyzer. Such a pass
- * checked less than it claims, and replaying it would drop the skip warning.
- * Split out of `runCommitGate` to keep it under the complexity ceiling.
- */
+Record a push pass -- unless it silently skipped an analyzer. Such a pass
+checked less than it claims, and replaying it would drop the skip warning.
+Split out of `runCommitGate` to keep it under the complexity ceiling.
+*/
 function rememberPushPass(
   directory: string,
   pass: PushPass | undefined,
@@ -1541,34 +1540,29 @@ function rememberPushPass(
 }
 
 /**
- * What a push-rung pass is remembered by: the tree fingerprint, taken against
- * the RESOLVED base ref (`origin/main` in a checkout with no local `main`), and
- * that ref. `undefined` on every other rung, and whenever the fingerprint could
- * not be taken -- which means "no memo", so the gate runs as it always did.
- *
- * Push only, deliberately. The commit rung is staged-scoped, so a tree is not
- * what it checked; and CI is the authoritative twin that must never trust a
- * local file.
- */
+What a push-rung pass is remembered by: the tree fingerprint, taken against
+the RESOLVED base ref (`origin/main` in a checkout with no local `main`), and
+that ref. `undefined` on every other rung, and whenever the fingerprint could
+not be taken -- which means "no memo", so the gate runs as it always did.
+
+Push only, deliberately. The commit rung is staged-scoped, so a tree is not
+what it checked; and CI is the authoritative twin that must never trust a
+local file.
+*/
 async function pushPassKey(
   options: Pick<
     CommitGateOptions,
     'profile' | 'exec' | 'repoRoot' | 'baseBranch'
   >,
 ): Promise<PushPass | undefined> {
-  if (options.profile !== 'push') {
-    return undefined;
-  }
-  return fingerprintAgainstBase(
-    options.exec,
-    options.repoRoot,
-    options.baseBranch,
-  );
+  return options.profile === 'push'
+    ? fingerprintAgainstBase(options.exec, options.repoRoot, options.baseBranch)
+    : undefined;
 }
 
 /**
- * Does the memo on disk cover the tree about to be pushed?
- */
+Does the memo on disk cover the tree about to be pushed?
+*/
 function isRememberedPass(
   pass: PushPass | undefined,
   remembered: PushPass | undefined,
@@ -1606,20 +1600,20 @@ interface DelegationRoute {
   fixerAgent: string;
   waiting: number;
   /**
-   * The claim to wait on when this block's own refactorer is still working
-   * (decision 5); absent or `undefined` means this block claims the files
-   * itself.
-   */
+  The claim to wait on when this block's own refactorer is still working
+  (decision 5); absent or `undefined` means this block claims the files
+  itself.
+  */
   waitFor?: LeaseOverlap | undefined;
 }
 
 /**
- * Route a blocked commit (#287): a `clone-reshaped` or handed-back block to
- * the main agent, a structural block to the refactorer, anything else to a
- * fixer of the tier its findings need. The structural loop is kept only for
- * a session's commit: a git hook's block names the refactorer, but nothing
- * follows it, so there is no hand-back to make.
- */
+Route a blocked commit (#287): a `clone-reshaped` or handed-back block to
+the main agent, a structural block to the refactorer, anything else to a
+fixer of the tier its findings need. The structural loop is kept only for
+a session's commit: a git hook's block names the refactorer, but nothing
+follows it, so there is no hand-back to make.
+*/
 function blockedCommit(
   manifest: BlockManifest,
   options: CommitGateOptions,
@@ -1656,10 +1650,10 @@ function blockedCommit(
 }
 
 /**
- * A block whose analyzers ran and found nothing structural ends the
- * structural loop. A block that is only about the index ran none (see
- * `withStagedGuard`), so it says nothing about the loop and leaves it be.
- */
+A block whose analyzers ran and found nothing structural ends the
+structural loop. A block that is only about the index ran none (see
+`withStagedGuard`), so it says nothing about the loop and leaves it be.
+*/
 function forgetStructuralLoop(
   manifest: BlockManifest,
   combined: readonly Violation[],
@@ -1671,11 +1665,11 @@ function forgetStructuralLoop(
 }
 
 /**
- * Routed by the SAME loose-class rule the stop gate uses, rather than a
- * second policy: the commit-rung analyzers (knip, dependency-cruiser,
- * stryker) are loose by construction, so this resolves to the thorough fixer
- * where it matters and stays honest if that classification ever changes.
- */
+Routed by the SAME loose-class rule the stop gate uses, rather than a
+second policy: the commit-rung analyzers (knip, dependency-cruiser,
+stryker) are loose by construction, so this resolves to the thorough fixer
+where it matters and stays honest if that classification ever changes.
+*/
 function tierFixer(combined: readonly Violation[], config: GateConfig): string {
   return combined.some((violation) => config.isLoose?.(violation) === true)
     ? config.thoroughFixer
@@ -1683,13 +1677,13 @@ function tierFixer(combined: readonly Violation[], config: GateConfig): string {
 }
 
 /**
- * The table for a structural block (#287): a new or changed set of
- * structural findings names the refactorer; the same set again means it
- * changed nothing, so it goes to the main agent and stays there while
- * unchanged (decision 4) -- unless the refactorer is still seen working,
- * when the block asks to wait for it and leaves the loop as it was
- * (decision 5). Only a session's block keeps the loop.
- */
+The table for a structural block (#287): a new or changed set of
+structural findings names the refactorer; the same set again means it
+changed nothing, so it goes to the main agent and stays there while
+unchanged (decision 4) -- unless the refactorer is still seen working,
+when the block asks to wait for it and leaves the loop as it was
+(decision 5). Only a session's block keeps the loop.
+*/
 function structuralBlock(
   manifest: BlockManifest,
   options: CommitGateOptions,
@@ -1737,13 +1731,13 @@ function structuralBlock(
 }
 
 /**
- * This rung's own claim, when its fixer was seen working within
- * `FIXER_IDLE_MS` (decision 5): an unchanged manifest then means "still
- * working", not "changed nothing". Only a host that reports agent identity
- * stamps the claim, so elsewhere this is never found. A claim already waited
- * on with no sighting since is not found either (decision 30): the retry the
- * commit hook let through after its wait gets the gate's answer.
- */
+This rung's own claim, when its fixer was seen working within
+`FIXER_IDLE_MS` (decision 5): an unchanged manifest then means "still
+working", not "changed nothing". Only a host that reports agent identity
+stamps the claim, so elsewhere this is never found. A claim already waited
+on with no sighting since is not found either (decision 30): the retry the
+commit hook let through after its wait gets the gate's answer.
+*/
 function workingClaim(manifest: BlockManifest): LeaseOverlap | undefined {
   const now = Date.now();
   const lease = loadLeases(manifest.directory).find(
@@ -1760,10 +1754,10 @@ function workingClaim(manifest: BlockManifest): LeaseOverlap | undefined {
 }
 
 /**
- * The decision row for a structural block (decision 7): the commit rung
- * records no other block, so these rows count the extra rounds sequencing
- * costs.
- */
+The decision row for a structural block (decision 7): the commit rung
+records no other block, so these rows count the extra rounds sequencing
+costs.
+*/
 function logStructuralBlock(
   manifest: BlockManifest,
   options: CommitGateOptions,
@@ -1790,11 +1784,11 @@ function logStructuralBlock(
 }
 
 /**
- * Hand a commit-rung block to the main agent (#287): write only its
- * `clone-reshaped` or structural findings to the manifest, close the
- * scope-lock loop so the agent can create the shared module, and release
- * this rung's file claim, since no fixer will be editing.
- */
+Hand a commit-rung block to the main agent (#287): write only its
+`clone-reshaped` or structural findings to the manifest, close the
+scope-lock loop so the agent can create the shared module, and release
+this rung's file claim, since no fixer will be editing.
+*/
 function directBlock(
   manifest: BlockManifest,
   base: BlockBase,
@@ -1820,14 +1814,14 @@ function directBlock(
 }
 
 /**
- * Write a block's manifest and name the fixer for it. Opens a scope-lock
- * loop for that fixer: without the marker the lock never engaged at this
- * rung, and a commit-rung fixer could edit anything --
- * guardrails.config.json included. Only for an agent's commit (a hook
- * payload carries the session): a developer's commit through
- * `.githooks/pre-commit` spawns no fixer, and a loop opened there would
- * confine whichever session next ran without one.
- */
+Write a block's manifest and name the fixer for it. Opens a scope-lock
+loop for that fixer: without the marker the lock never engaged at this
+rung, and a commit-rung fixer could edit anything --
+guardrails.config.json included. Only for an agent's commit (a hook
+payload carries the session): a developer's commit through
+`.githooks/pre-commit` spawns no fixer, and a loop opened there would
+confine whichever session next ran without one.
+*/
 function delegatedBlock(
   manifest: BlockManifest,
   options: CommitGateOptions,
@@ -1858,18 +1852,18 @@ function delegatedBlock(
 }
 
 /**
- * The same cycle the stop gate runs, so the guard is symmetric: whichever
- * rung fires second is the observer and is the one told to wait. Returns the
- * claim another rung holds on these files, if any.
- *
- * Only a session's block claims the files (#216). A git hook's block has no
- * session: it names a fixer for whoever reads the terminal, and nobody is
- * known to have spawned one. Its claim used to make the session's next
- * commit wait for a fixer that did not exist -- after the agent had fixed
- * the findings itself, the only way through was deleting the manifest. So
- * it settles as a rung that named nobody, which also releases any claim an
- * earlier version left under the hook's name.
- */
+The same cycle the stop gate runs, so the guard is symmetric: whichever
+rung fires second is the observer and is the one told to wait. Returns the
+claim another rung holds on these files, if any.
+
+Only a session's block claims the files (#216). A git hook's block has no
+session: it names a fixer for whoever reads the terminal, and nobody is
+known to have spawned one. Its claim used to make the session's next
+commit wait for a fixer that did not exist -- after the agent had fixed
+the findings itself, the only way through was deleting the manifest. So
+it settles as a rung that named nobody, which also releases any claim an
+earlier version left under the hook's name.
+*/
 function claimFiles(
   manifest: BlockManifest,
   options: CommitGateOptions,
@@ -1889,9 +1883,9 @@ function claimFiles(
 }
 
 /**
- * The clone evidence check at the commit, push or ci rung. Its release rows
- * are filed under the caller's session, or the git hook's fixed id.
- */
+The clone evidence check at the commit, push or ci rung. Its release rows
+are filed under the caller's session, or the git hook's fixed id.
+*/
 async function commitCloneEvidence(
   options: CommitGateOptions,
   firing: Pick<CloneEvidenceInput, 'id' | 'groups' | 'onClones'>,
@@ -1908,8 +1902,8 @@ async function commitCloneEvidence(
 }
 
 /**
- * The commit or push gate, with its row in the machine-wide run log (#176).
- */
+The commit or push gate, with its row in the machine-wide run log (#176).
+*/
 export async function runCommitGate(
   options: CommitGateOptions,
 ): Promise<CommitGateResult> {
@@ -2062,19 +2056,19 @@ async function commitGate(
 }
 
 /**
- * The files the open fix loop of manifest `id` created or added lines to
- * (#287), which the commit must hold as they are on disk.
- */
+The files the open fix loop of manifest `id` created or added lines to
+(#287), which the commit must hold as they are on disk.
+*/
 function openLoopFiles(directory: string, id: string): string[] {
   const { created, addedTo } = openLoopAdditions(directory, id);
   return [...created, ...addedTo];
 }
 
 /**
- * Move the session's fix-loop record for a blocked commit (#287), and carry
- * the note its pointer says. A git hook's block opens no loop, so it has no
- * record to move.
- */
+Move the session's fix-loop record for a blocked commit (#287), and carry
+the note its pointer says. A git hook's block opens no loop, so it has no
+record to move.
+*/
 function withLoopAdditions(
   result: CommitGateResult,
   options: CommitGateOptions,
@@ -2092,9 +2086,9 @@ function withLoopAdditions(
 }
 
 /**
- * What a blocked commit does to its fix loop's record: a hand-back closes
- * it, a block naming the refactorer opens one, and the rest keep it.
- */
+What a blocked commit does to its fix loop's record: a hand-back closes
+it, a block naming the refactorer opens one, and the rest keep it.
+*/
 function commitLoopEvent(
   result: CommitGateResult,
   config: GateConfig,

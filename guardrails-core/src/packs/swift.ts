@@ -1,12 +1,12 @@
 /**
- * The Swift pack (GR-07). Like the TypeScript pack it is handed its
- * analyzer table, which lives with its runners in `swift-pack/analyzers.ts`.
- *
- * A Swift stack's tools are not npm packages: a tool is "declared" when the
- * stack's `tools` block pins it, and it is installed with Homebrew. jscpd
- * (`swift-dupes`) is the one that is: it is declared by the repository's
- * `package.json`, and installed with npm at guardrails-core's own pin.
- */
+The Swift pack (GR-07). Like the TypeScript pack it is handed its
+analyzer table, which lives with its runners in `swift-pack/analyzers.ts`.
+
+A Swift stack's tools are not npm packages: a tool is "declared" when the
+stack's `tools` block pins it, and it is installed with Homebrew. jscpd
+(`swift-dupes`) is the one that is: it is declared by the repository's
+`package.json`, and installed with npm at guardrails-core's own pin.
+*/
 
 import path from 'node:path';
 

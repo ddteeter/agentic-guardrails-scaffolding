@@ -1,13 +1,13 @@
 /**
- * Periphery adapter (GR-08): `periphery scan --format json` into
- * violations. The report is a JSON list, one entry per declaration, each
- * with a `kind`, a `name`, its `hints` (`unused`, `assignOnlyProperty`,
- * `redundantProtocol`, …) and a `location` of `<absolute path>:<line>:<col>`.
- *
- * Periphery exits 0 whether or not it found anything, so the report itself
- * is the only sign that it ran: output that is not a JSON list is not a
- * report, and the runner fails the gate on it.
- */
+Periphery adapter (GR-08): `periphery scan --format json` into
+violations. The report is a JSON list, one entry per declaration, each
+with a `kind`, a `name`, its `hints` (`unused`, `assignOnlyProperty`,
+`redundantProtocol`, …) and a `location` of `<absolute path>:<line>:<col>`.
+
+Periphery exits 0 whether or not it found anything, so the report itself
+is the only sign that it ran: output that is not a JSON list is not a
+report, and the runner fails the gate on it.
+*/
 
 import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
@@ -77,9 +77,9 @@ function byPlace(left: Violation, right: Violation): number {
 }
 
 /**
- * What a scan printed: whether it is a report at all, and the findings in
- * it, by file and line.
- */
+What a scan printed: whether it is a report at all, and the findings in
+it, by file and line.
+*/
 export function parsePeripheryJson(
   stdout: string,
   roots: readonly string[],

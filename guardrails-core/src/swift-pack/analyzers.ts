@@ -1,19 +1,19 @@
 /**
- * The Swift pack's analyzers: `swift-build`, `swiftlint`, `swiftformat` and
- * `ast-grep` (GR-07), `swift-test` with the coverage floor (GR-09), the
- * manifest analyzers and Periphery (GR-08), `swift-dupes`,
- * `swift-app-build` (GR-10) and `swift-mutate` (GR-15).
- *
- * Every one runs from the stack root with no `--config`, so each tool finds
- * the consumer's own configuration the way it does on the command line, and
- * with `DEVELOPER_DIR` set to an Xcode. Before a tool is spawned its
- * stack's developer directory is resolved and its version is held to the
- * stack's pin; both are worked out once per run. `swift-dupes` is the
- * exception to both: see `dupesAnalyzer`.
- *
- * The runners take a structural slice of the orchestrator's options rather
- * than importing its types: the orchestrator imports the packs.
- */
+The Swift pack's analyzers: `swift-build`, `swiftlint`, `swiftformat` and
+`ast-grep` (GR-07), `swift-test` with the coverage floor (GR-09), the
+manifest analyzers and Periphery (GR-08), `swift-dupes`,
+`swift-app-build` (GR-10) and `swift-mutate` (GR-15).
+
+Every one runs from the stack root with no `--config`, so each tool finds
+the consumer's own configuration the way it does on the command line, and
+with `DEVELOPER_DIR` set to an Xcode. Before a tool is spawned its
+stack's developer directory is resolved and its version is held to the
+stack's pin; both are worked out once per run. `swift-dupes` is the
+exception to both: see `dupesAnalyzer`.
+
+The runners take a structural slice of the orchestrator's options rather
+than importing its types: the orchestrator imports the packs.
+*/
 
 import {
   existsSync,
@@ -120,9 +120,9 @@ export interface MutationSeams {
   */
   writeFile: (file: string, text: string) => void;
   /**
-   * What the mutation runner is started with, when there is a built CLI
-   * beside the module at `moduleUrl`.
-   */
+  What the mutation runner is started with, when there is a built CLI
+  beside the module at `moduleUrl`.
+  */
   runner: (moduleUrl: string) => RunnerCommand | undefined;
 }
 
@@ -189,10 +189,10 @@ export interface SwiftAnalyzer extends PackAnalyzer {
 }
 
 /**
- * What one run has worked out so far. Keyed on the run's `exec`, which the
- * orchestrator creates once per run, so nothing here outlives a run or
- * needs to be threaded through it.
- */
+What one run has worked out so far. Keyed on the run's `exec`, which the
+orchestrator creates once per run, so nothing here outlives a run or
+needs to be threaded through it.
+*/
 interface RunMemo {
   toolchains: Map<StackConfig, Promise<Toolchain>>;
   versions: Map<string, Promise<ProbedVersion>>;
@@ -266,9 +266,9 @@ const FLOOR_TARGET_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A package whose tests passed and whose coverage could not be read. The
- * floor was not applied, which must not read as the floor being met.
- */
+A package whose tests passed and whose coverage could not be read. The
+floor was not applied, which must not read as the floor being met.
+*/
 function coverageUnread(directory: string, why: string): Violation {
   return packageCheckFailed(
     directory,
@@ -307,9 +307,9 @@ interface Spec {
 }
 
 /**
- * The shape the three file-scoped tools share: one spawn over the changed
- * Swift files, and a non-zero exit with nothing parsed is a crash.
- */
+The shape the three file-scoped tools share: one spawn over the changed
+Swift files, and a non-zero exit with nothing parsed is a crash.
+*/
 async function runOverFiles(
   tool: ToolRun,
   name: string,
@@ -333,9 +333,9 @@ const PERIPHERY_SCAN = [
 ] as const;
 
 /**
- * `each`, over one package after another, never two at once: SwiftPM is
- * CPU-heavy, and the gate shares its machine with whatever else is running.
- */
+`each`, over one package after another, never two at once: SwiftPM is
+CPU-heavy, and the gate shares its machine with whatever else is running.
+*/
 async function inTurn(
   directories: readonly string[],
   each: (directory: string) => Promise<Violation[]>,
@@ -348,14 +348,18 @@ async function inTurn(
 }
 
 /**
- * The Swift analyzer table. Built by a function so a test can hand it
- * seams, and so each table has its own per-run memory.
- */
-export function swiftAnalyzers(
-  seams: SwiftSeams = nodeSwiftSeams,
-  mutation: MutationSeams = nodeMutationSeams,
-  scratch: ScratchSeams = nodeScratchSeams,
-): SwiftAnalyzer[] {
+The Swift analyzer table. Built by a function so a test can hand it
+seams, and so each table has its own per-run memory.
+*/
+export function swiftAnalyzers({
+  seams = nodeSwiftSeams,
+  mutation = nodeMutationSeams,
+  scratch = nodeScratchSeams,
+}: {
+  seams?: SwiftSeams;
+  mutation?: MutationSeams;
+  scratch?: ScratchSeams;
+} = {}): SwiftAnalyzer[] {
   const memos = new WeakMap<Exec, RunMemo>();
 
   function memoOf(exec: Exec): RunMemo {
@@ -386,10 +390,10 @@ export function swiftAnalyzers(
   }
 
   /**
-   * Is `provider` at its pin? Answers with the violations that say it is
-   * not (none when the tool could not be started: the orchestrator reports
-   * that), or `undefined` when it may run.
-   */
+  Is `provider` at its pin? Answers with the violations that say it is
+  not (none when the tool could not be started: the orchestrator reports
+  that), or `undefined` when it may run.
+  */
   async function pinViolations(
     memo: RunMemo,
     probe: { exec: Exec; bin: string; env: NodeJS.ProcessEnv },
@@ -458,9 +462,9 @@ export function swiftAnalyzers(
   }
 
   /**
-   * `provider`'s version, asked for once per run however many analyzers
-   * and stacks are held to it.
-   */
+  `provider`'s version, asked for once per run however many analyzers
+  and stacks are held to it.
+  */
   function versionOf(
     memo: RunMemo,
     probe: { exec: Exec; bin: string; env: NodeJS.ProcessEnv },
@@ -475,10 +479,10 @@ export function swiftAnalyzers(
   }
 
   /**
-   * `swift-dupes`. Not built by `analyzer`, which puts a tool behind the
-   * stack's Xcode and its `tools` pin: jscpd reads text, runs without a
-   * developer directory, and is held to guardrails-core's own pin.
-   */
+  `swift-dupes`. Not built by `analyzer`, which puts a tool behind the
+  stack's Xcode and its `tools` pin: jscpd reads text, runs without a
+  developer directory, and is held to guardrails-core's own pin.
+  */
   function dupesAnalyzer(): SwiftAnalyzer {
     return {
       tool: 'swift-dupes',
@@ -530,9 +534,9 @@ export function swiftAnalyzers(
   }
 
   /**
-   * One spawn of the tool per package, and what `read` makes of each
-   * answer. `args` and `cwd` are handed the package's absolute directory.
-   */
+  One spawn of the tool per package, and what `read` makes of each
+  answer. `args` and `cwd` are handed the package's absolute directory.
+  */
   function overPackages(
     tool: ToolRun,
     directories: readonly string[],
@@ -554,9 +558,9 @@ export function swiftAnalyzers(
   }
 
   /**
-   * The packages a build covers: those the change touched, and at ci every
-   * package the stack's `packages` globs name, whatever changed.
-   */
+  The packages a build covers: those the change touched, and at ci every
+  package the stack's `packages` globs name, whatever changed.
+  */
   function packagesToBuild(tool: ToolRun): string[] {
     const hasManifest = manifestProbe(tool.repoRoot);
     const touched = touchedPackages(tool.files, tool.stack.root, hasManifest);
@@ -570,10 +574,10 @@ export function swiftAnalyzers(
   }
 
   /**
-   * The packages a manifest analyzer covers: as a build's, and every
-   * configured package too when the stack's import rules are in the change
-   * (a rule can now forbid what an untouched package already does).
-   */
+  The packages a manifest analyzer covers: as a build's, and every
+  configured package too when the stack's import rules are in the change
+  (a rule can now forbid what an untouched package already does).
+  */
   function coveredPackages(tool: ToolRun): string[] {
     return packagesToBuild(
       tool.files.includes(importRulesOf(tool.stack))
@@ -583,9 +587,9 @@ export function swiftAnalyzers(
   }
 
   /**
-   * One package's manifest, dumped once per run however many analyzers ask.
-   * A dump that did not yield a manifest is `analyzer`'s failure to report.
-   */
+  One package's manifest, dumped once per run however many analyzers ask.
+  A dump that did not yield a manifest is `analyzer`'s failure to report.
+  */
   async function manifestOf(
     tool: ToolRun,
     analyzer: string,
@@ -611,11 +615,11 @@ export function swiftAnalyzers(
   }
 
   /**
-   * Periphery over each covered package, from the package's own directory.
-   * It builds the package itself (an incremental build when `swift-test`
-   * has just run), so what it indexes is what is on disk now; reading an
-   * index a past build left would be faster and could be stale.
-   */
+  Periphery over each covered package, from the package's own directory.
+  It builds the package itself (an incremental build when `swift-test`
+  has just run), so what it indexes is what is on disk now; reading an
+  index a past build left would be faster and could be stale.
+  */
   function runPeriphery(tool: ToolRun): Promise<Violation[]> {
     return overPackages(tool, coveredPackages(tool), {
       args: () => [...PERIPHERY_SCAN],
@@ -665,9 +669,9 @@ export function swiftAnalyzers(
   }
 
   /**
-   * The coverage floor over one package whose tests passed: what is short
-   * of it, or the one violation that says the coverage could not be read.
-   */
+  The coverage floor over one package whose tests passed: what is short
+  of it, or the one violation that says the coverage could not be read.
+  */
   async function floorOf(
     tool: ToolRun,
     directory: string,
@@ -722,9 +726,9 @@ export function swiftAnalyzers(
   }
 
   /**
-   * Test one package: its failures; or, when it passes and the stack has a
-   * mutation scope, what its coverage is short of.
-   */
+  Test one package: its failures; or, when it passes and the stack has a
+  mutation scope, what its coverage is short of.
+  */
   async function testPackage(
     tool: ToolRun,
     directory: string,
@@ -769,10 +773,10 @@ export function swiftAnalyzers(
   }
 
   /**
-   * Mutate the changed lines of the stack's mutation scope: the runner is
-   * this Node and guardrails-core's own CLI, started from the repository
-   * root with the machine's lock held around it and nothing else.
-   */
+  Mutate the changed lines of the stack's mutation scope: the runner is
+  this Node and guardrails-core's own CLI, started from the repository
+  root with the machine's lock held around it and nothing else.
+  */
   function runSwiftMutate(tool: ToolRun): Promise<Violation[]> {
     const { options, repoRoot } = tool;
     const hasManifest = manifestProbe(repoRoot);
@@ -814,9 +818,9 @@ export function swiftAnalyzers(
   }
 
   /**
-   * The stack's app, when it names one: generated, built, and the bundle
-   * the build writes kept in a directory that is gone afterwards.
-   */
+  The stack's app, when it names one: generated, built, and the bundle
+  the build writes kept in a directory that is gone afterwards.
+  */
   function runAppBuild(tool: ToolRun): Promise<Violation[]> {
     const { app } = tool.stack;
     if (app === undefined) {

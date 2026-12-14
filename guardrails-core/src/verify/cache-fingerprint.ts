@@ -1,25 +1,25 @@
 /**
- * What stryker's incremental cache was measured UNDER, written beside it as
- * `reports/stryker-incremental.fingerprint.json` (#156, the critique on deps).
- *
- * The cache rewriter (`incremental-cache.ts`) decides which verdicts survive
- * a change to the tests. It cannot see a change to the machinery that produced
- * them: a stryker upgrade can change mutators or ids, a config edit can change
- * the runner, and a dependency bump can change what the code under test does
- * at all. Any of the three discards the whole cache, and a sidecar that is
- * missing, unreadable or malformed counts as a change.
- *
- * Each part holds only what can change a verdict (#177). It used to hash the
- * whole config and every lockfile, so a `mutate` entry for another module or
- * a formatter bump threw away every seed. Now `options` leaves out the config
- * keys that cannot change how a mutant is judged, and `dependencies` is the
- * installed versions of the packages that run the code and its tests
- * (`verdict-dependencies.ts`), or the lockfiles where those cannot be read.
- *
- * Pure: the caller reads the inputs (installed stryker's manifest, the config
- * text it already holds, the pinned versions or the lockfiles) and this only
- * hashes and compares them.
- */
+What stryker's incremental cache was measured UNDER, written beside it as
+`reports/stryker-incremental.fingerprint.json` (#156, the critique on deps).
+
+The cache rewriter (`incremental-cache.ts`) decides which verdicts survive
+a change to the tests. It cannot see a change to the machinery that produced
+them: a stryker upgrade can change mutators or ids, a config edit can change
+the runner, and a dependency bump can change what the code under test does
+at all. Any of the three discards the whole cache, and a sidecar that is
+missing, unreadable or malformed counts as a change.
+
+Each part holds only what can change a verdict (#177). It used to hash the
+whole config and every lockfile, so a `mutate` entry for another module or
+a formatter bump threw away every seed. Now `options` leaves out the config
+keys that cannot change how a mutant is judged, and `dependencies` is the
+installed versions of the packages that run the code and its tests
+(`verdict-dependencies.ts`), or the lockfiles where those cannot be read.
+
+Pure: the caller reads the inputs (installed stryker's manifest, the config
+text it already holds, the pinned versions or the lockfiles) and this only
+hashes and compares them.
+*/
 
 import { createHash } from 'node:crypto';
 
@@ -27,10 +27,10 @@ import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
 
 /**
- * Field names differ from the pre-#177 `config` and `lockfile`, so a sidecar
- * written by an older guardrails reads as no fingerprint (a cold run) rather
- * than as one measured the new way.
- */
+Field names differ from the pre-#177 `config` and `lockfile`, so a sidecar
+written by an older guardrails reads as no fingerprint (a cold run) rather
+than as one measured the new way.
+*/
 export interface CacheFingerprint {
   readonly stryker: string;
   /**
@@ -60,10 +60,10 @@ export interface Lockfile {
 }
 
 /**
- * What the dependency part is measured from: `name@version` for every package
- * that runs the code or its tests, or -- where those cannot be read -- the
- * lockfiles that exist, in a fixed order.
- */
+What the dependency part is measured from: `name@version` for every package
+that runs the code or its tests, or -- where those cannot be read -- the
+lockfiles that exist, in a fixed order.
+*/
 export type DependencyEvidence =
   | { readonly pins: readonly string[] }
   | { readonly lockfiles: readonly Lockfile[] };
@@ -78,14 +78,14 @@ export interface FingerprintInputs {
 }
 
 /**
- * Config keys that cannot change how a mutant is judged (#177). A denylist on
- * purpose: a key this does not know -- a new stryker option, a plugin's block
- * -- still counts, so being wrong costs a cold run, never a wrong verdict.
- *
- * `mutate` is here because it chooses WHICH files are mutated, never how a
- * mutant in them is judged, and the gate intersects it with the change set
- * itself. The rest are output, scheduling and bookkeeping.
- */
+Config keys that cannot change how a mutant is judged (#177). A denylist on
+purpose: a key this does not know -- a new stryker option, a plugin's block
+-- still counts, so being wrong costs a cold run, never a wrong verdict.
+
+`mutate` is here because it chooses WHICH files are mutated, never how a
+mutant in them is judged, and the gate intersects it with the change set
+itself. The rest are output, scheduling and bookkeeping.
+*/
 const NO_VERDICT_KEYS: ReadonlySet<string> = new Set([
   '$schema',
   'mutate',
@@ -126,10 +126,10 @@ function sortedKeys(value: unknown): unknown {
 }
 
 /**
- * The part of a stryker config that can change a verdict, as stable text:
- * the config without `NO_VERDICT_KEYS`, its keys sorted. A config that is not
- * a JSON object is returned whole -- every change to it counts, as before.
- */
+The part of a stryker config that can change a verdict, as stable text:
+the config without `NO_VERDICT_KEYS`, its keys sorted. A config that is not
+a JSON object is returned whole -- every change to it counts, as before.
+*/
 export function verdictOptions(config: string): string {
   const { parsed } = parseJsonText(config);
   if (!isRecord(parsed)) {
@@ -142,10 +142,10 @@ export function verdictOptions(config: string): string {
 }
 
 /**
- * The lockfiles a fingerprint reads, in the order it reads them. Each is
- * hashed WITH its name, so switching package manager is a change even when no
- * version moved.
- */
+The lockfiles a fingerprint reads, in the order it reads them. Each is
+hashed WITH its name, so switching package manager is a change even when no
+version moved.
+*/
 export const LOCKFILE_NAMES: readonly string[] = [
   'package-lock.json',
   'npm-shrinkwrap.json',
@@ -160,11 +160,11 @@ function sha256(text: string): string {
 }
 
 /**
- * The evidence as one text. JSON rather than a delimiter join, so no name or
- * contents can make two different sets serialize alike, and tagged, so pins
- * and lockfiles can never collide. Pins are sorted: the order they were found
- * in is the walk's, not the checkout's.
- */
+The evidence as one text. JSON rather than a delimiter join, so no name or
+contents can make two different sets serialize alike, and tagged, so pins
+and lockfiles can never collide. Pins are sorted: the order they were found
+in is the walk's, not the checkout's.
+*/
 function dependencyText(evidence: DependencyEvidence): string {
   if ('pins' in evidence) {
     return JSON.stringify([
@@ -179,10 +179,10 @@ function dependencyText(evidence: DependencyEvidence): string {
 }
 
 /**
- * The fingerprint for these inputs, or `undefined` when the stryker version is
- * unknown — an unknown version cannot be compared, so no cache may be kept
- * under it.
- */
+The fingerprint for these inputs, or `undefined` when the stryker version is
+unknown — an unknown version cannot be compared, so no cache may be kept
+under it.
+*/
 export function computeFingerprint(
   inputs: FingerprintInputs,
 ): CacheFingerprint | undefined {
@@ -201,9 +201,9 @@ export function serializeFingerprint(fingerprint: CacheFingerprint): string {
 }
 
 /**
- * The fingerprint in a sidecar's text, or `undefined` unless it holds all
- * three fields as strings.
- */
+The fingerprint in a sidecar's text, or `undefined` unless it holds all
+three fields as strings.
+*/
 export function parseFingerprint(
   sidecarJson: string,
 ): CacheFingerprint | undefined {
@@ -224,12 +224,12 @@ export function parseFingerprint(
 }
 
 /**
- * Why `parseFingerprint` refused a sidecar's text, as a predicate for "the
- * fingerprint ..." (#203): it is missing, it is not JSON, or it parses but
- * not as this version's fields -- what a sidecar another guardrails-core
- * wrote reads as (0.15 renamed `config` and `lockfile`). Only the words;
- * whether a sidecar matches is still `parseFingerprint`'s call alone.
- */
+Why `parseFingerprint` refused a sidecar's text, as a predicate for "the
+fingerprint ..." (#203): it is missing, it is not JSON, or it parses but
+not as this version's fields -- what a sidecar another guardrails-core
+wrote reads as (0.15 renamed `config` and `lockfile`). Only the words;
+whether a sidecar matches is still `parseFingerprint`'s call alone.
+*/
 export function whyUnreadFingerprint(sidecarJson: string): string {
   if (sidecarJson === '') {
     return 'is missing';
@@ -260,9 +260,9 @@ export function isFingerprintEqual(
 }
 
 /**
- * Was the cache beside `sidecarJson` written under `current`? Anything short
- * of three equal fields answers no.
- */
+Was the cache beside `sidecarJson` written under `current`? Anything short
+of three equal fields answers no.
+*/
 export function isSameFingerprint(
   sidecarJson: string,
   current: CacheFingerprint | undefined,
@@ -286,10 +286,10 @@ export function strykerVersionFrom(manifestJson: string): string | undefined {
 }
 
 /**
- * What differs between a seed's fingerprint and this checkout's, in words,
- * so a cold run says why (#177): `a different stryker version (10.1.0, here
- * 10.0.0)`, `different stryker options`, `different dependency versions`.
- */
+What differs between a seed's fingerprint and this checkout's, in words,
+so a cold run says why (#177): `a different stryker version (10.1.0, here
+10.0.0)`, `different stryker options`, `different dependency versions`.
+*/
 export function describeDifference(
   seed: CacheFingerprint,
   current: CacheFingerprint,

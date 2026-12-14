@@ -1,8 +1,8 @@
 /**
- * Counting for the reports: how often each value occurs, and the counts in a
- * stable order. Shared by the decision log, the refusal log and the timeout
- * statistics, which each count rule ids, kinds or settings the same way.
- */
+Counting for the reports: how often each value occurs, and the counts in a
+stable order. Shared by the decision log, the refusal log and the timeout
+statistics, which each count rule ids, kinds or settings the same way.
+*/
 
 /**
 How many times each value occurs, in the order values were first seen.
@@ -18,9 +18,9 @@ export function countOccurrences(
 }
 
 /**
- * A tally as entries, most frequent first and alphabetical within a count, so
- * a report's output does not depend on the order rows were read.
- */
+A tally as entries, most frequent first and alphabetical within a count, so
+a report's output does not depend on the order rows were read.
+*/
 export function sortedTotals(
   totals: ReadonlyMap<string, number>,
 ): [string, number][] {

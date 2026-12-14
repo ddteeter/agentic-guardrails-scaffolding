@@ -1,28 +1,28 @@
 /**
- * npm peer-range adapter: maps `npm ls --json --all` into `Violation[]`.
- *
- * npm already knows every package's peer ranges and which installed versions
- * violate them, so this ASKS npm rather than carrying a table of supported
- * analyzer versions. That is deliberate: a hardcoded version table is the
- * "hardcoded third-party knowledge rots silently" failure this repo's guidance
- * warns about, it would need editing every time the ecosystem moved, and it
- * would need a `semver` dependency in a package that has none.
- *
- * Why this exists when npm validates peers at INSTALL time: that check is
- * bypassed by `--legacy-peer-deps` and `--force` -- exactly what a stuck agent
- * reaches for -- and by workspace hoisting. Those leave a graph that installs
- * cleanly and misbehaves later. The greenfield case that motivated it:
- * `npm i -D typescript` installs a major no released typescript-eslint accepts
- * (`typescript-eslint@8` declares `typescript: ">=4.8.4 <6.1.0"`).
- */
+npm peer-range adapter: maps `npm ls --json --all` into `Violation[]`.
+
+npm already knows every package's peer ranges and which installed versions
+violate them, so this ASKS npm rather than carrying a table of supported
+analyzer versions. That is deliberate: a hardcoded version table is the
+"hardcoded third-party knowledge rots silently" failure this repo's guidance
+warns about, it would need editing every time the ecosystem moved, and it
+would need a `semver` dependency in a package that has none.
+
+Why this exists when npm validates peers at INSTALL time: that check is
+bypassed by `--legacy-peer-deps` and `--force` -- exactly what a stuck agent
+reaches for -- and by workspace hoisting. Those leave a graph that installs
+cleanly and misbehaves later. The greenfield case that motivated it:
+`npm i -D typescript` installs a major no released typescript-eslint accepts
+(`typescript-eslint@8` declares `typescript: ">=4.8.4 <6.1.0"`).
+*/
 import path from 'node:path';
 
 import { isRecord } from '../is-record.js';
 import type { Violation } from '../violation.js';
 
 /** The fields this adapter reads from one node of npm's dependency tree.
- *  `path` comes from `--long` and is what keeps a linked dependency from
- *  dragging another project's graph into this repo's report. */
+`path` comes from `--long` and is what keeps a linked dependency from
+dragging another project's graph into this repo's report. */
 interface NpmLsNode {
   version?: unknown;
   invalid?: unknown;
@@ -51,15 +51,15 @@ function peerViolation(
 }
 
 /**
- * Walk the tree, collecting `invalid` nodes keyed by package name so the same
- * violation reached by several paths is reported once -- npm repeats it per
- * path, and one real fixture produced a dozen copies of a single finding.
- *
- * `missing` is deliberately not reported: an absent peer is frequently
- * legitimate (optional peers), while `invalid` means the package IS installed
- * at a version that violates a range. That keeps this a low-false-positive
- * signal rather than a second opinion on the whole dependency graph.
- */
+Walk the tree, collecting `invalid` nodes keyed by package name so the same
+violation reached by several paths is reported once -- npm repeats it per
+path, and one real fixture produced a dozen copies of a single finding.
+
+`missing` is deliberately not reported: an absent peer is frequently
+legitimate (optional peers), while `invalid` means the package IS installed
+at a version that violates a range. That keeps this a low-false-positive
+signal rather than a second opinion on the whole dependency graph.
+*/
 export function parseNpmLsJson(stdout: string, repoRoot: string): Violation[] {
   let parsed: unknown;
   try {
@@ -76,19 +76,19 @@ export function parseNpmLsJson(stdout: string, repoRoot: string): Violation[] {
 
   const root = path.resolve(repoRoot);
   /**
-   * Is this package physically installed inside the repo?
-   *
-   * A `file:` dependency or `npm link` puts a SYMLINK in `node_modules`, and
-   * `npm ls --all` walks through it into the target's own tree -- so the
-   * report can carry violations belonging to an entirely different project,
-   * attributed to this one. Measured in CI: the tarball smoke fixture installs
-   * TypeScript by local path, and the check reported seven findings from the
-   * development repo's graph, including nonsense like "chai violates a range
-   * required by node_modules/typescript".
-   *
-   * A node with no `path` is skipped rather than trusted: this is a diagnostic,
-   * and a finding we cannot locate is one we cannot vouch for.
-   */
+  Is this package physically installed inside the repo?
+  
+  A `file:` dependency or `npm link` puts a SYMLINK in `node_modules`, and
+  `npm ls --all` walks through it into the target's own tree -- so the
+  report can carry violations belonging to an entirely different project,
+  attributed to this one. Measured in CI: the tarball smoke fixture installs
+  TypeScript by local path, and the check reported seven findings from the
+  development repo's graph, including nonsense like "chai violates a range
+  required by node_modules/typescript".
+  
+  A node with no `path` is skipped rather than trusted: this is a diagnostic,
+  and a finding we cannot locate is one we cannot vouch for.
+  */
   const isInsideRepo = (nodePath: unknown): boolean =>
     typeof nodePath === 'string' &&
     path.resolve(nodePath).startsWith(`${root}${path.sep}`);

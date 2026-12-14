@@ -1,16 +1,16 @@
 /**
- * `swift build` adapter (GR-07): the compiler's located diagnostics, as
- * violations.
- *
- * Run with `-Xswiftc -diagnostic-style=llvm`, the compiler prints each
- * diagnostic on stdout as one line, `<path>:<line>:<col>: error: <message>`,
- * with ` [#Group]` at the end when it has a group. A broken `Package.swift`
- * is reported on stderr in the default style instead, each diagnostic
- * twice, around a code excerpt. Both streams are read, and a diagnostic is
- * reported once. Notes and remarks are context, not findings; a warning is
- * a finding (the stack's contract is warnings as errors, which
- * `swift-settings` enforces), so it blocks too.
- */
+`swift build` adapter (GR-07): the compiler's located diagnostics, as
+violations.
+
+Run with `-Xswiftc -diagnostic-style=llvm`, the compiler prints each
+diagnostic on stdout as one line, `<path>:<line>:<col>: error: <message>`,
+with ` [#Group]` at the end when it has a group. A broken `Package.swift`
+is reported on stderr in the default style instead, each diagnostic
+twice, around a code excerpt. Both streams are read, and a diagnostic is
+reported once. Notes and remarks are context, not findings; a warning is
+a finding (the stack's contract is warnings as errors, which
+`swift-settings` enforces), so it blocks too.
+*/
 
 import type { Violation } from '../violation.js';
 import { repoPathOf } from './diagnostic-paths.js';
@@ -36,14 +36,11 @@ function locationOf(text: string): { file: string; line: number } | undefined {
   const column = parts.pop() ?? '';
   const line = parts.pop() ?? '';
   const file = parts.join(':');
-  if (
-    !file.startsWith('/') ||
-    !WHOLE_NUMBER.test(line) ||
-    !WHOLE_NUMBER.test(column)
-  ) {
-    return undefined;
-  }
-  return { file, line: Number(line) };
+  return file.startsWith('/') &&
+    WHOLE_NUMBER.test(line) &&
+    WHOLE_NUMBER.test(column)
+    ? { file, line: Number(line) }
+    : undefined;
 }
 
 function diagnosticOf(text: string): Diagnostic | undefined {

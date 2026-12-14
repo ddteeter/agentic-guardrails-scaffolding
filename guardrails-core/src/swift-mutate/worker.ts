@@ -1,11 +1,11 @@
 /**
- * One worker of the mutation loop (GR-15): its sandbox is synced, the
- * package is built and tested as it stands (the baseline), and then each
- * mutant is written into the sandbox, built, tested and taken back out.
- *
- * A worker's mutants run one after another, in one sandbox: the build is
- * incremental, which is what makes a mutant cost seconds.
- */
+One worker of the mutation loop (GR-15): its sandbox is synced, the
+package is built and tested as it stands (the baseline), and then each
+mutant is written into the sandbox, built, tested and taken back out.
+
+A worker's mutants run one after another, in one sandbox: the build is
+incremental, which is what makes a mutant cost seconds.
+*/
 
 import { applyMutant } from './generate.js';
 import { type Outcome, unbuiltReason } from './report.js';
@@ -76,11 +76,11 @@ export type WorkerResult =
   | { readonly kind: 'error'; readonly detail: string };
 
 /**
- * Why a mutant that timed out, and did not when it was run again alone,
- * has the verdict it has. The same words the TypeScript gate writes for
- * its own re-test (`verify/timeout-retest.ts`), so the report's reader
- * says the same thing of both; a test holds the two together.
- */
+Why a mutant that timed out, and did not when it was run again alone,
+has the verdict it has. The same words the TypeScript gate writes for
+its own re-test (`verify/timeout-retest.ts`), so the report's reader
+says the same thing of both; a test holds the two together.
+*/
 export const SWIFT_RETESTED_REASON =
   'it timed out in the full run but not when re-tested alone, so that ' +
   'timeout was the machine’s load, not this mutant';
@@ -122,13 +122,13 @@ interface Ran {
 }
 
 /**
- * `swift` with `args` in the sandbox's package, stopped at `limitMs`, timed.
- *
- * Throws when the command could not be started. Such a result reads as an
- * exit of 1, and a test run that exits 1 is a kill and a build that does a
- * compile error: under pressure for processes, mutants no test ever saw
- * would be counted caught, or dropped. The run ends instead.
- */
+`swift` with `args` in the sandbox's package, stopped at `limitMs`, timed.
+
+Throws when the command could not be started. Such a result reads as an
+exit of 1, and a test run that exits 1 is a kill and a build that does a
+compile error: under pressure for processes, mutants no test ever saw
+would be counted caught, or dropped. The run ends instead.
+*/
 async function swift(
   seams: WorkerSeams,
   sandbox: Sandbox,
@@ -188,10 +188,10 @@ function baselineFailure(what: string, ran: Ran): WorkerResult {
 }
 
 /**
- * Why a mutant did not build: that the build ran out of time, else the
- * compiler's first error from `error:` on (what precedes it is a path in
- * the sandbox), else how the build ended.
- */
+Why a mutant did not build: that the build ran out of time, else the
+compiler's first error from `error:` on (what precedes it is a path in
+the sandbox), else how the build ended.
+*/
 function buildFailure(build: Ran): string {
   const error = isOutOfTime(build)
     ? undefined
@@ -202,11 +202,11 @@ function buildFailure(build: Ran): string {
 }
 
 /**
- * What the mutant now in the sandbox comes to. A build that runs out of
- * time is a compile error and not a timeout: a timeout counts as killed,
- * and a compiler that hangs has shown nothing about the tests. It is built
- * once more, alone, before it counts as anything (`retestTimeouts`).
- */
+What the mutant now in the sandbox comes to. A build that runs out of
+time is a compile error and not a timeout: a timeout counts as killed,
+and a compiler that hangs has shown nothing about the tests. It is built
+once more, alone, before it counts as anything (`retestTimeouts`).
+*/
 async function verdictOf(
   seams: WorkerSeams,
   request: MutationRequest,
@@ -240,9 +240,9 @@ interface Baseline {
 }
 
 /**
- * Build and test the package as it stands. The test run is held to the
- * build's limit: a baseline with no limit could hang for ever.
- */
+Build and test the package as it stands. The test run is held to the
+build's limit: a baseline with no limit could hang for ever.
+*/
 async function baselineOf(
   seams: WorkerSeams,
   request: MutationRequest,
@@ -284,9 +284,9 @@ interface Bench {
 }
 
 /**
- * Write `mutant` into the sandbox, build and test it, and take it back
- * out. `undefined` when it could not be taken back out.
- */
+Write `mutant` into the sandbox, build and test it, and take it back
+out. `undefined` when it could not be taken back out.
+*/
 async function runMutant(
   bench: Bench,
   file: Pick<PlannedFile, 'path' | 'source'>,
@@ -311,9 +311,9 @@ async function runMutant(
 }
 
 /**
- * Run `planned` in worker `worker`'s sandbox. A mutant's tests may take the
- * baseline's time, times the request's factor, plus its allowance.
- */
+Run `planned` in worker `worker`'s sandbox. A mutant's tests may take the
+baseline's time, times the request's factor, plus its allowance.
+*/
 export async function runWorker(
   seams: WorkerSeams,
   request: MutationRequest,
@@ -361,10 +361,10 @@ export async function runWorker(
 type Done = Extract<WorkerResult, { kind: 'done' }>;
 
 /**
- * True when `outcome` is a build that ran out of the request's time, in the
- * words `ending` gives it; only a `CompileError` is given them. Such a mutant
- * has shown nothing either way, about its tests or about whether it compiles.
- */
+True when `outcome` is a build that ran out of the request's time, in the
+words `ending` gives it; only a `CompileError` is given them. Such a mutant
+has shown nothing either way, about its tests or about whether it compiles.
+*/
 export function didBuildRunOutOfTime(
   outcome: Outcome,
   request: MutationRequest,
@@ -380,14 +380,14 @@ function isRunAgain(outcome: Outcome, request: MutationRequest): boolean {
 }
 
 /**
- * What a mutant that ran out of time, and was run again alone, comes to.
- *
- * A build out of time the second time too is unbuilt (`unbuiltReason`): not
- * a kill and not a compile error, but a mutant no test ever ran against,
- * which the analyzer fails the gate on. Tests out of time twice stay a
- * timeout. Anything else is what the second run found, which is the one
- * made without the first run's load.
- */
+What a mutant that ran out of time, and was run again alone, comes to.
+
+A build out of time the second time too is unbuilt (`unbuiltReason`): not
+a kill and not a compile error, but a mutant no test ever ran against,
+which the analyzer fails the gate on. Tests out of time twice stay a
+timeout. Anything else is what the second run found, which is the one
+made without the first run's load.
+*/
 function retested(
   first: Verdict,
   second: Verdict,
@@ -415,9 +415,9 @@ function retested(
 }
 
 /**
- * `file` with each of its mutants that ran out of time run once more;
- * `undefined` when one could not be taken back out of the sandbox.
- */
+`file` with each of its mutants that ran out of time run once more;
+`undefined` when one could not be taken back out of the sandbox.
+*/
 async function retestFile(
   bench: Bench,
   file: RanFile,
@@ -443,20 +443,20 @@ async function retestFile(
 }
 
 /**
- * Run each of a finished worker's mutants that ran out of time once more,
- * in its own sandbox, and answer the worker's result with their verdicts
- * replaced.
- *
- * A timeout counts as a kill, and a run slowed by the machine's load can
- * time out on a mutant the tests do not catch. So a timeout is believed
- * only when it happens twice, the second time with nothing else running:
- * the caller runs this after every worker has finished, one worker at a
- * time. The limit is the one the worker's own baseline set.
- *
- * A build out of time is run again for the same reason the other way
- * round: dropped as a compile error, a mutant the load kept from building
- * is a mutant nobody tested (the Swift pack design, Owner decisions 23).
- */
+Run each of a finished worker's mutants that ran out of time once more,
+in its own sandbox, and answer the worker's result with their verdicts
+replaced.
+
+A timeout counts as a kill, and a run slowed by the machine's load can
+time out on a mutant the tests do not catch. So a timeout is believed
+only when it happens twice, the second time with nothing else running:
+the caller runs this after every worker has finished, one worker at a
+time. The limit is the one the worker's own baseline set.
+
+A build out of time is run again for the same reason the other way
+round: dropped as a compile error, a mutant the load kept from building
+is a mutant nobody tested (the Swift pack design, Owner decisions 23).
+*/
 export async function retestTimeouts(
   seams: WorkerSeams,
   request: MutationRequest,

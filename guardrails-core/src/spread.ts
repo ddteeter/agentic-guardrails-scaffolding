@@ -1,8 +1,8 @@
 /**
- * The median and 90th percentile of a set of times, as `guardrails stats`
- * reports them. Its own module so each summary beside `run-stats.ts` can take
- * a spread without importing the command that prints them.
- */
+The median and 90th percentile of a set of times, as `guardrails stats`
+reports them. Its own module so each summary beside `run-stats.ts` can take
+a spread without importing the command that prints them.
+*/
 export interface Spread {
   median: number;
   p90: number;

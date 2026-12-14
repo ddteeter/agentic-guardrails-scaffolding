@@ -1,17 +1,17 @@
 /**
- * The durable record of what the scope-check hook refused a fixer, and the
- * report over it (#287).
- *
- * Until this existed, a refusal was visible only by reading the transcript it
- * happened in. The rows answer the question the structural-fixer work needs
- * answered from data rather than anecdote: which findings push a fixer out of
- * its scope, and how. Each row carries the rule ids of the session's open
- * manifests at the moment of the refusal, so the report can name them.
- *
- * Shaped like `decision-log.ts`: this module is the pure half (the row, its
- * validator, the summary and the formatter); appending and reading live in
- * `./state-store.js` with the rest of the persistence.
- */
+The durable record of what the scope-check hook refused a fixer, and the
+report over it (#287).
+
+Until this existed, a refusal was visible only by reading the transcript it
+happened in. The rows answer the question the structural-fixer work needs
+answered from data rather than anecdote: which findings push a fixer out of
+its scope, and how. Each row carries the rule ids of the session's open
+manifests at the moment of the refusal, so the report can name them.
+
+Shaped like `decision-log.ts`: this module is the pure half (the row, its
+validator, the summary and the formatter); appending and reading live in
+`./state-store.js` with the rest of the persistence.
+*/
 
 import { isRecord } from './is-record.js';
 import { countOccurrences, sortedTotals } from './tally.js';
@@ -58,9 +58,9 @@ export interface RefusalRecord {
 }
 
 /**
- * Build a row, leaving out a path or an agent type that is not known, so the
- * row on disk never carries an explicit `undefined` key.
- */
+Build a row, leaving out a path or an agent type that is not known, so the
+row on disk never carries an explicit `undefined` key.
+*/
 export function refusalRecord(fields: {
   at: string;
   session: string;
@@ -84,14 +84,12 @@ function isOptionalString(value: unknown): boolean {
 }
 
 /**
- * Runtime validator for one logged row. The log is append-only and read back
- * by another process, so a malformed line is dropped rather than counted.
- */
+Runtime validator for one logged row. The log is append-only and read back
+by another process, so a malformed line is dropped rather than counted.
+*/
 export function isRefusalRecord(value: unknown): value is RefusalRecord {
-  if (!isRecord(value)) {
-    return false;
-  }
   return (
+    isRecord(value) &&
     typeof value.at === 'string' &&
     typeof value.session === 'string' &&
     KINDS.has(value.kind) &&
@@ -154,10 +152,10 @@ function countLines(counts: readonly [string, number][]): string[] {
 }
 
 /**
- * Render the summary for `guardrails report`, which prints it after the
- * decision report. An empty log renders as nothing, so a repo whose fixers
- * were never refused sees no extra section.
- */
+Render the summary for `guardrails report`, which prints it after the
+decision report. An empty log renders as nothing, so a repo whose fixers
+were never refused sees no extra section.
+*/
 export function formatRefusalReport(summary: RefusalSummary): string {
   if (summary.total === 0) {
     return '';

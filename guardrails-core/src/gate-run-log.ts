@@ -1,15 +1,15 @@
 /**
- * The gate's rows in the machine-wide run log (#176).
- *
- * A gate records when it started and how loaded the machine was, collects
- * the stryker run's record from `runVerify`, and appends one row when it
- * finishes: every rung, every run, a stop turn with nothing to mutate and a
- * cached one included (#284). Most stop turns are those, and a log without
- * them could not say what share of turns checked anything. Each row says
- * what the gate checked: whether it was cached, the analyzers it ran and
- * skipped, the commit it ran on and the size of its change set. Nothing here
- * can fail a gate: a log that cannot be written is one line on stderr.
- */
+The gate's rows in the machine-wide run log (#176).
+
+A gate records when it started and how loaded the machine was, collects
+the stryker run's record from `runVerify`, and appends one row when it
+finishes: every rung, every run, a stop turn with nothing to mutate and a
+cached one included (#284). Most stop turns are those, and a log without
+them could not say what share of turns checked anything. Each row says
+what the gate checked: whether it was cached, the analyzers it ran and
+skipped, the commit it ran on and the size of its change set. Nothing here
+can fail a gate: a log that cannot be written is one line on stderr.
+*/
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
@@ -94,9 +94,9 @@ export interface GateRunInput {
 }
 
 /**
- * What the gate amounted to: a block or a pass, or -- when stryker never got
- * the lock -- a timeout (blocking) or a deferral (passing).
- */
+What the gate amounted to: a block or a pass, or -- when stryker never got
+the lock -- a timeout (blocking) or a deferral (passing).
+*/
 function outcomeOf(
   mutationRun: MutationRunRecord | undefined,
   isBlocked: boolean,
@@ -119,10 +119,10 @@ export async function branchOf(
 }
 
 /**
- * The clone a git common directory belongs to: the folder holding `.git`,
- * or the directory's own name less a trailing `.git` -- a bare repository's
- * `foo.git`, a submodule's `.git/modules/lib`.
- */
+The clone a git common directory belongs to: the folder holding `.git`,
+or the directory's own name less a trailing `.git` -- a bare repository's
+`foo.git`, a submodule's `.git/modules/lib`.
+*/
 function cloneNameOf(commonDirectory: string): string {
   const base = path.basename(commonDirectory);
   if (base === '.git') {
@@ -132,10 +132,10 @@ function cloneNameOf(commonDirectory: string): string {
 }
 
 /**
- * The project a checkout belongs to (#236): one name for every worktree of a
- * clone, where the folder name differs per lane. Always a basename, never a
- * path; the folder's own name when git cannot say.
- */
+The project a checkout belongs to (#236): one name for every worktree of a
+clone, where the folder name differs per lane. Always a basename, never a
+path; the folder's own name when git cannot say.
+*/
 export async function projectName(
   exec: Exec,
   repoRoot: string,
@@ -194,9 +194,9 @@ export async function logGateRun(input: GateRunInput): Promise<void> {
 }
 
 /**
- * What a `guardrails lock` run (#201) amounted to: the `LockRow` fields that
- * are its own, with the base and machine parts left to `logLockRun`.
- */
+What a `guardrails lock` run (#201) amounted to: the `LockRow` fields that
+are its own, with the base and machine parts left to `logLockRun`.
+*/
 export type LockRunResult = Pick<
   LockRow,
   'command' | 'commandHash' | 'exitCode' | 'signal' | 'outcome' | 'lock'
@@ -222,9 +222,9 @@ export interface LockRunInput {
 }
 
 /**
- * Append a `guardrails lock` run's row. Synchronous, so the signal handler of
- * a run being killed can write it before the process exits.
- */
+Append a `guardrails lock` run's row. Synchronous, so the signal handler of
+a run being killed can write it before the process exits.
+*/
 export function logLockRun(input: LockRunInput): void {
   const clock = input.clock ?? SYSTEM_CLOCK;
   const ship = input.environment.GUARDRAILS_SHIP_ID;
@@ -260,10 +260,10 @@ export interface ShipRunInput {
   project: string;
   shipId: string;
   /**
-   * `runLogSize` when the ship started: its gates' rows can only follow it,
-   * so the rows before it -- the machine's whole history -- are never read.
-   * 0, the default, reads the whole log.
-   */
+  `runLogSize` when the ship started: its gates' rows can only follow it,
+  so the rows before it -- the machine's whole history -- are never read.
+  0, the default, reads the whole log.
+  */
   logOffset?: number | undefined;
   start: RunStart;
   status: { state: string; branch: string; pr: number | null };
@@ -274,10 +274,10 @@ export interface ShipRunInput {
 }
 
 /**
- * The run log beside `lockPath` in bytes, 0 when there is none yet or no
- * lock: where a ship starting now finds the rows written after it
- * (`logOffset`).
- */
+The run log beside `lockPath` in bytes, 0 when there is none yet or no
+lock: where a ship starting now finds the rows written after it
+(`logOffset`).
+*/
 export function runLogSize(lockPath: string | undefined): number {
   if (lockPath === undefined) {
     return 0;
@@ -290,12 +290,12 @@ export function runLogSize(lockPath: string | undefined): number {
 }
 
 /**
- * The log's text from byte `offset` on -- or all of it, when it is shorter
- * than `offset`, as a log replaced since is. `undefined` when it cannot be
- * read, whether it fails to open or opens and fails on the read (a directory
- * in its place does): the caller degrades, it does not throw. Rows are
- * appended whole, so `offset` falls between two.
- */
+The log's text from byte `offset` on -- or all of it, when it is shorter
+than `offset`, as a log replaced since is. `undefined` when it cannot be
+read, whether it fails to open or opens and fails on the read (a directory
+in its place does): the caller degrades, it does not throw. Rows are
+appended whole, so `offset` falls between two.
+*/
 export function readRunLogFrom(
   file: string,
   offset: number,
@@ -323,13 +323,13 @@ export function readRunLogFrom(
 }
 
 /**
- * How long this ship's gates took, together: every gate row stamped with its
- * id -- the gate ship runs before the push, and the hook's, which is quick
- * when it finds that gate's pass and runs in full when it does not (#204).
- * `undefined` when no gate wrote a row (no stryker lock, an older hook, a
- * ship that never reached a gate). Only the rows from `offset` on are read:
- * the log is machine-wide and never trimmed.
- */
+How long this ship's gates took, together: every gate row stamped with its
+id -- the gate ship runs before the push, and the hook's, which is quick
+when it finds that gate's pass and runs in full when it does not (#204).
+`undefined` when no gate wrote a row (no stryker lock, an older hook, a
+ship that never reached a gate). Only the rows from `offset` on are read:
+the log is machine-wide and never trimmed.
+*/
 function gateMsOf(
   file: string,
   shipId: string,

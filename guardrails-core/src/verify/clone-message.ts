@@ -1,18 +1,18 @@
 /**
- * What a duplication finding says, whichever detector found the clone
- * (`fallow dupes` for TypeScript, jscpd for Swift).
- *
- * The message carries the decision criterion rather than an instruction,
- * because the right answer is genuinely "extract" or "leave it" depending
- * on whether the copies should evolve together, and a fixer told only to
- * deduplicate will always deduplicate.
- */
+What a duplication finding says, whichever detector found the clone
+(`fallow dupes` for TypeScript, jscpd for Swift).
+
+The message carries the decision criterion rather than an instruction,
+because the right answer is genuinely "extract" or "leave it" depending
+on whether the copies should evolve together, and a fixer told only to
+deduplicate will always deduplicate.
+*/
 
 import type { Violation } from '../violation.js';
 
 /** How many sibling locations one violation's message names before it stops.
- *  A clone group is normally 2–4 sites; a runaway group (a generated file
- *  matching itself dozens of times) must not become the whole manifest. */
+A clone group is normally 2–4 sites; a runaway group (a generated file
+matching itself dozens of times) must not become the whole manifest. */
 const MAX_SIBLINGS_NAMED = 8;
 
 /**
@@ -24,10 +24,10 @@ interface CloneSite {
 }
 
 /**
- * One violation per site of a clone group, each naming the other sites.
- * A site's `size` is ` (17 lines)`, or nothing when the detector gave none;
- * `note` is a sentence about the whole group, with its trailing space.
- */
+One violation per site of a clone group, each naming the other sites.
+A site's `size` is ` (17 lines)`, or nothing when the detector gave none;
+`note` is a sentence about the whole group, with its trailing space.
+*/
 export function cloneViolations(
   group: readonly (CloneSite & { size: string })[],
   identity: { ruleId: string; tool: string; note?: string },
@@ -47,15 +47,15 @@ export function cloneViolations(
 }
 
 /**
- * The message for the site at `position` of a clone group's `sites`: its
- * size, the other sites, the group's note, and the criterion.
- *
- * Sibling selection is BY INDEX, not by object identity. Two sites of one
- * group can carry identical field values, and a defensive identity filter
- * would silently drop a real site if a detector ever deduplicated its own
- * objects; an index is the one thing guaranteed to distinguish "this site"
- * from "an equal one".
- */
+The message for the site at `position` of a clone group's `sites`: its
+size, the other sites, the group's note, and the criterion.
+
+Sibling selection is BY INDEX, not by object identity. Two sites of one
+group can carry identical field values, and a defensive identity filter
+would silently drop a real site if a detector ever deduplicated its own
+objects; an index is the one thing guaranteed to distinguish "this site"
+from "an equal one".
+*/
 function cloneMessage(
   sites: readonly CloneSite[],
   position: number,

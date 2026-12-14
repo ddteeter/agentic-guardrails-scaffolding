@@ -246,15 +246,15 @@ const DIRECTIVES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * True for an attribute or `#` form whose arguments are not the program's
- * behaviour, so that a change inside them does not compile or tests
- * nothing. After `@`, the compiler's own names are lowercase or start with
- * an underscore (`@available`, `@objc`, `@_spi`); a capitalised one is a
- * type of someone's own, and a property wrapper's arguments are bounds,
- * defaults and parsing rules (`@Clamped(0...100)`), which is behaviour.
- * After `#`, the compiler's are a known few, and every other name is a
- * macro, whose arguments are the program's expressions.
- */
+True for an attribute or `#` form whose arguments are not the program's
+behaviour, so that a change inside them does not compile or tests
+nothing. After `@`, the compiler's own names are lowercase or start with
+an underscore (`@available`, `@objc`, `@_spi`); a capitalised one is a
+type of someone's own, and a property wrapper's arguments are bounds,
+defaults and parsing rules (`@Clamped(0...100)`), which is behaviour.
+After `#`, the compiler's are a known few, and every other name is a
+macro, whose arguments are the program's expressions.
+*/
 function isUnmutatedName(sigil: string, name: string): boolean {
   if (UNMUTATED_NAMES.has(name)) {
     return true;
@@ -280,10 +280,10 @@ True when some bracket around the token at `index` opens such arguments.
 */
 function isInArguments(document: SwiftDocument, index: number): boolean {
   const opener = document.enclosing[index];
-  if (opener === undefined) {
-    return false;
-  }
-  return isArgumentList(document, opener) || isInArguments(document, opener);
+  return (
+    opener !== undefined &&
+    (isArgumentList(document, opener) || isInArguments(document, opener))
+  );
 }
 
 /**

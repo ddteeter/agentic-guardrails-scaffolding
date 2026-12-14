@@ -1,15 +1,15 @@
 /**
- * What a run's dry run and mutant runs did (#200), as the progress plugin
- * sees them: how many tests the dry run ran and in how many files, and for
- * the mutants stryker ran -- not those reused or settled early -- how many
- * tests they ran, how many tests covered them, how many were static, and
- * their statuses by mutator.
- *
- * Fed by the plugin; never throws, and reads every event defensively, since
- * it runs inside stryker and must not fail a run over a measurement. It keeps
- * counts and stryker's mutator and status names only -- a test's file name is
- * read to tell files apart and then dropped.
- */
+What a run's dry run and mutant runs did (#200), as the progress plugin
+sees them: how many tests the dry run ran and in how many files, and for
+the mutants stryker ran -- not those reused or settled early -- how many
+tests they ran, how many tests covered them, how many were static, and
+their statuses by mutator.
+
+Fed by the plugin; never throws, and reads every event defensively, since
+it runs inside stryker and must not fail a run over a measurement. It keeps
+counts and stryker's mutator and status names only -- a test's file name is
+read to tell files apart and then dropped.
+*/
 import { isRecord } from './is-record.js';
 import type { DryRunCounts, MutantRuns } from './mutant-work.js';
 import { runBudgets } from './timeout-meter.js';
@@ -83,7 +83,7 @@ export class WorkMeter {
     }
     const files = new Set(
       tests.flatMap((test) =>
-        typeof test.fileName === 'string' ? [test.fileName] : [],
+        typeof test.fileName === 'string' ? test.fileName : [],
       ),
     );
     this.#dryRun =

@@ -1,14 +1,14 @@
 /**
- * The interim coverage floor (GR-09): until the Swift mutation runner gates
- * a stack, every file in its mutation scope is held to 100% line and region
- * coverage, read from the llvm-cov export `swift test
- * --enable-code-coverage` writes (`llvm.coverage.json.export`, 3.0.1).
- *
- * Swift's coverage has no branch data, so the floor is lines and regions.
- * A file with no executable code is not in the export at all, which is why
- * a file's absence cannot be read as a failure on its own; a whole target
- * absent from the export is.
- */
+The interim coverage floor (GR-09): until the Swift mutation runner gates
+a stack, every file in its mutation scope is held to 100% line and region
+coverage, read from the llvm-cov export `swift test
+--enable-code-coverage` writes (`llvm.coverage.json.export`, 3.0.1).
+
+Swift's coverage has no branch data, so the floor is lines and regions.
+A file with no executable code is not in the export at all, which is why
+a file's absence cannot be read as a failure on its own; a whole target
+absent from the export is.
+*/
 
 import path from 'node:path';
 
@@ -73,9 +73,9 @@ The region kind that is code, not an expansion, a skipped span or a gap.
 const CODE_REGION = 0;
 
 /**
- * One region of one function: `[lineStart, colStart, lineEnd, colEnd,
- * executionCount, fileId, expandedFileId, kind]`.
- */
+One region of one function: `[lineStart, colStart, lineEnd, colEnd,
+executionCount, fileId, expandedFileId, kind]`.
+*/
 interface Region {
   key: string;
   count: number;
@@ -131,23 +131,24 @@ function byPlace(left: UnrunRegion, right: UnrunRegion): number {
 }
 
 /**
- * The code regions no instantiation of any function ran. A generic function
- * is listed once per instantiation, each with its own counts, so a region
- * is unrun only when every listing of it has a count of 0.
- */
+The code regions no instantiation of any function ran. A generic function
+is listed once per instantiation, each with its own counts, so a region
+is unrun only when every listing of it has a count of 0.
+*/
 function unrunRegions(functions: unknown[]): UnrunRegion[] {
   const runs = new Map<string, Region>();
   const entries = functions.filter((entry) => isFunctionEntry(entry));
   for (const entry of entries) {
     for (const raw of entry.regions) {
       const found = regionOf(raw, entry.filenames);
-      if (found !== undefined) {
-        const seen = runs.get(found.key);
-        runs.set(found.key, {
-          ...found,
-          count: found.count + (seen?.count ?? 0),
-        });
+      if (found === undefined) {
+        continue;
       }
+      const seen = runs.get(found.key);
+      runs.set(found.key, {
+        ...found,
+        count: found.count + (seen?.count ?? 0),
+      });
     }
   }
   return runs
@@ -195,16 +196,16 @@ export interface FloorScope {
   */
   isInScope: (file: string) => boolean;
   /**
-   * The package's targets that hold Swift source to be tested, each with
-   * the directory its manifest gives it, relative to the package
-   * (`Sources/Core`, or wherever `path:` says).
-   */
+  The package's targets that hold Swift source to be tested, each with
+  the directory its manifest gives it, relative to the package
+  (`Sources/Core`, or wherever `path:` says).
+  */
   targets: readonly FloorTarget[];
   /**
-   * The Swift files on disk under those targets' directories,
-   * repo-relative: what a target that is missing from the export is
-   * counted from.
-   */
+  The Swift files on disk under those targets' directories,
+  repo-relative: what a target that is missing from the export is
+  counted from.
+  */
   sourceFiles: readonly string[];
 }
 
@@ -239,11 +240,11 @@ function isShort(ratio: Ratio): boolean {
 }
 
 /**
- * The target a package file is in: the one whose directory holds it. The
- * directory is the manifest's, so a target kept outside `Sources/`
- * (`path: "Lib/Core"`) is a target like any other; read off the path
- * alone, such a target had no files and was never missed from a report.
- */
+The target a package file is in: the one whose directory holds it. The
+directory is the manifest's, so a target kept outside `Sources/`
+(`path: "Lib/Core"`) is a target like any other; read off the path
+alone, such a target had no files and was never missed from a report.
+*/
 function targetOf(file: string, scope: FloorScope): string | undefined {
   const relative = path.posix.relative(scope.packageDirectory, file);
   return scope.targets.find((target) =>
@@ -280,10 +281,10 @@ function untestedTargets(
 }
 
 /**
- * What of `report` is short of the floor, for the files in scope: each
- * unrun region, a file short of its counts with no region to point at, and
- * a target with scoped files and nothing in the report.
- */
+What of `report` is short of the floor, for the files in scope: each
+unrun region, a file short of its counts with no region to point at, and
+a target with scoped files and nothing in the report.
+*/
 export function coverageFloor(
   report: CoverageReport,
   scope: FloorScope,
@@ -298,20 +299,22 @@ export function coverageFloor(
   const pointedAt = new Set<string>();
   for (const region of report.unrun) {
     const file = inScope(region.file);
-    if (file !== undefined) {
-      pointedAt.add(file);
-      violations.push(
-        violation(
-          'uncovered-region',
-          file,
-          `this code never ran under the package’s tests ` +
-            `(${region.start.join(':')} to ${region.end.join(':')}). ` +
-            `${THE_FLOOR}: add a test that reaches it and asserts on what ` +
-            `it does.`,
-          region.start[0],
-        ),
-      );
+    if (file === undefined) {
+      continue;
     }
+
+    pointedAt.add(file);
+    violations.push(
+      violation(
+        'uncovered-region',
+        file,
+        `this code never ran under the package’s tests ` +
+          `(${region.start.join(':')} to ${region.end.join(':')}). ` +
+          `${THE_FLOOR}: add a test that reaches it and asserts on what ` +
+          `it does.`,
+        region.start[0],
+      ),
+    );
   }
   for (const { file: absolute, lines, regions } of report.files) {
     const file = inScope(absolute);
