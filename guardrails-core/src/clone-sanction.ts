@@ -216,10 +216,26 @@ export function namedGroups(
     missing: sites.filter((site) =>
       current.every((group) => !isStartedBy(group, site)),
     ),
-    reshaped: violations.filter(
-      (violation) => violation.ruleId === CLONE_RESHAPED_RULE,
-    ).length,
+    reshaped: reshapedCount(violations),
   };
+}
+
+function reshapedCount(violations: readonly Violation[]): number {
+  return violations.filter(
+    (violation) => violation.ruleId === CLONE_RESHAPED_RULE,
+  ).length;
+}
+
+/**
+ * The derivation for violations that name no clone to look up: no groups,
+ * no missing sites, only the `clone-reshaped` redirect. `sanction` takes it
+ * without running fallow, for the working diff and for a manifest with no
+ * duplication finding.
+ */
+export function withoutCloneReport(
+  violations: readonly Violation[],
+): CloneDerivation {
+  return { proposals: [], missing: [], reshaped: reshapedCount(violations) };
 }
 
 /**
@@ -422,12 +438,13 @@ export function proposeCloneSanctions(
   current: readonly CloneGroup[],
   context: SanctionProposalContext,
 ): CloneDerivation {
-  const earlier: OpenAnchor[] = [];
-  const proposals = named.groups.map((group) => {
-    const proposal = proposalFor(group, current, earlier, context);
-    earlier.push(...(proposal.placements[0]?.anchors ?? []));
-    return proposal;
-  });
+  const proposals: CloneProposal[] = [];
+  for (const group of named.groups) {
+    const earlier = proposals.flatMap((proposal) =>
+      proposal.placements.slice(0, 1).flatMap((placement) => placement.anchors),
+    );
+    proposals.push(proposalFor(group, current, earlier, context));
+  }
   return { proposals, missing: named.missing, reshaped: named.reshaped };
 }
 

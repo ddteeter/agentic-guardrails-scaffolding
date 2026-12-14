@@ -5196,6 +5196,8 @@ describe('runCommand — sanction (derive a grant, install nothing)', () => {
     expect(printed).toContain(DERIVED_KEY);
     expect(printed).toContain('sanctionedSuppressions');
     expect(printed).toContain('NOTHING HAS BEEN WRITTEN');
+    // The working diff names no clone, so nothing about clones is printed.
+    expect(printed).not.toContain('clone');
     expect(calls).toEqual([{ args: ['diff', 'HEAD'], cwd: root }]);
   });
 
@@ -5494,6 +5496,7 @@ describe('runCommand — sanction (derive a grant, install nothing)', () => {
       const printed = errors.join('');
       expect(printed).toContain('1 clone-reshaped finding(s)');
       expect(printed).toContain('Nothing to derive.');
+      expect(printed).not.toContain('no longer where');
     });
   });
 });

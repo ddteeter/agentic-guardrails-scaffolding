@@ -81,6 +81,7 @@ import {
   formatSanctionReport,
   namedGroups,
   proposeCloneSanctions,
+  withoutCloneReport,
 } from './clone-sanction.js';
 import {
   FALLOW_DUPES_ARGS,
@@ -2357,8 +2358,6 @@ interface SanctionScope {
   clones: CloneDerivation;
 }
 
-const NO_CLONES: CloneDerivation = { proposals: [], missing: [], reshaped: 0 };
-
 async function derivedFromDiff(
   dependencies: CliDependencies,
   context: SanctionProposalContext,
@@ -2368,7 +2367,7 @@ async function derivedFromDiff(
   });
   return {
     suppressions: proposeSanctions(auditDiff(diff.stdout), context),
-    clones: NO_CLONES,
+    clones: { proposals: [], missing: [], reshaped: 0 },
   };
 }
 
@@ -2407,7 +2406,7 @@ async function cloneProposalsFor(
   context: SanctionProposalContext,
 ): Promise<CloneDerivation | undefined> {
   if (violations.every((violation) => violation.ruleId !== DUPLICATION_RULE)) {
-    return proposeCloneSanctions(namedGroups(violations, []), [], context);
+    return withoutCloneReport(violations);
   }
   const result = await dependencies.exec(
     binResolver(dependencies.cwd)('fallow'),

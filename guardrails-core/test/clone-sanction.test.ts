@@ -11,6 +11,7 @@ import {
   namedGroups,
   proposeCloneSanctions,
   withDirectives,
+  withoutCloneReport,
 } from '../src/clone-sanction.js';
 import type { SanctionedSuppression } from '../src/config.js';
 import type { SanctionProposalContext } from '../src/sanction-proposal.js';
@@ -149,7 +150,10 @@ describe('withDirectives', () => {
   it('puts each directive directly above its own line', () => {
     const source = ['one', '  two', 'three', '    four'].join('\n');
 
-    expect(withDirectives(source, [4, 2]).split('\n')).toEqual([
+    expect(withDirectives(source, [2, 4]).split('\n')).toEqual(
+      withDirectives(source, [4, 2]).split('\n'),
+    );
+    expect(withDirectives(source, [2, 4]).split('\n')).toEqual([
       'one',
       `  ${CLONE_DIRECTIVE}`,
       '  two',
@@ -181,6 +185,16 @@ describe('entriesFor', () => {
 
   it('counts two inserts in one file together', () => {
     expect(entriesFor('src/a.ts', PLAIN, [1, 2])).toEqual([
+      { key: `src/a.ts|analyzer-ignore|${CLONE_DIRECTIVE}`, count: 2 },
+    ]);
+  });
+
+  it('reads the key off the inserted lines only, not a suppression below them', () => {
+    // Inserted above lines 1 and 4, the directives land on lines 1 and 5.
+    // Line 3 holds another suppression, which is not part of the grant.
+    const source = ['x', '// eslint-disable-next-line r', 'y', 'z'].join('\n');
+
+    expect(entriesFor('src/a.ts', source, [1, 4])).toEqual([
       { key: `src/a.ts|analyzer-ignore|${CLONE_DIRECTIVE}`, count: 2 },
     ]);
   });
@@ -227,6 +241,17 @@ describe('namedGroups', () => {
     expect(
       namedGroups([site('src/a.ts', 2, CLONE_RESHAPED_RULE)], [pair()]),
     ).toEqual({ groups: [], missing: [], reshaped: 1 });
+  });
+});
+
+describe('withoutCloneReport', () => {
+  it('derives no group and no missing site, only the reshaped count', () => {
+    expect(
+      withoutCloneReport([
+        site('src/a.ts', 2, CLONE_RESHAPED_RULE),
+        site('src/b.ts', 2, ADDED_SUPPRESSION_RULE),
+      ]),
+    ).toEqual({ proposals: [], missing: [], reshaped: 1 });
   });
 });
 
@@ -296,6 +321,41 @@ describe('proposeCloneSanctions', () => {
     expect(suggested?.anchors.map((anchor) => anchor.line)).toEqual([2, 4]);
     expect(suggested?.grants.map((grant) => grant.count)).toEqual([2]);
     expect(suggested?.grants[0]?.entry.count).toBe(2);
+  });
+
+  it('derives one entry per file, counting only that file’s directives', () => {
+    const group: CloneGroup = {
+      lineCount: 1,
+      instances: [
+        { file: 'src/a.ts', start: 2, end: 2 },
+        { file: 'src/b.ts', start: 3, end: 3 },
+        { file: 'src/c.ts', start: 2, end: 2 },
+      ],
+    };
+    const neighbor: CloneGroup = {
+      lineCount: 1,
+      instances: [
+        { file: 'src/b.ts', start: 3, end: 3 },
+        { file: 'src/d.ts', start: 1, end: 1 },
+      ],
+    };
+    const source = ['a', 'b', 'c', 'd'].join('\n');
+
+    const [proposal] = proposeCloneSanctions(
+      { groups: [group], missing: [], reshaped: 0 },
+      [group, neighbor],
+      context({ 'src/a.ts': source, 'src/b.ts': source, 'src/c.ts': source }),
+    ).proposals;
+
+    const [suggested] = proposal?.placements ?? [];
+    expect(suggested?.grants.map((grant) => [grant.file, grant.count])).toEqual(
+      [
+        ['src/a.ts', 1],
+        ['src/b.ts', 1],
+      ],
+    );
+    // Only the b.ts directive touches the neighbor; a.ts's does not.
+    expect(suggested?.alsoHides).toEqual([neighbor.instances[0]]);
   });
 
   it('raises an existing grant rather than proposing a second (hook-io)', () => {
@@ -414,9 +474,70 @@ describe('proposeCloneSanctions', () => {
     ).proposals;
 
     expect(proposal?.placements).toEqual([]);
+    expect(proposal?.blocked).toEqual([]);
     expect(proposal?.coveredBy).toEqual([
       expect.objectContaining({ file: 'src/a.ts', line: 2 }),
     ]);
+  });
+
+  it('takes a group as cleared when one of several directives above clears it', () => {
+    const shared = { file: 'src/a.ts', start: 2, end: 3 };
+    const first: CloneGroup = {
+      lineCount: 2,
+      instances: [
+        shared,
+        { file: 'src/e.ts', start: 2, end: 3 },
+        { file: 'src/b.ts', start: 2, end: 3 },
+      ],
+    };
+    const second: CloneGroup = {
+      lineCount: 2,
+      instances: [shared, { file: 'src/f.ts', start: 1, end: 2 }],
+    };
+
+    const [one, two] = proposeCloneSanctions(
+      { groups: [first, second], missing: [], reshaped: 0 },
+      [first, second],
+      context({ 'src/a.ts': PLAIN, 'src/b.ts': PLAIN, 'src/e.ts': PLAIN }),
+    ).proposals;
+
+    expect(one?.placements[0]?.anchors.map((anchor) => anchor.file)).toEqual([
+      'src/a.ts',
+      'src/e.ts',
+    ]);
+    expect(two?.coveredBy).toEqual([
+      expect.objectContaining({ file: 'src/a.ts', line: 2 }),
+    ]);
+  });
+
+  it('does not take a group as cleared while two of its copies stay bare', () => {
+    const shared = { file: 'src/a.ts', start: 2, end: 3 };
+    const first: CloneGroup = {
+      lineCount: 2,
+      instances: [shared, { file: 'src/b.ts', start: 2, end: 3 }],
+    };
+    const second: CloneGroup = {
+      lineCount: 2,
+      instances: [
+        shared,
+        { file: 'src/c.ts', start: 2, end: 3 },
+        { file: 'src/d.ts', start: 2, end: 3 },
+      ],
+    };
+
+    const [, proposal] = proposeCloneSanctions(
+      { groups: [first, second], missing: [], reshaped: 0 },
+      [first, second],
+      context({
+        'src/a.ts': PLAIN,
+        'src/b.ts': PLAIN,
+        'src/c.ts': PLAIN,
+        'src/d.ts': PLAIN,
+      }),
+    ).proposals;
+
+    expect(proposal?.coveredBy).toEqual([]);
+    expect(proposal?.placements).toHaveLength(3);
   });
 
   it('counts a file’s directives across groups, and says which entry wins', () => {
