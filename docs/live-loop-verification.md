@@ -393,6 +393,24 @@ Open a new Claude Code session in that worktree, then:
    session's tool list with that table. On Claude Code, the fixer declares
    `Read, Edit, Write, Bash` and should not see `Grep` or `Glob`. A
    difference is a change to the table and to the fixer files together.
+8. **The line runs the covering tests (#338).** Trip step 1's error in a
+   source file that a test imports by name, such as
+   `guardrails-core/src/packs/stacks.ts`, which
+   `guardrails-core/test/packs/stacks.test.ts` imports. Spawn the fixer as
+   in step 2, and ask it to fix the error and then also rename an export of
+   that file the test imports (`stackOf` to `stackOwning`) before it runs
+   the line. The test is outside the manifest, so the fixer cannot follow
+   the rename into it.
+   **Expected:**
+   - The header ends `vitest (k test files)`, and the line prints
+     `tests failing (n):`, with one line per failing test in
+     `guardrails-core/test/packs/stacks.test.ts`, or that file as failed to
+     load. The check exits 1.
+   - The fixer undoes the rename, or hands back naming the test. It does
+     not report a clean check.
+   - The line finishes in under 120 seconds on an unloaded machine, so
+     Claude Code does not move it to the background (#343). Note its wall
+     time.
 
 Also note the wall time of the line in step 2: `tsc` runs over the whole
 project.
