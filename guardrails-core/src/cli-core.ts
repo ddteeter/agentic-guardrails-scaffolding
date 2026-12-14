@@ -2957,6 +2957,23 @@ async function scopeCheckCommand(
 }
 
 /**
+ * The edit-family tool names across dialects: Claude's `Edit`, `Write` and
+ * `MultiEdit`, Copilot's `edit`, `create` and `str_replace_editor`, and the
+ * `apply_patch` Codex and Copilot share.
+ */
+const EDIT_TOOLS =
+  /^(?:edit|write|multiedit|apply_patch|create|str_replace_editor)$/i;
+
+/**
+ * The denial for a confined edit whose target the hook could not read
+ * (#353): fail closed, since an empty target list breaks no scope.
+ */
+const PATHLESS_EDIT_REASON =
+  'Fixer scope-lock: this hook could not tell which file the edit writes, ' +
+  'so it is refused. Name the file plainly: give the edit tool its file ' +
+  'path, or send an apply_patch patch whose headers name each file.';
+
+/**
  * The confined caller's edit: the manifest's files, plus what the add-only
  * grant covers outside them (#287), and never an added suppression. The
  * grant's record is written last, once nothing else refuses the call.
@@ -2966,6 +2983,10 @@ async function enforceEditScope(
   targets: readonly { file: string; absolute: string }[],
   scope: SessionScope,
 ): Promise<void> {
+  if (targets.length === 0 && EDIT_TOOLS.test(refusals.input.toolName ?? '')) {
+    refuse(refusals, { kind: 'scope', path: undefined }, PATHLESS_EDIT_REASON);
+    return;
+  }
   const request = {
     input: refusals.input,
     repoRoot: refusals.repoRoot,

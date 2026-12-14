@@ -2796,11 +2796,14 @@ describe('scope-check trigger conditions', () => {
     ).toBe('');
   });
 
-  it('returns early when no filePath is supplied', async () => {
-    // Kills `input.filePath === undefined` -> false: continuing would pass
-    // undefined into the path checks.
+  it('denies a fixer edit that supplies no filePath (#353)', async () => {
+    // This once pinned an early return that let a pathless edit through. An
+    // edit whose target the hook cannot read is now refused: an empty target
+    // list breaks no scope, so allowing it was failing open.
     writeActiveViolations('default', [violation('src/a.ts')]);
-    expect(await runScopeCheck(scopeStdin('edit', undefined))).toBe('');
+    expect(await runScopeCheck(scopeStdin('edit', undefined))).toContain(
+      'could not tell which file',
+    );
   });
 
   it('allows any edit when no manifest is active', async () => {
@@ -13814,5 +13817,74 @@ describe('scope-check: a string patch input (#353)', () => {
     );
     expect(text).toContain('deny');
     expect(text).toContain('Fixer scope-lock');
+  });
+});
+
+// Fail closed (#353): a confined fixer's edit whose target the hook cannot
+// read is denied, rather than allowed for naming no path that violates scope.
+describe('scope-check: a fixer edit that names no readable path (#353)', () => {
+  const FIXER = { agent_id: 'fixer', agent_type: 'guardrail-fixer' };
+
+  it('denies a fixer Edit whose string input is not a patch', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: 'src/allowed.ts: replace a with b',
+    });
+    expect(text).toContain('deny');
+    expect(text).toContain('could not tell which file');
+    expect(readRefusals(stateDirectory(root))).toMatchObject([
+      { kind: 'scope' },
+    ]);
+  });
+
+  it('denies every edit-class tool that names no path', async () => {
+    for (const tool of [
+      'Edit',
+      'Write',
+      'MultiEdit',
+      'apply_patch',
+      'edit',
+      'create',
+      'str_replace_editor',
+    ]) {
+      out.length = 0;
+      writeActiveViolations('default', [violation('src/allowed.ts')]);
+      const text = await scopeCheck({
+        ...FIXER,
+        tool_name: tool,
+        tool_input: {},
+      });
+      expect(text, tool).toContain('could not tell which file');
+    }
+  });
+
+  it('denies a Copilot apply_patch whose string is not a patch', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck(
+      { toolName: 'apply_patch', toolArgs: 'not a patch' },
+      ['--dialect=copilot'],
+    );
+    expect(text).toContain('could not tell which file');
+  });
+
+  it('allows the same Edit from the main thread', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      tool_name: 'Edit',
+      tool_input: 'src/allowed.ts: replace a with b',
+    });
+    expect(text).toBe('');
+  });
+
+  it('leaves a fixer tool that is no edit alone when it names no path', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'TodoWrite',
+      tool_input: {},
+    });
+    expect(text).toBe('');
   });
 });
