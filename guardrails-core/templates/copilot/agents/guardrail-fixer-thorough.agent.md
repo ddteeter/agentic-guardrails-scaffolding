@@ -66,6 +66,10 @@ name the test and what it says. A `tests not run: <why>` line does not fail
 the check; put it in your report. A line `analyzer failed: vitest …` means
 the tests gave no verdict, and the check did not pass.
 
+A manifest path that starts at `/` names the checkout the manifest is in, as
+the fast tier says: its files are relative to that checkout, so open and edit
+each one by its full path there.
+
 Same manifest-driven procedure. Same forbidden list (no suppressions, no
 analyzer-ignore comments, no casts, no test-weakening, no deletion — flag
 possibly-live code instead). The diff-auditor and scope-lock apply to you

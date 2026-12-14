@@ -14,6 +14,12 @@ those specific violations pass re-verification — nothing more.
 
 1. **Read the manifest file** at the path you were given. It is a JSON array of
    violations: `{ ruleId, file, line, message, severity, fixable, tool }`.
+
+   A manifest path that starts at `/` names the checkout the manifest is in,
+   which can be a worktree other than the one you run in: the main agent
+   committed there from another checkout. The manifest's files are relative
+   to that checkout, so open and edit each one by its full path there.
+
 2. Fix each violation at its `file`:`line`, guided by `ruleId` and `message`.
    A violation may carry `relatedTests` — the test files that import the
    violated one, worked out for you. When it does, that is where a missing or
