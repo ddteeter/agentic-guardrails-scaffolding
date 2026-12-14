@@ -6349,6 +6349,34 @@ describe('the Stop rung stands down while a fixer of this session is in flight (
   );
 });
 
+describe('a Stop retry no fixer acted on is re-issued, not charged (#348)', () => {
+  it('re-issues the pointer when Claude lists no fixer after a block', async () => {
+    await stopWith({});
+
+    const printed = await stopWith({
+      stop_hook_active: true,
+      background_tasks: [],
+    });
+
+    expect(printed).toContain('"decision":"block"');
+    expect(printed).toContain('has run since the last block.');
+    expect(printed).not.toContain('still running');
+  });
+
+  it("prints today's pointer under --dialect=codex, which sends no list", async () => {
+    await stopWith({}, [], ['--dialect=codex']);
+
+    const printed = await stopWith(
+      { stop_hook_active: true, background_tasks: [] },
+      [],
+      ['--dialect=codex'],
+    );
+
+    expect(printed).toContain('still running');
+    expect(printed).not.toContain('has run since the last block.');
+  });
+});
+
 /**
 The reason a Stop is blocked with, on a failing verify.
 */

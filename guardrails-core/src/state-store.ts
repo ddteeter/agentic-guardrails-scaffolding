@@ -560,6 +560,7 @@ export function loadSession(
     attempts,
     escalated,
     forgivenAttempts,
+    unchargedBlocks,
     ruleCounts,
     corrected,
     lastViolationDigest,
@@ -613,6 +614,9 @@ export function loadSession(
     // correctly as a full allowance.
     forgivenAttempts:
       typeof forgivenAttempts === 'number' ? forgivenAttempts : 0,
+    // Defaulted for the same reason (#348): no block in this loop has gone
+    // uncharged yet.
+    unchargedBlocks: typeof unchargedBlocks === 'number' ? unchargedBlocks : 0,
   };
 }
 

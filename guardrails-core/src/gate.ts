@@ -855,6 +855,31 @@ function nextLeases(
     : withDeferral(cycle.leases, cycle.overlap.owner);
 }
 
+/**
+ * Has a fixer made a tool call since this rung's last block (#348)? Asked
+ * only where Claude Code sent a `background_tasks` list; `undefined`
+ * elsewhere, so Codex, Copilot and an older Claude Code gate as before.
+ *
+ * Every block that names a fixer rewrites this rung's lease with no
+ * `lastSeenAt`, and each fixer tool call stamps it (`withHeartbeat`), so a
+ * stamp is a fixer's call since that block. Why the list makes a missing
+ * stamp mean "never spawned": a background fixer is listed, so the gate has
+ * already stood down for it (`waitForFixer`), and a foreground fixer holds
+ * the turn until it finishes, its calls stamping the lease. A fixer whose
+ * only call was its check line stamps nothing (`withReport`); the uncharged
+ * cap bounds that case.
+ */
+function isFixerSeenSinceBlock(
+  fixersInFlight: FixersInFlight | undefined,
+  cycle: LeaseCycle,
+): boolean | undefined {
+  if (fixersInFlight?.listed === undefined) {
+    return undefined;
+  }
+  const own = cycle.leases.find((lease) => lease.owner === cycle.owner);
+  return own?.lastSeenAt !== undefined;
+}
+
 function settleLeaseCycle(
   cycle: LeaseCycle,
   fixerAgent: string | undefined,
@@ -1056,6 +1081,16 @@ function settleCleanStop(
 }
 
 /**
+ * The Stop outcomes the run log counts as blocked. `release` lets the turn
+ * end too: the gate has given up on this loop. A `defer` blocks (#348).
+ */
+const BLOCKING_OUTCOMES: ReadonlySet<GateDecision['outcome']> = new Set([
+  'defer',
+  'delegate',
+  'escalate',
+]);
+
+/**
  * The stop gate, with its row in the machine-wide run log (#176): every turn,
  * a cached one and one with nothing to mutate included (#284).
  */
@@ -1070,10 +1105,7 @@ export async function runStopGate(
     options,
     'stop',
     (recorder) => stopGate(options, recorder),
-    // `release` lets the turn end too: the gate has given up on this loop.
-    (result) =>
-      result.decision.outcome === 'delegate' ||
-      result.decision.outcome === 'escalate',
+    (result) => BLOCKING_OUTCOMES.has(result.decision.outcome),
   );
 }
 
@@ -1394,6 +1426,7 @@ async function stopGate(
       isRetry: options.isRetry,
       leaseOverlap: cycle.overlap,
       structuralLoop,
+      isFixerSeen: isFixerSeenSinceBlock(options.fixersInFlight, cycle),
     }),
     options,
   );
@@ -1423,10 +1456,11 @@ async function stopGate(
   // claim, and one that names somebody takes or defers it.
   settleLeaseCycle(cycle, decision.fixerAgent);
 
-  if (decision.outcome === 'delegate') {
+  if (decision.outcome === 'delegate' || decision.outcome === 'defer') {
     // Snapshot the pre-fix suppression baseline once per fix loop -- this
     // delegation is what opens it, so everything already present is what the
-    // fixer inherited rather than wrote.
+    // fixer inherited rather than wrote. A deferral keeps the loop open too:
+    // its findings are still a fixer's, once the holder reports (#348).
     if (!isHadSnapshot) {
       const keys = present.map((finding) => findingKey(finding));
       writeFileSync(snapshotPath, JSON.stringify(keys));

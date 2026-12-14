@@ -775,6 +775,12 @@ Open a new Claude Code session in that worktree, then:
    - `npx guardrails-core report` prints
      `guardrails fix loops — what each added outside its manifest` and a
      line for `<session>-commit` naming both files.
+   - If the session ends a turn without spawning a fixer on a Stop pointer
+     (#348), and `background_tasks` lists none, the next Stop re-issues the
+     pointer with "No <fixer> has run since the last block." and no "still
+     running". Its `delegate` row keeps the previous `attempt` and has
+     `"reissued":true`. Two such Stops are uncharged; after that the attempts
+     climb again, and the Stop escalates without "may still be running".
 
    **1a. Both gates wait while it works (decisions 29–31).** Run this
    inside sub-step 1. Have the main agent spawn the refactorer and end its
@@ -886,6 +892,11 @@ Open a new Claude Code session in that worktree, then:
      `guardrails-core/src/grant-target.ts` under `addedTo`.
    - The `.js` file is denied with ".js is not an extension the
      manifest's files have" and the hand-back sentence.
+   - A Stop whose findings overlap the refactorer's files says "do NOT
+     spawn a fixer yet" and writes a `defer` row (`"attempt":0`, the
+     refactorer as `fixer`), not `delegate` (#348). The next Stop with no
+     overlap delegates at attempt 1 with the plain spawn pointer, not the
+     "still running" text.
 
    Undo it afterwards with `git checkout -- guardrails-core/src/grant-target.ts`
    and `rm -f guardrails-core/test/live-*`.
