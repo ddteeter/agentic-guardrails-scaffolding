@@ -227,6 +227,12 @@ export interface LockedRunOptions {
   Where `LOCK_HELD_VARIABLE` is read from. Defaults to `process.env`.
   */
   environment?: Readonly<Record<string, string | undefined>>;
+  /**
+  How long the run may take from now, its wait for the lock included (#317):
+  the hook gate's mutation budget. The command is stopped once it runs out,
+  and its result says `timedOut`; the wait is cut to it. No budget, no limit.
+  */
+  timeoutMs?: number | undefined;
 }
 
 export interface LockWatchSeams {
@@ -348,9 +354,10 @@ export async function runUnderLock(
   options: LockedRunOptions,
 ): Promise<LockedRun> {
   const { exec, command, args, cwd, progress, lock } = options;
+  const budget = budgetOf(options);
   const runBare = async (): Promise<LockedRun> => ({
     kind: 'ran',
-    result: await exec(command, args, { cwd }),
+    result: await exec(command, args, { cwd, ...budget }),
   });
   if (lock === undefined) {
     return runBare();
@@ -359,6 +366,12 @@ export async function runUnderLock(
   if (wait === undefined) {
     return runBare();
   }
+  // In whole seconds, as both lockers take it: a wait the budget cannot hold
+  // ends before the budget does, as a deferral.
+  const waitSeconds = Math.min(
+    wait.waitSeconds,
+    Math.floor((options.timeoutMs ?? Infinity) / 1000),
+  );
   const lockPath = lock.path;
   if (isHeldByParent(options, lockPath)) {
     return runAsHolder(options, lock);
@@ -380,11 +393,7 @@ export async function runUnderLock(
   const isBusy = await isLockBusy(exec, locker, lockPath, cwd);
   const look = (): Promise<LockSighting> =>
     lookAtLock(exec, lockPath, options.watch);
-  const arrival = (sighting: LockSighting | undefined) =>
-    sighting === undefined
-      ? { depthOnArrival: 0 }
-      : { holderOnArrival: sighting.holding, depthOnArrival: sighting.waiting };
-  if (isBusy && wait.waitSeconds === 0) {
+  if (isBusy && waitSeconds === 0) {
     const sighting = await look();
     return {
       kind: 'deferred',
@@ -393,14 +402,14 @@ export async function runUnderLock(
     };
   }
   const watching = isBusy
-    ? await watchTheWait(look, wait.waitSeconds, progress, options.watch)
+    ? await watchTheWait(look, waitSeconds, progress, options.watch)
     : undefined;
   const stopWatching = watching?.stop;
   const holding = options.locked;
   const run = lockerArgv(
     locker,
     lockPath,
-    wait.waitSeconds,
+    waitSeconds,
     command,
     holding?.args ?? args,
   );
@@ -411,6 +420,7 @@ export async function runUnderLock(
       processGroup: true,
       stopGraceSeconds: lock.config.stopGraceSeconds,
       ...(holding !== undefined && { env: holding.env }),
+      ...budget,
     });
   } finally {
     stopWatching?.();
@@ -426,13 +436,48 @@ export async function runUnderLock(
     releasedAt: clock(),
     ...arrival(watching?.first),
   };
+  return settleLockedRun({ result, timing, wait, lock, look });
+}
+
+/**
+ * What a run that went through the locker came to: it ran, or the locker gave
+ * up waiting and the rung's policy says whether that defers or blocks.
+ */
+async function settleLockedRun(settled: {
+  result: ExecResult;
+  timing: LockTiming;
+  wait: LockWait;
+  lock: MutationLock;
+  look: () => Promise<LockSighting>;
+}): Promise<LockedRun> {
+  const { result, timing, wait, lock, look } = settled;
   if (result.code !== LOCK_TIMEOUT_EXIT) {
     return { kind: 'ran', result, timing };
   }
-  const { holding: heldBy } = await look();
+  const { holding } = await look();
   return wait.onTimeout === 'defer'
-    ? { kind: 'deferred', holding: heldBy, timing }
-    : { kind: 'timed-out', lock, holding: heldBy, timing };
+    ? { kind: 'deferred', holding, timing }
+    : { kind: 'timed-out', lock, holding, timing };
+}
+
+/**
+ * The arrival fields of a `LockTiming`, from the first look at the lock when
+ * there was one.
+ */
+function arrival(
+  sighting: LockSighting | undefined,
+): Pick<LockTiming, 'depthOnArrival' | 'holderOnArrival'> {
+  return sighting === undefined
+    ? { depthOnArrival: 0 }
+    : { holderOnArrival: sighting.holding, depthOnArrival: sighting.waiting };
+}
+
+/**
+ * The run's budget as `Exec` takes it: no `timeoutMs` key at all without one.
+ */
+function budgetOf(options: LockedRunOptions): { timeoutMs?: number } {
+  const { timeoutMs } = options;
+  return timeoutMs === undefined ? {} : { timeoutMs };
 }
 
 /**
@@ -480,6 +525,7 @@ async function runAsHolder(
       processGroup: true,
       stopGraceSeconds: lock.config.stopGraceSeconds,
       ...(holding !== undefined && { env: holding.env }),
+      ...budgetOf(options),
     }),
   };
 }
