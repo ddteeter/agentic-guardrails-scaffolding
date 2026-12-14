@@ -31,6 +31,13 @@ describe('isBuiltinLoose', () => {
     expect(isBuiltinLoose('knip/unused-export')).toBe(true);
   });
 
+  it('classifies an unexamined timeout as loose (#254)', () => {
+    // The cheapest green edit is wrong two ways: a test that passes without
+    // asserting the loop's behaviour, or a loop reshaped until it stops
+    // timing out. Both make the finding go away and prove nothing.
+    expect(isBuiltinLoose('stryker/timeout-unexamined')).toBe(true);
+  });
+
   it('classifies duplication as loose (a green dedupe is easily not a good one)', () => {
     // "Delete one copy" and "extract into the wrong shape" are both green and
     // both wrong; the right answer depends on whether the two sites should

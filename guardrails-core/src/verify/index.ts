@@ -88,7 +88,11 @@ import {
   importCountDrift,
   toImportCountViolations,
 } from '../swift-pack/import-counts.js';
-import { STAGED_DIFFERS_RULE, type Violation } from '../violation.js';
+import {
+  STAGED_DIFFERS_RULE,
+  type Severity,
+  type Violation,
+} from '../violation.js';
 import { withPackages } from '../workspaces.js';
 import {
   type AnalyzerDecision,
@@ -147,6 +151,7 @@ import {
   type RetestPlan,
   type Rescored,
   dropMutants,
+  markUnexamined,
   planRetest,
   rescore,
   timeoutKeys,
@@ -295,6 +300,11 @@ export interface VerifyOptions {
    * re-tests none. Defaults to 10. See `timeout-retest.ts`.
    */
   mutationTimeoutRetestLimit?: number | undefined;
+  /**
+   * `--retest-all` (#254): re-test every timed-out mutant this run, past
+   * `mutationTimeoutRetestLimit` and including the ones the cache held.
+   */
+  mutationTimeoutRetestAll?: boolean | undefined;
   /**
    * How far `--mutate` narrows to the changed lines
    * (`RepoConfig.mutationScope`, #155). Defaults to `DEFAULT_MUTATION_SCOPE`.
@@ -1869,12 +1879,21 @@ function timedOutMutants(count: number): string {
 }
 
 /**
+What a progress line says of the timeouts the cap left unexamined (#254).
+*/
+function notCountedKilled(unexamined: number): string {
+  return (
+    `${String(unexamined)} ${unexamined === 1 ? 'is' : 'are'} not counted ` +
+    `as killed: reported as stryker/timeout-unexamined.`
+  );
+}
+
+/**
 What the first progress line of a re-test says it is about to do.
 */
 function retestAnnouncement(plan: RetestPlan, limit: number): string {
   const count = plan.keys.size;
-  const left = plan.candidates - count;
-  if (left === 0) {
+  if (plan.unexamined.size === 0) {
     return (
       `guardrails: re-testing ${timedOutMutants(count)} alone, in one more ` +
       `stryker run, before counting ${count === 1 ? 'it' : 'them'} killed.`
@@ -1883,9 +1902,64 @@ function retestAnnouncement(plan: RetestPlan, limit: number): string {
   return (
     `guardrails: re-testing ${String(count)} of ${timedOutMutants(plan.candidates)} ` +
     `alone, in one more stryker run (at most ${String(limit)}: ` +
-    `mutationTimeouts.retestLimit); ${String(left)} ` +
-    `${left === 1 ? 'stays' : 'stay'} counted as killed.`
+    `mutationTimeouts.retestLimit); ${notCountedKilled(plan.unexamined.size)}`
   );
+}
+
+/**
+ * The cache with `keys` dropped, so the next stryker run measures them. A
+ * cache that cannot be read holds no verdict to reuse, and is removed.
+ */
+async function dropFromCache(
+  context: Pick<
+    RetestContext,
+    'readFile' | 'writeFile' | 'removeFile' | 'repoRoot'
+  >,
+  keys: ReadonlySet<string>,
+): Promise<void> {
+  const cachePath = path.join(context.repoRoot, STRYKER_INCREMENTAL_PATH);
+  const dropped = dropMutants(await readOrEmpty(context, cachePath), keys);
+  await (dropped === undefined
+    ? context.removeFile(cachePath)
+    : context.writeFile(cachePath, dropped));
+}
+
+/**
+ * Settle the first run's timeouts (#202, #254): re-test the planned ones, and
+ * mark the ones the cap left out unexamined, in the report the gate judges,
+ * so each is a `stryker/timeout-unexamined` finding rather than a kill.
+ *
+ * An unexamined Timeout is also dropped from the incremental cache, so the
+ * next run measures it rather than reusing it: if it times out again there,
+ * it is a candidate, and repeated runs re-test `limit` more each time.
+ */
+async function settleTimeouts(
+  context: RetestContext,
+): Promise<RetestCounts | undefined> {
+  const { plan, limit } = context;
+  if (plan.unexamined.size === 0) {
+    return retestTimeouts(context);
+  }
+  const firstReport = markUnexamined(
+    context.firstReport,
+    plan.unexamined,
+    limit,
+  );
+  if (plan.keys.size > 0) {
+    return retestTimeouts({ ...context, firstReport });
+  }
+  context.warn(
+    `guardrails: mutationTimeouts.retestLimit is ${String(limit)}, so ` +
+      `${timedOutMutants(plan.unexamined.size)} ` +
+      `${plan.unexamined.size === 1 ? 'is' : 'are'} not re-tested alone. ` +
+      notCountedKilled(plan.unexamined.size),
+  );
+  await dropFromCache(context, plan.unexamined);
+  await context.writeFile(
+    path.join(context.repoRoot, STRYKER_REPORT_PATH),
+    firstReport,
+  );
+  return { retested: 0, rescored: 0, unexamined: plan.unexamined.size };
 }
 
 /**
@@ -1930,16 +2004,13 @@ async function retestTimeouts(
   if (count === 0) {
     return undefined;
   }
+  const unexamined = plan.unexamined.size;
   warn(retestAnnouncement(plan, context.limit));
-  const cachePath = path.join(repoRoot, STRYKER_INCREMENTAL_PATH);
   const reportPath = path.join(repoRoot, STRYKER_REPORT_PATH);
-  const dropped = dropMutants(await readOrEmpty(context, cachePath), plan.keys);
-  // A cache that cannot be read holds no verdict to reuse: without it the
-  // re-run tests every mutant on the planned lines, which costs more and
-  // judges the same.
-  await (dropped === undefined
-    ? context.removeFile(cachePath)
-    : context.writeFile(cachePath, dropped));
+  // Without a readable cache the re-run tests every mutant on the planned
+  // lines, which costs more and judges the same. The unexamined go too
+  // (#254): the cache never holds a Timeout nobody measured.
+  await dropFromCache(context, new Set([...plan.keys, ...plan.unexamined]));
   await context.removeFile(reportPath);
   // The re-test's summary is its own or nothing: the first run's would time
   // the wrong run (#236).
@@ -1958,12 +2029,17 @@ async function retestTimeouts(
         `counted as killed.`,
     );
     await context.writeFile(reportPath, firstReport);
-    return { retested: count, rescored: 0, ...measured };
+    return { retested: count, rescored: 0, unexamined, ...measured };
   }
   const merged = rescore(firstReport, secondReport, plan.keys);
   await context.writeFile(reportPath, merged.report);
   warn(retestOutcome(merged));
-  return { retested: count, rescored: merged.rescored, ...measured };
+  return {
+    retested: count,
+    rescored: merged.rescored,
+    unexamined,
+    ...measured,
+  };
 }
 
 /**
@@ -2084,12 +2160,13 @@ async function runStryker(
   const limit = options.mutationTimeoutRetestLimit ?? 10;
   const retest =
     locked.kind === 'ran' && locked.result.spawnFailed !== true
-      ? await retestTimeouts({
+      ? await settleTimeouts({
           plan: planRetest(texts.reportText, {
             inScope,
             lineRanges,
             cachedTimeouts,
             limit,
+            retestAll: options.mutationTimeoutRetestAll === true,
           }),
           limit,
           firstReport: texts.reportText,
@@ -2132,6 +2209,7 @@ async function runStryker(
     lineRanges,
     cacheExcluded: inScope.filter((file) => !cacheFiles.includes(file)),
     warn,
+    rung,
   });
 }
 
@@ -2152,6 +2230,19 @@ interface StrykerRunContext {
   */
   cacheExcluded: string[];
   warn: (line: string) => void;
+  /**
+  The rung, which decides what an unexamined timeout blocks as.
+  */
+  rung: Rung;
+}
+
+/**
+ * What a `stryker/timeout-unexamined` finding blocks as at `rung` (#254): an
+ * error where the rung measures it again (push, ci), and a warning at commit
+ * and stop, which ask for a measurement they do not take.
+ */
+function unexaminedSeverity(rung: Rung): Severity {
+  return rung === 'push' || rung === 'ci' ? 'error' : 'warn';
 }
 
 /**
@@ -2218,7 +2309,15 @@ async function strykerRunVerdict(
     if (unrun > 0) {
       return [...outOfScope, strykerUnrunMutantsViolation(unrun)];
     }
-    return [...outOfScope, ...parseStrykerJson(report, inScope, lineRanges)];
+    return [
+      ...outOfScope,
+      ...parseStrykerJson(
+        report,
+        inScope,
+        lineRanges,
+        unexaminedSeverity(context.rung),
+      ),
+    ];
   }
   // A kill, checked between outcomes 1 and 2. It sits behind the report because
   // the report is still the better evidence — it is deleted before the run and

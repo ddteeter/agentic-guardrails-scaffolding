@@ -336,6 +336,17 @@ function commitGateOptionsFromConfig(
   };
 }
 
+/**
+ * `--retest-all` (#254): re-test every timed-out mutant this run, whatever
+ * `mutationTimeouts.retestLimit` says. A release run's flag.
+ */
+const RETEST_ALL_FLAG = '--retest-all';
+
+const RETEST_ALL_SCOPE =
+  'guardrails: --retest-all applies to `verify` and `gate --mode=push|ci` ' +
+  'only: the commit and stop rungs do not re-test timeouts the branch ' +
+  'already measured.\n';
+
 const STACK_FLAG_USAGE = `guardrails: --stack must be one of: ${STACK_PACK_IDS.join(', ')}.\n`;
 
 const STACK_FLAG_SCOPE =
@@ -557,6 +568,7 @@ async function verifyCommand(
     stack: flag(rest, 'stack'),
     resolveBin: binResolver(repoRoot),
     ...verifySettingsOf(config),
+    mutationTimeoutRetestAll: rest.includes(RETEST_ALL_FLAG),
   });
   printViolations(dependencies, violations);
   dependencies.stderr(`guardrails: ${verdictLine(violations)}\n`);
@@ -1140,6 +1152,7 @@ async function gateCommitCommand(
     changedScope,
     profile,
     stack: flag(rest, 'stack'),
+    mutationTimeoutRetestAll: rest.includes(RETEST_ALL_FLAG),
   });
   if (cached === true) {
     // Said, so a two-second push gate is never mistaken for one that ran. No
@@ -3976,6 +3989,10 @@ function gateCommand(
   rest: string[],
 ): Promise<number> {
   const mode = flag(rest, 'mode');
+  if (mode !== 'push' && mode !== 'ci' && rest.includes(RETEST_ALL_FLAG)) {
+    dependencies.stderr(RETEST_ALL_SCOPE);
+    return Promise.resolve(2);
+  }
   if (mode === 'commit') {
     return gateCommitCommand(dependencies, 'staged', 'commit', rest);
   }
@@ -4205,8 +4222,8 @@ export async function runCommand(
           '  init [--plan|--apply] [--json] [--force] [--enforcement=warn|block]\n' +
           '       [--analyzers=<tool>=<off|auto|required>[,...]] [--distribution=solo|team]\n' +
           '  gate --mode=stop|commit|push|ci|pretooluse [--dialect=codex|copilot]\n' +
-          '       [--base=<ref>]\n' +
-          '  verify [--base=<ref>]\n' +
+          '       [--base=<ref>] [--retest-all]\n' +
+          '  verify [--base=<ref>] [--retest-all]\n' +
           '  sanction [--from=<violations manifest>]\n' +
           '  fixer-check <manifest>\n' +
           '  search <regex> [path] | list [glob] | read <file> [from] [to]\n' +

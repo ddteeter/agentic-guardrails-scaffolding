@@ -10,7 +10,10 @@ import {
   reportedMutants,
   unrunSurvivedMutants,
 } from '../../src/verify/stryker-adapter.js';
-import { RETESTED_REASON } from '../../src/verify/timeout-retest.js';
+import {
+  RETESTED_REASON,
+  unexaminedReason,
+} from '../../src/verify/timeout-retest.js';
 import {
   isStrykerDryRunFailure,
   strykerFailingTests,
@@ -157,6 +160,91 @@ describe('parseStrykerJson', () => {
     expect(parseStrykerJson('{"files":"nope"}', ['src/changed.ts'])).toEqual(
       [],
     );
+  });
+});
+
+describe('parseStrykerJson: a timeout the re-test cap left unexamined (#254)', () => {
+  function timedOut(fields: Record<string, unknown>): string {
+    return JSON.stringify({
+      files: {
+        'src/changed.ts': {
+          mutants: [
+            {
+              mutatorName: 'UpdateOperator',
+              status: 'Timeout',
+              replacement: 'index--',
+              location: { start: { line: 4, column: 1 } },
+              ...fields,
+            },
+          ],
+        },
+      },
+    });
+  }
+
+  it('reports it at its line, naming the limit and the replacement', () => {
+    const violations = parseStrykerJson(
+      timedOut({ statusReason: unexaminedReason(10) }),
+      ['src/changed.ts'],
+    );
+    expect(violations).toEqual([
+      {
+        ruleId: 'stryker/timeout-unexamined',
+        file: 'src/changed.ts',
+        line: 4,
+        message:
+          'UpdateOperator mutant timed out and was not re-tested alone: ' +
+          'this run had more timed-out mutants than ' +
+          'mutationTimeouts.retestLimit (10), so it counts as not killed. ' +
+          'Kill it with a test as you would a survivor, or measure it: ' +
+          're-run the push rung (each run re-tests up to that many more), ' +
+          'or run `guardrails gate --mode=push --retest-all`. It replaced ' +
+          'the code with `index--`.',
+        severity: 'error',
+        fixable: false,
+        tool: 'stryker',
+      },
+    ]);
+  });
+
+  it('takes the severity it is given', () => {
+    const [violation] = parseStrykerJson(
+      timedOut({ statusReason: unexaminedReason(10) }),
+      ['src/changed.ts'],
+      new Map(),
+      'warn',
+    );
+    expect(violation?.severity).toBe('warn');
+  });
+
+  it('gives a survivor the severity error whatever it is given', () => {
+    const [violation] = parseStrykerJson(
+      reportWith([{ ...validMutant, status: 'Survived' }]),
+      changed,
+      new Map(),
+      'warn',
+    );
+    expect(violation?.severity).toBe('error');
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a plain Timeout', {}],
+    ['a hit-limit Timeout', { statusReason: 'Hit limit reached (5/4)' }],
+    [
+      'a Killed mutant that carries the reason',
+      { status: 'Killed', statusReason: unexaminedReason(10) },
+    ],
+  ])('stays silent on %s', (_label, fields) => {
+    expect(parseStrykerJson(timedOut(fields), ['src/changed.ts'])).toEqual([]);
+  });
+
+  it('leaves one out of the planned line ranges silent', () => {
+    const violations = parseStrykerJson(
+      timedOut({ statusReason: unexaminedReason(10) }),
+      ['src/changed.ts'],
+      new Map([['src/changed.ts', [{ start: 9, end: 12 }]]]),
+    );
+    expect(violations).toEqual([]);
   });
 });
 

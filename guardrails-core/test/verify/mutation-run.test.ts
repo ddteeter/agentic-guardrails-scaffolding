@@ -190,9 +190,13 @@ describe('mutationRunRecord', () => {
       didRun: true,
       summaryText: '',
       reportText: REPORT,
-      retest: { retested: 3, rescored: 1 },
+      retest: { retested: 3, rescored: 1, unexamined: 2 },
     });
-    expect(record.stryker).toMatchObject({ retested: 3, rescored: 1 });
+    expect(record.stryker).toMatchObject({
+      retested: 3,
+      rescored: 1,
+      unexamined: 2,
+    });
   });
 
   it('copies what the timeouts cost, and the settings, from the summary (#236)', () => {
@@ -290,6 +294,7 @@ describe('mutationRunRecord', () => {
       retest: {
         retested: 2,
         rescored: 0,
+        unexamined: 0,
         retestMutatingMs: 30_000,
         retestBudgetMs: 12_000,
         retestTimedOut: 2,
@@ -313,5 +318,6 @@ describe('mutationRunRecord', () => {
     });
     expect(record.stryker).not.toHaveProperty('retested');
     expect(record.stryker).not.toHaveProperty('rescored');
+    expect(record.stryker).not.toHaveProperty('unexamined');
   });
 });

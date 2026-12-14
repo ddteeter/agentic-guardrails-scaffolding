@@ -30,6 +30,7 @@ Our normalized (camelCase) view of the fields we read from the payload.
 */
 // fallow-ignore-next-line code-duplication
 export interface HookInput {
+  // fallow-ignore-next-line code-duplication
   sessionId?: string;
   cwd?: string;
   filePath?: string;

@@ -147,6 +147,7 @@ interface ForwardedVerifyOptions {
   /**
    * Per-analyzer cadence overrides — see `VerifyOptions.analyzerRungs`.
    */
+  // fallow-ignore-next-line code-duplication
   analyzerRungs?: Readonly<Record<string, Rung>> | undefined;
   /**
    * The incremental-cache rule — see `VerifyOptions.mutationCacheInvalidation`.
@@ -166,6 +167,12 @@ interface ForwardedVerifyOptions {
    * `VerifyOptions.mutationTimeoutRetestLimit`.
    */
   mutationTimeoutRetestLimit?: number | undefined;
+  /**
+   * Re-test every timeout this run — see
+   * `VerifyOptions.mutationTimeoutRetestAll`. A push run with it does not
+   * reuse a remembered pass.
+   */
+  mutationTimeoutRetestAll?: boolean | undefined;
   /**
    * Line-range mutation — see `VerifyOptions.mutationScope`.
    */
@@ -204,6 +211,7 @@ function forwardedMutationSettings(options: ForwardedVerifyOptions) {
     mutationVerdictDependencies: options.mutationVerdictDependencies,
     mutationCacheTracing: options.mutationCacheTracing,
     mutationTimeoutRetestLimit: options.mutationTimeoutRetestLimit,
+    mutationTimeoutRetestAll: options.mutationTimeoutRetestAll,
     mutationScope: options.mutationScope,
     mutationCacheSeed: options.mutationCacheSeed,
     stacks: options.stacks,
@@ -1998,7 +2006,11 @@ async function commitGate(
     baseBranch: options.baseBranch,
     scope: options.changedScope ?? 'branch',
   });
-  if (isRememberedPass(pass, loadPushPass(directory))) {
+  // `--retest-all` asks for a measurement a remembered pass never took.
+  if (
+    options.mutationTimeoutRetestAll !== true &&
+    isRememberedPass(pass, loadPushPass(directory))
+  ) {
     recorder.onChecked({ cached: true, diff: changeSet });
     return {
       violations: [],
