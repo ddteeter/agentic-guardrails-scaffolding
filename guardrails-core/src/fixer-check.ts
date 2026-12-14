@@ -92,6 +92,10 @@ interface FixerCheckInput {
   manifest: readonly Violation[];
   settings: FixerCheckSettings;
   resolveBin: (tool: string) => string;
+  /**
+  Globs of the test files every check runs (`fixerCheck.alwaysRun`, #338).
+  */
+  alwaysRun?: readonly string[];
 }
 
 export interface FixerCheckReport {
@@ -405,6 +409,7 @@ export async function runFixerCheck(
       stacks: input.settings.stacks,
       packs: input.settings.packs ?? stackPacks(),
       files: [...judged],
+      alwaysRun: input.alwaysRun ?? [],
     }),
   ]);
   const found = [...result.violations];

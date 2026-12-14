@@ -174,6 +174,7 @@ interface Run {
   analyzers?: Record<string, 'off' | 'auto' | 'required'>;
   packs?: readonly StackPack<Analyzer>[];
   stacks?: readonly StackConfig[];
+  alwaysRun?: readonly string[];
 }
 
 /**
@@ -204,6 +205,7 @@ async function check(run: Run, exec: Exec): Promise<FixerCheckReport> {
       declaredProviders: new Set<string>(),
     },
     resolveBin: (tool) => tool,
+    ...(run.alwaysRun !== undefined && { alwaysRun: run.alwaysRun }),
   });
 }
 
@@ -1505,5 +1507,194 @@ describe('the covering tests (#338)', () => {
 
     expect(report.text).not.toContain('tests');
     expect(report.isPassed).toBe(true);
+  });
+});
+
+/**
+What `git ls-files` lists, as the alwaysRun globs are matched against it.
+*/
+function listing(files: readonly string[]): Tools {
+  return {
+    git: {
+      'ls-files -z --cached --others --exclude-standard': files
+        .map((file) => `${file}\0`)
+        .join(''),
+    },
+  };
+}
+
+const REPO_FILES = [
+  'src/sum.ts',
+  'test/sum.test.ts',
+  'test/architecture/layers.test.ts',
+  'test/architecture/registry.test.ts',
+  'test/architecture/helpers.ts',
+];
+
+describe('fixerCheck.alwaysRun (#338)', () => {
+  it('runs the tests a glob names beside the covering tests, on every check', async () => {
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/sum.test.ts'] },
+    });
+
+    await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [testing.pack],
+        alwaysRun: ['test/architecture/*.test.ts'],
+      },
+      fakeExec(listing(REPO_FILES)).exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([
+      [
+        'test/architecture/layers.test.ts',
+        'test/architecture/registry.test.ts',
+        'test/sum.test.ts',
+      ],
+    ]);
+  });
+
+  it('runs them when no test covers the judged files', async () => {
+    const testing = testingPack({ graph: {} });
+
+    await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [testing.pack],
+        alwaysRun: ['test/architecture/layers.test.ts'],
+      },
+      fakeExec(listing(REPO_FILES)).exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([
+      ['test/architecture/layers.test.ts'],
+    ]);
+  });
+
+  it('fails the check on a failing test a glob named', async () => {
+    const testing = testingPack({
+      graph: {},
+      outcome: {
+        outcome: 'ran',
+        tool: 'vitest',
+        files: 1,
+        failures: [
+          {
+            file: 'test/architecture/layers.test.ts',
+            name: 'registers every source file',
+            message: 'src/shared.ts is not in the mutation config',
+          },
+        ],
+      },
+    });
+
+    const report = await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [testing.pack],
+        alwaysRun: ['test/architecture/layers.test.ts'],
+      },
+      fakeExec(listing(REPO_FILES)).exec,
+    );
+
+    expect(report.text).toContain(
+      'tests failing (1):\n' +
+        '  test/architecture/layers.test.ts › registers every source file: ' +
+        'src/shared.ts is not in the mutation config\n',
+    );
+    expect(report.isPassed).toBe(false);
+  });
+
+  it('ignores a glob that matches nothing, and names it when no test runs', async () => {
+    const testing = testingPack({ graph: {} });
+
+    const report = await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [testing.pack],
+        alwaysRun: ['test/none/*.test.ts', 'test/gone.test.ts'],
+      },
+      fakeExec(listing(REPO_FILES)).exec,
+    );
+
+    expect(testing.runs).toEqual([]);
+    expect(report.text).toContain(
+      '\ntests not run: no test file imports the changed files, directly or ' +
+        'through one module; fixerCheck.alwaysRun\'s "test/none/*.test.ts", ' +
+        '"test/gone.test.ts" matched no file\n',
+    );
+    expect(report.isPassed).toBe(true);
+  });
+
+  it('runs what one glob matches when another matches nothing', async () => {
+    const testing = testingPack({ graph: {} });
+
+    const report = await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [testing.pack],
+        alwaysRun: ['test/none/*.test.ts', 'test/architecture/layers.test.ts'],
+      },
+      fakeExec(listing(REPO_FILES)).exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([
+      ['test/architecture/layers.test.ts'],
+    ]);
+    expect(report.text).not.toContain('tests not run');
+  });
+
+  it('counts the files it names toward the 40 a check runs', async () => {
+    const many = Array.from(
+      { length: 39 },
+      (_, index) => `test/t${String(index)}.test.ts`,
+    );
+    const testing = testingPack({ graph: { 'src/sum.ts': many } });
+
+    const report = await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [testing.pack],
+        alwaysRun: ['test/architecture/*.test.ts'],
+      },
+      fakeExec(listing(REPO_FILES)).exec,
+    );
+
+    expect(testing.runs).toEqual([]);
+    expect(report.text).toContain(
+      '\ntests not run: 41 test files cover the changed files, more than ' +
+        'the 40 a check runs\n',
+    );
+  });
+
+  it('runs a file both a glob and the import graph name once', async () => {
+    const testing = testingPack({
+      graph: { 'src/sum.ts': ['test/architecture/layers.test.ts'] },
+    });
+
+    await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [testing.pack],
+        alwaysRun: ['test/architecture/layers.test.ts'],
+      },
+      fakeExec(listing(REPO_FILES)).exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([
+      ['test/architecture/layers.test.ts'],
+    ]);
+  });
+
+  it('lists the repository only when a glob is configured', async () => {
+    const testing = testingPack({ graph: {} });
+    const { exec, calls } = fakeExec(listing(REPO_FILES));
+
+    await check({ manifest: SUM_MANIFEST, packs: [testing.pack] }, exec);
+
+    expect(
+      calls.some((call) => call.args.join(' ').startsWith('ls-files -z')),
+    ).toBe(false);
   });
 });
