@@ -39,6 +39,13 @@ export interface HookInput {
   filePaths?: readonly string[];
   toolName?: string;
   command?: string;
+  /**
+   * `command` is `apply_patch` patch text: Codex's and Copilot's
+   * `apply_patch`, or any edit tool whose whole input is a patch string, as
+   * VS Code sends one under the Claude tool name `Edit` (#353). Set only
+   * when true.
+   */
+  isPatch?: boolean;
   stopHookActive?: boolean;
   /**
    * Claude Code's Bash `run_in_background`, when the payload carries a boolean
@@ -386,9 +393,6 @@ function firstString(...candidates: readonly unknown[]): string | undefined {
 }
 
 /**
-The tool-argument bag: Claude's `tool_input` or Copilot's `toolArgs`.
-*/
-/**
  * The entries of a `background_tasks` value that carry a string `type`, or
  * `undefined` when the value is no array: a malformed field reads as absent,
  * so the gate falls back to the heartbeat rather than trusting it.
@@ -407,27 +411,56 @@ function parseBackgroundTasks(value: unknown): BackgroundTask[] | undefined {
   });
 }
 
+/**
+ * Is this tool input patch text: a string that opens an `apply_patch`
+ * envelope? VS Code sends a file create or edit that way (#353). Any other
+ * string is left unread.
+ */
+function isPatchText(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('*** Begin Patch');
+}
+
+/**
+ * The tool-argument bag: Claude's `tool_input` or Copilot's `toolArgs`, in
+ * that order. A patch string stands for the `apply_patch` command it is.
+ */
 function selectArguments(
   claude: RawHookPayload,
   copilot: CopilotHookPayload,
-): Record<string, unknown> {
-  if (isRecord(claude.tool_input)) {
-    return claude.tool_input;
+): { args: Record<string, unknown>; isStringPatch: boolean } {
+  for (const candidate of [claude.tool_input, copilot.toolArgs]) {
+    if (isRecord(candidate)) {
+      return { args: candidate, isStringPatch: false };
+    }
+    if (isPatchText(candidate)) {
+      return { args: { command: candidate }, isStringPatch: true };
+    }
   }
-  if (isRecord(copilot.toolArgs)) {
-    return copilot.toolArgs;
-  }
-  return {};
+  return { args: {}, isStringPatch: false };
 }
 
 function proposedEdits(
   input: HookInput,
   args: Record<string, unknown>,
 ): HookEdit[] {
-  if (input.toolName === 'apply_patch') {
+  if (input.isPatch === true) {
     return parseApplyPatchEdits(input.command ?? '');
   }
   return input.filePath === undefined ? [] : textEdits(input.filePath, args);
+}
+
+/**
+The paths and edits a patch call names, onto `input`.
+*/
+function addPatchFields(input: HookInput, isStringPatch: boolean): void {
+  if (!isStringPatch && input.toolName !== 'apply_patch') {
+    return;
+  }
+  input.isPatch = true;
+  const filePaths = parseApplyPatchFilePaths(input.command ?? '');
+  if (filePaths.length > 0) {
+    input.filePaths = filePaths;
+  }
 }
 
 export function parseHookInput(stdin: string): HookInput {
@@ -450,12 +483,13 @@ export function parseHookInput(stdin: string): HookInput {
   // snake_case is read first; Copilot's camelCase is the fallback.
   const claude = parsed as RawHookPayload;
   const copilot = parsed as CopilotHookPayload;
-  const args = selectArguments(claude, copilot);
+  const { args, isStringPatch } = selectArguments(claude, copilot);
 
   // (field, [candidates in precedence order]) — Claude first, Copilot fallback.
   type StringHookField = Exclude<
     keyof HookInput,
     | 'filePaths'
+    | 'isPatch'
     | 'stopHookActive'
     | 'edits'
     | 'runInBackground'
@@ -492,12 +526,7 @@ export function parseHookInput(stdin: string): HookInput {
   if (typeof args.run_in_background === 'boolean') {
     input.runInBackground = args.run_in_background;
   }
-  if (input.toolName === 'apply_patch' && input.command !== undefined) {
-    const filePaths = parseApplyPatchFilePaths(input.command);
-    if (filePaths.length > 0) {
-      input.filePaths = filePaths;
-    }
-  }
+  addPatchFields(input, isStringPatch);
   const edits = proposedEdits(input, args);
   if (edits.length > 0) {
     input.edits = edits;
