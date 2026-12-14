@@ -147,6 +147,7 @@ import {
   type RetestPlan,
   type Rescored,
   dropMutants,
+  markUnexamined,
   planRetest,
   rescore,
   timeoutKeys,
@@ -1869,12 +1870,21 @@ function timedOutMutants(count: number): string {
 }
 
 /**
+What a progress line says of the timeouts the cap left unexamined (#254).
+*/
+function notCountedKilled(unexamined: number): string {
+  return (
+    `${String(unexamined)} ${unexamined === 1 ? 'is' : 'are'} not counted ` +
+    `as killed: reported as stryker/timeout-unexamined.`
+  );
+}
+
+/**
 What the first progress line of a re-test says it is about to do.
 */
 function retestAnnouncement(plan: RetestPlan, limit: number): string {
   const count = plan.keys.size;
-  const left = plan.candidates - count;
-  if (left === 0) {
+  if (plan.unexamined.size === 0) {
     return (
       `guardrails: re-testing ${timedOutMutants(count)} alone, in one more ` +
       `stryker run, before counting ${count === 1 ? 'it' : 'them'} killed.`
@@ -1883,9 +1893,64 @@ function retestAnnouncement(plan: RetestPlan, limit: number): string {
   return (
     `guardrails: re-testing ${String(count)} of ${timedOutMutants(plan.candidates)} ` +
     `alone, in one more stryker run (at most ${String(limit)}: ` +
-    `mutationTimeouts.retestLimit); ${String(left)} ` +
-    `${left === 1 ? 'stays' : 'stay'} counted as killed.`
+    `mutationTimeouts.retestLimit); ${notCountedKilled(plan.unexamined.size)}`
   );
+}
+
+/**
+ * The cache with `keys` dropped, so the next stryker run measures them. A
+ * cache that cannot be read holds no verdict to reuse, and is removed.
+ */
+async function dropFromCache(
+  context: Pick<
+    RetestContext,
+    'readFile' | 'writeFile' | 'removeFile' | 'repoRoot'
+  >,
+  keys: ReadonlySet<string>,
+): Promise<void> {
+  const cachePath = path.join(context.repoRoot, STRYKER_INCREMENTAL_PATH);
+  const dropped = dropMutants(await readOrEmpty(context, cachePath), keys);
+  await (dropped === undefined
+    ? context.removeFile(cachePath)
+    : context.writeFile(cachePath, dropped));
+}
+
+/**
+ * Settle the first run's timeouts (#202, #254): re-test the planned ones, and
+ * mark the ones the cap left out unexamined, in the report the gate judges,
+ * so each is a `stryker/timeout-unexamined` finding rather than a kill.
+ *
+ * An unexamined Timeout is also dropped from the incremental cache, so the
+ * next run measures it rather than reusing it: if it times out again there,
+ * it is a candidate, and repeated runs re-test `limit` more each time.
+ */
+async function settleTimeouts(
+  context: RetestContext,
+): Promise<RetestCounts | undefined> {
+  const { plan, limit } = context;
+  if (plan.unexamined.size === 0) {
+    return retestTimeouts(context);
+  }
+  const firstReport = markUnexamined(
+    context.firstReport,
+    plan.unexamined,
+    limit,
+  );
+  if (plan.keys.size > 0) {
+    return retestTimeouts({ ...context, firstReport });
+  }
+  context.warn(
+    `guardrails: mutationTimeouts.retestLimit is ${String(limit)}, so ` +
+      `${timedOutMutants(plan.unexamined.size)} ` +
+      `${plan.unexamined.size === 1 ? 'is' : 'are'} not re-tested alone. ` +
+      notCountedKilled(plan.unexamined.size),
+  );
+  await dropFromCache(context, plan.unexamined);
+  await context.writeFile(
+    path.join(context.repoRoot, STRYKER_REPORT_PATH),
+    firstReport,
+  );
+  return undefined;
 }
 
 /**
@@ -1931,15 +1996,11 @@ async function retestTimeouts(
     return undefined;
   }
   warn(retestAnnouncement(plan, context.limit));
-  const cachePath = path.join(repoRoot, STRYKER_INCREMENTAL_PATH);
   const reportPath = path.join(repoRoot, STRYKER_REPORT_PATH);
-  const dropped = dropMutants(await readOrEmpty(context, cachePath), plan.keys);
-  // A cache that cannot be read holds no verdict to reuse: without it the
-  // re-run tests every mutant on the planned lines, which costs more and
-  // judges the same.
-  await (dropped === undefined
-    ? context.removeFile(cachePath)
-    : context.writeFile(cachePath, dropped));
+  // Without a readable cache the re-run tests every mutant on the planned
+  // lines, which costs more and judges the same. The unexamined go too
+  // (#254): the cache never holds a Timeout nobody measured.
+  await dropFromCache(context, new Set([...plan.keys, ...plan.unexamined]));
   await context.removeFile(reportPath);
   // The re-test's summary is its own or nothing: the first run's would time
   // the wrong run (#236).
@@ -2084,7 +2145,7 @@ async function runStryker(
   const limit = options.mutationTimeoutRetestLimit ?? 10;
   const retest =
     locked.kind === 'ran' && locked.result.spawnFailed !== true
-      ? await retestTimeouts({
+      ? await settleTimeouts({
           plan: planRetest(texts.reportText, {
             inScope,
             lineRanges,
