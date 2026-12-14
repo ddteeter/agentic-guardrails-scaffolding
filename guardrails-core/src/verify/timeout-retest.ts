@@ -197,6 +197,10 @@ export interface RetestPlan {
   */
   mutate: string[];
   /**
+  The files they are in, each once: what a re-test cut short defers (#317).
+  */
+  files: string[];
+  /**
   How many qualified before the cap.
   */
   candidates: number;
@@ -261,6 +265,8 @@ export function planRetest(reportJson: string, scope: RetestScope): RetestPlan {
   return {
     keys: keysWhere(true),
     mutate: [...spans],
+    // The other candidates on a picked span are in these files too.
+    files: [...new Set(candidates.slice(0, limit).map((each) => each.file))],
     candidates: candidates.length,
     unexamined: keysWhere(false),
   };

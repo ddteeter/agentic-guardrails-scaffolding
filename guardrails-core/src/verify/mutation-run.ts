@@ -93,7 +93,7 @@ type OverBudget = 'run' | 'retest';
 /**
 What a run under a hook budget says of it (#317).
 */
-interface BudgetRecord {
+export interface BudgetRecord {
   budgetMs: number;
   /**
   Absent when the run finished inside its budget.

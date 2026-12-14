@@ -85,6 +85,16 @@ describe('planRetest: which timed-out mutants are re-tested', () => {
     expect(picked.candidates).toBe(1);
   });
 
+  it('names each file it re-tests once, for a re-test cut short (#317)', () => {
+    const picked = plan(
+      report({
+        'src/a.ts': [mutant({ line: 3 }), mutant({ line: 9 })],
+        'src/b.ts': [mutant({ line: 4 })],
+      }),
+    );
+    expect(picked.files).toEqual(['src/a.ts', 'src/b.ts']);
+  });
+
   it('spans every line of a mutant that crosses lines', () => {
     const picked = plan(
       report({ 'src/a.ts': [mutant({ line: 3, endLine: 6 })] }),
