@@ -637,13 +637,25 @@ function sessionCwd(
   input: HookInput,
   dialect: Dialect,
 ): string | undefined {
+  return claudeSessionRoot(dependencies, input, dialect) ?? input.cwd;
+}
+
+/**
+ * The repository root of a Claude Code main thread's session, from
+ * CLAUDE_PROJECT_DIR; `undefined` for a subagent, for Codex and Copilot, and
+ * for a CLAUDE_PROJECT_DIR outside any repository. See `sessionCwd`.
+ */
+function claudeSessionRoot(
+  dependencies: CliDependencies,
+  input: HookInput,
+  dialect: Dialect,
+): string | undefined {
   const projectDirectory = (dependencies.env ?? process.env).CLAUDE_PROJECT_DIR;
-  const isSessionRoot =
+  const isMainThread =
     dialect === 'claude' &&
     input.agentId === undefined &&
-    projectDirectory !== undefined &&
-    findGitRoot(projectDirectory) !== undefined;
-  return isSessionRoot ? projectDirectory : input.cwd;
+    projectDirectory !== undefined;
+  return isMainThread ? findGitRoot(projectDirectory) : undefined;
 }
 
 async function gateStopCommand(
