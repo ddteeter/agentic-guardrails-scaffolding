@@ -130,6 +130,11 @@ describe('parseVitestReport', () => {
     ['a result that is not an object', '{"testResults":[3]}'],
     ['a result with no name', '{"testResults":[{"status":"passed"}]}'],
     [
+      'a result with assertions and no name',
+      '{"testResults":[{"status":"passed","assertionResults":[]}]}',
+    ],
+    ['a result that is null', '{"testResults":[null]}'],
+    [
       'assertions that are not a list',
       '{"testResults":[{"name":"/repo/a.test.ts","status":"passed","assertionResults":{}}]}',
     ],
@@ -161,6 +166,18 @@ describe('parseVitestReport', () => {
 
     expect(parseVitestReport(text, ROOT)?.failures).toEqual([
       { file: 'test/a.test.ts', name: 'quiet', message: 'the test failed' },
+    ]);
+  });
+
+  it('names a test whose title is not text by its ancestors alone', () => {
+    const text = report([
+      testFile('test/a.test.ts', 'failed', [
+        { status: 'failed', ancestorTitles: ['outer'], title: 7 },
+      ]),
+    ]);
+
+    expect(parseVitestReport(text, ROOT)?.failures).toEqual([
+      { file: 'test/a.test.ts', name: 'outer › ', message: 'the test failed' },
     ]);
   });
 

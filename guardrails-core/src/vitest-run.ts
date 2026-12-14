@@ -85,11 +85,13 @@ function fileFailures(
 }
 
 function parsedJson(text: string): unknown {
+  let parsed: unknown;
   try {
-    return JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
-    return undefined;
+    // Not JSON: no report.
   }
+  return parsed;
 }
 
 /**
@@ -116,11 +118,13 @@ export function parseVitestReport(
 }
 
 function readReport(file: string): string {
+  let text = '';
   try {
-    return readFileSync(file, 'utf8');
+    text = readFileSync(file, 'utf8');
   } catch {
-    return '';
+    // vitest wrote no report: the run gave no verdict.
   }
+  return text;
 }
 
 /**
@@ -192,6 +196,6 @@ export async function runVitest(
     );
     return outcomeOf(result, readReport(reportFile), run.repoRoot, budgetMs);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true });
   }
 }

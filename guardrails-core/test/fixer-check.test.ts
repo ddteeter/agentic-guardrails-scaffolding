@@ -19,7 +19,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RecordedGroup } from '../src/clone-check.js';
 import type { Exec, ExecResult } from '../src/exec.js';
 import { type FixerCheckReport, runFixerCheck } from '../src/fixer-check.js';
-import type { StackConfig, StackPack, TestRun } from '../src/packs/pack.js';
+import type {
+  StackConfig,
+  StackContext,
+  StackPack,
+  TestRun,
+} from '../src/packs/pack.js';
 import type { Rung } from '../src/verify/analyzer-policy.js';
 import { type Analyzer, stackPacks } from '../src/verify/index.js';
 import type { Violation } from '../src/violation.js';
@@ -1119,6 +1124,10 @@ interface TestingPackOptions {
    */
   graph?: Readonly<Record<string, readonly string[]>>;
   /**
+  Files whose tests are not worked out, though there is a graph.
+  */
+  unresolved?: readonly string[];
+  /**
   What the run answers. Absent: every file it was handed ran, and passed.
   */
   outcome?: TestRun;
@@ -1138,6 +1147,10 @@ interface TestingPack {
   The files and budget of each test run, in call order.
   */
   runs: { files: readonly string[]; budgetMs: number }[];
+  /**
+  The context each covering-tests lookup was bound to.
+  */
+  bound: StackContext[];
 }
 
 /**
@@ -1147,12 +1160,16 @@ interface TestingPack {
  */
 function testingPack(options: TestingPackOptions = {}): TestingPack {
   const runs: TestingPack['runs'] = [];
-  const { graph } = options;
+  const bound: StackContext[] = [];
+  const { graph, unresolved = [] } = options;
   const pack = recordingPack(['eslint'], []);
   const testsOf = (file: string): readonly string[] | undefined =>
-    graph === undefined ? undefined : (graph[file] ?? []);
+    graph === undefined || unresolved.includes(file)
+      ? undefined
+      : (graph[file] ?? []);
   return {
     runs,
+    bound,
     pack: {
       ...pack,
       isTestFile: (file) => file.includes('.test.'),
@@ -1163,7 +1180,10 @@ function testingPack(options: TestingPackOptions = {}): TestingPack {
           return [];
         },
       })),
-      coveringTests: () => testsOf,
+      coveringTests: (context) => {
+        bound.push(context);
+        return testsOf;
+      },
       runTests: (_run, files, budgetMs) => {
         options.onRun?.();
         runs.push({ files, budgetMs });
@@ -1479,12 +1499,26 @@ describe('the covering tests (#338)', () => {
           violation('api/total.ts', 1, 'no-console', 'eslint'),
           violation('docs/none.ts', 1, 'no-console', 'eslint'),
           violation('app/empty.ts', 1, 'no-console', 'eslint'),
+          violation('ios/App.swift', 1, 'swiftlint/x', 'eslint'),
         ],
         packs: [testing.pack],
-        stacks: [stack('web'), stack('api'), stack('app')],
+        stacks: [
+          stack('web'),
+          stack('api'),
+          stack('app'),
+          { ...stack('ios'), pack: 'swift' },
+        ],
       },
       fakeExec().exec,
     );
+
+    // One lookup per stack, bound to that stack; none for the Swift stack,
+    // whose pack this run does not have.
+    expect(testing.bound).toEqual([
+      { repoRoot, stack: stack('web') },
+      { repoRoot, stack: stack('api') },
+      { repoRoot, stack: stack('app') },
+    ]);
 
     expect(testFilesRun(testing)).toEqual([
       ['web/test/sum.test.ts'],
@@ -1493,6 +1527,27 @@ describe('the covering tests (#338)', () => {
     // The analyzers are named once for each stack they ran in.
     expect(report.text.split('\n', 1)[0]).toMatch(
       /, eslint, vitest \(1 test file\), vitest \(1 test file\)$/,
+    );
+  });
+
+  it('says the lookup could not be worked out when one stack could not, though another found none', async () => {
+    const testing = testingPack({ graph: {}, unresolved: ['api/total.ts'] });
+
+    const report = await check(
+      {
+        manifest: [
+          violation('web/sum.ts', 1, 'no-console', 'eslint'),
+          violation('api/total.ts', 1, 'no-console', 'eslint'),
+        ],
+        packs: [testing.pack],
+        stacks: [stack('web'), stack('api')],
+      },
+      fakeExec().exec,
+    );
+
+    expect(report.text).toContain(
+      '\ntests not run: which tests cover the changed files could not be ' +
+        'worked out (no TypeScript to read their imports with)\n',
     );
   });
 
@@ -1696,5 +1751,59 @@ describe('fixerCheck.alwaysRun (#338)', () => {
     expect(
       calls.some((call) => call.args.join(' ').startsWith('ls-files -z')),
     ).toBe(false);
+  });
+});
+
+describe('fixerCheck.alwaysRun (#338): where the globs are matched', () => {
+  it('lists the repository from its root', async () => {
+    const testing = testingPack({ graph: {} });
+    const { exec } = fakeExec(listing(REPO_FILES));
+    const cwds: (string | undefined)[] = [];
+    const recording: Exec = (command, args, options) => {
+      if (args[0] === 'ls-files' && args[1] === '-z') cwds.push(options?.cwd);
+      return exec(command, args, options);
+    };
+
+    await check(
+      {
+        manifest: SUM_MANIFEST,
+        packs: [testing.pack],
+        alwaysRun: ['test/architecture/layers.test.ts'],
+      },
+      recording,
+    );
+
+    expect(cwds).toEqual([repoRoot]);
+  });
+
+  it('never runs the empty name the listing ends with', async () => {
+    const testing = testingPack({ graph: {} });
+
+    await check(
+      { manifest: SUM_MANIFEST, packs: [testing.pack], alwaysRun: ['**'] },
+      fakeExec(listing(['test/sum.test.ts'])).exec,
+    );
+
+    expect(testFilesRun(testing)).toEqual([['test/sum.test.ts']]);
+  });
+
+  it('names only the globs that matched nothing, when what one matched is in no stack', async () => {
+    const testing = testingPack({ graph: {} });
+
+    const report = await check(
+      {
+        manifest: [violation('web/sum.ts', 1, 'no-console', 'eslint')],
+        packs: [testing.pack],
+        stacks: [stack('web')],
+        alwaysRun: ['docs/*.test.ts', 'web/none/*.test.ts'],
+      },
+      fakeExec(listing(['docs/guide.test.ts', 'web/sum.ts'])).exec,
+    );
+
+    expect(testing.runs).toEqual([]);
+    expect(report.text).toContain(
+      'through one module; fixerCheck.alwaysRun\'s "web/none/*.test.ts" ' +
+        'matched no file\n',
+    );
   });
 });
