@@ -75,7 +75,6 @@ import {
   loadSession,
   loadStructuralLoop,
   manifestFile,
-  manifestPointerPath,
   printedManifestPath,
   type PushPass,
   saveCleanTree,
@@ -1215,10 +1214,9 @@ function waitResult(
  * checkout, or absolute under `isPointerAbsolute`.
  */
 function stopManifestPath(options: StopGateOptions): string {
-  const { repoRoot, sessionId } = options;
-  return options.isPointerAbsolute === true
-    ? manifestFile(stateDirectory(repoRoot), sessionId)
-    : manifestPointerPath(repoRoot, sessionId);
+  return printedManifestPath(options.repoRoot, options.sessionId, {
+    isAbsolute: options.isPointerAbsolute === true,
+  });
 }
 
 /**
