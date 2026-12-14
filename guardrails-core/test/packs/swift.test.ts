@@ -58,6 +58,10 @@ describe('the Swift pack', () => {
     expect(pack.analyzers).toStrictEqual([lint]);
   });
 
+  it('runs no tests of its own (#338): it has no runTests', () => {
+    expect('runTests' in pack).toBe(false);
+  });
+
   it('calls a .swift file source, a file under a Tests directory a test, and the tool configs config', () => {
     expect(pack.isSourceFile('ios/Sources/Demo/A.swift')).toBe(true);
     expect(pack.isSourceFile('src/a.ts')).toBe(false);

@@ -11957,6 +11957,34 @@ describe('runCommand — fixer-check (#287)', () => {
     expect(calls.some((call) => call.includes('--cached'))).toBe(true);
   });
 
+  it('runs the tests fixerCheck.alwaysRun names (#338)', async () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        baseBranch: 'main',
+        analyzers: { stryker: 'off' },
+        fixerCheck: { alwaysRun: ['test/*.test.ts'] },
+      }),
+    );
+    const exec = fixerExec(false);
+    const listing: Exec = (command, args, options) =>
+      args[0] === 'ls-files' && args[1] === '-z'
+        ? Promise.resolve(ok('test/layers.test.ts\0src/foo.ts\0'))
+        : exec(command, args, options);
+
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: listing }),
+    );
+
+    // The temporary repository has no vitest of its own to run them with.
+    expect(out.join('')).toContain(
+      '\ntests not run: vitest is not installed\n',
+    );
+    expect(code).toBe(0);
+  });
+
   it('reads a Stop manifest over the branch, not the index', async () => {
     writeManifest('sid', [{ ...violation('src/foo.ts'), line: 1 }]);
     await runCommand(

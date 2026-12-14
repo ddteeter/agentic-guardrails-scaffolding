@@ -102,6 +102,14 @@ that points the wrong way. Fix what it lists, then run it again. A line
 `analyzer failed: <message>` means a check gave no verdict, and the command
 did not pass: say so in your report.
 
+The check also runs the tests that cover the files it judges, and the
+tests the repository names in `fixerCheck.alwaysRun`. A `tests failing` list
+fails the check: fix what your own edit broke. A failing test you may not
+edit — outside the manifest, or a file the hook denies — is a hand-back:
+name the test and what it says. A `tests not run: <why>` line does not fail
+the check; put it in your report. A line `analyzer failed: vitest …` means
+the tests gave no verdict, and the check did not pass. The check runs the tests; you do not.
+
 If no line was passed to you, or the call is denied or does not finish, say so
 in your report: never report a check that did not run. The check never runs
 mutation testing and does not replace the gate's re-verify, so an empty result

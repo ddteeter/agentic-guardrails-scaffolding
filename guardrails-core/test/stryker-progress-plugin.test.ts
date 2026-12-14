@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
@@ -27,30 +28,40 @@ import {
  * A `process` stand-in for signal listeners. `emit` calls a COPY of the
  * listener list, as Node does -- which is what lets the first stop signal
  * still reach stryker while the absorber swaps the listeners out.
+ *
+ * `unheard` records each time an event is left with no listener: on a real
+ * process that restores the signal's default action, the kill (#358).
  */
 class FakeSignals implements SignalTarget {
   readonly #listeners = new Map<string, (() => void)[]>();
+  readonly unheard: string[] = [];
 
   #of(event: string): (() => void)[] {
     return this.#listeners.get(event) ?? [];
   }
 
+  #set(event: string, listeners: (() => void)[]): void {
+    this.#listeners.set(event, listeners);
+    if (listeners.length === 0) {
+      this.unheard.push(event);
+    }
+  }
+
   on(event: string, listener: () => void): this {
-    this.#listeners.set(event, [...this.#of(event), listener]);
+    this.#set(event, [...this.#of(event), listener]);
     return this;
   }
 
   off(event: string, listener: () => void): this {
-    this.#listeners.set(
+    this.#set(
       event,
       this.#of(event).filter((other) => other !== listener),
     );
     return this;
   }
 
-  removeAllListeners(event: string): this {
-    this.#listeners.delete(event);
-    return this;
+  listeners(event: string): (() => void)[] {
+    return [...this.#of(event)];
   }
 
   emit(event: string): void {
@@ -847,6 +858,14 @@ describe('absorbRepeatStopSignals', () => {
     );
   });
 
+  it('never leaves a stop signal with no listener while it swaps them', () => {
+    const signals = new FakeSignals();
+    withStrykerHandler(signals);
+    absorbRepeatStopSignals(signals);
+    signals.emit('SIGTERM');
+    expect(signals.unheard).toEqual([]);
+  });
+
   it('leaves stryker alone until a signal arrives', () => {
     const signals = new FakeSignals();
     withStrykerHandler(signals);
@@ -878,6 +897,52 @@ describe('absorbRepeatStopSignals', () => {
     signals.emit('SIGTERM');
     signals.emit('SIGTERM');
     expect(heard).toEqual(['SIGTERM', 'SIGTERM']);
+  });
+});
+
+/**
+ * Run `script` in a fresh node and say how it ended: the signal that killed
+ * it, or its exit code. The script keeps itself alive with an interval until a
+ * SIGINT listener clears it, so it ends only by hearing the signal or by being
+ * killed with it.
+ */
+function selfSignal(script: string): {
+  ending: string | number;
+  stdout: string;
+} {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `const keepAlive = setInterval(() => {}, 1000);
+       const heard = () => { process.stdout.write('heard'); clearInterval(keepAlive); };
+       ${script}
+       process.kill(process.pid, 'SIGINT');`,
+    ],
+    { encoding: 'utf8', timeout: 10_000 },
+  );
+  return {
+    ending: result.signal ?? result.status ?? 'never ran',
+    stdout: result.stdout,
+  };
+}
+
+describe('the Node signal behaviour the absorber relies on (#358)', () => {
+  // Removing a signal's last listener hands it back to the default action:
+  // a signal that lands before the next `on` kills the process. Hence the
+  // absorber adds its own listener before it removes any other.
+  it('kills a process whose only listener was removed', () => {
+    expect(
+      selfSignal(`process.on('SIGINT', heard); process.off('SIGINT', heard);`),
+    ).toEqual({ ending: 'SIGINT', stdout: '' });
+  });
+
+  it('spares a process that still has a listener after one is removed', () => {
+    expect(
+      selfSignal(
+        `const other = () => {}; process.on('SIGINT', other); process.on('SIGINT', heard); process.off('SIGINT', other);`,
+      ),
+    ).toEqual({ ending: 0, stdout: 'heard' });
   });
 });
 

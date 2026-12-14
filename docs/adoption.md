@@ -882,7 +882,21 @@ npx --no-install guardrails-core read <file> [from] [to]
 ```
 
 `fixer-check` re-runs the manifest's checks; the pointer that orders the spawn
-prints its line. `search`, `list` and `read` are read-only:
+prints its line. It also runs the tests covering the files it judges, with the
+repository's own vitest, for at most 75 seconds and 40 test files: a failing
+test fails the check (`tests failing (n):`), and a run with no tests to run
+says why (`tests not run: <why>`) and passes. Tests the import graph cannot
+connect to a change, such as an architecture test that reads the filesystem,
+can be named in `guardrails.config.json`, and every check runs them:
+
+```json
+{ "fixerCheck": { "alwaysRun": ["test/architecture/**/*.test.ts"] } }
+```
+
+The globs are repo-relative, matched against the files git lists, and count
+toward the 40. A glob that matches nothing is ignored.
+
+`search`, `list` and `read` are read-only:
 
 - `search` prints each line that matches an extended regex, with its file and
   line number (`git grep`, untracked files included).
