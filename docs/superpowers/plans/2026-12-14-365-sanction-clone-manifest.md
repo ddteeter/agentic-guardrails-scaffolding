@@ -434,3 +434,81 @@ file>`, gives each directive its own key and its own `reason`. That
 `decision-log.ts` `isDecisionRecord`: its grant is not on origin/main, so it
 is not a live-check case here. Steps 1–5 are tested on the `gate.ts` and
 `hook-io.ts` shapes.
+
+## Decisions taken (developer, 2026-12-14)
+
+Every recommendation was accepted: Q1 (a), with alternatives printed; Q2 the
+bare form, with a follow-up issue tied to #266; Q3 documentation only; Q4 and
+Q5 as recommended, with follow-up issues.
+
+## Deviations
+
+- **"Touches" is span containment, not "starts at".** The live check showed
+  that fallow's next-line marker removes every instance whose span HOLDS the
+  line below it, not only one that starts there (`hook-io.ts`'s two
+  directives each clear the `StrykerRecord` group on their own). The anchor
+  is still the start line, which is always in the span. `alsoHides` and the
+  cross-group rule below use containment.
+- **Overlapping groups are read in order (found by the live check).** fallow
+  reported `gate.ts:157-202` in two groups, against two spans of `run-log.ts`.
+  Deriving each group alone printed the same directive twice, each with a
+  count of 1. Now each later group is derived as if the earlier suggestions
+  were applied:
+  - a group they already leave with at most one bare instance prints
+    "covered: the suggested directive at … above clears this group too. Add
+    nothing for it.";
+  - a file an earlier suggestion also adds to is counted with those
+    directives, and its entry says it replaces the one printed above.
+
+  Tests: two in `clone-sanction.test.ts`, one formatting test.
+
+- **No "inside a string or comment" refusal (step 1).** The plan assumed the
+  auditor ignores a directive inside a template or block comment. It does
+  not: it reads a leading directive on any line, as `sanctions-check` does.
+  So a derived key always exists, and the branch would have been dead code.
+- **Live check: the manifest was built from `fallow dupes`, not from a commit
+  gate.** A commit gate in the scratch tree runs Stryker over `gate.ts`. The
+  manifest holds one `fallow/code-duplication` violation per instance, with
+  `line` = `start_line`, which is what `parseFallowDupesJson` writes. The
+  message text does not matter to `sanction`.
+- **Live check: the `hook-io.ts` raise could not be reproduced on main.**
+  With either of `hook-io.ts`'s two directives removed, fallow reports no
+  clone, because the `RepoConfig` match from #254 no longer exists. With both
+  removed, there is one group (`hook-io.ts:31-93` against
+  `verify/mutation-run.ts:35-60`). The raise is covered by the unit tests on
+  the `hook-io.ts` shape.
+- **Step 4 shape.** Proposals carry `coveredBy`, and grants carry
+  `includesEarlier`. `sanction-proposal.ts` exports `grantTerms`,
+  `suppressionBody`, `closingLines`, `entryLines` and `COST`, rather than the
+  separate helpers. `FALLOW_DUPES_ARGS` is the shared spawn.
+- **Wording.**
+  - The reshaped pointer keeps "restore the original and ask the developer
+    for a sanction" and adds "; `guardrails sanction --from=<manifest>`
+    derives it from the next block’s manifest, not this one."
+  - The gate contract adds one sentence beyond the ask's: "An approval passed
+    along is not one you were given, and a host that refuses the write is
+    right to."
+
+## Live check result (2026-12-14)
+
+The scratch worktree was `gr-365-live`, never committed. In it, `gate.ts`'s
+directive and both of `hook-io.ts`'s were removed, along with their two
+entries. fallow then reported three groups, and `sanction --from` (exit 0)
+printed:
+
+- **`hook-io.ts:31-93` against `mutation-run.ts:35-60`:** suggested, above
+  `hook-io.ts:31` (`export interface HookInput {`), a new entry with no
+  count; alternative, above `mutation-run.ts:35` (`interface StrykerRecord
+{`).
+- **`gate.ts:157-202` against `run-log.ts:77-96`:** suggested, above
+  `gate.ts:157` (`analyzerRungs?: …`), indented by two; "it also hides
+  `gate.ts:157-202`"; alternative, above `run-log.ts:77`.
+- **`gate.ts:157-202` against `run-log.ts:76-92`:** covered by the directive
+  above.
+
+`git status` after the run showed only the removals; the config and source
+were unchanged. Applying exactly what was printed made `gate.ts`
+byte-identical to main and `fallow dupes` empty, with no stale suppression.
+`hook-io.ts` differs from main only by main's second directive (`:33`).
+fallow does not report that directive stale, but it is redundant on current
+main, because the clone it was added for (#254) is gone.
