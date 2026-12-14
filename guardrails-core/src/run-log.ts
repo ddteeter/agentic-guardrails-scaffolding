@@ -91,6 +91,10 @@ interface StrykerPart {
   */
   rescored?: number | undefined;
   /**
+  Timed-out mutants the re-test cap left unexamined, and not killed (#254).
+  */
+  unexamined?: number | undefined;
+  /**
   The re-test's mutating time, alone, at concurrency 1 (#236).
   */
   retestMutatingMs?: number | undefined;
@@ -430,6 +434,7 @@ const STRYKER_COUNTS = [
   'noCoverage',
   'retested',
   'rescored',
+  'unexamined',
   'retestMutatingMs',
   'retestBudgetMs',
   'retestTimedOut',

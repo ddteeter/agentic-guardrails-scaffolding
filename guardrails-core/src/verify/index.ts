@@ -1959,7 +1959,7 @@ async function settleTimeouts(
     path.join(context.repoRoot, STRYKER_REPORT_PATH),
     firstReport,
   );
-  return undefined;
+  return { retested: 0, rescored: 0, unexamined: plan.unexamined.size };
 }
 
 /**
@@ -2004,6 +2004,7 @@ async function retestTimeouts(
   if (count === 0) {
     return undefined;
   }
+  const unexamined = plan.unexamined.size;
   warn(retestAnnouncement(plan, context.limit));
   const reportPath = path.join(repoRoot, STRYKER_REPORT_PATH);
   // Without a readable cache the re-run tests every mutant on the planned
@@ -2028,12 +2029,17 @@ async function retestTimeouts(
         `counted as killed.`,
     );
     await context.writeFile(reportPath, firstReport);
-    return { retested: count, rescored: 0, ...measured };
+    return { retested: count, rescored: 0, unexamined, ...measured };
   }
   const merged = rescore(firstReport, secondReport, plan.keys);
   await context.writeFile(reportPath, merged.report);
   warn(retestOutcome(merged));
-  return { retested: count, rescored: merged.rescored, ...measured };
+  return {
+    retested: count,
+    rescored: merged.rescored,
+    unexamined,
+    ...measured,
+  };
 }
 
 /**

@@ -345,6 +345,7 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
       timeouts: 1,
       retested: 1,
       rescored: 1,
+      unexamined: 0,
     });
   });
 
@@ -466,6 +467,11 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
       }),
     ]);
     expect(mutantsAt(run.files.get(CACHE))).toEqual([['Killed', '7']]);
+    expect(run.records[0]?.stryker).toMatchObject({
+      retested: 0,
+      rescored: 0,
+      unexamined: 1,
+    });
     expect(run.progress).toContain(
       'guardrails: mutationTimeouts.retestLimit is 0, so 1 timed-out ' +
         'mutant is not re-tested alone. 1 is not counted as killed: ' +
@@ -507,6 +513,10 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
         line: 3,
       }),
     ]);
+    expect(run.records[0]?.stryker).toMatchObject({
+      retested: 1,
+      unexamined: 1,
+    });
     const second = run.strykerArgs[1] ?? [];
     expect(second[second.indexOf('--mutate') + 1]).toBe('src/foo.ts:2-2');
   });
