@@ -47,6 +47,15 @@ fix: do not retry the commit to force a run, and do not wait for the lock. Only
 the push rung waits, and it blocks with `gave up waiting for the gate lock` if
 the wait runs out; re-run the push to re-queue, and never use `--no-verify`.
 
+The commit rung in an agent's hook also defers when **the hook runs out of
+time**: its stryker run gets what is left of the hook deadline, and a run (or a
+timeout re-test) that does not finish inside it is stopped, keeps what it
+tested, and is reported as `guardrails/mutation-deferred` with `the hook ran out
+of time`. This is not a mutant and not a fault in your tests. Do not retry the
+commit to force it: git's own pre-commit hook, run from a terminal, has no
+deadline and finishes the run, and the push rung measures it in any case. Do not
+report the work done before that push has passed.
+
 **A `Timeout` that is still in the report is a kill, at every rung.** Stryker
 counts a mutant that hangs as detected, and the gate reports only `Survived`
 and `NoCoverage`. Before it counts one, though, the gate re-tests it: each

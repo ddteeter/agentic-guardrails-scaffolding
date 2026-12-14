@@ -1207,3 +1207,104 @@ describe('runUnderLock times the lock (#176)', () => {
     expect(bare).not.toHaveProperty('timing');
   });
 });
+
+/**
+Every call `exec` sees, with the budget it was given and whether it had one.
+*/
+function noteBudget(exec: Exec) {
+  const seen: { line: string; budget: number | undefined; isKeyed: boolean }[] =
+    [];
+  const wrapped: Exec = (command, args, options) => {
+    seen.push({
+      line: [command, ...args].join(' '),
+      budget: options?.timeoutMs,
+      isKeyed: options !== undefined && 'timeoutMs' in options,
+    });
+    return exec(command, args, options);
+  };
+  return { wrapped, seen };
+}
+
+function budgeted(
+  exec: Exec,
+  rung: 'commit' | 'ci',
+  timeoutMs?: number,
+): Promise<unknown> {
+  return runUnderLock({
+    exec,
+    rung,
+    lock: { path: '/locks/gate.lock', config: lockConfig },
+    command: 'stryker',
+    args: ['run'],
+    cwd: '/repo',
+    progress: ignoreLine,
+    canOpenLock: () => true,
+    clock: atZero,
+    ...(timeoutMs !== undefined && { timeoutMs }),
+  });
+}
+
+describe('runUnderLock stops a run that outlives its budget (#317)', () => {
+  it('gives the locked spawn the budget, and the probe none', async () => {
+    const { wrapped, seen } = noteBudget(lockfMachine({ busy: false }).exec);
+    await budgeted(wrapped, 'commit', 90_500);
+    expect(seen.slice(-2)).toEqual([
+      {
+        line: 'lockf -k -s -t 0 /locks/gate.lock true',
+        budget: undefined,
+        isKeyed: false,
+      },
+      {
+        line: 'lockf -k -s -t 60 /locks/gate.lock stryker run',
+        budget: 90_500,
+        isKeyed: true,
+      },
+    ]);
+  });
+
+  it('cuts the commit wait to the budget, in whole seconds', async () => {
+    const { wrapped, seen } = noteBudget(lockfMachine({ busy: false }).exec);
+    await budgeted(wrapped, 'commit', 30_900);
+    expect(seen.at(-1)?.line).toBe(
+      'lockf -k -s -t 30 /locks/gate.lock stryker run',
+    );
+  });
+
+  it('defers at once on a busy lock when less than a second is left', async () => {
+    const { exec, calls } = lockfMachine({ busy: true });
+    expect(await budgeted(exec, 'commit', 900)).toMatchObject({
+      kind: 'deferred',
+    });
+    expect(calls.some((call) => call.line.includes('stryker'))).toBe(false);
+  });
+
+  it('gives a bare run the budget too', async () => {
+    const { wrapped, seen } = noteBudget(lockfMachine({ busy: false }).exec);
+    await budgeted(wrapped, 'ci', 12_000);
+    expect(seen).toEqual([
+      { line: 'stryker run', budget: 12_000, isKeyed: true },
+    ]);
+  });
+
+  it('gives a run as the holder the budget too', async () => {
+    const { wrapped, seen } = noteBudget(lockfMachine({ busy: true }).exec);
+    await runUnderLock({
+      ...heldOptions(wrapped, '/locks/gate.lock', []),
+      timeoutMs: 7000,
+    });
+    expect(seen).toEqual([
+      {
+        line: 'stryker run --appendPlugins /dist/plugin.mjs',
+        budget: 7000,
+        isKeyed: true,
+      },
+    ]);
+  });
+
+  it('passes no timeout at all with no budget', async () => {
+    const { wrapped, seen } = noteBudget(lockfMachine({ busy: false }).exec);
+    await budgeted(wrapped, 'commit');
+    await budgeted(wrapped, 'ci');
+    expect(seen.some((call) => call.isKeyed)).toBe(false);
+  });
+});

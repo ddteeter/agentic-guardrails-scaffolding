@@ -3695,7 +3695,12 @@ describe('stryker fails open twice (defect 3)', () => {
       expect.stringContaining('mutation.json'),
       expect.stringContaining('stryker-incremental.json'),
     ]);
-    expect(order.indexOf('run')).toBe(order.length - 1);
+    // After the run, only its unsettled-timeouts marker is removed (#317):
+    // the run ended on its own.
+    expect(order.slice(order.indexOf('run'))).toEqual([
+      'run',
+      expect.stringContaining('guardrails-unsettled.json'),
+    ]);
     expect(violations.filter((v) => v.tool === 'stryker')).toEqual([]);
   });
 
@@ -3796,6 +3801,8 @@ describe('stryker fails open twice (defect 3)', () => {
     expect(order.filter((entry) => entry !== 'other')).toEqual([
       'write:stryker-incremental.json',
       'write:stryker-incremental.fingerprint.json',
+      // The timeouts the cache holds as stryker starts (#317).
+      'write:guardrails-unsettled.json',
       'run',
     ]);
     const args = calls.find((call) => call.command === 'stryker')?.args ?? [];

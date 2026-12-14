@@ -41,6 +41,34 @@ export function mutationDeferredViolation(
 }
 
 /**
+How an over-budget deferral's message starts (#317). The commit pointer
+reads it, as `ship` reads `LOCK_TIMEOUT_MARKER`, to say why mutation was
+deferred: the two deferrals share one rule id.
+*/
+export const OVER_BUDGET_MARKER =
+  'mutation testing deferred: the hook ran out of time';
+
+/**
+A changed file a hook gate did NOT finish mutating, because its stryker
+run had to stop before the hook's deadline (#317). A warning, as a busy
+lock's deferral is: a rung with no deadline measures it.
+*/
+export function mutationOverBudgetViolation(file: string): Violation {
+  return {
+    ruleId: MUTATION_DEFERRED_RULE,
+    file,
+    message:
+      `${OVER_BUDGET_MARKER} before stryker finished this file. A rung with ` +
+      `no deadline runs it: git's own pre-commit hook if it runs the gate, ` +
+      `and the push rung in any case. Nothing to do — do not retry to force ` +
+      `it.`,
+    severity: 'warn',
+    fixable: false,
+    tool: 'guardrails',
+  };
+}
+
+/**
 Where a deferred mutation run is picked up again.
 */
 function nextRungAfter(rung: Rung): string {

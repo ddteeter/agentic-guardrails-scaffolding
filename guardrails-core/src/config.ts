@@ -116,9 +116,11 @@ export interface MutationLockConfig {
   pushWaitSeconds: number;
   /**
   How long a locked stryker run that the gate stops -- on a forwarded
-  signal, or at the hook deadline -- gets to write its partial incremental
-  report and exit after its one SIGINT, before its process group is
-  SIGKILLed (`exec.ts`, `stopGroup`).
+  signal, at the hook deadline, or at the end of the commit rung's
+  mutation budget -- gets to write its partial incremental report and exit
+  after its one SIGINT, before its process group is SIGKILLed (`exec.ts`,
+  `stopGroup`). The commit rung's budget ends this long, plus 20 seconds,
+  before the hook deadline (`hook-deadline.ts`, #317).
   */
   stopGraceSeconds: number;
 }
@@ -353,6 +355,11 @@ export interface RepoConfig {
   is the only way to fail closed. Keep it below the hook `timeout` in the
   host wiring (300 in every template guardrails scaffolds); a consumer who
   raises one raises both.
+  
+  It counts from the CLI process's start, and a delegated run inherits the
+  outer one (`GUARDRAILS_HOOK_DEADLINE`) rather than starting its own. At
+  the PreToolUse commit rung, stryker gets what is left of it as a budget
+  (`mutationBudgetEnd`, #317).
   */
   hookDeadlineSeconds: number;
   /**
@@ -364,6 +371,8 @@ export interface RepoConfig {
   of the machine (`GUARDRAILS_GATE_LOCK`), and a per-repo path would split
   the one queue the lock exists for. `stopGraceSeconds` is how long a
   stopped holder gets to save its partial report before it is killed.
+  The commit rung never waits past its mutation budget, whichever is
+  shorter (#317).
   */
   mutationLock: MutationLockConfig;
   /**

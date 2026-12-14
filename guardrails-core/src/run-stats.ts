@@ -62,6 +62,16 @@ interface RungSummary {
   What the runs checked, when any run says (#284).
   */
   checked?: CheckedSummary | undefined;
+  /**
+  Runs the hook's budget stopped, and how many of those at the re-test
+  (#317), when the budget stopped any.
+  */
+  overBudget?: OverBudgetSummary | undefined;
+}
+
+interface OverBudgetSummary {
+  runs: number;
+  atRetest: number;
 }
 
 interface SeedNotTried {
@@ -219,9 +229,22 @@ function lockedRuns(
   };
 }
 
+function overBudgetSummary(
+  mutated: readonly StrykerPart[],
+): OverBudgetSummary | undefined {
+  const stopped = present(mutated.map((stryker) => stryker.overBudget));
+  return stopped.length === 0
+    ? undefined
+    : {
+        runs: stopped.length,
+        atRetest: stopped.filter((where) => where === 'retest').length,
+      };
+}
+
 function rungSummary(rows: readonly GateRow[]): RungSummary {
   const mutated = present(rows.map((row) => row.stryker));
   const cold = mutated.filter((stryker) => !isWarm(stryker));
+  const overBudget = overBudgetSummary(mutated);
   return {
     ...lockedRuns(rows),
     dryRunMs: spreadOf(present(rows.map((row) => row.stryker?.dryRunMs))),
@@ -233,6 +256,7 @@ function rungSummary(rows: readonly GateRow[]): RungSummary {
     timeouts: summarizeTimeouts(mutated),
     work: summarizeWork(rows),
     checked: summarizeChecked(rows),
+    ...(overBudget !== undefined && { overBudget }),
   };
 }
 
@@ -392,9 +416,18 @@ function countsText(counts: Record<string, number>): string {
     .join(', ');
 }
 
+function overBudgetLines(overBudget: OverBudgetSummary | undefined): string[] {
+  return overBudget === undefined
+    ? []
+    : [
+        `  stryker over its hook budget: ${String(overBudget.runs)} run(s) (${String(overBudget.atRetest)} at the re-test)`,
+      ];
+}
+
 function rungText(rung: string, summary: RungSummary): string[] {
   return [
     `${rung}: ${String(summary.runs)} run(s) (${countsText(summary.outcomes)})`,
+    ...overBudgetLines(summary.overBudget),
     ...checkedLines(summary.checked, duration),
     ...spreadText('queued for the lock', summary.queuedMs),
     ...spreadText('held the lock', summary.heldMs),

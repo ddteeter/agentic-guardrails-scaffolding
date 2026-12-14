@@ -62,6 +62,12 @@ re-tests at most `mutationTimeouts.retestLimit` timed-out mutants alone per
 run. Every other one used to count as killed without being checked; now each
 is a `stryker/timeout-unexamined` finding at its line.
 
+**A commit's stryker run fits inside its hook (#317).** At the PreToolUse
+commit rung, stryker gets what is left of the hook deadline, and a run that
+does not finish in it is stopped and deferred with a warning rather than
+letting the host's own timeout wave the commit through. A gate that still runs
+out of time says what it was doing.
+
 ## Behaviour that changed
 
 - **vitest 5 works with the mutation gate on
@@ -508,6 +514,38 @@ from` naming the copy's file as a gained dependency, so a copy replaced
   that checkout's files by their full paths. That is said on every host,
   since a commit pointer can name one there too; only Claude's prompts say
   the Stop gate does.
+- **The hook deadline counts from the CLI's start (#317).** It used to start
+  when the gate began, after the CLI had loaded and read its config. A run
+  the CLI delegates to the repository's own install inherits the outer
+  deadline, less 2 seconds, through `GUARDRAILS_HOOK_DEADLINE`, instead of
+  starting its own full `hookDeadlineSeconds`.
+- **The PreToolUse commit rung gives stryker a budget (#317).** It ends
+  `mutationLock.stopGraceSeconds` plus 20 seconds before the hook deadline.
+  The lock wait is capped to it. A run the budget stops gets its one SIGINT
+  and keeps its partial cache; a timeout re-test it leaves no time for is not
+  started, or is stopped. Either one is reported as
+  `guardrails/mutation-deferred`, a warning whose message starts `mutation
+testing deferred: the hook ran out of time`, and the agent's context
+  says git's own pre-commit hook and the push rung run it. The stop and push
+  rungs and the git hooks are unchanged.
+- **A stopped run's Timeouts are not reused.** Before each stryker run the
+  gate writes `reports/mutation/guardrails-unsettled.json` and removes it
+  when the run ends on its own. A run that finds it drops the incremental
+  cache's Timeouts other than those it lists as settled, so a mutant cut off
+  mid-test is tested again.
+- **A denied commit names where it was.** When the hook deadline gives up on
+  a commit, the reason says `It was <phase> when time ran out.`, e.g.
+  `running eslint`, `auditing the branch diff`, `mutating 3 file(s)` or
+  `re-testing 2 timed-out mutants`, followed by the remedy. The lock-wait
+  wording still wins while the gate is queued for the lock.
+- **The run log has two new outcomes.** `over-budget`: the budget cut
+  stryker short and nothing blocked (a block stays `block`). `abandoned`: the
+  hook deadline gave up on the gate; the row carries `phase` and, unlike a
+  finished row, no project, branch, head or counts. The stryker part gains `budgetMs`
+  and `overBudget` (`run` or `retest`). The log stays at version 1.
+- **`guardrails stats` counts budget stops.** Each rung whose runs the
+  budget stopped prints `stryker over its hook budget: N run(s) (M at the
+re-test)`, and `--json` carries it as `overBudget: {runs, atRetest}`.
 - **For a direct caller of the library:** `toGateConfig(config, dialect)`
   now takes the dialect as a required second argument. `GateOutcome` gains
   `'wait'` and `'defer'`, `StopGateOptions` gains an optional
@@ -540,6 +578,8 @@ from` naming the copy's file as a gained dependency, so a copy replaced
 - The same run tells the Claude fixers what an absolute manifest path
   means. A fixer file left at the old prompt may look for a worktree's
   files in the session root.
+- The same run updates the fast fixer's line on `guardrails/mutation-deferred`
+  to cover a hook that ran out of time.
 - The same run tells every fixer to run its check line last. A fixer file
   left at the old prompt that skips the line on a hand-back holds both gates
   for 5 minutes after its last call.

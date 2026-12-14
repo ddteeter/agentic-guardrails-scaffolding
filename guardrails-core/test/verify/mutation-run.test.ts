@@ -183,6 +183,33 @@ describe('mutationRunRecord', () => {
     });
   });
 
+  it('carries its hook budget, and the part of the run it cut (#317)', () => {
+    const record = mutationRunRecord({
+      files: 1,
+      cache: CACHE,
+      didRun: true,
+      summaryText: '',
+      reportText: REPORT,
+      budget: { budgetMs: 150_000, overBudget: 'retest' },
+    });
+    expect(record.stryker).toMatchObject({
+      budgetMs: 150_000,
+      overBudget: 'retest',
+    });
+  });
+
+  it('says nothing of a budget it was not given (#317)', () => {
+    const record = mutationRunRecord({
+      files: 1,
+      cache: CACHE,
+      didRun: true,
+      summaryText: '',
+      reportText: REPORT,
+    });
+    expect(record.stryker).not.toHaveProperty('budgetMs');
+    expect(record.stryker).not.toHaveProperty('overBudget');
+  });
+
   it('counts the timeouts re-tested alone, and how many were re-scored (#202)', () => {
     const record = mutationRunRecord({
       files: 1,
