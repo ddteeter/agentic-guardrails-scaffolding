@@ -309,3 +309,37 @@ warm })` writes the same kind of cache, with a sidecar that matches the
 4. **The run-log fields.** I recommend `fromCache` plus `retestCap`.
    Without them a cold re-test of 29 under a limit of 10 looks like a bug
    in the log. `guardrails stats` is left alone.
+
+Decided (developer, 2026-12-14): every recommendation above, with a
+follow-up issue for the time bound.
+
+## Deviations
+
+- **Step 1, the warm fixtures.**
+  - In `gate()`, the warm kills sit in a second changed file,
+    `src/warm.ts`, not on lines 20–24 of `src/foo.ts`. That keeps every
+    `mutantsAt` assertion on `src/foo.ts` exact.
+  - The real-filesystem fixture also writes `stryker.conf.json`
+    (`{"testRunner":"vitest"}`). Without a config that reports per-test
+    coverage, `admissible` discards the cache, and the "warm" run was cold.
+    This came out in step 4, when the warm cli-core rows failed.
+  - In the "by rung" describe, the commit case stays cold, so it now also
+    pins that the limit applies at commit however cold the run. Only push
+    and ci are warm.
+- **Step 4.**
+  - A cold re-test of one mutant says "re-testing 1 timed-out mutant …
+    counting it killed: …", without "all".
+  - The seeded-cache case moved to step 6. Its replacement there is a
+    second push over the cache that real stryker wrote, not a seed: that
+    pins the same key match, and needs no seed command.
+  - `orchestrator.test.ts`'s exact run-record assertion (#176) gains
+    `fromCache: 0`, which is the decided new field.
+- **Step 5.** `retestCap` is added in `recordOf`, beside `retested`, from the
+  plan. It is not threaded through the four places that build
+  `RetestCounts`.
+- **Step 6.** The drift case is in the #202 wall-clock describe, over
+  `settle.ts`. Its "warm" half asserts `cache.local: 'kept'` and
+  `fromCache > 0`.
+- **Step 7.** The crushing-mutants copies in `guardrails-core/guidance/` and
+  `docs/guardrails/` are generated from the plugin's `SKILL.md` by
+  `npm run build`. Only the `SKILL.md` was edited by hand.
