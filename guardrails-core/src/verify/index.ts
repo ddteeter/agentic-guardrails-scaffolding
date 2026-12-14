@@ -88,7 +88,11 @@ import {
   importCountDrift,
   toImportCountViolations,
 } from '../swift-pack/import-counts.js';
-import { STAGED_DIFFERS_RULE, type Violation } from '../violation.js';
+import {
+  STAGED_DIFFERS_RULE,
+  type Severity,
+  type Violation,
+} from '../violation.js';
 import { withPackages } from '../workspaces.js';
 import {
   type AnalyzerDecision,
@@ -2194,6 +2198,7 @@ async function runStryker(
     lineRanges,
     cacheExcluded: inScope.filter((file) => !cacheFiles.includes(file)),
     warn,
+    rung,
   });
 }
 
@@ -2214,6 +2219,19 @@ interface StrykerRunContext {
   */
   cacheExcluded: string[];
   warn: (line: string) => void;
+  /**
+  The rung, which decides what an unexamined timeout blocks as.
+  */
+  rung: Rung;
+}
+
+/**
+ * What a `stryker/timeout-unexamined` finding blocks as at `rung` (#254): an
+ * error where the rung measures it again (push, ci), and a warning at commit
+ * and stop, which ask for a measurement they do not take.
+ */
+function unexaminedSeverity(rung: Rung): Severity {
+  return rung === 'push' || rung === 'ci' ? 'error' : 'warn';
 }
 
 /**
@@ -2280,7 +2298,15 @@ async function strykerRunVerdict(
     if (unrun > 0) {
       return [...outOfScope, strykerUnrunMutantsViolation(unrun)];
     }
-    return [...outOfScope, ...parseStrykerJson(report, inScope, lineRanges)];
+    return [
+      ...outOfScope,
+      ...parseStrykerJson(
+        report,
+        inScope,
+        lineRanges,
+        unexaminedSeverity(context.rung),
+      ),
+    ];
   }
   // A kill, checked between outcomes 1 and 2. It sits behind the report because
   // the report is still the better evidence — it is deleted before the run and

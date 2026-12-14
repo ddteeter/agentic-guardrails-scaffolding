@@ -8,13 +8,14 @@
  * Stryker is faked: each call "writes" the next report in `reports` to the
  * report path and the incremental cache, the way stryker writes both.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Exec, ExecResult } from '../../src/exec.js';
+import type { Violation } from '../../src/violation.js';
 import { runCommitGate, runStopGate } from '../../src/gate.js';
 import type { GateConfig } from '../../src/gate-decision.js';
 import {
@@ -790,5 +791,108 @@ describe.each<[string, number | undefined, number]>([
       ...policy,
     });
     expect(strykerRuns()).toBe(runs);
+  });
+});
+
+/**
+The `stryker/timeout-unexamined` findings among `violations`.
+*/
+function unexamined(violations: readonly Violation[]): Violation[] {
+  return violations.filter(
+    (violation) => violation.ruleId === 'stryker/timeout-unexamined',
+  );
+}
+
+/**
+Stryker alone, so a block is the finding's and no other analyzer's.
+*/
+const ONLY_STRYKER = {
+  eslint: 'off',
+  tsc: 'off',
+  knip: 'off',
+  'npm-peers': 'off',
+  'dependency-cruiser': 'off',
+  stryker: 'required',
+  dupes: 'off',
+  complexity: 'off',
+} as const;
+
+/**
+ * A timeout past the limit is a finding at every rung, but it blocks only
+ * where the rung measures it again (#254): push and ci. At commit and stop it
+ * asks for a measurement those rungs do not take, so it is advisory there.
+ */
+describe('a timeout past the limit, by rung (#254)', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'guardrails-unexamined-'));
+    writeTimeoutFixture(root);
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function commitRung(profile: 'commit' | 'push' | 'ci') {
+    const { exec } = timeoutFixtureExec(root);
+    return runCommitGate({
+      repoRoot: root,
+      baseBranch: 'main',
+      exec,
+      config: GATE_CONFIG,
+      resolveBin: (tool) => tool,
+      analyzers: ONLY_STRYKER,
+      profile,
+      changedScope: profile === 'commit' ? 'staged' : 'branch',
+      mutationTimeoutRetestLimit: 0,
+    });
+  }
+
+  it('is a warning that does not block at the commit rung', async () => {
+    const result = await commitRung('commit');
+    expect(unexamined(result.violations)).toEqual([
+      expect.objectContaining({
+        file: 'src/loop.ts',
+        line: 1,
+        severity: 'warn',
+      }),
+    ]);
+    expect(result.blocked).toBe(false);
+  });
+
+  it.each(['push', 'ci'] as const)(
+    'is an error that blocks, and is in the manifest, at the %s rung',
+    async (profile) => {
+      const result = await commitRung(profile);
+      expect(unexamined(result.violations)).toEqual([
+        expect.objectContaining({ line: 1, severity: 'error' }),
+      ]);
+      expect(result.blocked).toBe(true);
+      const manifest = readFileSync(
+        path.join(root, result.delegation?.manifestPath ?? ''),
+        'utf8',
+      );
+      expect(manifest).toContain('stryker/timeout-unexamined');
+    },
+  );
+
+  it('is an advisory, not a block, at the stop rung', async () => {
+    const { exec } = timeoutFixtureExec(root);
+    const result = await runStopGate({
+      repoRoot: root,
+      sessionId: 'sid',
+      baseBranch: 'main',
+      exec,
+      config: GATE_CONFIG,
+      resolveBin: (tool) => tool,
+      analyzers: ONLY_STRYKER,
+      analyzerRungs: { stryker: 'stop' },
+      mutationTimeoutRetestLimit: 0,
+    });
+    expect(unexamined(result.advisories)).toEqual([
+      expect.objectContaining({ line: 1, severity: 'warn' }),
+    ]);
+    expect(result.decision.block).toBe(false);
   });
 });
