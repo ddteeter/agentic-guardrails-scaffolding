@@ -168,3 +168,13 @@ when its tests pass and `npx --no-install guardrails-core verify` is green.
   made the duplication detector match its optional-field chain with
   `isFixerLease`'s. Both now call `isAbsentOr` in `is-record.ts`, the module
   both already import, where `isRecord` was shared for the same reason.
+- **Run A releases on the 7th Stop, not the 8th.** At the defaults the
+  Stops go: attempt 1, two re-issues, attempts 2 and 3, the escalation
+  (attempt 4), then the release. That is today's 5 plus the cap of 2.
+- **The "why it is sound" comment sits on `isFixerSeenSinceBlock`.** The
+  code has no #347 probe note to put it beside.
+- **One more `gate.test.ts` fixture moved, with its assertion unchanged.**
+  The decision-29 case "gates as today on a lease of another session" held a
+  working lease on the very file the block names. That is now a `defer`. The
+  lease now names a file of its own, so the case still tests what it is for:
+  another session's fixer does not make this Stop stand down.
