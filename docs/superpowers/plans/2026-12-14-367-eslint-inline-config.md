@@ -222,3 +222,35 @@ Draft `unreleased.md` bullet:
    mechanism being dogfooded. The option would also block any future
    developer-approved `eslint-disable` grant here. The skill advice in step 6
    covers consumers.
+
+## Resolution
+
+The developer approved every recommendation (2026-12-14). Question 4 is its
+own issue, filed by the coordinator, and does not block this release.
+
+## Deviations
+
+- **Step 3: guardrails-core declares `eslint` as a devDependency.** The live
+  guard imports `eslint`, and knip reports an optional peer referenced from
+  code (`optionalPeerDependencies`). The fixer proposed an
+  `ignoreDependencies` entry in `knip.json`. A devDependency states the real
+  relation instead: the test needs eslint installed, the package does not.
+  The peer entry is unchanged. Fallow needed no change.
+- **Step 3: the guard has explicit expectations per row, not an "iff".** The
+  severity-only row (flagged, not weakened) and the next-line row (weakened,
+  not flagged) are deliberate disagreements, so each row states both
+  halves and both are checked.
+- **Step 6: no `plan.md` roadmap entry.** The next-line gap is its own issue.
+- **Step 6: the build copies the skill.** `npm run build` regenerates
+  `guardrails-core/guidance/adopting-guardrails.md` and
+  `docs/guardrails/adopting-guardrails.md` from `SKILL.md`, so both are
+  committed with it.
+- **Finding (dogfooding): the fixer could not run its own check line.** On
+  step 3's commit block, the fixer was spawned from a session whose root is
+  the main checkout, while the manifest was in this worktree. The fixer's
+  capability lock denied `fixer-check <absolute manifest path>` and allowed
+  only `search`/`list`/`read`. So the lease never read as reported, and the
+  next commit got the "still working" pointer. A retry with no new fixer
+  tool call went through (decision 29's once-per-sighting wait). The fixer
+  was also scope-locked out of the fix, which was correct: it was in
+  `package.json`/`knip.json`, outside the manifest's file.
