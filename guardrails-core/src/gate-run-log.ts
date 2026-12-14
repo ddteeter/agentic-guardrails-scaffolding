@@ -187,6 +187,30 @@ export async function projectName(
 }
 
 /**
+What every gate row opens with, finished or abandoned (#317): its finish is
+read from `clock` now.
+*/
+function gateRowHead(
+  gate: Pick<PendingGate, 'rung' | 'repoRoot' | 'start'>,
+  environment: Readonly<Record<string, string | undefined>>,
+  clock: RunClock,
+): Pick<
+  GateRow,
+  'v' | 'kind' | 'rung' | 'repo' | 'ship' | 'startedAt' | 'finishedAt'
+> {
+  const ship = environment.GUARDRAILS_SHIP_ID;
+  return {
+    v: 1,
+    kind: 'gate',
+    rung: gate.rung,
+    repo: path.basename(gate.repoRoot),
+    ship: ship === '' ? undefined : ship,
+    startedAt: gate.start.startedAt,
+    finishedAt: clock.now().toISOString(),
+  };
+}
+
+/**
 Append this gate's row: every gate has one, when there is a lock to log beside.
 */
 export async function logGateRun(input: GateRunInput): Promise<void> {
@@ -195,17 +219,12 @@ export async function logGateRun(input: GateRunInput): Promise<void> {
     return;
   }
   const clock = input.clock ?? SYSTEM_CLOCK;
-  const ship = input.environment.GUARDRAILS_SHIP_ID;
+  const project = await projectName(input.exec, input.repoRoot);
+  const branch = await branchOf(input.exec, input.repoRoot);
   const row: GateRow = {
-    v: 1,
-    kind: 'gate',
-    rung: input.rung,
-    repo: path.basename(input.repoRoot),
-    project: await projectName(input.exec, input.repoRoot),
-    branch: await branchOf(input.exec, input.repoRoot),
-    ship: ship === '' ? undefined : ship,
-    startedAt: input.start.startedAt,
-    finishedAt: clock.now().toISOString(),
+    ...gateRowHead(input, input.environment, clock),
+    project,
+    branch,
     outcome: outcomeOf(mutationRun, input.isBlocked),
     ...(mutationRun?.lock !== undefined && { lock: mutationRun.lock }),
     ...(mutationRun !== undefined && { stryker: mutationRun.stryker }),
@@ -278,15 +297,8 @@ export function logAbandonedGate(input: {
     return;
   }
   const clock = input.clock ?? SYSTEM_CLOCK;
-  const ship = input.environment.GUARDRAILS_SHIP_ID;
   const row: GateRow = {
-    v: 1,
-    kind: 'gate',
-    rung: gate.rung,
-    repo: path.basename(gate.repoRoot),
-    ship: ship === '' ? undefined : ship,
-    startedAt: gate.start.startedAt,
-    finishedAt: clock.now().toISOString(),
+    ...gateRowHead(gate, input.environment, clock),
     outcome: 'abandoned',
     phase: input.phase,
     machine: machineSpan(clock, gate.start, 'default'),
