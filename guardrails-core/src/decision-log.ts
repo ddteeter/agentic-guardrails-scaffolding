@@ -22,7 +22,7 @@
  */
 
 import type { GateLogEntry, GateOutcome } from './gate-decision.js';
-import { isRecord } from './is-record.js';
+import { isAbsentOr, isRecord } from './is-record.js';
 import { sortedTotals } from './tally.js';
 
 // Typed `ReadonlySet<unknown>` rather than `ReadonlySet<GateOutcome>`: the
@@ -34,6 +34,7 @@ import { sortedTotals } from './tally.js';
 // "redundant guard the COMPILER wanted" family.
 const OUTCOMES: ReadonlySet<unknown> = new Set<GateOutcome>([
   'clean',
+  'defer',
   'delegate',
   'escalate',
   'release',
@@ -97,15 +98,16 @@ export function isDecisionRecord(value: unknown): value is DecisionRecord {
     typeof value.rung === 'string' &&
     typeof value.session === 'string' &&
     OUTCOMES.has(value.outcome) &&
-    (value.fixer === undefined || typeof value.fixer === 'string') &&
+    isAbsentOr(value.fixer, 'string') &&
     typeof value.attempt === 'number' &&
     typeof value.violations === 'number' &&
     isNumberRecord(value.rules) &&
     typeof value.introduced === 'number' &&
     typeof value.resolved === 'number' &&
     typeof value.stalled === 'boolean' &&
-    (value.cached === undefined || typeof value.cached === 'boolean') &&
-    (value.waiting === undefined || typeof value.waiting === 'number')
+    isAbsentOr(value.cached, 'boolean') &&
+    isAbsentOr(value.waiting, 'number') &&
+    isAbsentOr(value.reissued, 'boolean')
   );
 }
 
@@ -118,6 +120,12 @@ interface RungSummary {
   rung: string;
   total: number;
   clean: number;
+  /**
+   * Blocks that told the agent to wait for another rung's fixer in the same
+   * files (#348). No fixer was handed anything, so none is a block the
+   * delegation share counts.
+   */
+  defer: number;
   delegate: number;
   escalate: number;
   release: number;
@@ -177,6 +185,7 @@ function emptyRung(rung: string): RungSummary {
     rung,
     total: 0,
     clean: 0,
+    defer: 0,
     delegate: 0,
     escalate: 0,
     release: 0,
@@ -292,8 +301,23 @@ function rungLines(rung: RungSummary): string[] {
       `(manifest unchanged since the previous block)`,
     `  clean               ${rung.clean}  (released ${rung.release})`,
     ...sequencedLines(rung),
+    ...deferLines(rung),
     ...waitLines(rung),
   ];
+}
+
+/**
+ * The blocks a rung deferred to another rung's fixer (#348). Nothing for a
+ * rung that never deferred, so a log without them reads as it did.
+ */
+function deferLines(rung: RungSummary): string[] {
+  return rung.defer === 0
+    ? []
+    : [
+        `  deferred            ${rung.defer}  (blocks that told the agent ` +
+          `to wait for another rung's fixer in the same files, and charged ` +
+          `no attempt)`,
+      ];
 }
 
 /**

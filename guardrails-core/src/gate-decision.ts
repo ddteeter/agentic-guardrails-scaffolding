@@ -91,15 +91,26 @@ export interface GateInput {
    * handed back. Absent when none is open.
    */
   structuralLoop?: StructuralLoop | undefined;
+  /**
+   * Whether a fixer has made a tool call since the last block (#348), or
+   * `undefined` where the host cannot say. Set only when Claude Code sent a
+   * `background_tasks` list: see `isFixerSeenSinceBlock` in `gate.ts`.
+   *
+   * `false` on a retry means the pointer was never acted on, so the block
+   * re-issues it rather than charging an attempt no fixer spent.
+   */
+  isFixerSeen?: boolean | undefined;
 }
 
 /**
  * What a gate firing did. `wait` is the Stop rung standing down for a fixer
  * of the session still in flight, or saying once that the fixer a commit
  * waited on has finished (decision 29): nothing was verified either way.
+ * `defer` blocks and tells the agent to wait for another rung's fixer in the
+ * same files (#76), naming none to spawn, so it charges no attempt (#348).
  */
 export type GateOutcome =
-  'clean' | 'delegate' | 'escalate' | 'release' | 'wait';
+  'clean' | 'defer' | 'delegate' | 'escalate' | 'release' | 'wait';
 
 /**
  * The facts one gate decision produces that are worth keeping, as one row of
@@ -118,8 +129,9 @@ export interface GateLogEntry {
   */
   fixer?: string | undefined;
   /**
-   * The attempt this firing charged. Zero on a clean turn, which charges none;
-   * the session's standing count on a release, which is past the ladder.
+   * The attempt this firing charged. Zero on a clean turn and on a defer,
+   * which charge none; the session's standing count on a release, which is
+   * past the ladder, and on a re-issue (#348), which charges none.
    */
   attempt: number;
   violations: number;
@@ -149,6 +161,12 @@ export interface GateLogEntry {
    * that held some back, so a row written before it existed reads the same.
    */
   waiting?: number;
+  /**
+   * The block re-issued the spawn pointer, uncharged, because no fixer ran
+   * since the last one (#348). Present only on such a block, so a row
+   * written before it existed reads the same.
+   */
+  reissued?: boolean;
 }
 
 export interface GateDecision {
@@ -214,6 +232,31 @@ function unchangedPointer(
     `changed nothing should you spawn a fresh ${fixerAgent} against that path.`
   );
 }
+
+/**
+ * The spawn pointer again, for a block where no fixer has run since the last
+ * one (#348). It says so rather than "still running": the host listed no
+ * fixer in flight and none was seen making a call, so there is nothing to
+ * wait for.
+ */
+function reissuedPointer(
+  count: number,
+  manifestPath: string,
+  fixerAgent: string,
+): string {
+  return (
+    `No ${fixerAgent} has run since the last block. ` +
+    tersePointer(count, manifestPath, fixerAgent)
+  );
+}
+
+/**
+ * How many blocks one fix loop may leave uncharged (#348): a re-issue where
+ * no fixer ran, or a deferral to another rung's fixer. Past it the block is
+ * charged, so a session that never spawns, or a lease that never clears,
+ * still walks the ladder to escalation.
+ */
+const MAX_UNCHARGED_BLOCKS = 2;
 
 /**
  * How many attempts one fix loop may forgive before a regression starts costing
@@ -373,6 +416,10 @@ interface DelegatePointerInput {
   A fixer from another manifest already holds some of these files.
   */
   overlap: LeaseOverlap | undefined;
+  /**
+  No fixer has run since the last block (#348).
+  */
+  isNoFixerRun: boolean;
 }
 
 /**
@@ -392,6 +439,12 @@ function delegatePointer(input: DelegatePointerInput): string {
   const { violations, manifestPath, fixerAgent, overlap, regression } = input;
   if (overlap !== undefined) {
     return leasedPointer(violations, manifestPath, overlap);
+  }
+  if (input.isNoFixerRun) {
+    return (
+      reissuedPointer(violations.length, manifestPath, fixerAgent) +
+      fixerCheckNote(input.checkPath)
+    );
   }
   if (input.isStalled) {
     return unchangedPointer(violations.length, manifestPath, fixerAgent);
@@ -620,6 +673,10 @@ interface LogEntryInput {
   How many findings were held back behind a structural one (#287).
   */
   waiting?: number;
+  /**
+  The block re-issued the pointer uncharged (#348).
+  */
+  reissued?: boolean;
 }
 
 /**
@@ -639,7 +696,11 @@ function logEntry(input: LogEntryInput): GateLogEntry {
     stalled: input.stalled ?? false,
   };
   const waiting = input.waiting ?? 0;
-  return waiting > 0 ? { ...entry, waiting } : entry;
+  return {
+    ...entry,
+    ...(waiting > 0 && { waiting }),
+    ...(input.reissued === true && { reissued: true }),
+  };
 }
 
 /**
@@ -991,14 +1052,88 @@ export function decideGate(input: GateInput): GateDecision {
   return ladderDecision(input, ladderRoute(input, plan));
 }
 
+/**
+ * The attempt a charged block spends: forgiven, rather than charged, when the
+ * last fixer only broke things (#81), up to `MAX_FORGIVEN_ATTEMPTS`.
+ */
+function chargeAttempt(
+  session: SessionState,
+  regression: ViolationDelta | undefined,
+): SessionState {
+  const isForgiven =
+    regression !== undefined &&
+    (session.forgivenAttempts ?? 0) < MAX_FORGIVEN_ATTEMPTS;
+  return isForgiven ? forgiveAttempt(session) : incrementAttempt(session);
+}
+
+/**
+ * How a block on the ladder is charged (#348). A `defer` and a `reissue`
+ * spend one of the loop's `MAX_UNCHARGED_BLOCKS` instead of an attempt.
+ */
+type LadderCharge =
+  | { ledger: SessionState; kind: 'charged' | 'reissue' }
+  | { ledger: SessionState; kind: 'defer'; overlap: LeaseOverlap };
+
+/**
+ * Charge one block (#348). Under the cap: a block where no fixer has run is
+ * not due an attempt, and is a deferral when another rung's fixer holds the
+ * files and a re-issue otherwise; a due attempt that would spend the ladder
+ * is charged, so it escalates, and is otherwise a deferral when the files
+ * are held. Past the cap every block is charged.
+ */
+function chargeBlock(
+  input: GateInput,
+  tallied: SessionState,
+  regression: ViolationDelta | undefined,
+  isNoFixerRun: boolean,
+): LadderCharge {
+  const unchargedBlocks = tallied.unchargedBlocks ?? 0;
+  const charged = chargeAttempt(tallied, regression);
+  if (unchargedBlocks >= MAX_UNCHARGED_BLOCKS) {
+    return { ledger: charged, kind: 'charged' };
+  }
+  const uncharged = { ...tallied, unchargedBlocks: unchargedBlocks + 1 };
+  const overlap = input.leaseOverlap;
+  if (
+    overlap !== undefined &&
+    (isNoFixerRun || charged.attempts <= input.config.maxAttempts)
+  ) {
+    return { ledger: uncharged, kind: 'defer', overlap };
+  }
+  return isNoFixerRun
+    ? { ledger: uncharged, kind: 'reissue' }
+    : { ledger: charged, kind: 'charged' };
+}
+
+/**
+What every exit of the ladder is built from, once the block is charged.
+*/
+interface LadderStep {
+  input: GateInput;
+  route: LadderRoute;
+  /**
+  The block re-issues the pointer uncharged (#348).
+  */
+  isReissue: boolean;
+  attempt: number;
+  /**
+  The charged session, with any correction marked.
+  */
+  corrected: SessionState;
+  nextRecurrence: RecurrenceCounts;
+  additionalContext: string | undefined;
+  delta: ViolationDelta | undefined;
+  regression: ViolationDelta | undefined;
+  /**
+  The manifest is identical to the previous block's, on a retry.
+  */
+  isStalled: boolean;
+  isNoFixerRun: boolean;
+  fixerAgent: string;
+}
+
 function ladderDecision(input: GateInput, route: LadderRoute): GateDecision {
-  const {
-    recurrence,
-    manifestPath,
-    config,
-    isRetry = false,
-    leaseOverlap,
-  } = input;
+  const { recurrence, config, isRetry = false } = input;
   const { violations, session } = route;
 
   // A later user turn gets a fresh bounded attempt rather than permanently
@@ -1012,88 +1147,152 @@ function ladderDecision(input: GateInput, route: LadderRoute): GateDecision {
     ? activeSession
     : recordViolations(activeSession, input.violations);
 
+  // The pointer the last block gave was never acted on (#348): the host
+  // listed no fixer in flight, and none has made a call since that block.
+  const isNoFixerRun = input.isFixerSeen === false && session.attempts > 0;
   // What the PREVIOUS attempt did, not merely that it changed something (#81).
   // Absent on a first block, and on a session written before the identities
   // were persisted — in both cases there is nothing to have regressed from.
+  // Nor is there where no fixer ran: what changed was not a fixer's doing.
   const delta = attemptDelta(session, violations, isRetry);
-  const regression = isNetDamage(delta) ? delta : undefined;
-  // A fixer that only broke things has not shown the violation is hard, so the
-  // attempt is not charged — up to `MAX_FORGIVEN_ATTEMPTS`, which is what keeps
-  // the ladder finite when the damage is different every time.
-  const isForgiven =
-    regression !== undefined &&
-    (tallied.forgivenAttempts ?? 0) < MAX_FORGIVEN_ATTEMPTS;
-  const bumped = isForgiven
-    ? forgiveAttempt(tallied)
-    : incrementAttempt(tallied);
-  const attempt = bumped.attempts;
+  const regression = !isNoFixerRun && isNetDamage(delta) ? delta : undefined;
+  const charge = chargeBlock(input, tallied, regression, isNoFixerRun);
+  const { ledger } = charge;
+  const attempt = ledger.attempts;
 
-  const crossed = newlyCrossed(bumped, config.recurThreshold);
-  const corrected = markCorrected(bumped, crossed);
+  const crossed = newlyCrossed(ledger, config.recurThreshold);
+  const corrected = markCorrected(ledger, crossed);
   const nextRecurrence = bumpRecurrence(recurrence, crossed);
   const graduation = graduationCandidates(
     nextRecurrence,
     config.graduationThreshold,
   );
-  const additionalContext = buildContext(crossed, corrected, graduation);
-
-  // Identical manifest on a retry means no fixer edit has landed yet. Read by
-  // BOTH exits below: `unchangedPointer` on the delegate path, and the
-  // in-flight caveat on the escalate path. See `unchangedPointer` and
-  // `escalationPointer`.
-  const digest = violationDigest(violations);
-  const isStalled = isRetry && session.lastViolationDigest === digest;
-
-  if (attempt > config.maxAttempts && route.isStructural) {
-    return withOptional(
-      handBackDecision(input, {
-        entries: violations,
-        held: route.waiting,
-        session: corrected,
-        nextRecurrence,
-        attempt,
-        stalled: isStalled,
-        delta,
-      }),
-      { additionalContext },
-    );
-  }
 
   const isLoose = violations.some((violation) => config.isLoose?.(violation));
   // A regression routes to the thorough tier immediately, whatever the attempt
-  // or the rule class: the fast tier has already damaged this tree once.
+  // or the rule class: the fast tier has already damaged this tree once. A
+  // re-issue charges nothing, so it names the tier its standing attempt
+  // reached.
   const fixerAgent =
     route.fixerAgent ??
     (isLoose || regression !== undefined || attempt >= config.maxAttempts
       ? config.thoroughFixer
       : config.fastFixer);
 
+  const step: LadderStep = {
+    input,
+    route,
+    isReissue: charge.kind === 'reissue',
+    attempt,
+    corrected,
+    nextRecurrence,
+    additionalContext: buildContext(crossed, corrected, graduation),
+    delta,
+    regression,
+    // Identical manifest on a retry means no fixer edit has landed yet. Read
+    // by the delegate path (`unchangedPointer`) and the escalate path (the
+    // in-flight caveat). See `unchangedPointer` and `escalationPointer`.
+    isStalled:
+      isRetry && session.lastViolationDigest === violationDigest(violations),
+    isNoFixerRun,
+    fixerAgent,
+  };
   if (attempt > config.maxAttempts) {
+    return spentLadderDecision(step);
+  }
+  return charge.kind === 'defer'
+    ? deferDecision(step, charge.overlap)
+    : delegateDecision(step);
+}
+
+/**
+ * The ladder is spent: structural findings go back to the main agent, and
+ * anything else escalates to it.
+ */
+function spentLadderDecision(step: LadderStep): GateDecision {
+  const { input, route, attempt, corrected, delta, isStalled } = step;
+  const { violations } = route;
+  if (route.isStructural) {
     return withOptional(
-      {
-        outcome: 'escalate',
-        block: true,
-        message: escalationPointer({
-          violations,
-          manifestPath,
-          inFlightFixer: isStalled ? fixerAgent : undefined,
-          overlap: leaseOverlap,
-        }),
-        nextSession: { ...resetAttempts(corrected), escalated: true },
-        nextRecurrence,
-        nextStructuralLoop: route.nextStructuralLoop,
-        log: logEntry({
-          outcome: 'escalate',
-          violations,
-          attempt,
-          delta,
-          stalled: isStalled,
-        }),
-      },
-      { additionalContext },
+      handBackDecision(input, {
+        entries: violations,
+        held: route.waiting,
+        session: corrected,
+        nextRecurrence: step.nextRecurrence,
+        attempt,
+        stalled: isStalled,
+        delta,
+      }),
+      { additionalContext: step.additionalContext },
     );
   }
+  // Only a fixer that may have run can still be running (#348).
+  const isInFlight = isStalled && input.isFixerSeen !== false;
+  return withOptional(
+    {
+      outcome: 'escalate',
+      block: true,
+      message: escalationPointer({
+        violations,
+        manifestPath: input.manifestPath,
+        inFlightFixer: isInFlight ? step.fixerAgent : undefined,
+        overlap: input.leaseOverlap,
+      }),
+      nextSession: { ...resetAttempts(corrected), escalated: true },
+      nextRecurrence: step.nextRecurrence,
+      nextStructuralLoop: route.nextStructuralLoop,
+      log: logEntry({
+        outcome: 'escalate',
+        violations,
+        attempt,
+        delta,
+        stalled: isStalled,
+      }),
+    },
+    { additionalContext: step.additionalContext },
+  );
+}
 
+/**
+ * Another rung's fixer holds these files, so the agent is told to wait for it
+ * and to spawn nothing (#76). Nothing was handed to a fixer, so no attempt is
+ * charged and the previous manifest stays the one a retry compares against
+ * (#348). The fixer named is the one holding the files.
+ */
+function deferDecision(step: LadderStep, overlap: LeaseOverlap): GateDecision {
+  const { input, route } = step;
+  const { violations } = route;
+  const holder = overlap.fixerAgent;
+  return withOptional(
+    {
+      outcome: 'defer',
+      block: true,
+      message:
+        leasedPointer(violations, input.manifestPath, overlap) + route.note,
+      nextSession: step.corrected,
+      nextRecurrence: step.nextRecurrence,
+      nextStructuralLoop: route.nextStructuralLoop,
+      log: logEntry({
+        outcome: 'defer',
+        violations,
+        attempt: 0,
+        fixer: holder,
+        delta: step.delta,
+        stalled: step.isStalled,
+        waiting: route.waiting,
+      }),
+    },
+    { additionalContext: step.additionalContext, fixerAgent: holder },
+  );
+}
+
+/**
+ * A fixer is named: charged as an attempt, or re-issued uncharged where no
+ * fixer ran since the last block (#348).
+ */
+function delegateDecision(step: LadderStep): GateDecision {
+  const { input, route, fixerAgent } = step;
+  const { violations } = route;
   return withOptional(
     {
       outcome: 'delegate',
@@ -1101,30 +1300,32 @@ function ladderDecision(input: GateInput, route: LadderRoute): GateDecision {
       message:
         delegatePointer({
           violations,
-          manifestPath,
+          manifestPath: input.manifestPath,
           checkPath: checkLinePath(input, route),
           fixerAgent,
-          isStalled,
-          regression,
-          overlap: leaseOverlap,
+          isStalled: step.isStalled,
+          regression: step.regression,
+          overlap: input.leaseOverlap,
+          isNoFixerRun: step.isNoFixerRun,
         }) + route.note,
       nextSession: {
-        ...corrected,
-        lastViolationDigest: digest,
+        ...step.corrected,
+        lastViolationDigest: violationDigest(violations),
         lastViolationKeys: violationKeys(violations),
       },
-      nextRecurrence,
+      nextRecurrence: step.nextRecurrence,
       nextStructuralLoop: route.nextStructuralLoop,
       log: logEntry({
         outcome: 'delegate',
         violations,
-        attempt,
+        attempt: step.attempt,
         fixer: fixerAgent,
-        delta,
-        stalled: isStalled,
+        delta: step.delta,
+        stalled: step.isStalled,
         waiting: route.waiting,
+        reissued: step.isReissue,
       }),
     },
-    { additionalContext, fixerAgent },
+    { additionalContext: step.additionalContext, fixerAgent },
   );
 }

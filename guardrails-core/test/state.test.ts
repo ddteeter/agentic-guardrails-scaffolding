@@ -56,6 +56,7 @@ describe('createSession', () => {
       attempts: 0,
       escalated: false,
       forgivenAttempts: 0,
+      unchargedBlocks: 0,
       ruleCounts: {},
       corrected: [],
     });
@@ -310,6 +311,13 @@ describe('forgiveAttempt', () => {
     // whenever the count is already truthy -- from 0 both read the same.
     const forgiven = forgiveAttempt(forgiveAttempt(createSession()));
     expect(forgiven.forgivenAttempts).toBe(2);
+  });
+});
+
+describe('unchargedBlocks (#348)', () => {
+  it('is cleared by resetAttempts, so each fix loop gets its own allowance', () => {
+    const session = { ...createSession(), attempts: 2, unchargedBlocks: 2 };
+    expect(resetAttempts(session).unchargedBlocks).toBe(0);
   });
 });
 

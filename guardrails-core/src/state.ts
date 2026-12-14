@@ -6,7 +6,7 @@
  * layer (see `./state-store.js`). The gate composes them.
  */
 
-import { isRecord } from './is-record.js';
+import { isAbsentOr, isRecord } from './is-record.js';
 import { recurrenceKey, type Violation } from './violation.js';
 
 /**
@@ -77,6 +77,16 @@ export interface SessionState {
    * allowance.
    */
   forgivenAttempts?: number;
+  /**
+   * How many blocks in the current fix loop were not charged an attempt
+   * (#348): a re-issued pointer where no fixer ran since the last block, or a
+   * deferral to another rung's fixer.
+   *
+   * Bounded for the reason `forgivenAttempts` is: an uncharged block with no
+   * ceiling is a session that never spawns, or a lease that never clears,
+   * blocking forever without reaching escalation. Cleared by `resetAttempts`.
+   */
+  unchargedBlocks?: number;
 }
 
 /**
@@ -89,6 +99,7 @@ export function createSession(): SessionState {
     attempts: 0,
     escalated: false,
     forgivenAttempts: 0,
+    unchargedBlocks: 0,
     ruleCounts: {},
     corrected: [],
   };
@@ -239,7 +250,7 @@ export function incrementAttempt(state: SessionState): SessionState {
 }
 
 export function resetAttempts(state: SessionState): SessionState {
-  return { ...state, attempts: 0, forgivenAttempts: 0 };
+  return { ...state, attempts: 0, forgivenAttempts: 0, unchargedBlocks: 0 };
 }
 
 /**
@@ -478,9 +489,9 @@ export function isFixerLease(value: unknown): value is FixerLease {
     isStringArray(value.files) &&
     typeof value.grantedAt === 'number' &&
     typeof value.deferrals === 'number' &&
-    (value.lastSeenAt === undefined || typeof value.lastSeenAt === 'number') &&
-    (value.isReported === undefined || typeof value.isReported === 'boolean') &&
-    (value.waitedAt === undefined || typeof value.waitedAt === 'number')
+    isAbsentOr(value.lastSeenAt, 'number') &&
+    isAbsentOr(value.isReported, 'boolean') &&
+    isAbsentOr(value.waitedAt, 'number')
   );
 }
 
