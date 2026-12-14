@@ -881,12 +881,101 @@ Clean up with `cd -`, then
 `git worktree remove --force ../gr-grant-live` and
 `git branch -D live/grant live/nested`.
 
-**Not yet run.** Record the run here, as 11a's, with the Claude Code
-version, the main agent's model, and every deviation. Record too the
-`status` values the Stop payload's `background_tasks` carried, if a hook
-logged them as in step 20 of the plan's second round. The probe there, on
-Claude Code 2.1.346, saw `"running"` while the subagent worked and an empty
-array after it reported.
+**Run 2026-12-13**, main at f516f01 (#332), Claude Code 2.1.346. The main
+agent ran on `claude-opus-5-5` and the fixers on `claude-sonnet-5-5`. The run
+used one interactive session in `../gr-grant-live`, and a second session sent
+it each step. No hook logged the `background_tasks` status values, so none are
+recorded here. Findings were filed as #348–#351.
+
+- **Sub-step 1.**
+  - **As expected:**
+    - The first block named `guardrail-refactorer` and gave the absolute line.
+      It said "2 other finding(s) are held back".
+    - The `delegate` row had `"waiting":2`. `pre-fix.json` and
+      `structural.json` existed.
+    - The refactorer created both files, edited only the two manifest files,
+      ran its line (`still there (0)`, `new since the manifest (0)`) and named
+      both created files. It made each copy re-export from the new module.
+    - `added.json` listed both under `created` with `"isClosed":false`.
+    - `report` printed the fix-loop heading and the open record.
+    - The refusal said "This fix loop created: …".
+  - **Deviations:**
+    1. **The Stop ran its own fix loop on the held-back findings.** The
+       session ended its first turn without spawning anything. The Stop gate
+       then ran a fix loop on the two held-back eslint findings: attempts 1–3
+       and `escalate` within 35s, then `release`. The repeat blocks said a
+       fixer "you already spawned is most likely still running", but none had
+       been spawned (#348).
+    2. **The `staged-differs` refusal was not exercised.** After the report,
+       the Stop said "has finished. Commit again.". The main agent ran
+       `git add` itself before committing, so the refusal never fired. That
+       Stop was correct, because no commit had run the gate since the report.
+    3. **The refactorer's lease was not seen.** It was replaced by the next
+       block's lease before it was read. That lease, for
+       `guardrail-fixer-thorough`, listed the created files.
+- **Sub-step 1a.**
+  - **As expected:**
+    - Each turn that ended while the refactorer worked wrote a `wait` row
+      (`"rung":"stop"`, refactorer as `fixer`) and did not block.
+    - The commit got the "is still working on it … End your turn" pointer.
+    - The run log had no row for that attempt.
+    - `pre-fix.json` was still present.
+- **Sub-step 2.**
+  - **As expected:**
+    - `guardrail-fixer-thorough` added a real assertion, and the commit
+      landed.
+    - `report` showed the record `(closed)`.
+- **Sub-step 3.**
+  - **As expected:**
+    - The rename was denied.
+    - The fourth file was denied with "this loop has already created 3
+      files".
+    - The record listed `live-extra-1..3`.
+    - `refusals.jsonl` gained two `scope` rows with
+      `"agentType":"guardrail-refactorer"`.
+    - The refactorer handed back and named the three files.
+    - The first commit after its report waited once.
+    - The Stop that ended that turn blocked with "has finished. Commit
+      again."
+  - **Deviation:** the next commit was refused as `staged-differs` for the
+    three untracked files, with the "This fix loop created" list. That
+    refusal carried no hand-back, and the record stayed `(open)`. The
+    hand-back ("the refactorer changed nothing … resolve them yourself") and
+    `(closed)` came on the following commit, after the files were removed
+    (#350).
+  - The denial texts were seen only as the refactorer paraphrased them.
+- **Sub-step 4.**
+  - **As expected:**
+    - The pointer's line named the nested manifest by its absolute path.
+    - It ran from the parent, with no `capability` row in either checkout,
+      and printed `still there (2)`.
+    - `list` printed nothing (decision 26).
+    - The refactorer read both copies by full path, with the Read tool
+      rather than `read`.
+    - Its last call was its line, so a commit retried right after its report
+      got no wait pointer (decision 22). It went on to `staged-differs` for
+      the refactorer's unstaged edit.
+  - **Deviation:** the same refusal named the manifest "Written to" by a
+    relative path. Read from the parent, that path named a stale manifest
+    from sub-step 3 with the same session id (#349).
+- **Sub-step 5.**
+  - **As expected:**
+    - The insertion into `src/grant-target.ts` was allowed and listed under
+      `addedTo`.
+    - The `.js` file was denied with ".js is not an extension the manifest's
+      files have" and the hand-back sentence.
+  - **Deviations:**
+    1. **The gate reported more than the clone group.** The commit held back
+       four `eslint/parse-error` findings (`"waiting":4`): the `.tsx` files
+       are not in the tsconfig project. Its manifest named only the two
+       `.tsx` clones.
+    2. **The refactorer's line counted held-back findings as new.** It
+       reported two of those parse errors as `new since the manifest`
+       (#351).
+    3. **The Stop burned the fixer tier again (#348).** The Stop's first
+       block deferred to the refactorer ("do NOT spawn a fixer yet"). It was
+       logged as `delegate` attempt 1, and attempts 2–4 escalated with no
+       fixer spawned.
 
 ---
 
