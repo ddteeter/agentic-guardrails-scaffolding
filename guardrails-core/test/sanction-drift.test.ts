@@ -78,6 +78,17 @@ describe('sanctionCountDrift', () => {
     ]);
   });
 
+  it('counts an inline ESLint rule config with the auditor’s own key (#367)', () => {
+    const inlineConfig = '/* eslint no-console: "off" */';
+    const key = `src/a.ts|eslint-inline-config|${inlineConfig}`;
+    const source = read({ 'src/a.ts': `${inlineConfig}\nconsole.log(1);` });
+
+    expect(sanctionCountDrift([{ key, reason: 'r' }], source)).toEqual([]);
+    expect(
+      sanctionCountDrift([{ key, reason: 'r', count: 2 }], source),
+    ).toEqual([{ key, declared: 2, actual: 1 }]);
+  });
+
   it('reports an under-declared count too', () => {
     const drift = sanctionCountDrift(
       [{ key: `src/a.ts|mutation-suppress|${DISABLE}`, reason: 'r' }],
