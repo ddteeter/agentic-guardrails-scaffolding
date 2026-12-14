@@ -58,10 +58,32 @@ harden a loop because it timed out.
 Three kinds of `Timeout` are not re-tested and stay kills: one a test is named
 as killing, one stryker cut off at its hit limit (`statusReason: "Hit limit
 reached …"` — load cannot cause that), and one reused from the cache or a
-seed. At most `mutationTimeouts.retestLimit` (default 10) are re-tested per
-run, and the gate's progress lines say how many and how many it left counted
-as killed. If a re-test cannot run (the lock was busy, stryker crashed), the
+seed. If a re-test cannot run (the lock was busy, stryker crashed), the
 timeouts stay kills and the progress line says so.
+
+## `stryker/timeout-unexamined`: a timeout nobody measured
+
+At most `mutationTimeouts.retestLimit` (default 10) timeouts are re-tested per
+run. Every other one that would have been is **not** a kill: it is reported as
+`stryker/timeout-unexamined` at the mutant's line, and its message names the
+limit. Nobody has measured whether that mutant hangs or the machine was slow,
+so it counts as not killed until someone does. It blocks at the push and ci
+rungs; at commit and stop it is a warning.
+
+There are two honest ways out:
+
+- **Kill it with a test**, as you would a survivor: a test that asserts what
+  the mutant changed fails on it, quickly, instead of waiting for it to hang.
+  This is the only way out a fixer has.
+- **Measure it.** Re-run the push rung: the gate keeps no unexamined timeout in
+  its cache, so each run measures them again and re-tests up to the limit more.
+  Or raise `mutationTimeouts.retestLimit`, or run
+  `guardrails gate --mode=push --retest-all` once, which re-tests every one.
+
+Never harden a loop just because it timed out, and never reshape code until
+stryker stops timing out on it: the finding goes away and nothing about the
+tests has changed. It is not an equivalent mutant either; it is unmeasured, so
+there is no argument for a sanction to rest on.
 
 ## When stryker will not start at all
 

@@ -168,7 +168,9 @@ interface MutationTimeoutsConfig {
   /**
    * How many timed-out mutants one stryker run re-tests alone before counting
    * them killed. A whole number; `0` re-tests none. Anything else keeps the
-   * default, 10.
+   * default, 10. A timeout past it is not killed: it is reported as
+   * `stryker/timeout-unexamined` (#254), so `0` reports every one.
+   * `--retest-all` lifts it for one run.
    */
   retestLimit: number;
 }
@@ -390,8 +392,10 @@ export interface RepoConfig {
    * hit-limit timeout excepted -- is re-tested once more, alone, in one extra
    * stryker run, and only one that times out again stays killed; the rest
    * are scored as the re-run found them. At most `retestLimit` (default 10)
-   * are re-tested per run, and `0` turns the re-test off. See
-   * `verify/timeout-retest.ts`, and docs/adoption.md ("Timed-out mutants").
+   * are re-tested per run; each one past it is reported as
+   * `stryker/timeout-unexamined` rather than killed (#254), and `0` reports
+   * them all. See `verify/timeout-retest.ts`, and docs/adoption.md
+   * ("Timed-out mutants").
    */
   mutationTimeouts: MutationTimeoutsConfig;
   /**

@@ -586,14 +586,27 @@ killing:
 
 The re-test is one extra stryker run, dry run included, whatever the number of
 timeouts. `mutationTimeouts.retestLimit` caps how many it re-tests (default
-10); the rest stay kills, and the progress line names how many were re-tested
-and how many were left. `0` turns the re-test off:
+10), together with any other candidate on a line it already re-tests. The rest
+are **not** kills (#254): each is reported as `stryker/timeout-unexamined` at
+its line, and the progress line names how many were re-tested and how many
+were left. The finding blocks at the push and ci rungs and is a warning at
+commit and stop. The gate also drops those timeouts from the incremental
+cache, so the next run measures them again rather than reusing a kill nobody
+checked; repeated pushes re-test them, `retestLimit` at a time. `0` re-tests
+none and reports every one:
 
 ```json
 { "mutationTimeouts": { "retestLimit": 0 } }
 ```
 
-The run log records `retested` and `rescored` for each run that re-tested.
+For one run that checks everything, a release run say, pass `--retest-all` to
+`guardrails gate --mode=push`, `--mode=ci` or `verify`. It lifts the cap, and
+it re-tests timeouts reused from the cache too, which flushes any that a
+version before #254 cached without examining them. A push run with it does not
+reuse a remembered pass. The commit and stop rungs refuse the flag.
+
+The run log records `retested`, `rescored` and `unexamined` for each run that
+re-tested or left timeouts unexamined.
 The re-test runs at concurrency 1, so its own timing is what its mutants cost
 one after another: the row also records `retestMutatingMs`, `retestBudgetMs`
 (the timeout budget stryker gave the mutants that timed out again, added up)

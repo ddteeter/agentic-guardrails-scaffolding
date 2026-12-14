@@ -126,3 +126,40 @@ counted as killed: reported as stryker/timeout-unexamined.` and a finding
   alternative.
 - **The commit-rung warning is one line per mutant.** If 36 lines is too many
   for the PreToolUse reason, a count-only note is a follow-up.
+
+## Deviations
+
+- **Step 1.** `retestAll` is a field of `RetestScope`. When it is set,
+  `planRetest` lifts the cap and ignores `cachedTimeouts`.
+- **Step 4.**
+  - The plan put the finding at line 2 in the `:448` test. Line 2 is the
+    mutant the re-test picks (first by file and line), so the finding is at
+    line 3.
+  - The `"stay" when the cap leaves two out` test (`:534`) expected the old
+    announcement text, so it changed the same way as `:448`. It is still an
+    exact-match assertion.
+  - With nothing planned (limit 0), the gate prints a progress line saying so:
+    `mutationTimeouts.retestLimit is 0, so N timed-out mutant(s) … not re-tested
+alone. N … not counted as killed: reported as stryker/timeout-unexamined.`
+  - The convergence test runs a limit-0 gate and then a default gate over its
+    cache. The fake stryker writes its report as the cache, so a capped re-test
+    could not show the dropped key.
+- **Step 5.** The rung tests are in `timeout-retest-wiring.test.ts`, through
+  `runCommitGate` (commit, push, ci) and `runStopGate`, not in
+  `orchestrator.test.ts` or `commit-gate.test.ts`. Stryker is the only
+  analyzer on, so a block is the finding's.
+- **Step 6.**
+  - `--mode=pretooluse --retest-all` also exits 2.
+  - `mutationTimeoutRetestAll` stays in `ForwardedVerifyOptions` under a
+    clone sanction the developer approved. The new field made the interface's
+    run of documented optional fields a false clone of `StrykerPart` in
+    `run-log.ts`, of the #266 class. The directive sits above
+    `analyzerRungs`, and the `sanctionedSuppressions` entry gives the reason.
+    Moving the field to `CommitGateOptions` instead was reported as
+    `guardrails/clone-reshaped`.
+- **Step 7.** When nothing is planned but some timeouts are unexamined, the
+  re-test record is `{ retested: 0, rescored: 0, unexamined: N }`, so the row
+  still says how many were left unexamined.
+- **Step 8.** The guidance pin joined the existing `stryker/survived` and
+  `stryker/timeout` cases in one parameterized test, as
+  `sonarjs/parameterized-tests` requires.
