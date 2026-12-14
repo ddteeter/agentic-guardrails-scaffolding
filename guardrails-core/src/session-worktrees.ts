@@ -108,6 +108,19 @@ function isDefined(value: string | undefined): value is string {
 }
 
 /**
+ * Is `candidate` a linked worktree of `root`'s repository, other than `root`
+ * itself (#364)? Read from the filesystem the way `recordEditedWorktrees`
+ * reads it, so a fixer-check line can nominate the worktree it names without
+ * a git spawn.
+ */
+export function isLinkedWorktreeOf(candidate: string, root: string): boolean {
+  const shared = sharedGitDirectory(root);
+  return (
+    shared !== undefined && otherWorktree(candidate, root, shared) !== undefined
+  );
+}
+
+/**
  * Add the worktrees `files` sit in to session `sessionId`'s record, kept at
  * `sessionRoot`. The record is written only when it gains an entry.
  */
