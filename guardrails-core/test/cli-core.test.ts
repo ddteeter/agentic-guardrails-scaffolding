@@ -13928,12 +13928,16 @@ describe('scope-check: a fixer edit that names no readable path (#353)', () => {
   });
 
   it('leaves a fixer tool that is no edit alone when it names no path', async () => {
-    writeActiveViolations('default', [violation('src/allowed.ts')]);
-    const text = await scopeCheck({
-      ...FIXER,
-      tool_name: 'TodoWrite',
-      tool_input: {},
-    });
-    expect(text).toBe('');
+    // Names that only contain or begin with an edit tool's name are not one.
+    for (const tool of ['TodoWrite', 'create_task']) {
+      out.length = 0;
+      writeActiveViolations('default', [violation('src/allowed.ts')]);
+      const text = await scopeCheck({
+        ...FIXER,
+        tool_name: tool,
+        tool_input: {},
+      });
+      expect(text, tool).toBe('');
+    }
   });
 });
