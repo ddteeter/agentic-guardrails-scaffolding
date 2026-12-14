@@ -8,8 +8,10 @@ import {
   markUnexamined,
   planRetest,
   rescore,
+  settledTimeouts,
   timeoutKeys,
   unexaminedReason,
+  withoutUnsettledTimeouts,
 } from '../../src/verify/timeout-retest.js';
 
 interface MutantSpec {
@@ -83,6 +85,27 @@ describe('planRetest: which timed-out mutants are re-tested', () => {
     expect([...picked.keys]).toEqual([KEY_LINE_3]);
     expect(picked.mutate).toEqual(['src/a.ts:3-3']);
     expect(picked.candidates).toBe(1);
+  });
+
+  it('names each file it re-tests once, for a re-test cut short (#317)', () => {
+    const picked = plan(
+      report({
+        'src/a.ts': [mutant({ line: 3 }), mutant({ line: 9 })],
+        'src/b.ts': [mutant({ line: 4 })],
+      }),
+    );
+    expect(picked.files).toEqual(['src/a.ts', 'src/b.ts']);
+  });
+
+  it('names only the files of the timeouts the cap picked (#317)', () => {
+    const picked = plan(
+      report({
+        'src/a.ts': [mutant({ line: 3 })],
+        'src/b.ts': [mutant({ line: 4 })],
+      }),
+      { limit: 1 },
+    );
+    expect(picked.files).toEqual(['src/a.ts']);
   });
 
   it('spans every line of a mutant that crosses lines', () => {
@@ -383,6 +406,53 @@ describe('dropMutants', () => {
       ?.files.get('src/a.ts')
       ?.mutants.map((each) => each.raw.id);
     expect(kept).toEqual(['bare']);
+  });
+});
+
+function idsIn(cacheJson: string): unknown[] {
+  return (
+    parseIncrementalCache(cacheJson)
+      ?.files.get('src/a.ts')
+      ?.mutants.map((each) => each.raw.id) ?? []
+  );
+}
+
+describe('withoutUnsettledTimeouts (#317)', () => {
+  const KEY_LINE_5 = 'src/a.ts@5:3-5:10\nUpdateOperator: index--';
+
+  it('drops every Timeout the list does not settle, and keeps every other verdict', () => {
+    const cache = report({
+      'src/a.ts': [
+        mutant({ line: 3 }),
+        mutant({ line: 5 }),
+        mutant({ line: 7, status: 'Killed', killedBy: ['0'] }),
+      ],
+    });
+    const scrubbed = withoutUnsettledTimeouts(cache, new Set([KEY_LINE_5]));
+    expect(idsIn(scrubbed)).toEqual(['5', '7']);
+    expect(
+      parseIncrementalCache(scrubbed)?.testFiles.has('test/a.test.ts'),
+    ).toBe(true);
+  });
+
+  it('leaves a cache it cannot read as it was', () => {
+    expect(withoutUnsettledTimeouts('{"files":', new Set())).toBe('{"files":');
+  });
+});
+
+describe('settledTimeouts (#317)', () => {
+  it('reads the keys a run marked settled before it started', () => {
+    expect(
+      settledTimeouts(JSON.stringify({ timeouts: [KEY_LINE_3, 7] })),
+    ).toEqual(new Set([KEY_LINE_3]));
+  });
+
+  it.each([
+    ['text that is not JSON', '{"timeouts":'],
+    ['a list under another name', JSON.stringify({ keys: [KEY_LINE_3] })],
+    ['a list that is not one', JSON.stringify({ timeouts: KEY_LINE_3 })],
+  ])('settles nothing from %s', (_label, text) => {
+    expect(settledTimeouts(text)).toEqual(new Set());
   });
 });
 

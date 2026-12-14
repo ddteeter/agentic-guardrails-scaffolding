@@ -131,6 +131,11 @@ import {
   isBypassingGit,
   isBypassOutOfReach,
 } from './hook-bypass.js';
+import {
+  HOOK_DEADLINE_VARIABLE,
+  hookDeadline,
+  mutationBudgetEnd,
+} from './hook-deadline.js';
 import { lockCommand } from './command-lock.js';
 import { commandTarget } from './command-target.js';
 import { isPushGatedByHook, PUSH_GATE_ARGS } from './push-hook.js';
@@ -194,6 +199,9 @@ import {
   type Violation,
 } from './violation.js';
 import type { Rung } from './verify/analyzer-policy.js';
+import { OVER_BUDGET_MARKER } from './verify/lock-violations.js';
+import { clearGatePhase, currentGatePhase } from './gate-phase.js';
+import { logAbandonedGate } from './gate-run-log.js';
 import {
   runVerify,
   silentSkipWarning,
@@ -247,6 +255,18 @@ export interface CliDependencies {
   `lockWaitInProgress`. Read when the hook deadline gives up on a gate.
   */
   lockWait?: () => string | undefined;
+  /**
+  What the gate said it was doing; defaults to `currentGatePhase`. Read when
+  the hook deadline gives up on a gate (#317).
+  */
+  gatePhase?: () => string | undefined;
+  /**
+   * When this process started, epoch milliseconds: what a hook gate's deadline
+   * counts from (#317). Defaults to `performance.timeOrigin`, read here rather
+   * than in the logic-free `cli.ts`. A seam because a test runner's worker
+   * process outlives any hook deadline.
+   */
+  startedAt?: number;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }
@@ -1064,9 +1084,26 @@ function isIndexOnly(
 function deferredMutationNote(
   violations: readonly Violation[],
 ): string | undefined {
-  const deferred = violations.filter(
+  const deferrals = violations.filter(
     (violation) => violation.ruleId === MUTATION_DEFERRED_RULE,
-  ).length;
+  );
+  const deferred = deferrals.length;
+  // Over its hook budget (#317), git's own hook may measure it before the
+  // push does: the two causes share a rule id, so the marker tells them apart.
+  if (
+    deferrals.some((violation) =>
+      violation.message.startsWith(OVER_BUDGET_MARKER),
+    )
+  ) {
+    return (
+      `mutation testing was deferred for ${deferred} file(s) because this ` +
+      `hook ran out of time for it, so this rung did not measure them. A ` +
+      `rung with no deadline runs it: git's own pre-commit hook if it runs ` +
+      `the gate, and the push rung in any case. Do not report the work done ` +
+      `before that push has passed, and do not start a push-rung run only ` +
+      `for this.`
+    );
+  }
   return deferred === 0
     ? undefined
     : `mutation testing was deferred for ${deferred} file(s) because the ` +
@@ -1633,7 +1670,7 @@ async function delegateToTarget(
   dependencies: CliDependencies,
   stdin: string,
   repoRoot: string,
-  dialect: Dialect,
+  { dialect, deadline }: HookRun,
 ): Promise<void> {
   if (ownCli(repoRoot) === undefined) {
     if (existsSync(path.join(repoRoot, CONFIG_FILE_NAME))) {
@@ -1649,6 +1686,9 @@ async function delegateToTarget(
       env: {
         ...(dependencies.env ?? process.env),
         [PRETOOLUSE_TARGET]: repoRoot,
+        // The delegate decides inside this run's deadline, not a fresh one
+        // of its own, which this run's would cut short (#317).
+        [HOOK_DEADLINE_VARIABLE]: String(deadline),
       },
       // Valid JSON by now: only a payload `parseHookInput` already parsed
       // reaches here, through `isShellGitWrite`.
@@ -1678,8 +1718,9 @@ async function gateRoot(
   dependencies: CliDependencies,
   input: HookInput,
   stdin: string,
-  dialect: Dialect,
+  run: HookRun,
 ): Promise<string | undefined> {
+  const { dialect } = run;
   const marked = (dependencies.env ?? process.env)[PRETOOLUSE_TARGET];
   if (marked !== undefined) {
     return marked;
@@ -1691,8 +1732,19 @@ async function gateRoot(
   ) {
     return repoRoot;
   }
-  await delegateToTarget(dependencies, stdin, repoRoot, dialect);
+  await delegateToTarget(dependencies, stdin, repoRoot, run);
   return undefined;
+}
+
+/**
+A hook gate's run: the host it answers, and the instant it must decide by.
+*/
+interface HookRun {
+  dialect: Dialect;
+  /**
+  Epoch milliseconds (`hookDeadline`).
+  */
+  deadline: number;
 }
 
 /** `gate --mode=pretooluse`: the Copilot commit/push gate. Self-filters on the
@@ -1701,8 +1753,9 @@ async function gateRoot(
  * command must gate itself regardless of how `.github/hooks` is configured. */
 async function gatePreToolUseCommand(
   dependencies: CliDependencies,
-  dialect: Dialect,
+  run: HookRun,
 ): Promise<void> {
+  const { dialect } = run;
   const stdin = await dependencies.readStdin();
   const input = parseHookInput(stdin);
   if (await didDenyLockedCapability(dependencies, input, dialect)) {
@@ -1724,7 +1777,7 @@ async function gatePreToolUseCommand(
   if (!isShellGitWrite(input)) {
     return; // allow (silent)
   }
-  const repoRoot = await gateRoot(dependencies, input, stdin, dialect);
+  const repoRoot = await gateRoot(dependencies, input, stdin, run);
   if (repoRoot === undefined) {
     return; // decided already: denied, or handed to the target's install
   }
@@ -1771,9 +1824,15 @@ async function gatePreToolUseCommand(
       repoRoot,
       dialect,
     ),
+    // Stryker stops in time for this gate to decide on everything else
+    // (#317); a rung with no deadline measures what it left.
+    mutationBudgetEnd: mutationBudgetEnd(
+      run.deadline,
+      config.mutationLock.stopGraceSeconds,
+    ),
   });
   if (!blocked) {
-    allowCommit(dependencies, release, dialect);
+    allowCommit(dependencies, { release, violations }, dialect);
     return;
   }
   if (unreadable !== undefined) {
@@ -1891,18 +1950,25 @@ function didStandDownForFixer(
 }
 
 /**
- * Allow an agent's commit the gate passed. In Claude Code a release line
- * (#298) rides along as context, the one thing a passing PreToolUse hook can
- * say to the agent: its stderr is not shown. Copilot and Codex have no such
- * channel, so there the allow stays silent, as it is with no line.
+ * Allow an agent's commit the gate passed. In Claude Code a deferred mutation
+ * run (#317) and a release line (#298) ride along as context, the one thing a
+ * passing PreToolUse hook can say to the agent: its stderr is not shown.
+ * Copilot and Codex have no such channel, so there the allow stays silent, as
+ * it is with nothing to say.
  */
 function allowCommit(
   dependencies: CliDependencies,
-  release: string | undefined,
+  passed: { release: string | undefined; violations: readonly Violation[] },
   dialect: Dialect,
 ): void {
-  if (release !== undefined && dialect === 'claude') {
-    dependencies.stdout(JSON.stringify(formatPreToolUseContext(release)));
+  const deferred = deferredMutationNote(passed.violations);
+  const lines = [
+    deferred === undefined ? undefined : `guardrails: ${deferred}`,
+    passed.release,
+  ].filter((line) => line !== undefined);
+  if (dialect === 'claude' && lines.length > 0) {
+    const context = formatPreToolUseContext(lines.join('\n\n'));
+    dependencies.stdout(JSON.stringify(context));
   }
 }
 
@@ -3730,17 +3796,20 @@ function abandonGate(
   dialect: Dialect,
   seconds: number,
 ): void {
+  const phase = (dependencies.gatePhase ?? currentGatePhase)();
+  // Before the decision is written: the process ends straight after it.
+  logAbandonedGate({
+    phase,
+    environment: dependencies.env ?? process.env,
+    warn: (line) => {
+      dependencies.stderr(`${line}\n`);
+    },
+  });
   if (mode === 'pretooluse') {
-    const holding = (dependencies.lockWait ?? lockWaitInProgress)();
-    const why =
-      holding === undefined
-        ? `Something else is likely loading the machine (another gate, a ` +
-          `test run); retry when it is quieter.`
-        : `It was waiting for the mutation lock: ${holding}. Retry once that ` +
-          `run finishes; for commits to defer mutation testing rather than ` +
-          `wait this long, ask the developer to set ` +
-          `mutationLock.commitWaitSeconds below hookDeadlineSeconds in ` +
-          `guardrails.config.json.`;
+    const why = deadlineReason(
+      (dependencies.lockWait ?? lockWaitInProgress)(),
+      phase,
+    );
     denyGitWrite(
       dependencies,
       input,
@@ -3755,6 +3824,38 @@ function abandonGate(
     );
   }
   stopAnalyzers(dependencies, 0);
+}
+
+/**
+ * Why a commit gate ran out of time, as its deny says it: the lock it was
+ * waiting on, which outranks all else; the phase it named (#317); or, with
+ * neither, the machine. A named phase is advised on, not configured around:
+ * the deadline is the developer's to raise.
+ */
+function deadlineReason(
+  holding: string | undefined,
+  phase: string | undefined,
+): string {
+  if (holding !== undefined) {
+    return (
+      `It was waiting for the mutation lock: ${holding}. Retry once that ` +
+      `run finishes; for commits to defer mutation testing rather than ` +
+      `wait this long, ask the developer to set ` +
+      `mutationLock.commitWaitSeconds below hookDeadlineSeconds in ` +
+      `guardrails.config.json.`
+    );
+  }
+  if (phase !== undefined) {
+    return (
+      `It was ${phase} when time ran out. Commit fewer files at a time, or ` +
+      `commit from a terminal: git’s own pre-commit hook runs the gate ` +
+      `there with no deadline.`
+    );
+  }
+  return (
+    `Something else is likely loading the machine (another gate, a test ` +
+    `run); retry when it is quieter.`
+  );
 }
 
 /**
@@ -3819,12 +3920,22 @@ async function decidingHook(
   mode: 'pretooluse' | 'stop',
   dialect: Dialect,
 ): Promise<number> {
+  // A phase is this gate's own: nothing an earlier gate said carries over.
+  clearGatePhase();
   const stdin = await dependencies.readStdin();
   const input = parseHookInput(stdin);
   const where =
     (mode === 'stop' ? sessionCwd(dependencies, input, dialect) : input.cwd) ??
     dependencies.cwd;
   const seconds = loadConfig(findGitRoot(where) ?? where).hookDeadlineSeconds;
+  // From the process start, and inside a delegating parent's (#317): the
+  // payload read, the config load and everything before the gate's own run
+  // spend the host's time too.
+  const deadline = hookDeadline({
+    startedAt: dependencies.startedAt ?? performance.timeOrigin,
+    seconds,
+    parent: (dependencies.env ?? process.env)[HOOK_DEADLINE_VARIABLE],
+  });
   let isAbandoned = false;
   const unlessAbandoned =
     (write: (text: string) => void) =>
@@ -3843,16 +3954,17 @@ async function decidingHook(
   // surface as an unhandled rejection.
   const gate = settled(
     mode === 'pretooluse'
-      ? gatePreToolUseCommand(replayed, dialect)
+      ? gatePreToolUseCommand(replayed, { dialect, deadline })
       : gateStopCommand(replayed, dialect),
   );
   let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<'expired'>((resolve) => {
+  const expiry = new Promise<'expired'>((resolve) => {
+    // A deadline already past fires on the next turn of the event loop.
     timer = setTimeout(() => {
       resolve('expired');
-    }, seconds * 1000);
+    }, deadline - Date.now());
   });
-  const outcome = await Promise.race([gate, deadline]);
+  const outcome = await Promise.race([gate, expiry]);
   clearTimeout(timer);
   if (outcome === 'expired') {
     isAbandoned = true;

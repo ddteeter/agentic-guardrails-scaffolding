@@ -27,8 +27,10 @@ import { loadCloneRecord } from '../src/clone-check.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import { type CommitGateOptions, runCommitGate } from '../src/gate.js';
 import type { GateConfig } from '../src/gate-decision.js';
+import { currentGatePhase } from '../src/gate-phase.js';
 import type { StackConfig } from '../src/packs/pack.js';
 import { parseRuns, runLogPath } from '../src/run-log.js';
+import { logAbandonedGate } from '../src/gate-run-log.js';
 import { collectSessionScope } from '../src/scope.js';
 import { FIXER_IDLE_MS, withHeartbeat, withWait } from '../src/state.js';
 import {
@@ -111,6 +113,23 @@ const TWO_IDENTICAL_DISABLES = [
 ].join('\n');
 
 describe('runCommitGate', () => {
+  it('says it is auditing the branch diff as it reads it (#317)', async () => {
+    const inner = fakeExec(ADDED_DISABLE);
+    const phases: (string | undefined)[] = [];
+    await runCommitGate({
+      repoRoot: root,
+      config,
+      baseBranch: 'main',
+      exec: (command, args, options) => {
+        if (args.length === 2 && args[0] === 'diff' && args[1] === 'BASESHA') {
+          phases.push(currentGatePhase());
+        }
+        return inner(command, args, options);
+      },
+    });
+    expect(phases).toEqual(['auditing the branch diff']);
+  });
+
   it('flags a suppression introduced on the branch (merge-base diff)', async () => {
     const result = await runCommitGate({
       repoRoot: root,
@@ -1132,6 +1151,8 @@ function hookCaller(
       return exec(command, args, options);
     },
     readStdin: () => Promise.resolve(''),
+    // Now: a vitest worker under stryker outlives the hook deadline (#317).
+    startedAt: Date.now(),
     selfPath: path.join(
       root,
       'node_modules',
@@ -1939,6 +1960,22 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
   function cloneCounts(): unknown[] {
     return rows().map((row) => (row.kind === 'gate' ? row.clones : row));
   }
+
+  it('leaves no gate pending once it has written its row (#317)', async () => {
+    await cloneGate({ stdout: dupesReport(CLONE_FILES) }, undefined, lockPath);
+
+    logAbandonedGate({
+      phase: 'running eslint',
+      environment: {},
+      warn: () => {
+        // A warning would mean a row was attempted, which the count catches.
+      },
+    });
+
+    expect(rows().map((row) => row.kind === 'gate' && row.outcome)).toEqual([
+      'block',
+    ]);
+  });
 
   it('writes the hand-off to the main agent as a block that ran its analyzers', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };

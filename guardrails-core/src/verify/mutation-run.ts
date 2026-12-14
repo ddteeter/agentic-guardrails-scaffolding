@@ -76,7 +76,29 @@ interface StrykerRecord {
   What the mutants stryker ran amounted to (#200).
   */
   mutantRuns?: MutantRuns;
+  /**
+  The hook budget the run had, and the part of it the budget cut (#317).
+  */
+  budgetMs?: number;
+  overBudget?: OverBudget;
   report: 'read' | 'missing';
+}
+
+/**
+ * The part of a budgeted stryker run its budget cut (#317): the run itself,
+ * stopped or never started, or only the timeout re-test after it.
+ */
+type OverBudget = 'run' | 'retest';
+
+/**
+What a run under a hook budget says of it (#317).
+*/
+export interface BudgetRecord {
+  budgetMs: number;
+  /**
+  Absent when the run finished inside its budget.
+  */
+  overBudget?: OverBudget;
 }
 
 export interface MutationRunRecord {
@@ -115,6 +137,10 @@ export interface MutationRunInputs {
   What the timeout re-test did, when one ran (#202).
   */
   retest?: RetestCounts | undefined;
+  /**
+  The hook budget the run had, when it had one (#317).
+  */
+  budget?: BudgetRecord | undefined;
 }
 
 /**
@@ -239,6 +265,7 @@ export function mutationRunRecord(
       noCoverage: counts.NoCoverage ?? 0,
     }),
     ...inputs.retest,
+    ...inputs.budget,
     report: counts === undefined ? 'missing' : 'read',
   };
   return {

@@ -26,7 +26,7 @@ import { isRecord } from '../src/is-record.js';
 import { fixerCheckLine, fixerCheckNote } from '../src/fixer-check-line.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { collectSessionScope } from '../src/scope.js';
-import { runLogPath } from '../src/run-log.js';
+import { parseRuns, runLogPath } from '../src/run-log.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
 import { gateFailures } from '../src/ship.js';
 import {
@@ -131,6 +131,9 @@ function dependencies(over: Partial<CliDependencies> = {}): CliDependencies {
     // Explicitly empty: a developer running the suite from inside a Claude
     // Code session must not have CLAUDE_PROJECT_DIR re-root every hook test.
     env: {},
+    // Now, not the process start: under stryker a vitest worker outlives the
+    // hook deadline, and every hook test would be abandoned at once (#317).
+    startedAt: Date.now(),
     ...over,
   };
 }
@@ -7561,6 +7564,45 @@ function addedSigtermListeners(before: readonly unknown[]) {
     .filter((listener) => !before.includes(listener));
 }
 
+/**
+An exec on whose eslint run the gate hangs, with `src/foo.ts` changed.
+*/
+const hangingAtEslint: Exec = (command, args) => {
+  if (command.includes('eslint')) {
+    return eventually();
+  }
+  return Promise.resolve(
+    ok(args.includes('--name-only') ? 'src/foo.ts\n' : ''),
+  );
+};
+
+function eslintOnlyWithDeadline(): void {
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({
+      hookDeadlineSeconds: 60,
+      analyzers: {
+        eslint: 'required',
+        tsc: 'off',
+        knip: 'off',
+        'dependency-cruiser': 'off',
+        stryker: 'off',
+        dupes: 'off',
+        complexity: 'off',
+      },
+    }),
+  );
+}
+
+/**
+The rows of the run log beside `root/gate.lock`.
+*/
+function loggedRows() {
+  return parseRuns(
+    readFileSync(runLogPath(path.join(root, 'gate.lock')), 'utf8'),
+  );
+}
+
 describe('hook gates finish before the host gives up on them', () => {
   /**
    * Every host treats a hook timeout as fail-open, so a gate still running
@@ -7639,6 +7681,19 @@ describe('hook gates finish before the host gives up on them', () => {
     );
 
     expect(out.join('')).not.toContain('mutation lock');
+  });
+
+  it('blames the machine when the gate named no phase yet (#317)', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      deadlined(shellStdin('git commit -m x')),
+    );
+
+    expect(out.join('')).toContain(
+      'Something else is likely loading the machine',
+    );
+    expect(out.join('')).not.toContain('It was ');
   });
 
   it('lets a stop end when the gate runs out of time, saying so', async () => {
@@ -7853,6 +7908,154 @@ describe('hook gates finish before the host gives up on them', () => {
     expect(exitCodes).toEqual([]);
     expect(errors.join('')).not.toContain('did not finish');
   });
+
+  describe('the deadline is an instant, counted from the process start (#317)', () => {
+    beforeEach(() => {
+      writeFileSync(
+        path.join(root, 'guardrails.config.json'),
+        JSON.stringify({ hookDeadlineSeconds: 60 }),
+      );
+    });
+
+    it('abandons at once when the process started longer ago than the deadline', async () => {
+      await runCommand('gate', ['--mode=pretooluse'], {
+        ...deadlined(shellStdin('git commit -m x')),
+        startedAt: Date.now() - 61_000,
+      });
+
+      expect(out.join('')).toContain('did not finish within 60s');
+      expect(terminated).toBe(1);
+    });
+
+    it("abandons a delegated run at its parent's deadline, less two seconds", async () => {
+      await runCommand(
+        'gate',
+        ['--mode=pretooluse'],
+        deadlined(shellStdin('git commit -m x'), hanging, {
+          GUARDRAILS_HOOK_DEADLINE: String(Date.now() + 2050),
+        }),
+      );
+
+      expect(terminated).toBe(1);
+    });
+
+    it('names the phase it ran out of time in, and does not blame the machine', async () => {
+      eslintOnlyWithDeadline();
+      await runCommand('gate', ['--mode=pretooluse'], {
+        ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+        startedAt: Date.now() - 59_000,
+      });
+
+      const reason = preToolUseReason(out.join(''));
+      expect(reason).toBe(
+        'guardrails: the commit gate did not finish within 60s, so this git ' +
+          'command was not checked. It was running eslint when time ran out. ' +
+          'Commit fewer files at a time, or commit from a terminal: git’s ' +
+          'own pre-commit hook runs the gate there with no deadline.',
+      );
+    });
+
+    it('says it was waiting for the lock, whatever phase it was in', async () => {
+      eslintOnlyWithDeadline();
+      await runCommand('gate', ['--mode=pretooluse'], {
+        ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+        startedAt: Date.now() - 59_000,
+        lockWait: () => 'app (push) is mutating',
+      });
+
+      const reason = String(preToolUseReason(out.join('')));
+      expect(reason).toContain(
+        'It was waiting for the mutation lock: app (push) is mutating.',
+      );
+      expect(reason).not.toContain('running eslint');
+    });
+
+    describe('an abandoned gate leaves its row in the run log', () => {
+      beforeEach(() => {
+        vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));
+        eslintOnlyWithDeadline();
+      });
+
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      it('at the commit rung, with the phase it was in', async () => {
+        await runCommand('gate', ['--mode=pretooluse'], {
+          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+          startedAt: Date.now() - 59_000,
+        });
+
+        expect(loggedRows()).toEqual([
+          expect.objectContaining({
+            kind: 'gate',
+            rung: 'commit',
+            outcome: 'abandoned',
+            phase: 'running eslint',
+          }),
+        ]);
+      });
+
+      it('at the stop rung', async () => {
+        await runCommand('gate', ['--mode=stop'], {
+          ...deadlined(
+            JSON.stringify({ cwd: root, session_id: 'sid' }),
+            hangingAtEslint,
+          ),
+          startedAt: Date.now() - 59_000,
+        });
+
+        expect(loggedRows()).toEqual([
+          expect.objectContaining({
+            rung: 'stop',
+            outcome: 'abandoned',
+            phase: 'running eslint',
+          }),
+        ]);
+      });
+
+      it('names the ship from the hook’s own environment', async () => {
+        await runCommand('gate', ['--mode=pretooluse'], {
+          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint, {
+            GUARDRAILS_SHIP_ID: 'ship-9',
+          }),
+          startedAt: Date.now() - 59_000,
+        });
+
+        expect(loggedRows()).toEqual([
+          expect.objectContaining({ outcome: 'abandoned', ship: 'ship-9' }),
+        ]);
+      });
+
+      it('says so on stderr when the row cannot be written', async () => {
+        mkdirSync(runLogPath(path.join(root, 'gate.lock')));
+        await runCommand('gate', ['--mode=pretooluse'], {
+          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+          startedAt: Date.now() - 59_000,
+        });
+
+        expect(errors.join('')).toMatch(
+          /^guardrails: could not write the run log \(.*\n$/mu,
+        );
+      });
+    });
+
+    it('counts from the start of the process when no start is injected', async () => {
+      const origin = vi
+        .spyOn(performance, 'timeOrigin', 'get')
+        .mockReturnValue(Date.now() - 61_000);
+      try {
+        const { startedAt: _unused, ...unseamed } = deadlined(
+          shellStdin('git commit -m x'),
+        );
+        await runCommand('gate', ['--mode=pretooluse'], unseamed);
+      } finally {
+        origin.mockRestore();
+      }
+
+      expect(terminated).toBe(1);
+    });
+  });
 });
 
 /**
@@ -8063,6 +8266,144 @@ function manifestOf(id: string): Violation[] {
     readFileSync(path.join(stateDirectory(root), `${id}.last.json`), 'utf8'),
   ) as Violation[];
 }
+
+/**
+ * `changedExec`, on a machine with `lockf` whose lock is free: each stryker
+ * run's `timeoutMs` is pushed onto `budgets`, and it writes no report.
+ */
+function freeLockExec(changed: string, budgets: (number | undefined)[]): Exec {
+  const inner = changedExec(changed);
+  return (command, args, options) => {
+    if (command === 'sh') {
+      return Promise.resolve({
+        stdout: '',
+        stderr: '',
+        code: args.at(-1)?.endsWith(' lockf') === true ? 0 : 1,
+      });
+    }
+    if (command === 'lockf' && args.includes('--mutate')) {
+      budgets.push(options?.timeoutMs);
+    }
+    return command === 'lockf'
+      ? Promise.resolve(ok(''))
+      : inner(command, args, options);
+  };
+}
+
+/**
+A Claude Code `git commit` through Bash, from a hook process started at `startedAt`.
+*/
+async function commitStartedAt(exec: Exec, startedAt: number): Promise<void> {
+  const stdin = JSON.stringify({
+    cwd: root,
+    session_id: 'sid',
+    tool_name: 'Bash',
+    tool_input: { command: 'git commit -m x' },
+  });
+  await runCommand(
+    'gate',
+    ['--mode=pretooluse'],
+    dependencies({ exec, startedAt, readStdin: () => Promise.resolve(stdin) }),
+  );
+}
+
+describe('the PreToolUse commit gate gives stryker a budget (#317)', () => {
+  beforeEach(() => {
+    vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));
+    configureBusyLockRepo({ eslint: 'off' });
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        enforcement: 'block',
+        hookDeadlineSeconds: 240,
+        mutationLock: { stopGraceSeconds: 10 },
+        analyzers: {
+          eslint: 'off',
+          tsc: 'off',
+          knip: 'off',
+          'dependency-cruiser': 'off',
+          dupes: 'off',
+        },
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('stops stryker its stop grace and twenty seconds before the deadline', async () => {
+    const budgets: (number | undefined)[] = [];
+    // 240s from a start 100s ago, less 10s of grace and 20s after stryker.
+    await commitStartedAt(
+      freeLockExec('src/feature.ts', budgets),
+      Date.now() - 100_000,
+    );
+    expect(budgets).toHaveLength(1);
+    expect(budgets[0]).toBeGreaterThan(105_000);
+    expect(budgets[0]).toBeLessThanOrEqual(110_000);
+  });
+
+  it('gives stryker no budget at git’s own pre-commit hook', async () => {
+    const budgets: (number | undefined)[] = [];
+    await runCommand(
+      'gate',
+      ['--mode=commit'],
+      dependencies({ exec: freeLockExec('src/feature.ts', budgets) }),
+    );
+    expect(budgets).toEqual([undefined]);
+  });
+
+  it('allows a commit whose budget ran out, saying mutation was deferred for it', async () => {
+    const budgets: (number | undefined)[] = [];
+    // The budget ended 10s ago; the deadline is 20s off.
+    await commitStartedAt(
+      freeLockExec('src/feature.ts', budgets),
+      Date.now() - 220_000,
+    );
+    expect(budgets).toEqual([]);
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    expect(printed.hookSpecificOutput.additionalContext).toBe(
+      'guardrails: mutation testing was deferred for 1 file(s) because this ' +
+        'hook ran out of time for it, so this rung did not measure them. A ' +
+        "rung with no deadline runs it: git's own pre-commit hook if it runs " +
+        'the gate, and the push rung in any case. Do not report the work ' +
+        'done before that push has passed, and do not start a push-rung run ' +
+        'only for this.',
+    );
+    expect(out.join('')).not.toContain('permissionDecision');
+  });
+
+  it('allows a commit whose lock was busy, saying the lock was busy', async () => {
+    await commitStartedAt(lockHeldExec('src/feature.ts'), Date.now());
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    expect(printed.hookSpecificOutput.additionalContext).toContain(
+      'guardrails: mutation testing was deferred for 1 file(s) because the ' +
+        'mutation lock is busy',
+    );
+  });
+
+  it('stays silent on a Copilot commit that deferred, which has no channel for it', async () => {
+    const stdin = JSON.stringify({
+      cwd: root,
+      toolName: 'bash',
+      toolArgs: { command: 'git commit -m x' },
+    });
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse', '--dialect=copilot'],
+      dependencies({
+        exec: lockHeldExec('src/feature.ts'),
+        readStdin: () => Promise.resolve(stdin),
+      }),
+    );
+    expect(out.join('')).toBe('');
+  });
+});
 
 describe('a blocked commit while the mutation lock is busy', () => {
   beforeEach(() => {
@@ -9656,9 +9997,14 @@ describe('pretooluse delegates a write in another repository to its install (#12
     return calls;
   }
 
-  it('spawns the target install with the marker and the rewritten payload, and relays it', async () => {
+  it('spawns the target install with the marker, the deadline and the rewritten payload, and relays it', async () => {
     const other = otherRepo({ adopted: true, installed: true });
-    const calls = await gateFromRoot(`cd ${other} && git commit -m x`);
+    const startedAt = Date.now();
+    const calls = await gateFromRoot(
+      `cd ${other} && git commit -m x`,
+      undefined,
+      { startedAt },
+    );
     expect(calls).toEqual([
       {
         command: process.execPath,
@@ -9672,7 +10018,11 @@ describe('pretooluse delegates a write in another repository to its install (#12
         ],
         options: {
           cwd: other,
-          env: { GUARDRAILS_PRETOOLUSE_TARGET: other },
+          env: {
+            GUARDRAILS_PRETOOLUSE_TARGET: other,
+            // The default 240s, from this run's start (#317).
+            GUARDRAILS_HOOK_DEADLINE: String(startedAt + 240_000),
+          },
           input: JSON.stringify({
             toolName: 'bash',
             toolArgs: { command: `cd ${other} && git commit -m x` },

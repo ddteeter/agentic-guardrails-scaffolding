@@ -129,7 +129,14 @@ import {
   settleLoopAdditions,
 } from './loop-additions.js';
 import { diffStat } from './diff-stat.js';
-import { type GateChecked, logGateRun, startRun } from './gate-run-log.js';
+import {
+  beginPendingGate,
+  endPendingGate,
+  type GateChecked,
+  logGateRun,
+  startRun,
+} from './gate-run-log.js';
+import { setGatePhase } from './gate-phase.js';
 import type { ClonesPart } from './run-log.js';
 import type { MutationRunRecord } from './verify/mutation-run.js';
 import { resolveBaseReference } from './verify/git.js';
@@ -332,6 +339,11 @@ export interface CommitGateOptions extends ForwardedVerifyOptions {
    * built-in analyzer, none of which declares a floor above `commit`.
    */
   profile?: Rung;
+  /**
+   * When stryker must have stopped by, epoch milliseconds (#317): set only by
+   * the PreToolUse commit gate, the one commit-rung gate with a deadline.
+   */
+  mutationBudgetEnd?: number | undefined;
   /**
    * Which change set the diff-scoped analyzers see. `'staged'` at the
    * pre-commit rung, `'branch'` (the default) at pre-push and CI.
@@ -1254,20 +1266,34 @@ async function loggedGateRun<Result>(
   isBlocked: (result: Result) => boolean,
 ): Promise<Result> {
   const start = startRun();
+  // Noted for a hook deadline that abandons this gate, which then writes its
+  // row instead (#317).
+  const pendingGate = {
+    lockPath: options.mutationLock?.path,
+    repoRoot: options.repoRoot,
+    rung,
+    start,
+  };
+  beginPendingGate(pendingGate);
   let mutationRun: MutationRunRecord | undefined;
   let checked: GateChecked = {};
   let clones: ClonesPart | undefined;
-  const result = await run({
-    onMutationRun: (record) => {
-      mutationRun = record;
-    },
-    onChecked: (reported) => {
-      checked = reported;
-    },
-    onClones: (counted) => {
-      clones = counted;
-    },
-  });
+  let result: Result;
+  try {
+    result = await run({
+      onMutationRun: (record) => {
+        mutationRun = record;
+      },
+      onChecked: (reported) => {
+        checked = reported;
+      },
+      onClones: (counted) => {
+        clones = counted;
+      },
+    });
+  } finally {
+    endPendingGate(pendingGate);
+  }
   await logGateRun({
     lockPath: options.mutationLock?.path,
     repoRoot: options.repoRoot,
@@ -2038,6 +2064,7 @@ async function commitGate(
     ...(options.changedScope && { changedScope: options.changedScope }),
     loopFiles: openLoopFiles(directory, manifestId),
     mutationLock: options.mutationLock,
+    mutationBudgetEnd: options.mutationBudgetEnd,
     onMutationRun: recorder.onMutationRun,
     onCloneReport: (groups) => {
       cloneReport = groups;
@@ -2057,6 +2084,7 @@ async function commitGate(
   // `undefined` (not a string), so it can never match and grants no budget.
   // Stryker disable next-line ArrayDeclaration
   const budget = sanctionBudget(options.sanctionedSuppressions ?? []);
+  setGatePhase('auditing the branch diff');
   const branch = await branchDiff(options);
   if (branch.unreadable !== undefined) {
     // Fail closed before any manifest is written: there is no audit to be had,

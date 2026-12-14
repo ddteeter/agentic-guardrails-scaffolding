@@ -26,6 +26,7 @@
  * writes the files and runs stryker.
  */
 import { isRecord } from '../is-record.js';
+import { parseJsonText } from '../json-file.js';
 import { isHitLimitReason } from '../timeout-reason.js';
 import {
   type IncrementalCache,
@@ -197,6 +198,10 @@ export interface RetestPlan {
   */
   mutate: string[];
   /**
+  The files they are in, each once: what a re-test cut short defers (#317).
+  */
+  files: string[];
+  /**
   How many qualified before the cap.
   */
   candidates: number;
@@ -261,6 +266,8 @@ export function planRetest(reportJson: string, scope: RetestScope): RetestPlan {
   return {
     keys: keysWhere(true),
     mutate: [...spans],
+    // The other candidates on a picked span are in these files too.
+    files: [...new Set(candidates.slice(0, limit).map((each) => each.file))],
     candidates: candidates.length,
     unexamined: keysWhere(false),
   };
@@ -302,6 +309,49 @@ export function dropMutants(
   }
   return serializeIncrementalCache(
     filterMutants(cache, (file, each) => !keys.has(mutantKey(file, each))),
+  );
+}
+
+/**
+ * The cache's text with every `Timeout` not in `settled` removed (#317), or
+ * the text as it was when it cannot be read.
+ *
+ * A stryker run stopped part-way -- by a hook budget, an abandoned gate, a
+ * SIGTERM or a Ctrl-C -- leaves a partial incremental cache, and stryker
+ * reuses it. Its kills are sound and its survivors are re-tested anyway, but
+ * a `Timeout` in it is reused as a kill and never re-tested (#202), so a
+ * mutant that timed out only because the machine was loaded would pass every
+ * later rung. `settled` is what the cache held before the stopped run.
+ */
+export function withoutUnsettledTimeouts(
+  cacheJson: string,
+  settled: ReadonlySet<string | undefined>,
+): string {
+  const cache = parseIncrementalCache(cacheJson);
+  if (cache === undefined) {
+    return cacheJson;
+  }
+  return serializeIncrementalCache(
+    filterMutants(
+      cache,
+      (file, each) =>
+        each.raw.status !== 'Timeout' || settled.has(mutantKey(file, each)),
+    ),
+  );
+}
+
+/**
+ * The timeout keys a run's marker lists as settled before it started (#317),
+ * or none, for a marker that cannot be read: every one of its timeouts is
+ * then re-measured, which costs time and never a verdict.
+ */
+export function settledTimeouts(markerText: string): Set<string> {
+  const { parsed } = parseJsonText(markerText);
+  const listed = isRecord(parsed) ? parsed.timeouts : undefined;
+  return new Set(
+    Array.isArray(listed)
+      ? listed.filter((key): key is string => typeof key === 'string')
+      : [],
   );
 }
 

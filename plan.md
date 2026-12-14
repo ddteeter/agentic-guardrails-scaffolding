@@ -426,6 +426,10 @@ directories in one command. Unchanged, and still outside the matcher:
   older guardrails-core, without that handler, can still orphan its analyzers
   on the outer deadline** -- for up to their full run, holding the
   machine-wide lock. It closes once the target upgrades.
+  **Since #317 the two deadlines are one:** the delegate inherits the outer
+  deadline, less 2 seconds, through `GUARDRAILS_HOOK_DEADLINE`, so it
+  decides before the outer one fires. A target older than #317 still keeps
+  its own.
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 

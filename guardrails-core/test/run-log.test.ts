@@ -510,6 +510,65 @@ const LOCK: LockRow = {
   machine: MACHINE,
 };
 
+describe('a stryker run over its hook budget (#317)', () => {
+  const OVER = {
+    ...GATE,
+    outcome: 'over-budget',
+    stryker: { ...GATE.stryker, budgetMs: 150_000, overBudget: 'run' },
+  };
+
+  it('round-trips the budget and what it cut', () => {
+    expect(parseRuns(JSON.stringify(OVER))).toEqual([OVER]);
+  });
+
+  it('keeps a re-test cut by the budget', () => {
+    const retest = {
+      ...OVER,
+      stryker: { ...OVER.stryker, overBudget: 'retest' },
+    };
+    expect(parseRuns(JSON.stringify(retest))).toEqual([retest]);
+  });
+
+  it('drops a budget or a cut that is malformed, and keeps the rest', () => {
+    const row = {
+      ...OVER,
+      stryker: { ...OVER.stryker, budgetMs: '2m', overBudget: 'soon' },
+    };
+    const [parsed] = parseRuns(JSON.stringify(row));
+    expect(parsed?.kind === 'gate' && parsed.stryker).toEqual(GATE.stryker);
+  });
+
+  it('reads a row written before budgets unchanged', () => {
+    const [parsed] = parseRuns(JSON.stringify(GATE));
+    expect(parsed?.kind === 'gate' && parsed.stryker).not.toHaveProperty(
+      'overBudget',
+    );
+  });
+});
+
+describe('an abandoned gate’s row (#317)', () => {
+  const ABANDONED = {
+    v: 1,
+    kind: 'gate',
+    rung: 'commit',
+    repo: 'dialed.run',
+    startedAt: GATE.startedAt,
+    finishedAt: GATE.finishedAt,
+    outcome: 'abandoned',
+    phase: 'running eslint',
+  };
+
+  it('round-trips the phase it was in', () => {
+    expect(parseRuns(JSON.stringify(ABANDONED))).toEqual([ABANDONED]);
+  });
+
+  it('drops a phase that is not text, and keeps the row', () => {
+    const [parsed] = parseRuns(JSON.stringify({ ...ABANDONED, phase: 3 }));
+    expect(parsed).toEqual({ ...ABANDONED, phase: undefined });
+    expect(parsed).not.toHaveProperty('phase');
+  });
+});
+
 describe('lock rows (#201)', () => {
   it('round-trips a lock row', () => {
     const file = path.join(directory, 'runs.jsonl');

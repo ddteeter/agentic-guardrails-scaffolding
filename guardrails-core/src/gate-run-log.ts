@@ -54,6 +54,36 @@ export function startRun(clock: RunClock = SYSTEM_CLOCK): RunStart {
 }
 
 /**
+The machine part of a row: the run's start sample and one taken now.
+*/
+function machineSpan(
+  clock: RunClock,
+  start: RunStart,
+  concurrency: string,
+): NonNullable<GateRow['machine']> {
+  return {
+    cores: clock.cores(),
+    concurrency,
+    start: start.machine,
+    end: clock.sample(),
+  };
+}
+
+/**
+Append `row` to the log at `file`; a write that fails is one line on `warn`.
+*/
+function writeRow(
+  file: string,
+  row: GateRow | LockRow | ShipRow,
+  warn: (line: string) => void,
+): void {
+  const error = appendRun(file, row);
+  if (error !== undefined) {
+    warn(`guardrails: could not write the run log (${error}).`);
+  }
+}
+
+/**
 What a gate checked (#284), for its row: each part absent when the gate
 could not say.
 */
@@ -95,12 +125,17 @@ export interface GateRunInput {
 
 /**
  * What the gate amounted to: a block or a pass, or -- when stryker never got
- * the lock -- a timeout (blocking) or a deferral (passing).
+ * the lock -- a timeout (blocking) or a deferral (passing). A pass whose
+ * stryker run its hook budget cut or never started is `over-budget` (#317);
+ * a block is a block whatever its budget did.
  */
 function outcomeOf(
   mutationRun: MutationRunRecord | undefined,
   isBlocked: boolean,
 ): string {
+  if (mutationRun?.stryker.overBudget !== undefined) {
+    return isBlocked ? 'block' : 'over-budget';
+  }
   if (mutationRun?.didRun === false) {
     return isBlocked ? 'lock-timeout' : 'defer';
   }
@@ -152,6 +187,30 @@ export async function projectName(
 }
 
 /**
+What every gate row opens with, finished or abandoned (#317): its finish is
+read from `clock` now.
+*/
+function gateRowHead(
+  gate: Pick<PendingGate, 'rung' | 'repoRoot' | 'start'>,
+  environment: Readonly<Record<string, string | undefined>>,
+  clock: RunClock,
+): Pick<
+  GateRow,
+  'v' | 'kind' | 'rung' | 'repo' | 'ship' | 'startedAt' | 'finishedAt'
+> {
+  const ship = environment.GUARDRAILS_SHIP_ID;
+  return {
+    v: 1,
+    kind: 'gate',
+    rung: gate.rung,
+    repo: path.basename(gate.repoRoot),
+    ship: ship === '' ? undefined : ship,
+    startedAt: gate.start.startedAt,
+    finishedAt: clock.now().toISOString(),
+  };
+}
+
+/**
 Append this gate's row: every gate has one, when there is a lock to log beside.
 */
 export async function logGateRun(input: GateRunInput): Promise<void> {
@@ -160,17 +219,12 @@ export async function logGateRun(input: GateRunInput): Promise<void> {
     return;
   }
   const clock = input.clock ?? SYSTEM_CLOCK;
-  const ship = input.environment.GUARDRAILS_SHIP_ID;
+  const project = await projectName(input.exec, input.repoRoot);
+  const branch = await branchOf(input.exec, input.repoRoot);
   const row: GateRow = {
-    v: 1,
-    kind: 'gate',
-    rung: input.rung,
-    repo: path.basename(input.repoRoot),
-    project: await projectName(input.exec, input.repoRoot),
-    branch: await branchOf(input.exec, input.repoRoot),
-    ship: ship === '' ? undefined : ship,
-    startedAt: input.start.startedAt,
-    finishedAt: clock.now().toISOString(),
+    ...gateRowHead(input, input.environment, clock),
+    project,
+    branch,
     outcome: outcomeOf(mutationRun, input.isBlocked),
     ...(mutationRun?.lock !== undefined && { lock: mutationRun.lock }),
     ...(mutationRun !== undefined && { stryker: mutationRun.stryker }),
@@ -180,17 +234,76 @@ export async function logGateRun(input: GateRunInput): Promise<void> {
     diff: checked.diff,
     analyzers: checked.analyzers,
     clones: checked.clones,
-    machine: {
-      cores: clock.cores(),
-      concurrency: mutationRun?.concurrency ?? 'default',
-      start: input.start.machine,
-      end: clock.sample(),
-    },
+    machine: machineSpan(
+      clock,
+      input.start,
+      mutationRun?.concurrency ?? 'default',
+    ),
   };
-  const error = appendRun(runLogPath(lockPath), row);
-  if (error !== undefined) {
-    input.warn(`guardrails: could not write the run log (${error}).`);
+  writeRow(runLogPath(lockPath), row, input.warn);
+}
+
+/**
+The part of a gate's row known as it starts, kept while it runs (#317).
+*/
+export interface PendingGate {
+  lockPath: string | undefined;
+  repoRoot: string;
+  rung: string;
+  start: RunStart;
+}
+
+/**
+ * The gate running in this process, until it ends. Module state, as the
+ * gate phase is: one gate per hook process, and the hook deadline that
+ * abandons it has no other handle on it.
+ */
+const pending = new Map<'gate', PendingGate>();
+
+/**
+Note the gate starting now, for a row should it be abandoned.
+*/
+export function beginPendingGate(gate: PendingGate): void {
+  pending.set('gate', gate);
+}
+
+/**
+ * `gate` ended on its own: it writes its own row. Only that gate is
+ * forgotten, so one abandoned earlier and still winding down cannot take a
+ * later gate's place with it.
+ */
+export function endPendingGate(gate: PendingGate): void {
+  if (pending.get('gate') === gate) {
+    pending.clear();
   }
+}
+
+/**
+ * Append the row of the gate this process is abandoning at its hook
+ * deadline (#317): `abandoned`, with the phase it was in. Synchronous, as
+ * `logLockRun` is, because the process ends straight after. The branch, the
+ * project and HEAD are left out: asking git for them is what there is no
+ * time left for. Written once; nothing without a gate pending or a lock.
+ */
+export function logAbandonedGate(input: {
+  phase: string | undefined;
+  environment: Readonly<Record<string, string | undefined>>;
+  warn: (line: string) => void;
+  clock?: RunClock | undefined;
+}): void {
+  const gate = pending.get('gate');
+  pending.clear();
+  if (gate?.lockPath === undefined) {
+    return;
+  }
+  const clock = input.clock ?? SYSTEM_CLOCK;
+  const row: GateRow = {
+    ...gateRowHead(gate, input.environment, clock),
+    outcome: 'abandoned',
+    phase: input.phase,
+    machine: machineSpan(clock, gate.start, 'default'),
+  };
+  writeRow(runLogPath(gate.lockPath), row, input.warn);
 }
 
 /**
@@ -238,17 +351,9 @@ export function logLockRun(input: LockRunInput): void {
     startedAt: input.start.startedAt,
     finishedAt: clock.now().toISOString(),
     ...input.run,
-    machine: {
-      cores: clock.cores(),
-      concurrency: 'default',
-      start: input.start.machine,
-      end: clock.sample(),
-    },
+    machine: machineSpan(clock, input.start, 'default'),
   };
-  const error = appendRun(runLogPath(input.lockPath), row);
-  if (error !== undefined) {
-    input.warn(`guardrails: could not write the run log (${error}).`);
-  }
+  writeRow(runLogPath(input.lockPath), row, input.warn);
 }
 
 export interface ShipRunInput {
@@ -371,15 +476,7 @@ export function logShipRun(input: ShipRunInput): void {
     pushMs: input.pushMs ?? 0,
     gateMs: gateMsOf(file, input.shipId, input.logOffset ?? 0),
     ciMs: input.ciMs,
-    machine: {
-      cores: clock.cores(),
-      concurrency: 'default',
-      start: input.start.machine,
-      end: clock.sample(),
-    },
+    machine: machineSpan(clock, input.start, 'default'),
   };
-  const error = appendRun(file, row);
-  if (error !== undefined) {
-    input.warn(`guardrails: could not write the run log (${error}).`);
-  }
+  writeRow(file, row, input.warn);
 }

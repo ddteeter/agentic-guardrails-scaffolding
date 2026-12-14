@@ -15,10 +15,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Exec } from '../src/exec.js';
 import {
+  beginPendingGate,
+  endPendingGate,
   type GateRunInput,
+  logAbandonedGate,
   logGateRun,
   logLockRun,
   logShipRun,
+  type PendingGate,
   projectName,
   readRunLogFrom,
   runLogSize,
@@ -130,6 +134,22 @@ const QUEUED_ONLY: MutationRunRecord = {
   },
 };
 
+/**
+A run its hook budget stopped part-way (#317).
+*/
+const CUT: MutationRunRecord = {
+  ...RAN,
+  stryker: { ...RAN.stryker, budgetMs: 150_000, overBudget: 'run' },
+};
+
+/**
+A run whose hook budget was spent before it could start (#317).
+*/
+const NEVER_STARTED: MutationRunRecord = {
+  ...QUEUED_ONLY,
+  stryker: { ...QUEUED_ONLY.stryker, budgetMs: 0, overBudget: 'run' },
+};
+
 const CLONES = { judged: 1, reshaped: 0, released: 2 };
 
 function ignoreWarning(line: string): void {
@@ -199,6 +219,20 @@ describe('logGateRun', () => {
     ['a block', RAN, true, 'block'],
     ['a deferral', QUEUED_ONLY, false, 'defer'],
     ['a lock timeout', QUEUED_ONLY, true, 'lock-timeout'],
+    ['a pass whose run its budget cut', CUT, false, 'over-budget'],
+    [
+      'a pass whose run its budget never started',
+      NEVER_STARTED,
+      false,
+      'over-budget',
+    ],
+    ['a block whose run its budget cut', CUT, true, 'block'],
+    [
+      'a block whose run its budget never started',
+      NEVER_STARTED,
+      true,
+      'block',
+    ],
     ['a pass with nothing to mutate', undefined, false, 'pass'],
     [
       'a pass whose stryker ran in no time and left no report',
@@ -354,6 +388,113 @@ describe('logGateRun', () => {
     );
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/^guardrails: could not write the run log \(/);
+  });
+});
+
+/**
+A commit gate pending in `/work/dialed.run` since `START`.
+*/
+function begin(over: { lockPath?: string | undefined } = {}): PendingGate {
+  const gate = {
+    lockPath,
+    repoRoot: '/work/dialed.run',
+    rung: 'commit',
+    start: START,
+    ...over,
+  };
+  beginPendingGate(gate);
+  return gate;
+}
+
+describe('logAbandonedGate (#317)', () => {
+  afterEach(() => {
+    logAbandonedGate({
+      phase: undefined,
+      environment: {},
+      warn: ignoreWarning,
+    });
+  });
+
+  it('writes the pending gate’s row, abandoned, with the phase it was in', () => {
+    begin();
+    const { warnings, warn } = collecting();
+    logAbandonedGate({
+      phase: 'mutating 3 file(s)',
+      environment: { GUARDRAILS_SHIP_ID: 'ship-7' },
+      warn,
+      clock: CLOCK,
+    });
+    expect(rows()).toEqual([
+      {
+        v: 1,
+        kind: 'gate',
+        rung: 'commit',
+        repo: 'dialed.run',
+        ship: 'ship-7',
+        startedAt: '2026-11-19T10:00:00.000Z',
+        finishedAt: '2026-11-19T10:05:00.000Z',
+        outcome: 'abandoned',
+        phase: 'mutating 3 file(s)',
+        machine: {
+          cores: 10,
+          concurrency: 'default',
+          start: { load1: 6, freeMb: 2100 },
+          end: { load1: 7, freeMb: 1800 },
+        },
+      },
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('writes one row only, however often it is asked', () => {
+    begin();
+    const quiet = { environment: {}, warn: ignoreWarning, clock: CLOCK };
+    logAbandonedGate({ phase: undefined, ...quiet });
+    logAbandonedGate({ phase: undefined, ...quiet });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).not.toHaveProperty('phase');
+  });
+
+  it('leaves out a ship id that is set but empty', () => {
+    begin();
+    logAbandonedGate({
+      phase: 'x',
+      environment: { GUARDRAILS_SHIP_ID: '' },
+      warn: ignoreWarning,
+      clock: CLOCK,
+    });
+    expect(rows()[0]).not.toHaveProperty('ship');
+  });
+
+  it('writes nothing for a gate that already ended', () => {
+    endPendingGate(begin());
+    logAbandonedGate({ phase: 'x', environment: {}, warn: ignoreWarning });
+    expect(rows()).toEqual([]);
+  });
+
+  it('keeps a later gate pending when an earlier one ends', () => {
+    const earlier = begin();
+    begin();
+    endPendingGate(earlier);
+    logAbandonedGate({ phase: 'x', environment: {}, warn: ignoreWarning });
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('writes nothing without a gate lock to sit beside', () => {
+    begin({ lockPath: undefined });
+    logAbandonedGate({ phase: 'x', environment: {}, warn: ignoreWarning });
+    expect(existsSync(STRAY)).toBe(false);
+    expect(rows()).toEqual([]);
+  });
+
+  it('warns, and does not throw, when the log cannot be written', () => {
+    mkdirSync(runLogPath(lockPath));
+    begin();
+    const { warnings, warn } = collecting();
+    logAbandonedGate({ phase: 'x', environment: {}, warn, clock: CLOCK });
+    expect(warnings).toEqual([
+      expect.stringContaining('guardrails: could not write the run log'),
+    ]);
   });
 });
 

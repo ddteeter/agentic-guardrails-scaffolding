@@ -64,6 +64,7 @@ import { parseJsonText, readJsonFile } from '../json-file.js';
 import {
   mutationDeferredViolation,
   mutationLockTimeoutViolation,
+  mutationOverBudgetViolation,
 } from './lock-violations.js';
 import {
   holderEnvironment,
@@ -154,9 +155,12 @@ import {
   markUnexamined,
   planRetest,
   rescore,
+  settledTimeouts,
   timeoutKeys,
+  withoutUnsettledTimeouts,
 } from './timeout-retest.js';
 import { createImportersOf, type TracingLimits } from './importing-tests.js';
+import { setGatePhase } from '../gate-phase.js';
 
 /**
  * The tracing a run with no `mutationCacheTracing` gets: the config's own
@@ -178,8 +182,10 @@ import {
   concurrencyOf,
 } from '../run-log.js';
 import {
+  type BudgetRecord,
   type MutationRunRecord,
   type RetestCounts,
+  type RetestMeasurement,
   mutationRunRecord,
   retestMeasurement,
 } from './mutation-run.js';
@@ -252,6 +258,13 @@ export interface VerifyOptions {
    * about the lock still get.
    */
   mutationLock?: MutationLock | undefined;
+  /**
+   * When stryker must have stopped by, epoch milliseconds (#317): the hook
+   * gate's mutation budget. Each stryker launch gets what is left of it, a
+   * run it stops or never starts defers its files with `OVER_BUDGET_MARKER`.
+   * Absent on every rung with no deadline.
+   */
+  mutationBudgetEnd?: number | undefined;
   /**
   Where the lock's own lines go (waiting, unserialized). Defaults to stderr.
   */
@@ -1668,6 +1681,7 @@ function recordOf(
     concurrency: string;
     texts: RunTexts;
     retest: RetestCounts | undefined;
+    budget: BudgetRecord | undefined;
   },
 ): MutationRunRecord {
   return {
@@ -1678,6 +1692,7 @@ function recordOf(
       didRun: locked.kind === 'ran',
       ...context.texts,
       retest: context.retest,
+      budget: context.budget,
     }),
     concurrency: context.concurrency,
   };
@@ -1847,8 +1862,127 @@ function strykerLauncher(
         }),
       cwd: repoRoot,
       progress: warn,
+      timeoutMs: budgetLeft(options.mutationBudgetEnd),
     });
   };
+}
+
+/**
+ * What is left of a mutation budget ending at `end`, in milliseconds, or
+ * `undefined` for no budget. Read at each launch, so the re-test gets only
+ * what the first run left (#317).
+ */
+function budgetLeft(end: number | undefined): number | undefined {
+  return end === undefined ? undefined : end - Date.now();
+}
+
+/**
+Has the mutation budget ending at `end` run out? Never, with no budget.
+*/
+function isBudgetSpent(end: number | undefined): boolean {
+  return (budgetLeft(end) ?? 1) <= 0;
+}
+
+/**
+A stryker run its budget stopped (#317).
+*/
+function isStoppedByBudget(run: LockedRun): boolean {
+  return run.kind === 'ran' && run.result.timedOut === true;
+}
+
+/**
+ * Where a stryker run lists the timeouts its cache held as it started
+ * (#317). Written before every launch and removed after one that ended on
+ * its own, so a marker found at the start of a run says the last one was
+ * stopped part-way, and which of its cache's timeouts were settled before it.
+ */
+const UNSETTLED_TIMEOUTS_PATH = path.join(
+  'reports',
+  'mutation',
+  'guardrails-unsettled.json',
+);
+
+/**
+The files a stryker launch reads and writes around itself.
+*/
+interface LaunchFileSeams {
+  readFile: (filePath: string) => Promise<string>;
+  writeFile: (filePath: string, contents: string) => Promise<void>;
+  removeFile: (filePath: string) => Promise<void>;
+  repoRoot: string;
+}
+
+/**
+ * Drop from the incremental cache every timeout a stopped run left in it
+ * unsettled (#317): one the marker does not list. Nothing to do without a
+ * marker: the last run ended on its own.
+ */
+async function scrubUnsettledTimeouts(seams: LaunchFileSeams): Promise<void> {
+  const marker = await readOrEmpty(
+    seams,
+    path.join(seams.repoRoot, UNSETTLED_TIMEOUTS_PATH),
+  );
+  if (marker === '') {
+    return;
+  }
+  const cachePath = path.join(seams.repoRoot, STRYKER_INCREMENTAL_PATH);
+  const scrubbed = withoutUnsettledTimeouts(
+    await readOrEmpty(seams, cachePath),
+    settledTimeouts(marker),
+  );
+  await bestEffort(() => seams.writeFile(cachePath, scrubbed));
+}
+
+/**
+ * Run a write the gate keeps for its own bookkeeping, and carry on if it
+ * fails: a marker or a scrub that cannot be written costs the next run a
+ * re-measurement at worst, and must never fail the gate on its own.
+ */
+async function bestEffort(write: () => Promise<void>): Promise<void> {
+  try {
+    await write();
+  } catch {
+    // Deliberately empty: see above.
+  }
+}
+
+/**
+ * `launch`, with the unsettled-timeouts marker around it (#317): written
+ * with the cache's timeouts before stryker starts, removed once it has
+ * ended on its own. A run stopped by a signal or its budget keeps it, for
+ * the next run to scrub.
+ */
+function settlingLaunch(
+  launch: StrykerLaunch,
+  seams: LaunchFileSeams,
+): StrykerLaunch {
+  const markerPath = path.join(seams.repoRoot, UNSETTLED_TIMEOUTS_PATH);
+  return async (mutate, extra) => {
+    const held = timeoutKeys(
+      await readOrEmpty(
+        seams,
+        path.join(seams.repoRoot, STRYKER_INCREMENTAL_PATH),
+      ),
+    );
+    await bestEffort(() =>
+      seams.writeFile(markerPath, JSON.stringify({ timeouts: [...held] })),
+    );
+    const run = await launch(mutate, extra);
+    if (isSettled(run)) {
+      await seams.removeFile(markerPath);
+    }
+    return run;
+  };
+}
+
+/**
+Did a launch leave its cache settled: it ran to its own end, or never ran?
+*/
+function isSettled(run: LockedRun): boolean {
+  return (
+    run.kind !== 'ran' ||
+    (run.result.signal === undefined && run.result.timedOut !== true)
+  );
 }
 
 /**
@@ -1870,6 +2004,19 @@ interface RetestContext {
   repoRoot: string;
   warn: (line: string) => void;
   launch: StrykerLaunch;
+  /**
+  `VerifyOptions.mutationBudgetEnd` (#317).
+  */
+  budgetEnd: number | undefined;
+}
+
+/**
+ * What a re-test came to: its counts, and the files whose re-test the hook
+ * budget cut (#317), which the gate defers. `cut` is empty when it was not.
+ */
+interface RetestResult {
+  counts: RetestCounts;
+  cut: readonly string[];
 }
 
 /**
@@ -1936,7 +2083,7 @@ async function dropFromCache(
  */
 async function settleTimeouts(
   context: RetestContext,
-): Promise<RetestCounts | undefined> {
+): Promise<RetestResult | undefined> {
   const { plan, limit } = context;
   if (plan.unexamined.size === 0) {
     return retestTimeouts(context);
@@ -1960,7 +2107,10 @@ async function settleTimeouts(
     path.join(context.repoRoot, STRYKER_REPORT_PATH),
     firstReport,
   );
-  return { retested: 0, rescored: 0, unexamined: plan.unexamined.size };
+  return {
+    counts: { retested: 0, rescored: 0, unexamined: plan.unexamined.size },
+    cut: [],
+  };
 }
 
 /**
@@ -1999,19 +2149,25 @@ function unfinishedWhy(second: LockedRun): string {
  */
 async function retestTimeouts(
   context: RetestContext,
-): Promise<RetestCounts | undefined> {
+): Promise<RetestResult | undefined> {
   const { plan, firstReport, repoRoot, warn } = context;
   const count = plan.keys.size;
   if (count === 0) {
     return undefined;
   }
   const unexamined = plan.unexamined.size;
-  warn(retestAnnouncement(plan, context.limit));
   const reportPath = path.join(repoRoot, STRYKER_REPORT_PATH);
   // Without a readable cache the re-run tests every mutant on the planned
   // lines, which costs more and judges the same. The unexamined go too
-  // (#254): the cache never holds a Timeout nobody measured.
+  // (#254): the cache never holds a Timeout nobody measured. Dropped whether
+  // or not the re-test runs: a Timeout left in the cache is reused as a kill,
+  // never re-tested (#317).
   await dropFromCache(context, new Set([...plan.keys, ...plan.unexamined]));
+  if (isBudgetSpent(context.budgetEnd)) {
+    return cutRetest(context, {});
+  }
+  warn(retestAnnouncement(plan, context.limit));
+  setGatePhase(`re-testing ${timedOutMutants(count)}`);
   await context.removeFile(reportPath);
   // The re-test's summary is its own or nothing: the first run's would time
   // the wrong run (#236).
@@ -2023,6 +2179,9 @@ async function retestTimeouts(
   ]);
   const measured = retestMeasurement(await readOrEmpty(context, summaryPath));
   const secondReport = await readOrEmpty(context, reportPath);
+  if (!isStrykerReportJson(secondReport) && isStoppedByBudget(second)) {
+    return cutRetest(context, measured);
+  }
   if (!isStrykerReportJson(secondReport)) {
     warn(
       `guardrails: the re-test of ${timedOutMutants(count)} did not finish ` +
@@ -2030,16 +2189,55 @@ async function retestTimeouts(
         `counted as killed.`,
     );
     await context.writeFile(reportPath, firstReport);
-    return { retested: count, rescored: 0, unexamined, ...measured };
+    return {
+      counts: { retested: count, rescored: 0, unexamined, ...measured },
+      cut: [],
+    };
   }
   const merged = rescore(firstReport, secondReport, plan.keys);
   await context.writeFile(reportPath, merged.report);
   warn(retestOutcome(merged));
   return {
-    retested: count,
-    rescored: merged.rescored,
-    unexamined,
-    ...measured,
+    counts: {
+      retested: count,
+      rescored: merged.rescored,
+      unexamined,
+      ...measured,
+    },
+    cut: [],
+  };
+}
+
+/**
+ * A re-test the hook budget cut, before it started or part-way (#317): the
+ * first run's report stands, so a survivor it found still counts, and the
+ * re-tested files are deferred to a rung with no deadline. Their timeouts are
+ * already out of the cache, so that rung measures them.
+ */
+async function cutRetest(
+  context: RetestContext,
+  measured: RetestMeasurement,
+): Promise<RetestResult> {
+  const { plan } = context;
+  const count = plan.keys.size;
+  const { files } = plan;
+  context.warn(
+    `guardrails: the hook ran out of time for the re-test of ` +
+      `${timedOutMutants(count)}; deferred to a rung with no deadline: ` +
+      `${files.join(', ')}.`,
+  );
+  await context.writeFile(
+    path.join(context.repoRoot, STRYKER_REPORT_PATH),
+    context.firstReport,
+  );
+  return {
+    counts: {
+      retested: count,
+      rescored: 0,
+      unexamined: plan.unexamined.size,
+      ...measured,
+    },
+    cut: files,
   };
 }
 
@@ -2088,6 +2286,9 @@ async function runStryker(
   await removeFile(path.join(repoRoot, reportPath));
   const seed = options.mutationCacheSeed;
   const warn = options.progress ?? writeStderrLine;
+  setGatePhase('preparing stryker’s incremental cache');
+  const fileSeams = { readFile, writeFile, removeFile, repoRoot };
+  await scrubUnsettledTimeouts(fileSeams);
   // The project's own `!` exclusions applied, so a cached file this run will
   // not mutate cannot survive — see `applyMutateNegations`.
   const cacheFiles = applyMutateNegations(inScope, negations, repoRoot);
@@ -2155,54 +2356,68 @@ async function runStryker(
   // The plugin's summary is this run's or nothing: a stale one would time the
   // run before it.
   await removeFile(runSummaryPath(repoRoot));
-  const launch = strykerLauncher(options, resolveBin, { rung, warn });
+  const budgetEnd = options.mutationBudgetEnd;
+  // Read once, before the launch: the budget the run had, for its row.
+  const startingBudget = budgetLeft(budgetEnd);
+  if (isBudgetSpent(budgetEnd)) {
+    return spentBudgetVerdict(options, {
+      inScope,
+      outOfScope,
+      cache,
+      strykerConfig,
+    });
+  }
+  const launch = settlingLaunch(
+    strykerLauncher(options, resolveBin, { rung, warn }),
+    fileSeams,
+  );
+  setGatePhase(`mutating ${String(inScope.length)} file(s)`);
   const locked = await launch(mutate, []);
   const texts = await readRunTexts({ readFile, repoRoot });
+  // Stopped before it wrote a report: no verdict to read (#317). A run that
+  // wrote one as time ran out is judged on it.
+  const isRunCut =
+    isStoppedByBudget(locked) && !isStrykerReportJson(texts.reportText);
   const limit = options.mutationTimeoutRetestLimit ?? 10;
-  const retest =
-    locked.kind === 'ran' && locked.result.spawnFailed !== true
-      ? await settleTimeouts({
-          plan: planRetest(texts.reportText, {
-            inScope,
-            lineRanges,
-            cachedTimeouts,
-            limit,
-            retestAll: options.mutationTimeoutRetestAll === true,
-          }),
-          limit,
-          firstReport: texts.reportText,
-          readFile,
-          writeFile,
-          removeFile,
-          repoRoot,
-          warn,
-          launch,
-        })
-      : undefined;
+  const retest = await retestIfRan(locked, {
+    plan: planRetest(texts.reportText, {
+      inScope,
+      lineRanges,
+      cachedTimeouts,
+      limit,
+      retestAll: options.mutationTimeoutRetestAll === true,
+    }),
+    limit,
+    firstReport: texts.reportText,
+    readFile,
+    writeFile,
+    removeFile,
+    repoRoot,
+    warn,
+    launch,
+    budgetEnd,
+  });
+  const cut = retest?.cut ?? [];
   options.onMutationRun(
     recordOf(locked, {
       files: inScope.length,
       cache,
       concurrency: concurrencyOf(strykerConfig),
       texts,
-      retest,
+      retest: retest?.counts,
+      budget: budgetRecord(startingBudget, isRunCut, cut),
     }),
   );
-  if (locked.kind === 'deferred') {
+  if (isRunCut) {
+    return [...outOfScope, ...overBudgetViolations(inScope)];
+  }
+  if (locked.kind !== 'ran') {
     return [
       ...outOfScope,
-      ...inScope.map((file) =>
-        mutationDeferredViolation(file, rung, locked.holding),
-      ),
+      ...lockNotRanViolations(locked, { inScope, firstInScope, rung }),
     ];
   }
-  if (locked.kind === 'timed-out') {
-    return [
-      ...outOfScope,
-      mutationLockTimeoutViolation(firstInScope, locked.lock, locked.holding),
-    ];
-  }
-  return strykerRunVerdict(locked.result, {
+  const verdict = await strykerRunVerdict(locked.result, {
     readFile,
     repoRoot,
     inScope,
@@ -2212,6 +2427,96 @@ async function runStryker(
     warn,
     rung,
   });
+  return [...verdict, ...overBudgetViolations(cut)];
+}
+
+/**
+What a run whose lock never let stryker start reports: a deferral on a rung
+that defers, a lock timeout on one that blocks.
+*/
+function lockNotRanViolations(
+  locked: Exclude<LockedRun, { kind: 'ran' }>,
+  scope: { inScope: string[]; firstInScope: string; rung: Rung },
+): Violation[] {
+  if (locked.kind === 'deferred') {
+    return scope.inScope.map((file) =>
+      mutationDeferredViolation(file, scope.rung, locked.holding),
+    );
+  }
+  return [
+    mutationLockTimeoutViolation(
+      scope.firstInScope,
+      locked.lock,
+      locked.holding,
+    ),
+  ];
+}
+
+/**
+ * Re-test the first run's timeouts (#202), unless stryker did not run: the
+ * lock kept it from running, or it could not be started.
+ */
+function retestIfRan(
+  locked: LockedRun,
+  context: RetestContext,
+): Promise<RetestResult | undefined> {
+  return locked.kind === 'ran' && locked.result.spawnFailed !== true
+    ? settleTimeouts(context)
+    : Promise.resolve(undefined);
+}
+
+/**
+ * A budget spent before stryker could start (#317): nothing is launched, the
+ * row says so, and every file in scope is deferred.
+ */
+function spentBudgetVerdict(
+  options: AnalyzerOptions,
+  run: {
+    inScope: readonly string[];
+    outOfScope: readonly Violation[];
+    cache: CacheOutcome;
+    strykerConfig: string;
+  },
+): Violation[] {
+  options.onMutationRun({
+    ...mutationRunRecord({
+      files: run.inScope.length,
+      cache: run.cache,
+      didRun: false,
+      summaryText: '',
+      reportText: '',
+      budget: { budgetMs: 0, overBudget: 'run' },
+    }),
+    concurrency: concurrencyOf(run.strykerConfig),
+  });
+  return [...run.outOfScope, ...overBudgetViolations(run.inScope)];
+}
+
+/**
+The over-budget deferral of each of `files` (#317).
+*/
+function overBudgetViolations(files: readonly string[]): Violation[] {
+  return files.map((file) => mutationOverBudgetViolation(file));
+}
+
+/**
+ * What the row says of a run's budget (#317): the budget it started with,
+ * and what of the run the budget cut, or `undefined` for a run with none.
+ */
+function budgetRecord(
+  startingBudget: number | undefined,
+  isRunCut: boolean,
+  cut: readonly string[],
+): BudgetRecord | undefined {
+  if (startingBudget === undefined) {
+    return undefined;
+  }
+  if (isRunCut) {
+    return { budgetMs: startingBudget, overBudget: 'run' };
+  }
+  return cut.length === 0
+    ? { budgetMs: startingBudget }
+    : { budgetMs: startingBudget, overBudget: 'retest' };
 }
 
 /**
@@ -3124,6 +3429,7 @@ async function runStack(
   const violations: Violation[] = [];
   const ran: AnalyzerRun[] = [];
   for (const { analyzer, missingProvider } of selected) {
+    setGatePhase(`running ${analyzer.tool}`);
     const before = pass.failures.length;
     const started = pass.now();
     violations.push(
