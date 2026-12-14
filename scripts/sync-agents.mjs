@@ -393,26 +393,28 @@ const copilotAgentFiles = agents.filter(
   (file) => !COPILOT_EXCLUDED_AGENTS.includes(file.replace(/\.md$/, '')),
 );
 
-rmSync(githubAgents, { recursive: true, force: true });
-mkdirSync(githubAgents, { recursive: true });
-for (const file of copilotAgentFiles) {
-  const source = readFileSync(path.join(from, file), 'utf8');
-  const target = file.replace(/\.md$/, '.agent.md');
-  writeFileSync(path.join(githubAgents, target), toCopilotAgent(source));
+/**
+ * Rewrite `targetDir` from scratch: each agent source in `files`, converted
+ * by `convert`, written under its own name with `.md` swapped for `extension`.
+ */
+function emitAgents(targetDir, files, extension, convert) {
+  rmSync(targetDir, { recursive: true, force: true });
+  mkdirSync(targetDir, { recursive: true });
+  for (const file of files) {
+    const source = readFileSync(path.join(from, file), 'utf8');
+    writeFileSync(
+      path.join(targetDir, file.replace(/\.md$/, extension)),
+      convert(source),
+    );
+  }
 }
+
+emitAgents(githubAgents, copilotAgentFiles, '.agent.md', toCopilotAgent);
 console.log(
   `synced ${copilotAgentFiles.length} agent(s): guardrails-plugin/agents → .github/agents (.agent.md)`,
 );
 
-rmSync(codexAgents, { recursive: true, force: true });
-mkdirSync(codexAgents, { recursive: true });
-for (const file of agents) {
-  const source = readFileSync(path.join(from, file), 'utf8');
-  writeFileSync(
-    path.join(codexAgents, file.replace(/\.md$/, '.toml')),
-    toCodexAgent(source),
-  );
-}
+emitAgents(codexAgents, agents, '.toml', toCodexAgent);
 console.log(
   `synced ${agents.length} agent(s): guardrails-plugin/agents → .codex/agents (.toml)`,
 );

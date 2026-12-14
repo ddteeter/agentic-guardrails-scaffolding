@@ -3,7 +3,9 @@
  *
  * It re-runs `eslint`, `tsc` and the analyzers behind one manifest, never
  * mutation testing, plus the clone evidence check, and says which of the
- * manifest's findings are still there and what is new since. It writes no
+ * manifest's findings are still there and what is new since. Alongside, it
+ * runs the tests covering the files it judges (#338), and lists those that
+ * fail. It writes no
  * guardrails state: it calls `runVerify` and the clone record's read-only
  * half, and none of the gate functions, which is where every side effect of
  * a gate firing lives.
@@ -16,7 +18,9 @@ import {
 } from './clone-check.js';
 import type { CloneGroup } from './clone-evidence.js';
 import type { Exec } from './exec.js';
+import { type TestsPart, runCoveringTests } from './fixer-check-tests.js';
 import { openLoopAdditions } from './loop-additions.js';
+import type { TestFailure } from './packs/pack.js';
 import { violationKey } from './state.js';
 import { stateDirectory } from './state-store.js';
 import type { AnalyzerMode, Rung } from './verify/analyzer-policy.js';
@@ -78,7 +82,6 @@ type FixerCheckSettings = Omit<
 interface FixerCheckInput {
   exec: Exec;
   repoRoot: string;
-  // fallow-ignore-next-line code-duplication
   baseBranch: string;
   /**
   The rung that wrote the manifest; the run is held to the same one.
@@ -88,6 +91,10 @@ interface FixerCheckInput {
   manifest: readonly Violation[];
   settings: FixerCheckSettings;
   resolveBin: (tool: string) => string;
+  /**
+  Globs of the test files every check runs (`fixerCheck.alwaysRun`, #338).
+  */
+  alwaysRun?: readonly string[];
 }
 
 export interface FixerCheckReport {
@@ -114,8 +121,14 @@ export interface FixerCheckReport {
    */
   failed: Violation[];
   /**
-  Nothing still there, nothing new, and every analyzer gave a verdict.
-  */
+   * What the covering tests came to (#338), or `undefined` when no judged
+   * file is in a stack whose pack runs tests.
+   */
+  tests: TestsPart | undefined;
+  /**
+   * Nothing still there, nothing new, no failing test, and every analyzer and
+   * test run gave a verdict.
+   */
   isPassed: boolean;
   text: string;
 }
@@ -269,18 +282,57 @@ function findingLine(violation: Violation): string {
   );
 }
 
-function listLines(
+function listLines(heading: string, entries: readonly string[]): string[] {
+  const shown = entries.slice(0, MAX_LISTED);
+  const more = entries.length - shown.length;
+  return [
+    `${heading} (${String(entries.length)}):`,
+    ...shown,
+    ...(more > 0 ? [`  +${String(more)} more`] : []),
+  ];
+}
+
+function findingLines(
   heading: string,
   violations: readonly Violation[],
 ): string[] {
-  const shown = violations
-    .slice(0, MAX_LISTED)
-    .map((violation) => findingLine(violation));
-  const more = violations.length - shown.length;
+  return listLines(
+    heading,
+    violations.map((violation) => findingLine(violation)),
+  );
+}
+
+/**
+One failing test, or a test file that failed to load, its message cut short.
+*/
+function failureLine(failure: TestFailure): string {
+  const name = failure.name === undefined ? '' : ` › ${failure.name}`;
+  return `  ${failure.file}${name}: ${shortened(failure.message)}`;
+}
+
+/**
+`vitest (2 test files)` for each runner that ran, for the header.
+*/
+function testRunNames(tests: TestsPart | undefined): string[] {
+  return (tests?.ran ?? []).map(
+    ({ tool, files }) =>
+      `${tool} (${String(files)} test file${files === 1 ? '' : 's'})`,
+  );
+}
+
+/**
+The tests' own lines (#338): what failed, then why any did not run.
+*/
+function testLines(tests: TestsPart | undefined): string[] {
+  if (tests === undefined) return [];
   return [
-    `${heading} (${String(violations.length)}):`,
-    ...shown,
-    ...(more > 0 ? [`  +${String(more)} more`] : []),
+    ...(tests.failures.length > 0
+      ? listLines(
+          'tests failing',
+          tests.failures.map((failure) => failureLine(failure)),
+        )
+      : []),
+    ...tests.notRun.map((reason) => `tests not run: ${reason}`),
   ];
 }
 
@@ -307,14 +359,17 @@ function reportText(
             `the gate's re-verify decides those`,
         ]
       : [];
+  const noVerdict = [
+    ...report.failed.map((failure) => failure.message),
+    ...(report.tests?.noVerdict ?? []),
+  ];
   return [
-    `guardrails fixer-check: ran ${report.ran.join(', ')}`,
-    ...report.failed.map(
-      (failure) => `analyzer failed: ${shortened(failure.message)}`,
-    ),
-    ...listLines('still there', report.stillThere),
-    ...listLines('new since the manifest', report.introduced),
+    `guardrails fixer-check: ran ${[...report.ran, ...testRunNames(report.tests)].join(', ')}`,
+    ...noVerdict.map((message) => `analyzer failed: ${shortened(message)}`),
+    ...findingLines('still there', report.stillThere),
+    ...findingLines('new since the manifest', report.introduced),
     ...notRechecked,
+    ...testLines(report.tests),
     '',
   ].join('\n');
 }
@@ -325,8 +380,12 @@ export async function runFixerCheck(
   const directory = stateDirectory(input.repoRoot);
   const record = loadCloneRecord(directory, input.manifestId);
   const added = loopAddedFiles(directory, input.manifestId);
+  const judged = new Set([
+    ...input.manifest.map((violation) => violation.file),
+    ...added,
+  ]);
   const cloneReport: { groups?: CloneGroup[] } = {};
-  const result = await runVerify({
+  const verified = runVerify({
     ...input.settings,
     exec: input.exec,
     repoRoot: input.repoRoot,
@@ -340,9 +399,17 @@ export async function runFixerCheck(
       cloneReport.groups = groups;
     },
   });
-  const judged = new Set([
-    ...input.manifest.map((violation) => violation.file),
-    ...added,
+  const [result, tests] = await Promise.all([
+    verified,
+    runCoveringTests({
+      exec: input.exec,
+      repoRoot: input.repoRoot,
+      resolveBin: input.resolveBin,
+      stacks: input.settings.stacks,
+      packs: input.settings.packs ?? stackPacks(),
+      files: [...judged],
+      alwaysRun: input.alwaysRun ?? [],
+    }),
   ]);
   const found = [...result.violations];
   const { groups } = cloneReport;
@@ -363,12 +430,17 @@ export async function runFixerCheck(
     ),
     notRechecked: input.manifest.filter((violation) => !isRechecked(violation)),
     failed: found.filter((violation) => NO_VERDICT_RULES.has(violation.ruleId)),
+    tests,
   };
   return {
     ...report,
-    isPassed: [report.stillThere, report.introduced, report.failed].every(
-      (list) => list.length === 0,
-    ),
+    isPassed: [
+      report.stillThere,
+      report.introduced,
+      report.failed,
+      tests?.failures ?? [],
+      tests?.noVerdict ?? [],
+    ].every((list) => list.length === 0),
     text: reportText(report),
   };
 }

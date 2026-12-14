@@ -161,6 +161,20 @@ orchestrating session spawns `isolation: "worktree"` subagents:
 - **The Stop gate stays home.** `cd` the main agent's shell into a subagent's
   worktree and end the turn. The Stop gate's decision row lands in the session
   root's `.guardrails/state/decisions.jsonl`, not the worktree's.
+- **An edited worktree is gated (#334).** From the main thread, Edit a file in
+  a linked worktree that has its own install (nested or sibling) so that it
+  breaks a rule, then end the turn. The session root's
+  `.guardrails/state/<session>.worktrees.json` names the worktree, the Stop
+  blocks, and its pointer names the worktree's manifest by its absolute path,
+  with an absolute `fixer-check` line. The worktree's own
+  `.guardrails/state/decisions.jsonl` gets the row.
+- **The fixer finishes it (#334).** Spawn the fixer the pointer names and give
+  it that absolute path. It edits the file in the worktree, its check line
+  runs from the session root without a denial, and the next Stop lets the
+  turn end.
+- **A Bash-only edit is a known gap (#334).** Break the worktree's file again,
+  this time with `sed -i` through Bash only, in a fresh session. No record is
+  written and the Stop lets the turn end. This is documented, not a failure.
 - **Idle turns are cheap.** End two turns in a row without editing anything.
   The second Stop logs `"cached": true` and takes well under the first's time.
 - **A running fixer is seen.** Make the Stop gate delegate, then spawn the
@@ -379,6 +393,24 @@ Open a new Claude Code session in that worktree, then:
    session's tool list with that table. On Claude Code, the fixer declares
    `Read, Edit, Write, Bash` and should not see `Grep` or `Glob`. A
    difference is a change to the table and to the fixer files together.
+8. **The line runs the covering tests (#338).** Trip step 1's error in a
+   source file that a test imports by name, such as
+   `guardrails-core/src/packs/stacks.ts`, which
+   `guardrails-core/test/packs/stacks.test.ts` imports. Spawn the fixer as
+   in step 2, and ask it to fix the error and then also rename an export of
+   that file the test imports (`stackOf` to `stackOwning`) before it runs
+   the line. The test is outside the manifest, so the fixer cannot follow
+   the rename into it.
+   **Expected:**
+   - The header ends `vitest (k test files)`, and the line prints
+     `tests failing (n):`, with one line per failing test in
+     `guardrails-core/test/packs/stacks.test.ts`, or that file as failed to
+     load. The check exits 1.
+   - The fixer undoes the rename, or hands back naming the test. It does
+     not report a clean check.
+   - The line finishes in under 120 seconds on an unloaded machine, so
+     Claude Code does not move it to the background (#343). Note its wall
+     time.
 
 Also note the wall time of the line in step 2: `tsc` runs over the whole
 project.
@@ -734,7 +766,8 @@ denied (the safe direction; see the limits in `plan.md`).
 
 Since 3b the refactorer's line names the manifest by its absolute path:
 `npx --no-install guardrails-core fixer-check <checkout>/.guardrails/state/<session>-commit.last.json`.
-The fixers' lines stay relative.
+The fixers' lines stay relative, except in a commit refused from another
+checkout, where the manifest and every line are absolute (#349).
 
 Open a new Claude Code session in that worktree, then:
 
@@ -761,6 +794,12 @@ Open a new Claude Code session in that worktree, then:
    - `npx guardrails-core report` prints
      `guardrails fix loops — what each added outside its manifest` and a
      line for `<session>-commit` naming both files.
+   - If the session ends a turn without spawning a fixer on a Stop pointer
+     (#348), and `background_tasks` lists none, the next Stop re-issues the
+     pointer with "No <fixer> has run since the last block." and no "still
+     running". Its `delegate` row keeps the previous `attempt` and has
+     `"reissued":true`. Two such Stops are uncharged; after that the attempts
+     climb again, and the Stop escalates without "may still be running".
 
    **1a. Both gates wait while it works (decisions 29–31).** Run this
    inside sub-step 1. Have the main agent spawn the refactorer and end its
@@ -838,8 +877,11 @@ Open a new Claude Code session in that worktree, then:
    first. Then run `npx --no-install guardrails-core list 'guardrails-core/test/live-clone-*'`
    and read one copy with `read` by its full path. Then remove the copy."
    **Expected:**
-   - The pointer's line names
-     `<worktree>/.claude/worktrees/nested/.guardrails/state/<session>-commit.last.json`.
+   - The pointer's "Written to" and its line both name
+     `<worktree>/.claude/worktrees/nested/.guardrails/state/<session>-commit.last.json`,
+     by that absolute path: the commit's checkout is not the session's
+     (#349). Neither names `.guardrails/state/<session>-commit.last.json`
+     relative to the parent.
    - The line runs from the parent: no `capability` row in either
      checkout's `refusals.jsonl`, and it prints the nested manifest's
      `still there (2)`.
@@ -872,6 +914,11 @@ Open a new Claude Code session in that worktree, then:
      `guardrails-core/src/grant-target.ts` under `addedTo`.
    - The `.js` file is denied with ".js is not an extension the
      manifest's files have" and the hand-back sentence.
+   - A Stop whose findings overlap the refactorer's files says "do NOT
+     spawn a fixer yet" and writes a `defer` row (`"attempt":0`, the
+     refactorer as `fixer`), not `delegate` (#348). The next Stop with no
+     overlap delegates at attempt 1 with the plain spawn pointer, not the
+     "still running" text.
 
    Undo it afterwards with `git checkout -- guardrails-core/src/grant-target.ts`
    and `rm -f guardrails-core/test/live-*`.
@@ -957,7 +1004,9 @@ recorded here. Findings were filed as #348–#351.
       the refactorer's unstaged edit.
   - **Deviation:** the same refusal named the manifest "Written to" by a
     relative path. Read from the parent, that path named a stale manifest
-    from sub-step 3 with the same session id (#349).
+    from sub-step 3 with the same session id (#349). Fixed by #349: the
+    "Written to" path is absolute when the commit's checkout is not the
+    session's. Re-run sub-step 4 to confirm.
 - **Sub-step 5.**
   - **As expected:**
     - The insertion into `src/grant-target.ts` was allowed and listed under

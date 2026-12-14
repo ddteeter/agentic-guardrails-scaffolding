@@ -595,11 +595,16 @@ describeUnlessMutating(here)(
         'stryker.conf.json': strykerConfigWith({ mutate: ['src/hang.ts'] }),
       });
       const { summary, restarts } = await measuredRun(directory);
-      const { timeouts, settings } = summary;
+      const timeouts =
+        summary.timeouts ??
+        expect.unreachable('the run summary has no timeouts');
+      const settings =
+        summary.settings ??
+        expect.unreachable('the run summary has no settings');
 
       expect(timeouts).toMatchObject({ wallClock: 3, hitLimit: 0 });
       expect(restarts).toBe(3);
-      expect(timeouts?.byFile).toEqual([
+      expect(timeouts.byFile).toEqual([
         { file: 'src/hang.ts', count: 3, firstLine: 4, lastLine: 12 },
       ]);
       // The settings stryker resolved: the config's timeoutMS, its default
@@ -611,10 +616,10 @@ describeUnlessMutating(here)(
         dryRunNetMs: expect.any(Number),
         dryRunOverheadMs: expect.any(Number),
       });
-      const net = settings?.dryRunNetMs ?? NaN;
-      const overhead = settings?.dryRunOverheadMs ?? NaN;
-      const budget = timeouts?.budgetMs ?? NaN;
-      const gap = timeouts?.wallClockGapMs ?? NaN;
+      const net = settings.dryRunNetMs ?? NaN;
+      const overhead = settings.dryRunOverheadMs ?? NaN;
+      const budget = timeouts.budgetMs;
+      const gap = timeouts.wallClockGapMs;
       // Each budget is timeoutFactor × netTime + timeoutMS + the dry run's
       // overhead, where a mutant's netTime is its covering tests' share of
       // the dry run's net time.
@@ -630,7 +635,7 @@ describeUnlessMutating(here)(
           `${String(net)}ms), actual ${String(Math.round(gap / 3))}ms, ` +
           `excess ${String(Math.round((gap - budget) / 3))}ms; ` +
           `${String(restarts)} restarts; other results ` +
-          `${String(timeouts?.otherGapMs)}ms\n`,
+          `${String(timeouts.otherGapMs)}ms\n`,
       );
     }, 600_000);
 

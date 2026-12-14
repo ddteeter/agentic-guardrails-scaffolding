@@ -58,6 +58,18 @@ The fast tier's optional self-check, `fixer-check` on your manifest, is yours
 on the same terms: typed exactly as your caller gave it, alone, in the
 foreground, and never a substitute for the gate's re-verify.
 
+The check also runs the tests that cover the files it judges, and the
+tests the repository names in `fixerCheck.alwaysRun`. A `tests failing` list
+fails the check: fix what your own edit broke. A failing test you may not
+edit — outside the manifest, or a file the hook denies — is a hand-back:
+name the test and what it says. A `tests not run: <why>` line does not fail
+the check; put it in your report. A line `analyzer failed: vitest …` means
+the tests gave no verdict, and the check did not pass.
+
+A manifest path that starts at `/` names the checkout the manifest is in, as
+the fast tier says: its files are relative to that checkout, so open and edit
+each one by its full path there.
+
 Same manifest-driven procedure. Same forbidden list (no suppressions, no
 analyzer-ignore comments, no casts, no test-weakening, no deletion — flag
 possibly-live code instead). The diff-auditor and scope-lock apply to you

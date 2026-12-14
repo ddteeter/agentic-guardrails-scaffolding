@@ -150,3 +150,38 @@ describe('the TypeScript pack: coveringTests', () => {
     );
   });
 });
+
+describe('the TypeScript pack: runTests (#338)', () => {
+  it('runs the test files with vitest, from the repository root, under the budget', async () => {
+    const calls: {
+      command: string;
+      cwd: string | undefined;
+      timeoutMs: number | undefined;
+      files: string[];
+    }[] = [];
+    const exec: Exec = (command, args, options) => {
+      calls.push({
+        command,
+        cwd: options?.cwd,
+        timeoutMs: options?.timeoutMs,
+        files: args.filter((argument) => argument.endsWith('.test.ts')),
+      });
+      return Promise.resolve(ok);
+    };
+    const outcome = await pack.runTests?.(
+      { ...context(), exec, resolveBin: (tool) => `/bin/${tool}` },
+      ['test/a.test.ts'],
+      1000,
+    );
+    expect(calls).toEqual([
+      {
+        command: '/bin/vitest',
+        cwd: root,
+        timeoutMs: 1000,
+        files: ['test/a.test.ts'],
+      },
+    ]);
+    // The fake wrote no report, so the run gave no verdict.
+    expect(outcome?.outcome).toBe('no-verdict');
+  });
+});

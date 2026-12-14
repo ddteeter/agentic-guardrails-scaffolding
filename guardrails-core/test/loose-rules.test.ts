@@ -15,6 +15,15 @@ describe('isBuiltinLoose', () => {
     expect(isBuiltinLoose('ts/no-assertionless-test')).toBe(true);
   });
 
+  it('classifies an empty parameterized dataset as loose, as an assertionless test is', () => {
+    // sonarjs 4.2.3: `it.each([])` registers a test whose body never runs.
+    // The cheapest green edits are deleting the test or inventing a row, and
+    // which case the author meant to cover is judgment.
+    expect(isBuiltinLoose('sonarjs/no-empty-parameterized-test-dataset')).toBe(
+      true,
+    );
+  });
+
   it('classifies architecture / mutation / dead-code families as loose', () => {
     expect(isBuiltinLoose('boundaries/element-types')).toBe(true);
     expect(isBuiltinLoose('java/archunit/layer-access')).toBe(true);
@@ -61,6 +70,25 @@ describe('isBuiltinLoose', () => {
     // Repos alias plugin namespaces (`ts` for `@typescript-eslint`), so the
     // class matches on the rule *name*, as the test-integrity names do.
     expect(isBuiltinLoose('ts/no-unnecessary-condition')).toBe(true);
+  });
+
+  it('classifies an unproven enum value as loose: every green fix decides the invalid case', () => {
+    // typescript-eslint 8.74. The rule also flags the `as Level` assertion,
+    // so the green edits left are validating (and choosing what happens to
+    // an out-of-range value) or declaring the source enum-typed, which at a
+    // trust boundary moves the lie upstream rather than removing it.
+    expect(isBuiltinLoose('@typescript-eslint/no-unsafe-enum-assignment')).toBe(
+      true,
+    );
+  });
+
+  it('classifies the native-for-jQuery rewrite as loose: jQuery is null-safe', () => {
+    // sonarjs 4.2.3. `$.trim(x)` to `x.trim()` and `$.inArray(v, xs)` to
+    // `xs.indexOf(v)` are the rule's own alternatives, and both throw on the
+    // null or undefined that jQuery answered with `''` or `-1`.
+    expect(isBuiltinLoose('sonarjs/prefer-native-jquery-alternative')).toBe(
+      true,
+    );
   });
 
   it.each(LOOSE_SWIFTLINT_RULES)(
@@ -113,6 +141,18 @@ describe('isBuiltinLoose', () => {
     // and its shipped autofix is a destructuring rewrite that cannot change
     // behaviour at all. Common rule, rare failure -- not worth the tier.
     expect(isBuiltinLoose('unicorn/no-await-expression-member')).toBe(false);
+    // Considered in the sonarjs 4.2.3 / typescript-eslint 8.74 review and
+    // left tight: each one's obvious fix keeps what the code does at runtime.
+    // vi.mock is hoisted wherever it is written, so moving it to module
+    // scope changes nothing; a duplicate parameterized row tests nothing its
+    // twin does not; axios.all is Promise.all.
+    expect(isBuiltinLoose('sonarjs/vitest-mock-at-module-scope')).toBe(false);
+    expect(isBuiltinLoose('sonarjs/no-duplicate-parameterized-test-case')).toBe(
+      false,
+    );
+    expect(isBuiltinLoose('sonarjs/prefer-native-axios-alternative')).toBe(
+      false,
+    );
   });
 });
 

@@ -6,8 +6,10 @@ version: unreleased
 
 **A fixer can now check its own edit (#287).** A new read-only command,
 `fixer-check`, re-runs the checks behind one manifest and says which of its
-findings are still there and what is new. The pointer that orders a spawn
-prints the line, and the Claude fixers now hold `Bash` so they can run it.
+findings are still there and what is new. It also runs the tests covering
+the files it judges (#338), so a test a fix broke fails the fixer's own
+check rather than the next commit. The pointer that orders a spawn prints
+the line, and the Claude fixers now hold `Bash` so they can run it.
 
 **A fixer can search, list and read again (#319).** Three read-only commands,
 `search`, `list` and `read`, run beside the `fixer-check` line. A confined
@@ -35,7 +37,46 @@ with "End your turn; you are woken when it reports." before any analyzer
 runs. Every fixer prompt says to run its check line last, even when it hands
 back: that line is what tells the gate it has stopped.
 
+**Claude Code's Stop gate also checks the worktrees the main thread edited
+(#334).** Since the Stop gate anchored on the session root, a worktree the
+main thread edited itself went unchecked until its own commit. The
+PostToolUse `autofix` hook now records each such worktree, and the next Stop
+checks it after the session root, one block at a time. A worktree the shell
+only `cd`'d into is still left alone.
+
+**A Stop no fixer acted on is no longer a fix attempt (#348).** On Claude
+Code, a Stop retry where no fixer has run since the last block re-issues the
+spawn pointer, saying "No <fixer> has run since the last block", and charges
+no attempt. A Stop that tells the agent to wait for another rung's fixer is a
+new `defer` outcome and charges nothing either. Neither says a fixer is
+"still running" when none was spawned.
+
+**A patch sent as a string is read, and a fixer edit with no path is
+refused (#353).** VS Code sends a fixer's file create or edit as
+`apply_patch` patch text in a string input, and the scope-lock had let it
+through without a path to check. It now reads the patch's files, and denies
+a confined fixer's edit whose file it cannot read.
+
 ## Behaviour that changed
+
+- **A string tool input that is a patch is read as one (#353).** When
+  `tool_input` (Claude format) or `toolArgs` (Copilot format) is a string
+  that begins with `*** Begin Patch`, the hooks read it as the `apply_patch`
+  command, whatever the tool's name. VS Code sends a fixer's create or edit
+  this way: as `Edit` on the Claude format, as `apply_patch` on the Copilot
+  format. The scope-lock checks the patch's `Add File`, `Update File`,
+  `Delete File` and `Move to` paths against the manifest, the suppression
+  lock reads its added lines, `autofix` lints its files, and the add-only
+  grant judges it as a patch. Any other string is still left unread.
+  - For a direct caller of the library: `HookInput.isPatch` is new, and is
+    `true` when `command` is patch text.
+- **A confined fixer's edit with no readable path is denied (#353).** While
+  a fix loop is open, an `Edit`, `Write`, `MultiEdit`, `apply_patch`,
+  `edit`, `create` or `str_replace_editor` call from a confined caller that
+  names no file the hook can read is denied with "Fixer scope-lock: this
+  hook could not tell which file the edit writes…", and logged as a `scope`
+  row with no path. Before, it was allowed, since no path broke the scope.
+  The main thread and every unconfined caller are unaffected.
 
 - **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
   The argument is the manifest path as a pointer prints it: either
@@ -58,6 +99,26 @@ back: that line is what tells the gate it has stopped.
     `package.json`, which the lists' filter would otherwise drop, so a
     crashed analyzer no longer reads as a clean check. This holds for every
     fixer.
+  - It runs the tests covering the files it judges (#338), alongside the
+    analyzers: each test file among them, and the tests the commit rung's
+    lookup finds for every other file (the import graph, plus one module
+    away). On a TypeScript stack they run with the repository's own vitest,
+    coverage off, for at most 75 seconds, and no more than 40 test files a
+    check. The header names the runner and the count: `vitest (2 test
+files)`. A failing test, or a test file that failed to load, is listed
+    under `tests failing (n):` as `<file> › <test>: <first message line>`
+    and fails the check. A run the budget stopped, or one that wrote no
+    readable report, is `analyzer failed: vitest …` and fails it too. No
+    vitest, no TypeScript to read imports with, no covering test, more than
+    40 files, or a vitest config that includes none of them prints
+    `tests not run: <why>` and does not fail it. A Swift stack runs no
+    tests here. Already-red tests are reported as well: the check does not
+    tell them from new ones.
+  - **New config key: `fixerCheck.alwaysRun`**, a list of repo-relative
+    globs of test files every check runs, for tests the import graph cannot
+    connect to a change, such as an architecture test that reads the
+    filesystem. They count toward the 40. A glob that matches nothing is
+    ignored, and named in the `tests not run` line when no test runs.
   - Exit codes: **0** when both lists are empty and no analyzer failed,
     **1** when either list is not empty or an analyzer failed, **2** when
     the argument is missing, is not a manifest in a checkout's state
@@ -265,6 +326,26 @@ back: that line is what tells the gate it has stopped.
   counts them per rung on a `waited` line, outside the delegation share. An
   older toolkit's report drops `wait` rows. The commit rung's stand-down
   writes no row.
+- **A Stop retry no fixer acted on is re-issued, uncharged (#348).** Where
+  Claude Code's Stop payload carries a `background_tasks` list, the Stop gate
+  reads its own lease: a fixer's tool call since the last block stamps it. A
+  retry with no stamp re-issues the spawn pointer at the tier the loop had
+  reached, prefixed "No <fixer> has run since the last block.", and charges
+  no attempt. Its `delegate` row carries the standing `attempt` and
+  `"reissued":true`. Codex, Copilot and a payload with no list are charged as
+  before.
+- **A new decision outcome, `defer` (#348).** A Stop whose files another
+  rung's fixer holds still blocks with "do NOT spawn a fixer yet", but its
+  outcome is now `defer`, not `delegate`. It charges no attempt and leaves
+  the manifest the next retry compares against alone, so the next Stop is
+  not read as a stall. Its row has `outcome: "defer"`, attempt 0, and the
+  holding fixer as `fixer`. `guardrails report` counts them on a `deferred`
+  line, outside the delegation share.
+- **At most two uncharged blocks per fix loop (#348).** A re-issue and a
+  deferral share the cap. Past it the block is charged as before, so a
+  session that never spawns a fixer still escalates, on the 6th Stop rather
+  than the 4th at the default `maxAttempts`. An escalation where no fixer
+  ran no longer says the last fixer "may still be running".
 - **The add-only grant.** While a session's only open fix loop is one
   manifest of duplication findings, the scope-check hook lets the
   refactorer edit outside that manifest under three rules:
@@ -330,8 +411,20 @@ back: that line is what tells the gate it has stopped.
   the refactorer reports that no line was passed. The command finds the
   manifest's own checkout and runs that checkout's install, passing its
   exit code through; a checkout with no install exits 2. The fixers keep
-  the relative line. The absolute line for a manifest of the caller's own
-  checkout, denied before, is now allowed.
+  the relative line, except in a commit refused from another checkout
+  (below). The absolute line for a manifest of the caller's own checkout,
+  denied before, is now allowed.
+- **A commit refused from another checkout names its manifest by absolute
+  path (#349).** When an agent commits in a checkout other than its
+  session's, such as `git -C .claude/worktrees/nested commit` from the
+  parent, the refusal's "Written to" path, the line-level fixer's
+  `fixer-check` line and the hand-back pointers name the target's manifest
+  by its absolute path. Before, "Written to" was relative to the target,
+  so read from the parent it named the parent's own manifest of the same
+  id, which could be a stale one from an earlier loop. A commit in the
+  session's own checkout, and the git hook's pointer, keep the relative
+  path. The fixer prompts say a path starting at `/` names the checkout
+  the manifest is in, and that its files are opened by full path there.
 - **`fixer-check` covers what the loop added.** The files the open record
   lists join the files it judges, and once the loop has added any, knip and
   dependency-cruiser run too, at the repository's own modes.
@@ -349,9 +442,48 @@ back: that line is what tells the gate it has stopped.
 from` naming the copy's file as a gained dependency, so a copy replaced
   by a re-export of the other is resolved, not `clone-reshaped`. A bare
   `export { … }` is not.
+- **The Stop gate checks the worktrees the main thread edited (#334).** On
+  Claude Code only, and only for the main thread:
+  - The `autofix` hook records each linked worktree of the session root's
+    repository that a landed Edit or Write is in, nested or sibling, in
+    `.guardrails/state/<session>.worktrees.json` at the session root. A
+    subagent's edit records nothing, and neither does any host without
+    `CLAUDE_PROJECT_DIR`. It records under an ancestor's install as well,
+    where it lints nothing.
+  - The Stop gates the session root, then each recorded worktree that still
+    exists, sorted, each with its own config and install. The first
+    checkout that blocks, or waits on a fixer, decides the turn.
+  - A worktree's pointer names its manifest, and its `fixer-check` line, by
+    absolute path. The scope-check hook allows that line from the session
+    root for a sibling worktree too, when the record names it and its loop
+    is open.
+  - A recorded worktree with a `guardrails.config.json` and no install
+    blocks the Stop once with the `npm ci` remedy. One with no config is
+    skipped.
+  - The session root's `hookDeadlineSeconds` bounds the whole Stop.
+  - `session-end` clears the session's state in each recorded worktree,
+    then removes the record.
+  - Not seen: an edit made only through Bash, and, in a `claude --worktree`
+    session, an edit in the main checkout.
+- **The fixers' prompts say what an absolute manifest path means (#334,
+  #349).** It names the checkout the manifest is in, and the fixer opens
+  that checkout's files by their full paths. That is said on every host,
+  since a commit pointer can name one there too; only Claude's prompts say
+  the Stop gate does.
 - **For a direct caller of the library:** `toGateConfig(config, dialect)`
   now takes the dialect as a required second argument. `GateOutcome` gains
-  `'wait'`, and `StopGateOptions` gains an optional `fixersInFlight`.
+  `'wait'` and `'defer'`, `StopGateOptions` gains an optional
+  `fixersInFlight` and an optional `isPointerAbsolute`, as does
+  `CommitGateOptions` (#349), and `GateInput` gains an optional
+  `isFixerSeen`. A `defer` decision blocks and names the holding fixer as
+  `fixerAgent`.
+- **A repeat stop signal can no longer kill stryker before it saves
+  (#358).** On a run's first stop signal the progress plugin swaps every stop
+  listener for one that does nothing. It used to remove the old listeners
+  first, which briefly left each signal with none, and so with its default
+  action: a repeat SIGINT or SIGTERM landing then killed stryker with no
+  partial incremental report and no "Forced exit". It now adds its listener
+  before removing the others. Nothing to wire.
 
 ## What to wire
 
@@ -367,6 +499,9 @@ from` naming the copy's file as a gained dependency, so a copy replaced
 - The same run updates the refactorer's prompt for the add-only grant. A
   refactorer file left at the old prompt still works, but it is told it
   may not create a module and hands back instead.
+- The same run tells the Claude fixers what an absolute manifest path
+  means. A fixer file left at the old prompt may look for a worktree's
+  files in the session root.
 - The same run tells every fixer to run its check line last. A fixer file
   left at the old prompt that skips the line on a hand-back holds both gates
   for 5 minutes after its last call.

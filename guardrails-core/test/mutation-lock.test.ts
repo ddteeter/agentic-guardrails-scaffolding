@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Exec } from '../src/exec.js';
+import type { Exec, ExecResult } from '../src/exec.js';
 import { parseJsonText } from '../src/json-file.js';
 import {
   detectLocker,
@@ -143,23 +143,31 @@ function lockfMachine(state: {
         code: line.endsWith(' lockf') ? 0 : 1,
       });
     }
-    if (command === 'lockf' && args.at(-1) === 'true') {
-      return Promise.resolve({
-        stdout: '',
-        stderr: '',
-        code: state.busy ? 75 : 0,
-      });
-    }
-    if (command === 'lockf') {
-      return Promise.resolve({
-        stdout: 'ran',
-        stderr: '',
-        code: state.timesOut === true ? 75 : (state.commandCode ?? 0),
-      });
-    }
-    return Promise.resolve({ stdout: 'ran bare', stderr: '', code: 0 });
+    return Promise.resolve(lockfReply(command, args, state));
   };
   return { exec, calls };
+}
+
+/**
+ * `lockfMachine`'s answer to anything but the locker probe: the `lockf …
+ * true` busy probe, the locked command, or a bare run without `lockf`.
+ */
+function lockfReply(
+  command: string,
+  args: string[],
+  state: { busy: boolean; timesOut?: boolean; commandCode?: number },
+): ExecResult {
+  if (command === 'lockf' && args.at(-1) === 'true') {
+    return { stdout: '', stderr: '', code: state.busy ? 75 : 0 };
+  }
+  if (command === 'lockf') {
+    return {
+      stdout: 'ran',
+      stderr: '',
+      code: state.timesOut === true ? 75 : (state.commandCode ?? 0),
+    };
+  }
+  return { stdout: 'ran bare', stderr: '', code: 0 };
 }
 
 function locked(

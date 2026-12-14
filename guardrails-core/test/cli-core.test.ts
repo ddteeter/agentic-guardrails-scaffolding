@@ -39,12 +39,14 @@ import {
   baseReferenceCache,
   isAgentIdentityReported,
   leasesFile,
+  loadEditedWorktrees,
   loadLeases,
   loadLoopAdditions,
   loadSession,
   markAgentIdentityReported,
   readDecisions,
   readRefusals,
+  saveEditedWorktrees,
   saveLeases,
   saveLoopAdditions,
   saveSession,
@@ -75,6 +77,7 @@ import {
   timeoutFixtureExec,
   writeTimeoutFixture,
 } from './timeout-retest-fixture.js';
+import { linkWorktree } from './worktree-fixture.js';
 
 /**
  * Close the inheritance channel for CLAUDE_PROJECT_DIR, at module scope,
@@ -2793,11 +2796,14 @@ describe('scope-check trigger conditions', () => {
     ).toBe('');
   });
 
-  it('returns early when no filePath is supplied', async () => {
-    // Kills `input.filePath === undefined` -> false: continuing would pass
-    // undefined into the path checks.
+  it('denies a fixer edit that supplies no filePath (#353)', async () => {
+    // This once pinned an early return that let a pathless edit through. An
+    // edit whose target the hook cannot read is now refused: an empty target
+    // list breaks no scope, so allowing it was failing open.
     writeActiveViolations('default', [violation('src/a.ts')]);
-    expect(await runScopeCheck(scopeStdin('edit', undefined))).toBe('');
+    expect(await runScopeCheck(scopeStdin('edit', undefined))).toContain(
+      'could not tell which file',
+    );
   });
 
   it('allows any edit when no manifest is active', async () => {
@@ -3535,16 +3541,8 @@ function writeRepoConfig(sanctions: unknown[], files: unknown[] = []): void {
       sanctionedFiles: files,
     }),
   );
-  const declared = new Map<string, number>();
-  for (const entry of sanctions as { key?: string; count?: number }[]) {
-    if (typeof entry.key !== 'string') {
-      continue;
-    }
-    const count = typeof entry.count === 'number' ? entry.count : 1;
-    declared.set(entry.key, (declared.get(entry.key) ?? 0) + count);
-  }
   const linesByFile = new Map<string, string[]>();
-  for (const [key, total] of declared) {
+  for (const [key, total] of declaredCounts(sanctions)) {
     const [file, , text] = key.split('|', 3);
     if (file === undefined || text === undefined || total < 1) {
       continue;
@@ -3557,6 +3555,20 @@ function writeRepoConfig(sanctions: unknown[], files: unknown[] = []): void {
   for (const [file, lines] of linesByFile) {
     writeFileSync(path.join(root, file), `${lines.join('\n')}\n`);
   }
+}
+
+/** Each sanctioned key's declared count, summed over the entries naming it;
+ *  an entry with no count counts once, and one with no key is skipped. */
+function declaredCounts(sanctions: unknown[]): Map<string, number> {
+  const declared = new Map<string, number>();
+  for (const entry of sanctions as { key?: string; count?: number }[]) {
+    if (typeof entry.key !== 'string') {
+      continue;
+    }
+    const count = typeof entry.count === 'number' ? entry.count : 1;
+    declared.set(entry.key, (declared.get(entry.key) ?? 0) + count);
+  }
+  return declared;
 }
 
 /** git fake where the base branch resolves ONLY as `origin/<branch>` (the CI
@@ -3827,6 +3839,31 @@ describe('autofix command', () => {
     expect(eslintCall).not.toContain('README.md');
   });
 
+  it('runs eslint --fix on the file a string patch names (#353)', async () => {
+    const { exec, calls } = execRecorder();
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        exec,
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              cwd: root,
+              tool_name: 'Edit',
+              tool_input:
+                '*** Begin Patch\n*** Add File: src/patched.ts\n+x\n*** End Patch\n',
+            }),
+          ),
+      }),
+    );
+    const eslintCall = calls.find(
+      (call) => call[0]?.includes('eslint') === true,
+    );
+    expect(eslintCall).toContain('--fix');
+    expect(eslintCall).toContain('src/patched.ts');
+  });
+
   it('runs eslint --fix on the edited file named by the hook payload', async () => {
     const { exec, calls } = execRecorder();
     const stdin = JSON.stringify({
@@ -3911,6 +3948,139 @@ describe('autofix command', () => {
       (call) => call[0]?.includes('eslint') === true,
     );
     expect(eslintCall?.[0]).toBe(path.join(localBin, binName));
+  });
+});
+
+/**
+The worktrees session `sid` is recorded as having edited, kept at `sessionRoot`.
+*/
+function editedWorktreesAt(sessionRoot: string): string[] {
+  return loadEditedWorktrees(stateDirectory(sessionRoot), 'sid');
+}
+
+describe('autofix records the worktrees the main thread edited (#334)', () => {
+  /**
+   * The Stop gate anchors on the session root (#175), so a worktree the main
+   * thread edited itself would go unchecked. `autofix` runs after every
+   * landed Edit or Write, and records it.
+   */
+  let lane: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    lane = linkWorktree(
+      path.join(root, '.git'),
+      path.join(root, '.claude', 'worktrees', 'lane'),
+      'lane',
+    );
+  });
+
+  function editStdin(
+    file: string,
+    extra: Record<string, unknown> = {},
+  ): string {
+    return JSON.stringify({
+      session_id: 'sid',
+      cwd: lane,
+      tool_name: 'Edit',
+      tool_input: { file_path: file },
+      ...extra,
+    });
+  }
+
+  it('records a worktree a root session edited', async () => {
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        env: { CLAUDE_PROJECT_DIR: root },
+        readStdin: () =>
+          Promise.resolve(editStdin(path.join(lane, 'src', 'a.ts'))),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([realpathSync(lane)]);
+  });
+
+  it('reads a relative path from the payload cwd', async () => {
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        env: { CLAUDE_PROJECT_DIR: root },
+        readStdin: () => Promise.resolve(editStdin('src/a.ts')),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([realpathSync(lane)]);
+  });
+
+  it("records nothing for a subagent's edit", async () => {
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        env: { CLAUDE_PROJECT_DIR: root },
+        readStdin: () =>
+          Promise.resolve(
+            editStdin(path.join(lane, 'a.ts'), {
+              agent_id: 'lane',
+              agent_type: 'general-purpose',
+            }),
+          ),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([]);
+  });
+
+  it('records nothing when CLAUDE_PROJECT_DIR is unset', async () => {
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        readStdin: () => Promise.resolve(editStdin(path.join(lane, 'a.ts'))),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([]);
+  });
+
+  it('leaves no record for a Read, which only the PreToolUse hook sees', async () => {
+    await runCommand(
+      'scope-check',
+      [],
+      dependencies({
+        env: { CLAUDE_PROJECT_DIR: root },
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              session_id: 'sid',
+              cwd: lane,
+              tool_name: 'Read',
+              tool_input: { file_path: path.join(lane, 'a.ts') },
+            }),
+          ),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([]);
+  });
+
+  it("records under an ancestor's install, and spawns no eslint there", async () => {
+    // A nested worktree with no install of its own runs the session root's
+    // copy, which is exactly the worktree this record exists for.
+    const { exec, calls } = execRecorder();
+    await runCommand('autofix', [], {
+      ...ancestorInstall(editStdin(path.join(lane, 'a.ts'))),
+      exec,
+      env: { CLAUDE_PROJECT_DIR: root },
+    });
+
+    expect(editedWorktreesAt(root)).toEqual([realpathSync(lane)]);
+    expect(
+      calls.find((call) => call[0]?.includes('eslint') === true),
+    ).toBeUndefined();
   });
 });
 
@@ -6207,6 +6377,34 @@ describe('the Stop rung stands down while a fixer of this session is in flight (
   );
 });
 
+describe('a Stop retry no fixer acted on is re-issued, not charged (#348)', () => {
+  it('re-issues the pointer when Claude lists no fixer after a block', async () => {
+    await stopWith({});
+
+    const printed = await stopWith({
+      stop_hook_active: true,
+      background_tasks: [],
+    });
+
+    expect(printed).toContain('"decision":"block"');
+    expect(printed).toContain('has run since the last block.');
+    expect(printed).not.toContain('still running');
+  });
+
+  it("prints today's pointer under --dialect=codex, which sends no list", async () => {
+    await stopWith({}, [], ['--dialect=codex']);
+
+    const printed = await stopWith(
+      { stop_hook_active: true, background_tasks: [] },
+      [],
+      ['--dialect=codex'],
+    );
+
+    expect(printed).toContain('still running');
+    expect(printed).not.toContain('has run since the last block.');
+  });
+});
+
 /**
 The reason a Stop is blocked with, on a failing verify.
 */
@@ -6514,6 +6712,30 @@ describe('scope-check refuses a fixer edit that adds a suppression (#77)', () =>
     expect(output).toContain('eslint-disable');
     expect(output).toContain('report');
     expect(output).not.toContain('more');
+  });
+
+  // VS Code sends the edit as a patch string under `Edit` (#353): its added
+  // lines are what the lock reads.
+  it('denies an Edit whose patch string adds a directive', async () => {
+    const output = await runScopeCheck(
+      JSON.stringify({
+        session_id: 'sid',
+        cwd: root,
+        tool_name: 'Edit',
+        tool_input: [
+          '*** Begin Patch',
+          `*** Update File: ${listed()}`,
+          '@@',
+          ' const a = 1;',
+          '+// eslint-disable-next-line',
+          '*** End Patch',
+        ].join('\n'),
+        ...FIXER_IDENTITY,
+      }),
+    );
+    expect(output).toContain('deny');
+    expect(output).toContain('Fixer suppression-lock');
+    expect(output).toContain('eslint-disable');
   });
 
   it('counts the further suppressions an edit adds', async () => {
@@ -7008,6 +7230,313 @@ describe('session-scoped rungs anchor on the session root (CLAUDE_PROJECT_DIR)',
 });
 
 /**
+ * An exec under which every checkout in `failing` has one eslint error on a
+ * changed `src/foo.ts`, and every other checkout is clean. Checkouts are
+ * compared by real path, since a recorded worktree is.
+ */
+function failingIn(failing: readonly string[]): Exec {
+  const real = new Set(failing.map((checkout) => realpathSync(checkout)));
+  return (command, args, options) => {
+    const cwd = options?.cwd ?? root;
+    if (!real.has(realpathSync(cwd))) return Promise.resolve(ok(''));
+    const line = [command, ...args].join(' ');
+    if (line.includes('--name-only')) return Promise.resolve(ok('src/foo.ts'));
+    if (line.includes('HEAD')) return Promise.resolve(ok(''));
+    if (line.includes('eslint')) {
+      return Promise.resolve(
+        ok(
+          JSON.stringify([
+            {
+              filePath: path.join(cwd, 'src/foo.ts'),
+              messages: [
+                { ruleId: 'no-console', severity: 2, message: 'x', line: 1 },
+              ],
+            },
+          ]),
+        ),
+      );
+    }
+    return Promise.resolve(ok(''));
+  };
+}
+
+/**
+The relative path of session `sid`'s Stop manifest, as a checkout's own pointer prints it.
+*/
+const SID_STOP_MANIFEST = path.join('.guardrails', 'state', 'sid.last.json');
+
+/**
+A linked worktree of `root` with a config and an install of its own.
+*/
+function adoptedWorktree(checkout: string): string {
+  linkWorktree(path.join(root, '.git'), checkout, path.basename(checkout));
+  writeFileSync(path.join(checkout, 'guardrails.config.json'), '{}');
+  installStub(checkout);
+  return realpathSync(checkout);
+}
+
+/**
+Record `worktrees` as the ones session `sid` edited, at `root`.
+*/
+function recordEdit(...worktrees: string[]): void {
+  saveEditedWorktrees(stateDirectory(root), 'sid', worktrees);
+}
+
+/**
+A Claude main-thread Stop of session `sid` at `root`, and what it printed.
+*/
+async function stopAtSessionRoot(
+  exec: Exec,
+  payload: Record<string, unknown> = {},
+  rest: string[] = ['--mode=stop'],
+): Promise<string> {
+  await runCommand(
+    'gate',
+    rest,
+    dependencies({
+      exec,
+      env: { CLAUDE_PROJECT_DIR: root },
+      readStdin: () =>
+        Promise.resolve(
+          JSON.stringify({ session_id: 'sid', cwd: root, ...payload }),
+        ),
+    }),
+  );
+  return out.join('');
+}
+
+/**
+The reason a printed Stop block gives.
+*/
+function blockReasonOf(printed: string): string {
+  const decision: unknown = JSON.parse(printed);
+  return isRecord(decision) ? String(decision.reason) : '';
+}
+
+describe('the Stop gate also checks the worktrees the main thread edited (#334)', () => {
+  let lane: string;
+  let sibling: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    lane = adoptedWorktree(path.join(root, '.claude', 'worktrees', 'lane'));
+    sibling = adoptedWorktree(`${root}-sibling`);
+  });
+
+  afterEach(() => {
+    rmSync(sibling, { recursive: true, force: true });
+  });
+
+  it('gates an edited nested worktree, naming its manifest absolutely', async () => {
+    recordEdit(lane);
+
+    const printed = await stopAtSessionRoot(failingIn([lane]));
+
+    const manifest = path.join(lane, SID_STOP_MANIFEST);
+    expect(blockReasonOf(printed)).toContain(`written to ${manifest}`);
+    expect(blockReasonOf(printed)).toContain(
+      `\`${String(fixerCheckLine(manifest))}\``,
+    );
+    expect(hasDecisionsIn(root)).toBe(true);
+    expect(hasDecisionsIn(lane)).toBe(true);
+  });
+
+  it('gates an edited sibling worktree', async () => {
+    recordEdit(sibling);
+
+    const printed = await stopAtSessionRoot(failingIn([sibling]));
+
+    expect(blockReasonOf(printed)).toContain(
+      `written to ${path.join(sibling, SID_STOP_MANIFEST)}`,
+    );
+  });
+
+  it('blocks on the session root first, and gives the worktree no decision yet', async () => {
+    recordEdit(lane);
+
+    const printed = await stopAtSessionRoot(failingIn([root, lane]));
+
+    expect(blockReasonOf(printed)).toContain(`written to ${SID_STOP_MANIFEST}`);
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('gates the worktrees in order, and stops at the first that blocks', async () => {
+    recordEdit(lane, sibling);
+    const [first, second] = [lane, sibling].toSorted((left, right) =>
+      left.localeCompare(right),
+    );
+
+    const printed = await stopAtSessionRoot(failingIn([lane, sibling]));
+
+    expect(blockReasonOf(printed)).toContain(
+      `written to ${path.join(first ?? '', SID_STOP_MANIFEST)}`,
+    );
+    expect(hasDecisionsIn(second ?? '')).toBe(false);
+  });
+
+  it('ends the turn when every checkout is clean', async () => {
+    recordEdit(lane, sibling);
+
+    const printed = await stopAtSessionRoot(failingIn([]));
+
+    expect(printed).toBe('');
+    expect(hasDecisionsIn(lane)).toBe(true);
+    expect(hasDecisionsIn(sibling)).toBe(true);
+  });
+
+  it('leaves a worktree the shell only wandered into alone', async () => {
+    const printed = await stopAtSessionRoot(failingIn([lane]), { cwd: lane });
+
+    expect(printed).toBe('');
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it("covers one checkout on a subagent's Stop", async () => {
+    recordEdit(lane);
+
+    await stopAtSessionRoot(failingIn([lane]), {
+      agent_id: 'lane',
+      agent_type: 'general-purpose',
+    });
+
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('ignores the record on Codex', async () => {
+    recordEdit(lane);
+
+    await stopAtSessionRoot(failingIn([lane]), {}, [
+      '--mode=stop',
+      '--dialect=codex',
+    ]);
+
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('checks no worktree while a fixer of the session is in flight', async () => {
+    recordEdit(lane);
+
+    const printed = await stopAtSessionRoot(failingIn([lane]), {
+      background_tasks: [backgroundAgent('subagent', 'guardrail-fixer')],
+    });
+
+    expect(printed).toBe('');
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('drops a removed worktree from the record', async () => {
+    recordEdit(lane, sibling);
+    rmSync(sibling, { recursive: true, force: true });
+
+    await stopAtSessionRoot(failingIn([]));
+
+    expect(editedWorktreesAt(root)).toEqual([lane]);
+  });
+});
+
+describe('an edited worktree the Stop gate cannot check in-process (#334)', () => {
+  let lane: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    const checkout = path.join(root, '.claude', 'worktrees', 'lane');
+    linkWorktree(path.join(root, '.git'), checkout, 'lane');
+    lane = realpathSync(checkout);
+    recordEdit(lane);
+  });
+
+  it('blocks once on an adopted worktree with no install, naming the remedy', async () => {
+    writeFileSync(path.join(lane, 'guardrails.config.json'), '{}');
+
+    const printed = await stopAtSessionRoot(failingIn([lane]));
+
+    const reason = blockReasonOf(printed);
+    expect(reason).toContain(lane);
+    expect(reason).toContain('npm ci');
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('releases it on the retry, saying why', async () => {
+    writeFileSync(path.join(lane, 'guardrails.config.json'), '{}');
+
+    const printed = await stopAtSessionRoot(failingIn([lane]), {
+      stop_hook_active: true,
+    });
+
+    expect(printed).toBe('');
+    expect(errors.join('')).toContain('npm ci');
+  });
+
+  it('checks no later worktree on the block, and moves on to it on the retry', async () => {
+    writeFileSync(path.join(lane, 'guardrails.config.json'), '{}');
+    const later = adoptedWorktree(
+      path.join(root, '.claude', 'worktrees', 'later'),
+    );
+    recordEdit(lane, later);
+
+    await stopAtSessionRoot(failingIn([later]));
+    expect(hasDecisionsIn(later)).toBe(false);
+
+    await stopAtSessionRoot(failingIn([later]), { stop_hook_active: true });
+    expect(hasDecisionsIn(later)).toBe(true);
+  });
+
+  it('skips a worktree that never adopted guardrails', async () => {
+    installStub(lane);
+
+    const printed = await stopAtSessionRoot(failingIn([lane]));
+
+    expect(printed).toBe('');
+    expect(errors.join('')).toBe('');
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+});
+
+/**
+End session `sid` from a Claude main thread rooted at `root`.
+*/
+async function endSession(): Promise<void> {
+  await runCommand(
+    'session-end',
+    [],
+    dependencies({
+      env: { CLAUDE_PROJECT_DIR: root },
+      readStdin: () =>
+        Promise.resolve(JSON.stringify({ session_id: 'sid', cwd: root })),
+    }),
+  );
+}
+
+describe('session-end cleans up the worktrees the main thread edited (#334)', () => {
+  let lane: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    lane = adoptedWorktree(path.join(root, '.claude', 'worktrees', 'lane'));
+    recordEdit(lane);
+    saveSession(
+      stateDirectory(lane),
+      'sid',
+      loadSession(stateDirectory(lane), 'sid'),
+    );
+  });
+
+  it("removes the session's file in each edited worktree", async () => {
+    await endSession();
+
+    expect(existsSync(sessionFile(stateDirectory(lane), 'sid'))).toBe(false);
+  });
+
+  it('removes the record itself', async () => {
+    await endSession();
+
+    expect(
+      existsSync(path.join(stateDirectory(root), 'sid.worktrees.json')),
+    ).toBe(false);
+  });
+});
+
+/**
 A result that arrives only after any test has long finished.
 */
 function eventually(): Promise<ExecResult> {
@@ -7269,6 +7798,33 @@ describe('hook gates finish before the host gives up on them', () => {
 
       expect(terminated).toBe(1);
     });
+  });
+
+  it("bounds a Stop by the session root's deadline, not an edited worktree's (#334)", async () => {
+    const lane = adoptedWorktree(
+      path.join(root, '.claude', 'worktrees', 'lane'),
+    );
+    writeFileSync(
+      path.join(lane, 'guardrails.config.json'),
+      JSON.stringify({ hookDeadlineSeconds: 600 }),
+    );
+    recordEdit(lane);
+    // The root answers; only the worktree's own run hangs.
+    const hangsInLane: Exec = (_command, _args, options) =>
+      realpathSync(options?.cwd ?? root) === lane
+        ? eventually()
+        : Promise.resolve(ok(''));
+
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      deadlined(JSON.stringify({ session_id: 'sid', cwd: root }), hangsInLane, {
+        CLAUDE_PROJECT_DIR: root,
+      }),
+    );
+
+    expect(terminated).toBe(1);
+    expect(errors.join('')).toContain('did not finish');
   });
 
   it('cancels its deadline timer once the gate has finished', async () => {
@@ -11453,6 +12009,34 @@ describe('runCommand — fixer-check (#287)', () => {
     expect(calls.some((call) => call.includes('--cached'))).toBe(true);
   });
 
+  it('runs the tests fixerCheck.alwaysRun names (#338)', async () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        baseBranch: 'main',
+        analyzers: { stryker: 'off' },
+        fixerCheck: { alwaysRun: ['test/*.test.ts'] },
+      }),
+    );
+    const exec = fixerExec(false);
+    const listing: Exec = (command, args, options) =>
+      args[0] === 'ls-files' && args[1] === '-z'
+        ? Promise.resolve(ok('test/layers.test.ts\0src/foo.ts\0'))
+        : exec(command, args, options);
+
+    const code = await runCommand(
+      'fixer-check',
+      [COMMIT_PATH],
+      dependencies({ exec: listing }),
+    );
+
+    // The temporary repository has no vitest of its own to run them with.
+    expect(out.join('')).toContain(
+      '\ntests not run: vitest is not installed\n',
+    );
+    expect(code).toBe(0);
+  });
+
   it('reads a Stop manifest over the branch, not the index', async () => {
     writeManifest('sid', [{ ...violation('src/foo.ts'), line: 1 }]);
     await runCommand(
@@ -12778,6 +13362,73 @@ function delegateExec(
   };
 }
 
+/**
+What scope-check prints for a guardrail-fixer's `Bash` call of `command`, its cwd `root`.
+*/
+async function fixerRuns(command: string): Promise<string> {
+  await runCommand(
+    'scope-check',
+    [],
+    dependencies({
+      readStdin: () =>
+        Promise.resolve(
+          JSON.stringify({
+            session_id: 'sid',
+            cwd: root,
+            tool_name: 'Bash',
+            tool_input: { command },
+            agent_id: 'fixer',
+            agent_type: 'guardrail-fixer',
+          }),
+        ),
+    }),
+  );
+  return out.join('');
+}
+
+describe('a fixer runs the absolute check line of a recorded sibling worktree (#334)', () => {
+  /**
+   * The session root's Stop gate hands over an edited worktree's manifest by
+   * its absolute path. For a nested worktree git's own list already admits
+   * its line; a sibling sits outside the checkout, so the session's record
+   * nominates it, and its open loop must still match.
+   */
+  let sibling: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    sibling = adoptedWorktree(`${root}-sibling`);
+    const state = stateDirectory(sibling);
+    writeViolations(state, 'sid', [violation('src/a.ts')]);
+    writeFileSync(path.join(state, 'sid.pre-fix.json'), '[]');
+  });
+
+  afterEach(() => {
+    rmSync(sibling, { recursive: true, force: true });
+  });
+
+  function siblingLine(): string {
+    return String(
+      fixerCheckLine(path.join(stateDirectory(sibling), 'sid.last.json')),
+    );
+  }
+
+  it('allows the line when the sibling is recorded', async () => {
+    recordEdit(sibling);
+
+    expect(await fixerRuns(siblingLine())).toBe('');
+  });
+
+  it('denies it, and records a capability refusal, when it is not', async () => {
+    const output = await fixerRuns(siblingLine());
+
+    expect(isLockDenial(output)).toBe(true);
+    expect(readRefusals(stateDirectory(root)).map((row) => row.kind)).toEqual([
+      'capability',
+    ]);
+  });
+});
+
 describe('a refactorer runs its check line from the parent checkout (#287, decision 11)', () => {
   let nested: string;
   let calls: string[];
@@ -12839,6 +13490,7 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     hook: readonly string[],
     exec: Exec = worktreeExec(),
     toolName = 'Bash',
+    identity: Readonly<Record<string, string>> = REFACTORER,
   ): Promise<string> {
     out.length = 0;
     const [name, ...rest] = hook;
@@ -12847,7 +13499,7 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
       cwd: root,
       tool_name: toolName,
       tool_input: { command },
-      ...REFACTORER,
+      ...identity,
     });
     await runCommand(
       name,
@@ -13006,14 +13658,15 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
   });
 
   /**
-  A verify over the nested worktree that finds one clone pair in src/foo.ts.
+  A verify over the nested worktree that finds `ruleId` on two lines of
+  src/foo.ts: one clone pair by default.
   */
-  function cloneExec(): Exec {
+  function cloneExec(ruleId = 'fallow/code-duplication'): Exec {
     const eslintJson = JSON.stringify([
       {
         filePath: path.join(nested, 'src/foo.ts'),
         messages: [1, 9].map((line) => ({
-          ruleId: 'fallow/code-duplication',
+          ruleId,
           severity: 2,
           message: 'x',
           line,
@@ -13086,6 +13739,149 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     expect(await hookSaid(line, SCOPE_CHECK)).toBe('');
     expect(await hookSaid(line, COMMIT_HOOK)).toBe('');
   });
+
+  /**
+  The reason a commit in the nested worktree is denied with, the gate run with
+  `env` and the payload's cwd `cwd`, as a delegated or in-process run sees it.
+  */
+  async function nestedCommitReason({
+    env,
+    cwd,
+    ruleId = 'no-console',
+    command = 'git commit -m x',
+  }: {
+    env: NodeJS.ProcessEnv;
+    cwd: string;
+    ruleId?: string;
+    command?: string;
+  }): Promise<string> {
+    eslintOnly(nested);
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      dependencies({
+        cwd,
+        env,
+        selfPath: path.join(
+          nested,
+          'node_modules',
+          'guardrails-core',
+          'dist',
+          'cli.mjs',
+        ),
+        exec: cloneExec(ruleId),
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              session_id: 'sid',
+              cwd,
+              tool_name: 'Bash',
+              tool_input: { command },
+            }),
+          ),
+      }),
+    );
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { permissionDecisionReason: string };
+    };
+    return printed.hookSpecificOutput.permissionDecisionReason;
+  }
+
+  /**
+  The run the parent checkout's hook delegates to the nested worktree's install.
+  */
+  function delegatedReason(ruleId?: string): Promise<string> {
+    return nestedCommitReason({
+      env: { GUARDRAILS_PRETOOLUSE_TARGET: nested },
+      cwd: nested,
+      ...(ruleId !== undefined && { ruleId }),
+    });
+  }
+
+  /**
+  The fixer that is not the refactorer, as its Claude call names it.
+  */
+  const FIXER = { agent_id: 'fixer', agent_type: 'guardrail-fixer' };
+
+  it('names a delegated commit’s manifest absolutely, and passes the absolute line on (#349)', async () => {
+    const reason = await delegatedReason();
+
+    expect(reason).toContain(
+      `Written to ${nestedManifest('sid-commit')}. Do NOT read it. Spawn ` +
+        'the guardrail-fixer subagent and give it that path to fix',
+    );
+    expect(passedLine(reason)).toBe(nestedLine('sid-commit'));
+  });
+
+  it('names a delegated refactorer block’s manifest absolutely too (#349)', async () => {
+    const reason = await delegatedReason('fallow/code-duplication');
+
+    expect(reason).toContain(
+      `Written to ${nestedManifest('sid-commit')}. Do NOT read it. Spawn ` +
+        'the guardrail-refactorer subagent',
+    );
+    expect(passedLine(reason)).toBe(nestedLine('sid-commit'));
+  });
+
+  it('names the manifest absolutely when the session’s root is the parent, in-process (#349)', async () => {
+    const reason = await nestedCommitReason({
+      env: { CLAUDE_PROJECT_DIR: root },
+      cwd: nested,
+    });
+
+    expect(reason).toContain(`Written to ${nestedManifest('sid-commit')}.`);
+    expect(passedLine(reason)).toBe(nestedLine('sid-commit'));
+  });
+
+  it('keeps the relative path when the session’s root is the target, reached by another name (#349)', async () => {
+    const link = `${root}-link`;
+    symlinkSync(nested, link);
+    try {
+      const reason = await nestedCommitReason({
+        env: { CLAUDE_PROJECT_DIR: link },
+        cwd: nested,
+      });
+
+      expect(reason).toContain(`Written to ${COMMIT_PATH}.`);
+      expect(passedLine(reason)).toBe(LC);
+    } finally {
+      rmSync(link, { force: true });
+    }
+  });
+
+  it('names the manifest absolutely when the session’s cwd is in no checkout (#349)', async () => {
+    const gone = `${root}-gone`;
+
+    const reason = await nestedCommitReason({
+      env: {},
+      cwd: gone,
+      command: `git -C ${nested} commit -m x`,
+    });
+
+    expect(existsSync(gone)).toBe(false);
+    expect(reason).toContain(`Written to ${nestedManifest('sid-commit')}.`);
+  });
+
+  it('never names the parent’s stale manifest of the same id (#349)', async () => {
+    openLoop('sid-commit', root);
+
+    const reason = await delegatedReason();
+
+    expect(
+      reason.replaceAll(nestedManifest('sid-commit'), '<nested manifest>'),
+    ).not.toContain('sid-commit.last.json');
+  });
+
+  it.each(HOOKS)(
+    'lets %s allow the line-level fixer’s absolute line from the parent (#349)',
+    async (_label, hook) => {
+      const line = passedLine(await delegatedReason()) ?? '';
+
+      expect(await hookSaid(line, hook, worktreeExec(), 'Bash', FIXER)).toBe(
+        '',
+      );
+    },
+  );
 
   it('keeps the relative line for a fixer that is not the refactorer', async () => {
     await runCommand(
@@ -13188,5 +13984,139 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     expect(exit).toBe(2);
     expect(errors.join('')).toContain('not a manifest');
     expect(spawned).toEqual([]);
+  });
+});
+
+// VS Code sends a fixer's create or edit as patch text in a string input
+// (#353). The scope-lock must judge the patch's paths, not see none.
+function patchAdding(file: string): string {
+  return `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch\n`;
+}
+
+/**
+Run scope-check on `payload` from `root`, and return what it printed.
+*/
+async function scopeCheck(
+  payload: Record<string, unknown>,
+  arguments_: string[] = [],
+): Promise<string> {
+  const stdin = JSON.stringify({ cwd: root, ...payload });
+  await runCommand(
+    'scope-check',
+    arguments_,
+    dependencies({ readStdin: () => Promise.resolve(stdin) }),
+  );
+  return out.join('');
+}
+
+describe('scope-check: a string patch input (#353)', () => {
+  const FIXER = { agent_id: 'fixer', agent_type: 'guardrail-fixer' };
+
+  it('denies a fixer Edit whose patch adds a file outside the manifest', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: patchAdding(path.join(root, 'src/forbidden.ts')),
+    });
+    expect(text).toContain('deny');
+    expect(text).toContain('Fixer scope-lock');
+    expect(text).toContain('src/forbidden.ts');
+  });
+
+  it('allows a fixer Edit whose patch changes a manifest file', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: patchAdding(path.join(root, 'src/allowed.ts')),
+    });
+    expect(text).toBe('');
+  });
+
+  it('denies a Copilot apply_patch string outside the manifest', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck(
+      {
+        toolName: 'apply_patch',
+        toolArgs: patchAdding(path.join(root, 'src/forbidden.ts')),
+      },
+      ['--dialect=copilot'],
+    );
+    expect(text).toContain('deny');
+    expect(text).toContain('Fixer scope-lock');
+  });
+});
+
+// Fail closed (#353): a confined fixer's edit whose target the hook cannot
+// read is denied, rather than allowed for naming no path that violates scope.
+describe('scope-check: a fixer edit that names no readable path (#353)', () => {
+  const FIXER = { agent_id: 'fixer', agent_type: 'guardrail-fixer' };
+
+  it('denies a fixer Edit whose string input is not a patch', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: 'src/allowed.ts: replace a with b',
+    });
+    expect(text).toContain('deny');
+    expect(text).toContain('could not tell which file');
+    expect(readRefusals(stateDirectory(root))).toMatchObject([
+      { kind: 'scope' },
+    ]);
+  });
+
+  it('denies every edit-class tool that names no path', async () => {
+    for (const tool of [
+      'Edit',
+      'Write',
+      'MultiEdit',
+      'apply_patch',
+      'edit',
+      'create',
+      'str_replace_editor',
+    ]) {
+      out.length = 0;
+      writeActiveViolations('default', [violation('src/allowed.ts')]);
+      const text = await scopeCheck({
+        ...FIXER,
+        tool_name: tool,
+        tool_input: {},
+      });
+      expect(text, tool).toContain('could not tell which file');
+    }
+  });
+
+  it('denies a Copilot apply_patch whose string is not a patch', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck(
+      { toolName: 'apply_patch', toolArgs: 'not a patch' },
+      ['--dialect=copilot'],
+    );
+    expect(text).toContain('could not tell which file');
+  });
+
+  it('allows the same Edit from the main thread', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      tool_name: 'Edit',
+      tool_input: 'src/allowed.ts: replace a with b',
+    });
+    expect(text).toBe('');
+  });
+
+  it('leaves a fixer tool that is no edit alone when it names no path', async () => {
+    // Names that only contain or begin with an edit tool's name are not one.
+    for (const tool of ['TodoWrite', 'create_task']) {
+      out.length = 0;
+      writeActiveViolations('default', [violation('src/allowed.ts')]);
+      const text = await scopeCheck({
+        ...FIXER,
+        tool_name: tool,
+        tool_input: {},
+      });
+      expect(text, tool).toBe('');
+    }
   });
 });

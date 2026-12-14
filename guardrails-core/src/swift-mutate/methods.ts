@@ -23,73 +23,85 @@ function isMember(document: SwiftDocument, index: number): boolean {
 }
 
 /**
-`min` and `max` swapped, as a method or as the free function, wherever the
-name is called and not being declared.
+The name swapped for `replacement` wherever `isSwappable` holds for it.
 */
-function swapCall(replacement: string): Mutator {
+function swapWhere(
+  replacement: string,
+  isSwappable: (document: SwiftDocument, index: number) => boolean,
+): Mutator {
   return (document, index, token) =>
-    isCalled(document, index) &&
-    !['func', 'case'].includes(textAt(document, index - 1))
-      ? [replaceToken(token, replacement)]
-      : [];
+    isSwappable(document, index) ? [replaceToken(token, replacement)] : [];
 }
 
 /**
-`first` and `last` swapped, as properties of something: the name must end a
-postfix chain that has a base, since a bare `.first` may be an enum case
+Where `min` and `max` swap, as a method or as the free function: wherever the
+name is called and not being declared.
+*/
+function isCallSite(document: SwiftDocument, index: number): boolean {
+  return (
+    isCalled(document, index) &&
+    !['func', 'case'].includes(textAt(document, index - 1))
+  );
+}
+
+/**
+Where `first` and `last` swap, as properties of something: the name must end
+a postfix chain that has a base, since a bare `.first` may be an enum case
 with no `.last` beside it. Followed by `(` or `{` it is `first(where:)`,
 another method.
 */
-function swapProperty(replacement: string): Mutator {
-  return (document, index, token) =>
+function isPropertySite(document: SwiftDocument, index: number): boolean {
+  return (
     isMember(document, index) &&
     isOperandChain(document, index) &&
     !['(', '{'].includes(textAt(document, index + 1))
-      ? [replaceToken(token, replacement)]
-      : [];
+  );
 }
 
 /**
-`prefix(n)` and `suffix(n)` swapped. A labelled argument (`prefix(while:)`,
+Where `prefix(n)` and `suffix(n)` swap. A labelled argument (`prefix(while:)`,
 `suffix(from:)`) has no counterpart on the other side.
 */
-function swapSlice(replacement: string): Mutator {
-  return (document, index, token) =>
+function isSliceSite(document: SwiftDocument, index: number): boolean {
+  return (
     isMember(document, index) &&
     isCalled(document, index) &&
     textAt(document, index + 3) !== ':'
-      ? [replaceToken(token, replacement)]
-      : [];
+  );
 }
 
 /**
-`.allSatisfy { ... }` to `.contains { ... }`, and `.allSatisfy(p)` to
-`.contains(where: p)`.
+A member predicate method swapped for `replacement`: with a trailing closure
+only the name changes, and the call form is left to `callForm`.
 */
-const allSatisfy: Mutator = (document, index, token) => {
-  if (!isMember(document, index)) {
-    return [];
-  }
-  if (textAt(document, index + 1) === '{') {
-    return [replaceToken(token, 'contains')];
-  }
-  return document.tokens
+function swapPredicate(replacement: string, callForm: Mutator): Mutator {
+  return (document, index, token) => {
+    if (!isMember(document, index)) {
+      return [];
+    }
+    if (textAt(document, index + 1) === '{') {
+      return [replaceToken(token, replacement)];
+    }
+    return callForm(document, index, token);
+  };
+}
+
+/**
+`.allSatisfy(p)` to `.contains(where: p)`; with a trailing closure
+(`swapPredicate`), `.allSatisfy { ... }` to `.contains { ... }`.
+*/
+const allSatisfyCall: Mutator = (document, index, token) =>
+  document.tokens
     .slice(index + 1, index + 2)
     .filter(() => isCalled(document, index))
     .map((paren) => replaceTokens(token, paren, 'contains(where: '));
-};
 
 /**
-`.contains { ... }` to `.allSatisfy { ... }`, and `.contains(where: p)` to
-`.allSatisfy(p)`. Never `.contains(x)`, which asks about an element.
+`.contains(where: p)` to `.allSatisfy(p)`; with a trailing closure
+(`swapPredicate`), `.contains { ... }` to `.allSatisfy { ... }`. Never
+`.contains(x)`, which asks about an element.
 */
-const contains: Mutator = (document, index, token) => {
-  if (!isMember(document, index)) {
-    return [];
-  }
-  if (textAt(document, index + 1) === '{') {
-    return [replaceToken(token, 'allSatisfy')];
-  }
+const containsCall: Mutator = (document, index, token) => {
   const isPredicateCall =
     isCalled(document, index) &&
     textAt(document, index + 2) === 'where' &&
@@ -102,14 +114,14 @@ const contains: Mutator = (document, index, token) => {
 
 function swaps(): Map<string, Mutator> {
   return new Map([
-    ['min', swapCall('max')],
-    ['max', swapCall('min')],
-    ['first', swapProperty('last')],
-    ['last', swapProperty('first')],
-    ['prefix', swapSlice('suffix')],
-    ['suffix', swapSlice('prefix')],
-    ['allSatisfy', allSatisfy],
-    ['contains', contains],
+    ['min', swapWhere('max', isCallSite)],
+    ['max', swapWhere('min', isCallSite)],
+    ['first', swapWhere('last', isPropertySite)],
+    ['last', swapWhere('first', isPropertySite)],
+    ['prefix', swapWhere('suffix', isSliceSite)],
+    ['suffix', swapWhere('prefix', isSliceSite)],
+    ['allSatisfy', swapPredicate('contains', allSatisfyCall)],
+    ['contains', swapPredicate('allSatisfy', containsCall)],
   ]);
 }
 

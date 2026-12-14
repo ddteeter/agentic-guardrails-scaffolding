@@ -75,7 +75,7 @@ import {
   loadSession,
   loadStructuralLoop,
   manifestFile,
-  manifestPointerPath,
+  printedManifestPath,
   type PushPass,
   saveCleanTree,
   saveLeases,
@@ -234,6 +234,13 @@ export interface StopGateOptions extends ForwardedVerifyOptions {
    * Codex and Copilot, where Stop never stands down.
    */
   fixersInFlight?: FixersInFlight | undefined;
+  /**
+   * Name the manifest, and its fixer-check line, by absolute path (#334).
+   * Set when the session root's Stop gate checks a worktree its main thread
+   * edited: the pointer is read from the session root, where a path relative
+   * to the worktree names the wrong file. `false` by default.
+   */
+  isPointerAbsolute?: boolean | undefined;
 }
 
 export interface FixersInFlight {
@@ -327,6 +334,15 @@ export interface CommitGateOptions extends ForwardedVerifyOptions {
    * analyzers narrow.
    */
   changedScope?: 'branch' | 'staged';
+  /**
+   * Name the manifest, and every fixer-check line, by absolute path (#349).
+   * Set by the PreToolUse rung when the commit's checkout is not the
+   * session's: the pointer is read from the session's checkout, where a path
+   * relative to the target names that checkout's own manifest of the same id
+   * -- which can be a stale one from an earlier loop. `false` by default,
+   * and always at the git hook, which runs in the target and knows no session.
+   */
+  isPointerAbsolute?: boolean | undefined;
 }
 
 /**
@@ -433,7 +449,8 @@ export interface CommitDelegation {
   /**
    * The path the pointer's fixer-check line names: the manifest's absolute
    * path when the block names the refactorer (decision 11), which may run
-   * from the parent checkout of a nested worktree; else `manifestPath`.
+   * from the parent checkout of a nested worktree; else `manifestPath`, which
+   * is itself absolute when the pointer is read from another checkout (#349).
    */
   checkPath: string;
   /**
@@ -848,6 +865,31 @@ function nextLeases(
     : withDeferral(cycle.leases, cycle.overlap.owner);
 }
 
+/**
+ * Has a fixer made a tool call since this rung's last block (#348)? Asked
+ * only where Claude Code sent a `background_tasks` list; `undefined`
+ * elsewhere, so Codex, Copilot and an older Claude Code gate as before.
+ *
+ * Every block that names a fixer rewrites this rung's lease with no
+ * `lastSeenAt`, and each fixer tool call stamps it (`withHeartbeat`), so a
+ * stamp is a fixer's call since that block. Why the list makes a missing
+ * stamp mean "never spawned": a background fixer is listed, so the gate has
+ * already stood down for it (`waitForFixer`), and a foreground fixer holds
+ * the turn until it finishes, its calls stamping the lease. A fixer whose
+ * only call was its check line stamps nothing (`withReport`); the uncharged
+ * cap bounds that case.
+ */
+function isFixerSeenSinceBlock(
+  fixersInFlight: FixersInFlight | undefined,
+  cycle: LeaseCycle,
+): boolean | undefined {
+  if (fixersInFlight?.listed === undefined) {
+    return undefined;
+  }
+  const own = cycle.leases.find((lease) => lease.owner === cycle.owner);
+  return own?.lastSeenAt !== undefined;
+}
+
 function settleLeaseCycle(
   cycle: LeaseCycle,
   fixerAgent: string | undefined,
@@ -1049,6 +1091,16 @@ function settleCleanStop(
 }
 
 /**
+ * The Stop outcomes the run log counts as blocked. `release` lets the turn
+ * end too: the gate has given up on this loop. A `defer` blocks (#348).
+ */
+const BLOCKING_OUTCOMES: ReadonlySet<GateDecision['outcome']> = new Set([
+  'defer',
+  'delegate',
+  'escalate',
+]);
+
+/**
  * The stop gate, with its row in the machine-wide run log (#176): every turn,
  * a cached one and one with nothing to mutate included (#284).
  */
@@ -1063,10 +1115,7 @@ export async function runStopGate(
     options,
     'stop',
     (recorder) => stopGate(options, recorder),
-    // `release` lets the turn end too: the gate has given up on this loop.
-    (result) =>
-      result.decision.outcome === 'delegate' ||
-      result.decision.outcome === 'escalate',
+    (result) => BLOCKING_OUTCOMES.has(result.decision.outcome),
   );
 }
 
@@ -1156,8 +1205,18 @@ function waitResult(
     auditFindings: [],
     advisories: [],
     waitFor: undefined,
-    manifestPath: manifestPointerPath(repoRoot, sessionId),
+    manifestPath: stopManifestPath(options),
   };
+}
+
+/**
+ * The manifest's path as this Stop's pointer prints it: relative to its
+ * checkout, or absolute under `isPointerAbsolute`.
+ */
+function stopManifestPath(options: StopGateOptions): string {
+  return printedManifestPath(options.repoRoot, options.sessionId, {
+    isAbsolute: options.isPointerAbsolute === true,
+  });
 }
 
 /**
@@ -1233,7 +1292,7 @@ async function stopGate(
   const snapshotPath = snapshotFile(directory, sessionId);
   const isHadSnapshot = existsSync(snapshotPath);
   const baseline = readSnapshot(snapshotPath);
-  const manifestPath = manifestPointerPath(repoRoot, sessionId);
+  const manifestPath = stopManifestPath(options);
 
   const diff = await workingDiff(options);
   if (diff.unreadable !== undefined) {
@@ -1376,6 +1435,7 @@ async function stopGate(
       isRetry: options.isRetry,
       leaseOverlap: cycle.overlap,
       structuralLoop,
+      isFixerSeen: isFixerSeenSinceBlock(options.fixersInFlight, cycle),
     }),
     options,
   );
@@ -1405,10 +1465,11 @@ async function stopGate(
   // claim, and one that names somebody takes or defers it.
   settleLeaseCycle(cycle, decision.fixerAgent);
 
-  if (decision.outcome === 'delegate') {
+  if (decision.outcome === 'delegate' || decision.outcome === 'defer') {
     // Snapshot the pre-fix suppression baseline once per fix loop -- this
     // delegation is what opens it, so everything already present is what the
-    // fixer inherited rather than wrote.
+    // fixer inherited rather than wrote. A deferral keeps the loop open too:
+    // its findings are still a fixer's, once the holder reports (#348).
     if (!isHadSnapshot) {
       const keys = present.map((finding) => findingKey(finding));
       writeFileSync(snapshotPath, JSON.stringify(keys));
@@ -2016,7 +2077,9 @@ async function commitGate(
   // `guardrails/mutation-deferred` warnings that say "Nothing to do".
   const blocking = blockingViolations(guided);
   const isBlocked = blocking.length > 0 || findings.length > 0;
-  const manifestPath = manifestPointerPath(options.repoRoot, manifestId);
+  const manifestPath = printedManifestPath(options.repoRoot, manifestId, {
+    isAbsolute: options.isPointerAbsolute === true,
+  });
   const owner = `commit:${manifestId}`;
   if (!isBlocked) {
     // Nothing written on a pass, deliberately: a stale manifest left behind is

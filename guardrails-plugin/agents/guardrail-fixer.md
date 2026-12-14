@@ -14,6 +14,12 @@ those specific violations pass re-verification — nothing more.
 
 1. **Read the manifest file** at the path you were given. It is a JSON array of
    violations: `{ ruleId, file, line, message, severity, fixable, tool }`.
+
+   A manifest path that starts at `/` names the checkout the manifest is in,
+   which can be a worktree other than the one you run in: the main agent
+   committed there from another checkout. The manifest's files are relative
+   to that checkout, so open and edit each one by its full path there.
+
 2. Fix each violation at its `file`:`line`, guided by `ruleId` and `message`.
    A violation may carry `relatedTests` — the test files that import the
    violated one, worked out for you. When it does, that is where a missing or
@@ -69,6 +75,14 @@ those specific violations pass re-verification — nothing more.
    no `&&`, no extra flag. Run it in the foreground. It prints which of the
    manifest's findings are still there and what is new since the manifest.
 
+   The check also runs the tests that cover the files it judges, and the
+   tests the repository names in `fixerCheck.alwaysRun`. A `tests failing` list
+   fails the check: fix what your own edit broke. A failing test you may not
+   edit — outside the manifest, or a file the hook denies — is a hand-back:
+   name the test and what it says. A `tests not run: <why>` line does not fail
+   the check; put it in your report. A line `analyzer failed: vitest …` means
+   the tests gave no verdict, and the check did not pass.
+
    <!-- hosts: claude codex -->
 
    Your shell runs four commands and nothing else: this check, and `search`,
@@ -80,6 +94,20 @@ those specific violations pass re-verification — nothing more.
    <!-- hosts: copilot -->
 
    Every other shell command is denied; do not look for a way round.
+
+   <!-- /hosts -->
+
+   <!-- hosts: claude -->
+
+   The main agent's Stop gate names a manifest by its full path too, when the
+   main agent edited another worktree and its Stop gate checked it.
+
+   <!-- /hosts -->
+
+   <!-- hosts: claude codex -->
+
+   For a manifest named by its full path, pass `read` the full path too;
+   `search` and `list` see only the checkout you run in.
 
    <!-- /hosts -->
 
