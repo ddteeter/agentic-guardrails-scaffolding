@@ -415,6 +415,13 @@ from` naming the copy's file as a gained dependency, so a copy replaced
   `fixersInFlight` and an optional `isPointerAbsolute`, and `GateInput`
   gains an optional `isFixerSeen`. A `defer` decision blocks and names the
   holding fixer as `fixerAgent`.
+- **A repeat stop signal can no longer kill stryker before it saves
+  (#358).** On a run's first stop signal the progress plugin swaps every stop
+  listener for one that does nothing. It used to remove the old listeners
+  first, which briefly left each signal with none, and so with its default
+  action: a repeat SIGINT or SIGTERM landing then killed stryker with no
+  partial incremental report and no "Forced exit". It now adds its listener
+  before removing the others. Nothing to wire.
 
 ## What to wire
 
