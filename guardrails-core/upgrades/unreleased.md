@@ -35,6 +35,13 @@ with "End your turn; you are woken when it reports." before any analyzer
 runs. Every fixer prompt says to run its check line last, even when it hands
 back: that line is what tells the gate it has stopped.
 
+**Claude Code's Stop gate also checks the worktrees the main thread edited
+(#334).** Since the Stop gate anchored on the session root, a worktree the
+main thread edited itself went unchecked until its own commit. The
+PostToolUse `autofix` hook now records each such worktree, and the next Stop
+checks it after the session root, one block at a time. A worktree the shell
+only `cd`'d into is still left alone.
+
 ## Behaviour that changed
 
 - **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
@@ -349,9 +356,36 @@ back: that line is what tells the gate it has stopped.
 from` naming the copy's file as a gained dependency, so a copy replaced
   by a re-export of the other is resolved, not `clone-reshaped`. A bare
   `export { … }` is not.
+- **The Stop gate checks the worktrees the main thread edited (#334).** On
+  Claude Code only, and only for the main thread:
+  - The `autofix` hook records each linked worktree of the session root's
+    repository that a landed Edit or Write is in, nested or sibling, in
+    `.guardrails/state/<session>.worktrees.json` at the session root. A
+    subagent's edit records nothing, and neither does any host without
+    `CLAUDE_PROJECT_DIR`. It records under an ancestor's install as well,
+    where it lints nothing.
+  - The Stop gates the session root, then each recorded worktree that still
+    exists, sorted, each with its own config and install. The first
+    checkout that blocks, or waits on a fixer, decides the turn.
+  - A worktree's pointer names its manifest, and its `fixer-check` line, by
+    absolute path. The scope-check hook allows that line from the session
+    root for a sibling worktree too, when the record names it and its loop
+    is open.
+  - A recorded worktree with a `guardrails.config.json` and no install
+    blocks the Stop once with the `npm ci` remedy. One with no config is
+    skipped.
+  - The session root's `hookDeadlineSeconds` bounds the whole Stop.
+  - `session-end` clears the session's state in each recorded worktree,
+    then removes the record.
+  - Not seen: an edit made only through Bash, and, in a `claude --worktree`
+    session, an edit in the main checkout.
+- **The Claude fixers' prompts say what an absolute manifest path means
+  (#334).** It names the checkout the manifest is in, and the fixer opens
+  that checkout's files by their full paths.
 - **For a direct caller of the library:** `toGateConfig(config, dialect)`
   now takes the dialect as a required second argument. `GateOutcome` gains
-  `'wait'`, and `StopGateOptions` gains an optional `fixersInFlight`.
+  `'wait'`, and `StopGateOptions` gains an optional `fixersInFlight` and an
+  optional `isPointerAbsolute`.
 
 ## What to wire
 
@@ -367,6 +401,9 @@ from` naming the copy's file as a gained dependency, so a copy replaced
 - The same run updates the refactorer's prompt for the add-only grant. A
   refactorer file left at the old prompt still works, but it is told it
   may not create a module and hands back instead.
+- The same run tells the Claude fixers what an absolute manifest path
+  means. A fixer file left at the old prompt may look for a worktree's
+  files in the session root.
 - The same run tells every fixer to run its check line last. A fixer file
   left at the old prompt that skips the line on a hand-back holds both gates
   for 5 minutes after its last call.

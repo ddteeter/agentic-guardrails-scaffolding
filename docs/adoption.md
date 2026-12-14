@@ -1615,6 +1615,20 @@ ci` in that checkout). Every other tool call passes through untouched. The
   and the Stop gate verifies that rather than wherever the shell last went.
   The other hosts expose no such root, so an orchestrating agent that `cd`s
   into another checkout has that checkout verified at its next Stop.
+- **On Claude Code the Stop gate also checks the worktrees the main thread
+  edited (#334).** The PostToolUse `autofix` hook records each linked
+  worktree of the same repository that a main-thread Edit or Write lands in,
+  nested under `.claude/worktrees/` or in a sibling folder. The next Stop
+  checks the session root first, then each recorded worktree with its own
+  config and install, and blocks on one checkout at a time. A worktree's
+  pointer names its manifest by absolute path. A worktree the shell only
+  `cd`'d into is still left alone, and so is anything a subagent edits. A
+  recorded worktree with a config but no install blocks the Stop once with the
+  `npm ci` remedy; one with no config is skipped. Known gaps: an edit made
+  only through Bash (`sed -i`, a heredoc, a script) fires no Edit or Write
+  hook and is not seen, and in a `claude --worktree` session the main
+  checkout does not count as a worktree. A coordinator whose main thread
+  edits a lane's worktree itself gets that lane gated at its own Stop.
 
 - **The seeded `stryker.conf.json` trips knip.** Its starter `testRunner` is
   `"command"`, and knip reads that file, resolves the runner, and reports

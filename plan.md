@@ -952,6 +952,9 @@ report` prints it, and a loop-added file off the index blocks the commit
     `claude --worktree`). About 150 coordinator Stop runs verified lane
     worktrees, and their fixers edited files other agents were mid-way
     through. Codex and Copilot expose no project root, so they keep cwd.
+    #334 then had the Claude Stop also gate each worktree the main thread
+    itself edited, recorded by the `autofix` hook; a Bash-only edit is the
+    known gap.
   - **Timeouts fail open on every host, and Copilot's default is 30s.** Our
     Copilot wiring set no `timeoutSec`, so any commit gate slower than half a
     minute was skipped. Gate modes now also carry their own deadline below

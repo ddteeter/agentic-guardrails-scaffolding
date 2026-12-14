@@ -661,6 +661,10 @@ function recordSessionEdits(
  * session launched in a home directory) is ignored rather than verified.
  * Tool-scoped rungs never use this: a lane agent's commit gate must check the
  * lane's worktree.
+ *
+ * Anchoring here stopped the Stop gate checking a worktree the main thread
+ * edited ITSELF, too, so the root is where a Stop starts, not all it covers:
+ * the worktrees the `autofix` hook recorded follow it (#334, `stopCheckouts`).
  */
 function sessionCwd(
   dependencies: CliDependencies,
