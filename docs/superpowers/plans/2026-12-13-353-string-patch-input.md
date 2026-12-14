@@ -86,7 +86,7 @@ file outside the manifest is denied.
   fixer `edit` with no path is allowed ("returns early when no filePath is
   supplied"). Decision 2 reverses exactly that, so the test now asserts the
   denial.
-- **Step 5's VS Code note is not edited here.** The VS Code row and its
-  string-input note live in open PR #354, not on main, so editing them here
-  would conflict. Whichever of the two merges second points the note
-  ("fails open (#353)") at this fix.
+- **Step 5's VS Code note came after a rebase.** The VS Code row and its
+  string-input note were in PR #354, not yet on main, when step 5 ran. Once
+  #354 merged, the branch was rebased and the note ("fails open (#353)") was
+  pointed at this fix.
