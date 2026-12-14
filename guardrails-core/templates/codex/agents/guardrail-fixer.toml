@@ -114,6 +114,8 @@ You are forbidden from making verification pass by weakening it. Specifically,
 
 - Add a suppression: `eslint-disable`, `@ts-ignore`, `@ts-expect-error`,
   `@ts-nocheck`, `@SuppressWarnings`, or similar.
+- Configure an ESLint rule in a block comment (`eslint <rule>: "off"`, a
+  `"warn"`, or looser options). It changes the rule for the whole file.
 - Silence an analyzer at the site: a `// Stryker disable` directive, a
   `// fallow-ignore-next-line` comment, or any other "skip this one" marker —
   including one you attach your own justification to. Writing the justification
