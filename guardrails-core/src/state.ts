@@ -77,6 +77,16 @@ export interface SessionState {
    * allowance.
    */
   forgivenAttempts?: number;
+  /**
+   * How many blocks in the current fix loop were not charged an attempt
+   * (#348): a re-issued pointer where no fixer ran since the last block, or a
+   * deferral to another rung's fixer.
+   *
+   * Bounded for the reason `forgivenAttempts` is: an uncharged block with no
+   * ceiling is a session that never spawns, or a lease that never clears,
+   * blocking forever without reaching escalation. Cleared by `resetAttempts`.
+   */
+  unchargedBlocks?: number;
 }
 
 /**
@@ -89,6 +99,7 @@ export function createSession(): SessionState {
     attempts: 0,
     escalated: false,
     forgivenAttempts: 0,
+    unchargedBlocks: 0,
     ruleCounts: {},
     corrected: [],
   };
@@ -239,7 +250,7 @@ export function incrementAttempt(state: SessionState): SessionState {
 }
 
 export function resetAttempts(state: SessionState): SessionState {
-  return { ...state, attempts: 0, forgivenAttempts: 0 };
+  return { ...state, attempts: 0, forgivenAttempts: 0, unchargedBlocks: 0 };
 }
 
 /**

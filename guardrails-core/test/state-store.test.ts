@@ -92,6 +92,7 @@ describe('session round-trip', () => {
       attempts: 2,
       escalated: false,
       forgivenAttempts: 0,
+      unchargedBlocks: 1,
       ruleCounts: { 'ts/no-stub': 3 },
       corrected: [],
     };
@@ -110,6 +111,7 @@ describe('session round-trip', () => {
       attempts: 1,
       escalated: false,
       forgivenAttempts: 0,
+      unchargedBlocks: 0,
       ruleCounts: {},
       corrected: [],
       lastViolationDigest: 'src/a.ts:3:eslint/no-console',
@@ -160,6 +162,7 @@ describe('session round-trip', () => {
       attempts: 1,
       escalated: false,
       forgivenAttempts: 1,
+      unchargedBlocks: 2,
       ruleCounts: {},
       corrected: [],
       lastViolationDigest: '["src/a.ts",3,"eslint/no-console"]',
@@ -221,6 +224,22 @@ describe('session round-trip', () => {
     expect(loadSession(directory, 'sid-bad-forgiven').forgivenAttempts).toBe(0);
   });
 
+  it('discards a non-number uncharged-block count (#348)', () => {
+    // A string here would make `count + 1` produce `"oops1"` and silently
+    // uncap the blocks the ceiling exists to bound.
+    writeFileSync(
+      sessionFile(directory, 'sid-bad-uncharged'),
+      JSON.stringify({
+        attempts: 1,
+        ruleCounts: {},
+        corrected: [],
+        unchargedBlocks: 'oops',
+      }),
+    );
+
+    expect(loadSession(directory, 'sid-bad-uncharged').unchargedBlocks).toBe(0);
+  });
+
   it('loads a session written before the delta fields existed', () => {
     writeFileSync(
       sessionFile(directory, 'sid-pre-delta'),
@@ -230,6 +249,7 @@ describe('session round-trip', () => {
     const loaded = loadSession(directory, 'sid-pre-delta');
     expect(loaded.lastViolationKeys).toBeUndefined();
     expect(loaded.forgivenAttempts).toBe(0);
+    expect(loaded.unchargedBlocks).toBe(0);
   });
 
   it('returns a fresh session when the file is missing', () => {
@@ -256,6 +276,7 @@ describe('session round-trip', () => {
       attempts: 1,
       escalated: false,
       forgivenAttempts: 0,
+      unchargedBlocks: 0,
       ruleCounts: { good: 2 },
       corrected: ['ok'],
     });
