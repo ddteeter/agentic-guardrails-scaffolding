@@ -57,6 +57,17 @@ describe('isBuiltinLoose', () => {
     ).toBe(true);
   });
 
+  it('classifies a fallback-to-default rewrite as behaviour-changing', () => {
+    // unicorn 80 widened `prefer-default-parameters` to `x ?? d` and `x || d`
+    // reads. Its only fix is a suggestion that turns the fallback into a
+    // default, which applies to `undefined` alone: `??` also caught `null`,
+    // `||` every falsy value. The rule's own docs say the suggestion can
+    // change behaviour. With type information it skips the cases the types
+    // admit -- but at a trust boundary the type is the claim being relied on,
+    // the `no-unnecessary-condition` shape.
+    expect(isBuiltinLoose('unicorn/prefer-default-parameters')).toBe(true);
+  });
+
   it('classifies behaviour-changing rules under any plugin namespace', () => {
     // Repos alias plugin namespaces (`ts` for `@typescript-eslint`), so the
     // class matches on the rule *name*, as the test-integrity names do.
