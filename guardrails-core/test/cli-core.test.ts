@@ -13755,3 +13755,64 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     expect(spawned).toEqual([]);
   });
 });
+
+// VS Code sends a fixer's create or edit as patch text in a string input
+// (#353). The scope-lock must judge the patch's paths, not see none.
+function patchAdding(file: string): string {
+  return `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch\n`;
+}
+
+/**
+Run scope-check on `payload` from `root`, and return what it printed.
+*/
+async function scopeCheck(
+  payload: Record<string, unknown>,
+  arguments_: string[] = [],
+): Promise<string> {
+  const stdin = JSON.stringify({ cwd: root, ...payload });
+  await runCommand(
+    'scope-check',
+    arguments_,
+    dependencies({ readStdin: () => Promise.resolve(stdin) }),
+  );
+  return out.join('');
+}
+
+describe('scope-check: a string patch input (#353)', () => {
+  const FIXER = { agent_id: 'fixer', agent_type: 'guardrail-fixer' };
+
+  it('denies a fixer Edit whose patch adds a file outside the manifest', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: patchAdding(path.join(root, 'src/forbidden.ts')),
+    });
+    expect(text).toContain('deny');
+    expect(text).toContain('Fixer scope-lock');
+    expect(text).toContain('src/forbidden.ts');
+  });
+
+  it('allows a fixer Edit whose patch changes a manifest file', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck({
+      ...FIXER,
+      tool_name: 'Edit',
+      tool_input: patchAdding(path.join(root, 'src/allowed.ts')),
+    });
+    expect(text).toBe('');
+  });
+
+  it('denies a Copilot apply_patch string outside the manifest', async () => {
+    writeActiveViolations('default', [violation('src/allowed.ts')]);
+    const text = await scopeCheck(
+      {
+        toolName: 'apply_patch',
+        toolArgs: patchAdding(path.join(root, 'src/forbidden.ts')),
+      },
+      ['--dialect=copilot'],
+    );
+    expect(text).toContain('deny');
+    expect(text).toContain('Fixer scope-lock');
+  });
+});
