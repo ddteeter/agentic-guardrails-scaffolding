@@ -160,6 +160,7 @@ import {
   withoutUnsettledTimeouts,
 } from './timeout-retest.js';
 import { createImportersOf, type TracingLimits } from './importing-tests.js';
+import { setGatePhase } from '../gate-phase.js';
 
 /**
  * The tracing a run with no `mutationCacheTracing` gets: the config's own
@@ -2166,6 +2167,7 @@ async function retestTimeouts(
     return cutRetest(context, {});
   }
   warn(retestAnnouncement(plan, context.limit));
+  setGatePhase(`re-testing ${timedOutMutants(count)}`);
   await context.removeFile(reportPath);
   // The re-test's summary is its own or nothing: the first run's would time
   // the wrong run (#236).
@@ -2284,6 +2286,7 @@ async function runStryker(
   await removeFile(path.join(repoRoot, reportPath));
   const seed = options.mutationCacheSeed;
   const warn = options.progress ?? writeStderrLine;
+  setGatePhase('preparing stryker’s incremental cache');
   const fileSeams = { readFile, writeFile, removeFile, repoRoot };
   await scrubUnsettledTimeouts(fileSeams);
   // The project's own `!` exclusions applied, so a cached file this run will
@@ -2368,6 +2371,7 @@ async function runStryker(
     strykerLauncher(options, resolveBin, { rung, warn }),
     fileSeams,
   );
+  setGatePhase(`mutating ${String(inScope.length)} file(s)`);
   const locked = await launch(mutate, []);
   const texts = await readRunTexts({ readFile, repoRoot });
   // Stopped before it wrote a report: no verdict to read (#317). A run that
@@ -3425,6 +3429,7 @@ async function runStack(
   const violations: Violation[] = [];
   const ran: AnalyzerRun[] = [];
   for (const { analyzer, missingProvider } of selected) {
+    setGatePhase(`running ${analyzer.tool}`);
     const before = pass.failures.length;
     const started = pass.now();
     violations.push(

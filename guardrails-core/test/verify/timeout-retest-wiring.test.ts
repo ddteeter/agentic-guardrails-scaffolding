@@ -23,6 +23,7 @@ import {
   serializeFingerprint,
 } from '../../src/verify/cache-fingerprint.js';
 import { parseIncrementalCache } from '../../src/verify/incremental-cache.js';
+import { currentGatePhase } from '../../src/gate-phase.js';
 import { runVerify } from '../../src/verify/index.js';
 import { OVER_BUDGET_MARKER } from '../../src/verify/lock-violations.js';
 import type { MutationRunRecord } from '../../src/verify/mutation-run.js';
@@ -184,6 +185,8 @@ function gate(
   const strykerArguments: string[][] = [];
   const cacheAtCall: (string | undefined)[] = [];
   const unsettledAtCall: (string | undefined)[] = [];
+  const phaseAtCall: (string | undefined)[] = [];
+  const phaseAtCacheRead: (string | undefined)[] = [];
   const budgets: (number | undefined)[] = [];
   const stryker = (
     args: string[],
@@ -192,6 +195,7 @@ function gate(
     strykerArguments.push(args);
     cacheAtCall.push(files.get(CACHE));
     unsettledAtCall.push(files.get(UNSETTLED));
+    phaseAtCall.push(currentGatePhase());
     budgets.push(timeoutMs);
     const call = calls[strykerArguments.length - 1] ?? {};
     if (call.takesMs !== undefined) {
@@ -282,6 +286,9 @@ function gate(
       mutationBudgetEnd: options.budgetEnd,
     }),
     readFile: (filePath) => {
+      if (filePath === CACHE) {
+        phaseAtCacheRead.push(currentGatePhase());
+      }
       const text = files.get(filePath);
       return text === undefined
         ? Promise.reject(new Error('ENOENT'))
@@ -310,6 +317,8 @@ function gate(
     budgets,
     cacheAtCall,
     unsettledAtCall,
+    phaseAtCall,
+    phaseAtCacheRead,
     progress,
     records,
     files,
@@ -945,6 +954,23 @@ describe('a hook budget stops stryker, and defers what it cut (#317)', () => {
     await run.result;
     expect(run.budgets).toEqual([undefined]);
     expect(run.records[0]?.stryker).not.toHaveProperty('budgetMs');
+  });
+});
+
+describe('the gate phase follows stryker (#317)', () => {
+  it('names the cache, the mutation and the re-test as each starts', async () => {
+    const run = gate([
+      { report: report(KILLED, TIMED_OUT) },
+      { report: report(KILLED, TIMED_OUT) },
+    ]);
+    await run.result;
+    expect(run.phaseAtCacheRead[0]).toBe(
+      'preparing stryker’s incremental cache',
+    );
+    expect(run.phaseAtCall).toEqual([
+      'mutating 1 file(s)',
+      're-testing 1 timed-out mutant',
+    ]);
   });
 });
 

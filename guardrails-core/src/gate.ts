@@ -130,6 +130,7 @@ import {
 } from './loop-additions.js';
 import { diffStat } from './diff-stat.js';
 import { type GateChecked, logGateRun, startRun } from './gate-run-log.js';
+import { setGatePhase } from './gate-phase.js';
 import type { ClonesPart } from './run-log.js';
 import type { MutationRunRecord } from './verify/mutation-run.js';
 import { resolveBaseReference } from './verify/git.js';
@@ -2063,6 +2064,7 @@ async function commitGate(
   // `undefined` (not a string), so it can never match and grants no budget.
   // Stryker disable next-line ArrayDeclaration
   const budget = sanctionBudget(options.sanctionedSuppressions ?? []);
+  setGatePhase('auditing the branch diff');
   const branch = await branchDiff(options);
   if (branch.unreadable !== undefined) {
     // Fail closed before any manifest is written: there is no audit to be had,

@@ -7564,6 +7564,36 @@ function addedSigtermListeners(before: readonly unknown[]) {
     .filter((listener) => !before.includes(listener));
 }
 
+/**
+An exec on whose eslint run the gate hangs, with `src/foo.ts` changed.
+*/
+const hangingAtEslint: Exec = (command, args) => {
+  if (command.includes('eslint')) {
+    return eventually();
+  }
+  return Promise.resolve(
+    ok(args.includes('--name-only') ? 'src/foo.ts\n' : ''),
+  );
+};
+
+function eslintOnlyWithDeadline(): void {
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({
+      hookDeadlineSeconds: 60,
+      analyzers: {
+        eslint: 'required',
+        tsc: 'off',
+        knip: 'off',
+        'dependency-cruiser': 'off',
+        stryker: 'off',
+        dupes: 'off',
+        complexity: 'off',
+      },
+    }),
+  );
+}
+
 describe('hook gates finish before the host gives up on them', () => {
   /**
    * Every host treats a hook timeout as fail-open, so a gate still running
@@ -7642,6 +7672,19 @@ describe('hook gates finish before the host gives up on them', () => {
     );
 
     expect(out.join('')).not.toContain('mutation lock');
+  });
+
+  it('blames the machine when the gate named no phase yet (#317)', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      deadlined(shellStdin('git commit -m x')),
+    );
+
+    expect(out.join('')).toContain(
+      'Something else is likely loading the machine',
+    );
+    expect(out.join('')).not.toContain('It was ');
   });
 
   it('lets a stop end when the gate runs out of time, saying so', async () => {
@@ -7885,6 +7928,37 @@ describe('hook gates finish before the host gives up on them', () => {
       );
 
       expect(terminated).toBe(1);
+    });
+
+    it('names the phase it ran out of time in, and does not blame the machine', async () => {
+      eslintOnlyWithDeadline();
+      await runCommand('gate', ['--mode=pretooluse'], {
+        ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+        startedAt: Date.now() - 59_000,
+      });
+
+      const reason = preToolUseReason(out.join(''));
+      expect(reason).toBe(
+        'guardrails: the commit gate did not finish within 60s, so this git ' +
+          'command was not checked. It was running eslint when time ran out. ' +
+          'Commit fewer files at a time, or commit from a terminal: git’s ' +
+          'own pre-commit hook runs the gate there with no deadline.',
+      );
+    });
+
+    it('says it was waiting for the lock, whatever phase it was in', async () => {
+      eslintOnlyWithDeadline();
+      await runCommand('gate', ['--mode=pretooluse'], {
+        ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+        startedAt: Date.now() - 59_000,
+        lockWait: () => 'app (push) is mutating',
+      });
+
+      const reason = String(preToolUseReason(out.join('')));
+      expect(reason).toContain(
+        'It was waiting for the mutation lock: app (push) is mutating.',
+      );
+      expect(reason).not.toContain('running eslint');
     });
 
     it('counts from the start of the process when no start is injected', async () => {

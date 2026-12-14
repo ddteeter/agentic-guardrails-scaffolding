@@ -200,6 +200,7 @@ import {
 } from './violation.js';
 import type { Rung } from './verify/analyzer-policy.js';
 import { OVER_BUDGET_MARKER } from './verify/lock-violations.js';
+import { clearGatePhase, currentGatePhase } from './gate-phase.js';
 import {
   runVerify,
   silentSkipWarning,
@@ -253,6 +254,11 @@ export interface CliDependencies {
   `lockWaitInProgress`. Read when the hook deadline gives up on a gate.
   */
   lockWait?: () => string | undefined;
+  /**
+  What the gate said it was doing; defaults to `currentGatePhase`. Read when
+  the hook deadline gives up on a gate (#317).
+  */
+  gatePhase?: () => string | undefined;
   /**
    * When this process started, epoch milliseconds: what a hook gate's deadline
    * counts from (#317). Defaults to `performance.timeOrigin`, read here rather
@@ -3790,16 +3796,10 @@ function abandonGate(
   seconds: number,
 ): void {
   if (mode === 'pretooluse') {
-    const holding = (dependencies.lockWait ?? lockWaitInProgress)();
-    const why =
-      holding === undefined
-        ? `Something else is likely loading the machine (another gate, a ` +
-          `test run); retry when it is quieter.`
-        : `It was waiting for the mutation lock: ${holding}. Retry once that ` +
-          `run finishes; for commits to defer mutation testing rather than ` +
-          `wait this long, ask the developer to set ` +
-          `mutationLock.commitWaitSeconds below hookDeadlineSeconds in ` +
-          `guardrails.config.json.`;
+    const why = deadlineReason(
+      (dependencies.lockWait ?? lockWaitInProgress)(),
+      (dependencies.gatePhase ?? currentGatePhase)(),
+    );
     denyGitWrite(
       dependencies,
       input,
@@ -3814,6 +3814,38 @@ function abandonGate(
     );
   }
   stopAnalyzers(dependencies, 0);
+}
+
+/**
+ * Why a commit gate ran out of time, as its deny says it: the lock it was
+ * waiting on, which outranks all else; the phase it named (#317); or, with
+ * neither, the machine. A named phase is advised on, not configured around:
+ * the deadline is the developer's to raise.
+ */
+function deadlineReason(
+  holding: string | undefined,
+  phase: string | undefined,
+): string {
+  if (holding !== undefined) {
+    return (
+      `It was waiting for the mutation lock: ${holding}. Retry once that ` +
+      `run finishes; for commits to defer mutation testing rather than ` +
+      `wait this long, ask the developer to set ` +
+      `mutationLock.commitWaitSeconds below hookDeadlineSeconds in ` +
+      `guardrails.config.json.`
+    );
+  }
+  if (phase !== undefined) {
+    return (
+      `It was ${phase} when time ran out. Commit fewer files at a time, or ` +
+      `commit from a terminal: git’s own pre-commit hook runs the gate ` +
+      `there with no deadline.`
+    );
+  }
+  return (
+    `Something else is likely loading the machine (another gate, a test ` +
+    `run); retry when it is quieter.`
+  );
 }
 
 /**
@@ -3878,6 +3910,8 @@ async function decidingHook(
   mode: 'pretooluse' | 'stop',
   dialect: Dialect,
 ): Promise<number> {
+  // A phase is this gate's own: nothing an earlier gate said carries over.
+  clearGatePhase();
   const stdin = await dependencies.readStdin();
   const input = parseHookInput(stdin);
   const where =
