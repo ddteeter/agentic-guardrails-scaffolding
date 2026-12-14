@@ -213,10 +213,7 @@ How many mutants of each status the cache in `directory` holds.
 */
 function cachedStatuses(directory: string): Record<string, number> {
   const report: unknown = JSON.parse(
-    readFileSync(
-      path.join(directory, 'reports', 'stryker-incremental.json'),
-      'utf8',
-    ),
+    readFileSync(incrementalReport(directory), 'utf8'),
   );
   const counts: Record<string, number> = {};
   const files = isRecord(report) && isRecord(report.files) ? report.files : {};
@@ -239,6 +236,55 @@ function ending(run: LockedRun): string | number {
 }
 
 /**
+The cache a stopped run must leave behind.
+*/
+function incrementalReport(directory: string): string {
+  return path.join(directory, 'reports', 'stryker-incremental.json');
+}
+
+/**
+The last `lines` lines of `text`.
+*/
+function tail(text: string, lines = 20): string {
+  return text.split('\n').slice(-lines).join('\n');
+}
+
+/**
+ * What a stopped run left behind, so a missing report names its cause (#358).
+ * The progress plugin removes `${lock}.holder.json` on `'exit'`, which every
+ * `process.exit` runs -- a save, and stryker's "Forced exit" -- but a death by
+ * a signal's default action does not:
+ *
+ * - holder file left, and no report: a repeat signal hit the default kill;
+ * - "Forced exit" printed: a repeat signal reached stryker;
+ * - holder file gone, neither line printed: there was nothing to save.
+ */
+function stopEvidence(
+  run: LockedRun,
+  lock: string,
+  runsAtSignal: number,
+  runLog: string,
+): string {
+  const stdout = run.kind === 'ran' ? run.result.stdout : '';
+  const stderr = run.kind === 'ran' ? run.result.stderr : '';
+  const output = `${stdout}\n${stderr}`;
+  return JSON.stringify(
+    {
+      ending: ending(run),
+      runsAtSignal,
+      runsAtEnd: testRuns(runLog),
+      holderLeft: existsSync(`${lock}.holder.json`),
+      forcedExit: output.includes('Forced exit'),
+      savedPartial: output.includes('Saved a partial incremental report'),
+      stdoutTail: tail(stdout),
+      stderrTail: tail(stderr),
+    },
+    undefined,
+    2,
+  );
+}
+
+/**
 Stryker's incremental summary, as `stryker-incremental.test.ts` reads it.
 */
 const REUSE_SUMMARY = /(\d{1,9}) of \d{1,9} mutant result\(s\) are reused/;
@@ -255,12 +301,14 @@ describeUnlessMutating(here)(
       const lock = path.join(directory, 'gate.lock');
       const run = startLocked(directory, lock);
       await untilMutating(runLog);
+      const runsAtSignal = testRuns(runLog);
       terminateChildren();
       const stopped = await run;
-      const diagnostic = JSON.stringify(stopped);
+      const diagnostic = stopEvidence(stopped, lock, runsAtSignal, runLog);
 
       // Stopped, not finished: a run that completed would prove nothing.
       expect(ending(stopped), diagnostic).not.toBe(0);
+      expect(existsSync(incrementalReport(directory)), diagnostic).toBe(true);
       expect(cachedStatuses(directory).Killed ?? 0, diagnostic).toBeGreaterThan(
         0,
       );
@@ -286,12 +334,14 @@ describeUnlessMutating(here)(
       // The tree-kill shape: stryker's own SIGTERM, then the gate's forward.
       // Without the plugin's absorber this second signal is stryker's
       // "Forced exit", and no report is written.
+      const runsAtSignal = testRuns(runLog);
       process.kill(strykerPid(lock), 'SIGTERM');
       terminateChildren();
       const stopped = await run;
-      const diagnostic = JSON.stringify(stopped);
+      const diagnostic = stopEvidence(stopped, lock, runsAtSignal, runLog);
 
       expect(ending(stopped), diagnostic).not.toBe(0);
+      expect(existsSync(incrementalReport(directory)), diagnostic).toBe(true);
       expect(cachedStatuses(directory).Killed ?? 0, diagnostic).toBeGreaterThan(
         0,
       );
