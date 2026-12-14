@@ -131,6 +131,7 @@ import {
   isBypassingGit,
   isBypassOutOfReach,
 } from './hook-bypass.js';
+import { HOOK_DEADLINE_VARIABLE, hookDeadline } from './hook-deadline.js';
 import { lockCommand } from './command-lock.js';
 import { commandTarget } from './command-target.js';
 import { isPushGatedByHook, PUSH_GATE_ARGS } from './push-hook.js';
@@ -247,6 +248,13 @@ export interface CliDependencies {
   `lockWaitInProgress`. Read when the hook deadline gives up on a gate.
   */
   lockWait?: () => string | undefined;
+  /**
+   * When this process started, epoch milliseconds: what a hook gate's deadline
+   * counts from (#317). Defaults to `performance.timeOrigin`, read here rather
+   * than in the logic-free `cli.ts`. A seam because a test runner's worker
+   * process outlives any hook deadline.
+   */
+  startedAt?: number;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }
@@ -1633,7 +1641,7 @@ async function delegateToTarget(
   dependencies: CliDependencies,
   stdin: string,
   repoRoot: string,
-  dialect: Dialect,
+  { dialect, deadline }: HookRun,
 ): Promise<void> {
   if (ownCli(repoRoot) === undefined) {
     if (existsSync(path.join(repoRoot, CONFIG_FILE_NAME))) {
@@ -1649,6 +1657,9 @@ async function delegateToTarget(
       env: {
         ...(dependencies.env ?? process.env),
         [PRETOOLUSE_TARGET]: repoRoot,
+        // The delegate decides inside this run's deadline, not a fresh one
+        // of its own, which this run's would cut short (#317).
+        [HOOK_DEADLINE_VARIABLE]: String(deadline),
       },
       // Valid JSON by now: only a payload `parseHookInput` already parsed
       // reaches here, through `isShellGitWrite`.
@@ -1678,8 +1689,9 @@ async function gateRoot(
   dependencies: CliDependencies,
   input: HookInput,
   stdin: string,
-  dialect: Dialect,
+  run: HookRun,
 ): Promise<string | undefined> {
+  const { dialect } = run;
   const marked = (dependencies.env ?? process.env)[PRETOOLUSE_TARGET];
   if (marked !== undefined) {
     return marked;
@@ -1691,8 +1703,19 @@ async function gateRoot(
   ) {
     return repoRoot;
   }
-  await delegateToTarget(dependencies, stdin, repoRoot, dialect);
+  await delegateToTarget(dependencies, stdin, repoRoot, run);
   return undefined;
+}
+
+/**
+A hook gate's run: the host it answers, and the instant it must decide by.
+*/
+interface HookRun {
+  dialect: Dialect;
+  /**
+  Epoch milliseconds (`hookDeadline`).
+  */
+  deadline: number;
 }
 
 /** `gate --mode=pretooluse`: the Copilot commit/push gate. Self-filters on the
@@ -1701,8 +1724,9 @@ async function gateRoot(
  * command must gate itself regardless of how `.github/hooks` is configured. */
 async function gatePreToolUseCommand(
   dependencies: CliDependencies,
-  dialect: Dialect,
+  run: HookRun,
 ): Promise<void> {
+  const { dialect } = run;
   const stdin = await dependencies.readStdin();
   const input = parseHookInput(stdin);
   if (await didDenyLockedCapability(dependencies, input, dialect)) {
@@ -1724,7 +1748,7 @@ async function gatePreToolUseCommand(
   if (!isShellGitWrite(input)) {
     return; // allow (silent)
   }
-  const repoRoot = await gateRoot(dependencies, input, stdin, dialect);
+  const repoRoot = await gateRoot(dependencies, input, stdin, run);
   if (repoRoot === undefined) {
     return; // decided already: denied, or handed to the target's install
   }
@@ -3825,6 +3849,14 @@ async function decidingHook(
     (mode === 'stop' ? sessionCwd(dependencies, input, dialect) : input.cwd) ??
     dependencies.cwd;
   const seconds = loadConfig(findGitRoot(where) ?? where).hookDeadlineSeconds;
+  // From the process start, and inside a delegating parent's (#317): the
+  // payload read, the config load and everything before the gate's own run
+  // spend the host's time too.
+  const deadline = hookDeadline({
+    startedAt: dependencies.startedAt ?? performance.timeOrigin,
+    seconds,
+    parent: (dependencies.env ?? process.env)[HOOK_DEADLINE_VARIABLE],
+  });
   let isAbandoned = false;
   const unlessAbandoned =
     (write: (text: string) => void) =>
@@ -3843,16 +3875,17 @@ async function decidingHook(
   // surface as an unhandled rejection.
   const gate = settled(
     mode === 'pretooluse'
-      ? gatePreToolUseCommand(replayed, dialect)
+      ? gatePreToolUseCommand(replayed, { dialect, deadline })
       : gateStopCommand(replayed, dialect),
   );
   let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<'expired'>((resolve) => {
+  const expiry = new Promise<'expired'>((resolve) => {
+    // A deadline already past fires on the next turn of the event loop.
     timer = setTimeout(() => {
       resolve('expired');
-    }, seconds * 1000);
+    }, deadline - Date.now());
   });
-  const outcome = await Promise.race([gate, deadline]);
+  const outcome = await Promise.race([gate, expiry]);
   clearTimeout(timer);
   if (outcome === 'expired') {
     isAbandoned = true;

@@ -1132,6 +1132,8 @@ function hookCaller(
       return exec(command, args, options);
     },
     readStdin: () => Promise.resolve(''),
+    // Now: a vitest worker under stryker outlives the hook deadline (#317).
+    startedAt: Date.now(),
     selfPath: path.join(
       root,
       'node_modules',

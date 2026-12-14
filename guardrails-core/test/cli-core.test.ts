@@ -131,6 +131,9 @@ function dependencies(over: Partial<CliDependencies> = {}): CliDependencies {
     // Explicitly empty: a developer running the suite from inside a Claude
     // Code session must not have CLAUDE_PROJECT_DIR re-root every hook test.
     env: {},
+    // Now, not the process start: under stryker a vitest worker outlives the
+    // hook deadline, and every hook test would be abandoned at once (#317).
+    startedAt: Date.now(),
     ...over,
   };
 }
@@ -7853,6 +7856,53 @@ describe('hook gates finish before the host gives up on them', () => {
     expect(exitCodes).toEqual([]);
     expect(errors.join('')).not.toContain('did not finish');
   });
+
+  describe('the deadline is an instant, counted from the process start (#317)', () => {
+    beforeEach(() => {
+      writeFileSync(
+        path.join(root, 'guardrails.config.json'),
+        JSON.stringify({ hookDeadlineSeconds: 60 }),
+      );
+    });
+
+    it('abandons at once when the process started longer ago than the deadline', async () => {
+      await runCommand('gate', ['--mode=pretooluse'], {
+        ...deadlined(shellStdin('git commit -m x')),
+        startedAt: Date.now() - 61_000,
+      });
+
+      expect(out.join('')).toContain('did not finish within 60s');
+      expect(terminated).toBe(1);
+    });
+
+    it("abandons a delegated run at its parent's deadline, less two seconds", async () => {
+      await runCommand(
+        'gate',
+        ['--mode=pretooluse'],
+        deadlined(shellStdin('git commit -m x'), hanging, {
+          GUARDRAILS_HOOK_DEADLINE: String(Date.now() + 2050),
+        }),
+      );
+
+      expect(terminated).toBe(1);
+    });
+
+    it('counts from the start of the process when no start is injected', async () => {
+      const origin = vi
+        .spyOn(performance, 'timeOrigin', 'get')
+        .mockReturnValue(Date.now() - 61_000);
+      try {
+        const { startedAt: _unused, ...unseamed } = deadlined(
+          shellStdin('git commit -m x'),
+        );
+        await runCommand('gate', ['--mode=pretooluse'], unseamed);
+      } finally {
+        origin.mockRestore();
+      }
+
+      expect(terminated).toBe(1);
+    });
+  });
 });
 
 /**
@@ -9656,9 +9706,14 @@ describe('pretooluse delegates a write in another repository to its install (#12
     return calls;
   }
 
-  it('spawns the target install with the marker and the rewritten payload, and relays it', async () => {
+  it('spawns the target install with the marker, the deadline and the rewritten payload, and relays it', async () => {
     const other = otherRepo({ adopted: true, installed: true });
-    const calls = await gateFromRoot(`cd ${other} && git commit -m x`);
+    const startedAt = Date.now();
+    const calls = await gateFromRoot(
+      `cd ${other} && git commit -m x`,
+      undefined,
+      { startedAt },
+    );
     expect(calls).toEqual([
       {
         command: process.execPath,
@@ -9672,7 +9727,11 @@ describe('pretooluse delegates a write in another repository to its install (#12
         ],
         options: {
           cwd: other,
-          env: { GUARDRAILS_PRETOOLUSE_TARGET: other },
+          env: {
+            GUARDRAILS_PRETOOLUSE_TARGET: other,
+            // The default 240s, from this run's start (#317).
+            GUARDRAILS_HOOK_DEADLINE: String(startedAt + 240_000),
+          },
           input: JSON.stringify({
             toolName: 'bash',
             toolArgs: { command: `cd ${other} && git commit -m x` },

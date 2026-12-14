@@ -62,6 +62,8 @@ function dependencies(changed: readonly string[], stdin = ''): CliDependencies {
       );
     },
     readStdin: () => Promise.resolve(stdin),
+    // Now: a vitest worker under stryker outlives the hook deadline (#317).
+    startedAt: Date.now(),
     selfPath: path.join(root, 'node_modules', 'guardrails-core', 'cli.mjs'),
     stdout: (text) => {
       output.push(text);
