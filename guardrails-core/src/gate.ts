@@ -75,7 +75,7 @@ import {
   loadSession,
   loadStructuralLoop,
   manifestFile,
-  manifestPointerPath,
+  printedManifestPath,
   type PushPass,
   saveCleanTree,
   saveLeases,
@@ -334,6 +334,15 @@ export interface CommitGateOptions extends ForwardedVerifyOptions {
    * analyzers narrow.
    */
   changedScope?: 'branch' | 'staged';
+  /**
+   * Name the manifest, and every fixer-check line, by absolute path (#349).
+   * Set by the PreToolUse rung when the commit's checkout is not the
+   * session's: the pointer is read from the session's checkout, where a path
+   * relative to the target names that checkout's own manifest of the same id
+   * -- which can be a stale one from an earlier loop. `false` by default,
+   * and always at the git hook, which runs in the target and knows no session.
+   */
+  isPointerAbsolute?: boolean | undefined;
 }
 
 /**
@@ -440,7 +449,8 @@ export interface CommitDelegation {
   /**
    * The path the pointer's fixer-check line names: the manifest's absolute
    * path when the block names the refactorer (decision 11), which may run
-   * from the parent checkout of a nested worktree; else `manifestPath`.
+   * from the parent checkout of a nested worktree; else `manifestPath`, which
+   * is itself absolute when the pointer is read from another checkout (#349).
    */
   checkPath: string;
   /**
@@ -1204,10 +1214,9 @@ function waitResult(
  * checkout, or absolute under `isPointerAbsolute`.
  */
 function stopManifestPath(options: StopGateOptions): string {
-  const { repoRoot, sessionId } = options;
-  return options.isPointerAbsolute === true
-    ? manifestFile(stateDirectory(repoRoot), sessionId)
-    : manifestPointerPath(repoRoot, sessionId);
+  return printedManifestPath(options.repoRoot, options.sessionId, {
+    isAbsolute: options.isPointerAbsolute === true,
+  });
 }
 
 /**
@@ -2068,7 +2077,9 @@ async function commitGate(
   // `guardrails/mutation-deferred` warnings that say "Nothing to do".
   const blocking = blockingViolations(guided);
   const isBlocked = blocking.length > 0 || findings.length > 0;
-  const manifestPath = manifestPointerPath(options.repoRoot, manifestId);
+  const manifestPath = printedManifestPath(options.repoRoot, manifestId, {
+    isAbsolute: options.isPointerAbsolute === true,
+  });
   const owner = `commit:${manifestId}`;
   if (!isBlocked) {
     // Nothing written on a pass, deliberately: a stale manifest left behind is

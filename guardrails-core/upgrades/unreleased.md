@@ -411,8 +411,20 @@ files)`. A failing test, or a test file that failed to load, is listed
   the refactorer reports that no line was passed. The command finds the
   manifest's own checkout and runs that checkout's install, passing its
   exit code through; a checkout with no install exits 2. The fixers keep
-  the relative line. The absolute line for a manifest of the caller's own
-  checkout, denied before, is now allowed.
+  the relative line, except in a commit refused from another checkout
+  (below). The absolute line for a manifest of the caller's own checkout,
+  denied before, is now allowed.
+- **A commit refused from another checkout names its manifest by absolute
+  path (#349).** When an agent commits in a checkout other than its
+  session's, such as `git -C .claude/worktrees/nested commit` from the
+  parent, the refusal's "Written to" path, the line-level fixer's
+  `fixer-check` line and the hand-back pointers name the target's manifest
+  by its absolute path. Before, "Written to" was relative to the target,
+  so read from the parent it named the parent's own manifest of the same
+  id, which could be a stale one from an earlier loop. A commit in the
+  session's own checkout, and the git hook's pointer, keep the relative
+  path. The fixer prompts say a path starting at `/` names the checkout
+  the manifest is in, and that its files are opened by full path there.
 - **`fixer-check` covers what the loop added.** The files the open record
   lists join the files it judges, and once the loop has added any, knip and
   dependency-cruiser run too, at the repository's own modes.
@@ -453,15 +465,18 @@ from` naming the copy's file as a gained dependency, so a copy replaced
     then removes the record.
   - Not seen: an edit made only through Bash, and, in a `claude --worktree`
     session, an edit in the main checkout.
-- **The Claude fixers' prompts say what an absolute manifest path means
-  (#334).** It names the checkout the manifest is in, and the fixer opens
-  that checkout's files by their full paths.
+- **The fixers' prompts say what an absolute manifest path means (#334,
+  #349).** It names the checkout the manifest is in, and the fixer opens
+  that checkout's files by their full paths. That is said on every host,
+  since a commit pointer can name one there too; only Claude's prompts say
+  the Stop gate does.
 - **For a direct caller of the library:** `toGateConfig(config, dialect)`
   now takes the dialect as a required second argument. `GateOutcome` gains
   `'wait'` and `'defer'`, `StopGateOptions` gains an optional
-  `fixersInFlight` and an optional `isPointerAbsolute`, and `GateInput`
-  gains an optional `isFixerSeen`. A `defer` decision blocks and names the
-  holding fixer as `fixerAgent`.
+  `fixersInFlight` and an optional `isPointerAbsolute`, as does
+  `CommitGateOptions` (#349), and `GateInput` gains an optional
+  `isFixerSeen`. A `defer` decision blocks and names the holding fixer as
+  `fixerAgent`.
 - **A repeat stop signal can no longer kill stryker before it saves
   (#358).** On a run's first stop signal the progress plugin swaps every stop
   listener for one that does nothing. It used to remove the old listeners
