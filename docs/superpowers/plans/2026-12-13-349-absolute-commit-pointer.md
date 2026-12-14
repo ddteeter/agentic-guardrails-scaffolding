@@ -97,7 +97,11 @@ absolute>`, and the passed line is absolute.
   root has no `.git`, so treating "no root" as elsewhere would have flipped
   every pinned relative path; a cwd that no longer exists compares unequal
   and prints the absolute path.
-- **Step 4.** #334 has not landed, so the paragraph stands alone. It reuses
-  #334's opening phrase ("A manifest path that starts at `/` names the
-  checkout the manifest is in") so the merge is a de-duplication. The build
-  also regenerates the committed `.codex/agents/`, which went in with it.
+- **Step 4, merged with #334 on rebase.** The opening sentence ("A manifest
+  path that starts at `/` names the checkout the manifest is in") is now on
+  every host. #334's Claude-only paragraph keeps only what is Claude's: that
+  the Stop gate names a manifest this way. Its "keeps it out of Codex and
+  Copilot" tests now pin that Stop sentence. The `read`/`search`/`list`
+  note moved to the shell hosts (Claude and Codex). #334's
+  `stopManifestPath` now calls `printedManifestPath`. The build also
+  regenerates the committed `.codex/agents/`, which went in with step 4.
