@@ -1597,6 +1597,92 @@ describe('the commit gate sequences a duplication finding behind the refactorer 
 });
 
 /**
+The clone manifest, by its absolute path.
+*/
+function absoluteManifest(): string {
+  return manifestFile(directory(), CLONE_MANIFEST_ID);
+}
+
+describe('a commit read from another checkout names its manifest absolutely (#349)', () => {
+  const ABSOLUTE = { isPointerAbsolute: true } as const;
+
+  beforeEach(() => {
+    seedCloneRepo();
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('prints a line-level block’s manifest and check line absolutely, and claims under that path', async () => {
+    addSuppression();
+    removeTheCopies();
+
+    const result = await structuralGate({ stdout: dupesReport([]) }, ABSOLUTE);
+
+    expect(result.delegation).toEqual({
+      manifestPath: absoluteManifest(),
+      fixerAgent: 'guardrail-fixer',
+      waitFor: undefined,
+      isLoopOpen: true,
+      checkPath: absoluteManifest(),
+      waiting: 0,
+    });
+    expect(loadLeases(directory()).map((lease) => lease.manifestPath)).toEqual([
+      absoluteManifest(),
+    ]);
+  });
+
+  it('prints a refactorer block’s manifest absolutely, and claims under that path', async () => {
+    const result = await structuralGate(cloneOutput(), ABSOLUTE);
+
+    expect(result.delegation?.manifestPath).toBe(absoluteManifest());
+    expect(result.delegation?.checkPath).toBe(absoluteManifest());
+    expect(loadLeases(directory()).map((lease) => lease.manifestPath)).toEqual([
+      absoluteManifest(),
+    ]);
+  });
+
+  it('prints a structural hand-back’s manifest absolutely', async () => {
+    const result = await structuralGate(cloneOutput(), {
+      ...ABSOLUTE,
+      config,
+    });
+
+    expect(result.direct).toEqual({
+      kind: 'structural',
+      manifestPath: absoluteManifest(),
+      count: 2,
+      waiting: 0,
+    });
+  });
+
+  it('prints a clone-reshaped block’s manifest absolutely', async () => {
+    await structuralGate(cloneOutput(), ABSOLUTE);
+    reshapeFirstCopy();
+
+    const result = await structuralGate({ stdout: dupesReport([]) }, ABSOLUTE);
+
+    expect(result.direct?.kind).toBe('reshaped');
+    expect(result.direct?.manifestPath).toBe(absoluteManifest());
+  });
+
+  it('keeps the relative path when told the pointer is read from the checkout itself', async () => {
+    addSuppression();
+    removeTheCopies();
+
+    const result = await structuralGate(
+      { stdout: dupesReport([]) },
+      { isPointerAbsolute: false },
+    );
+
+    expect(result.delegation?.manifestPath).toBe(cloneManifestPath());
+    expect(result.delegation?.checkPath).toBe(cloneManifestPath());
+  });
+});
+
+/**
 The loop's record of what the refactorer added, as the gate left it.
 */
 function loopRecord(

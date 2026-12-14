@@ -200,7 +200,26 @@ describe('judgeAddOnlyGrant: a patch that deletes a file', () => {
 
   it('is refused when it is a patch that deletes the target', async () => {
     const verdict = await judgeAddOnlyGrant(
-      request({ toolName: 'apply_patch', command, edits: [edit] }),
+      request({
+        toolName: 'apply_patch',
+        isPatch: true,
+        command,
+        edits: [edit],
+      }),
+      [target('src/existing.ts')],
+      [grant()],
+    );
+    expect(verdict.kind).toBe('denied');
+    expect(verdict).toHaveProperty(
+      'reason',
+      expect.stringContaining('deletes it'),
+    );
+  });
+
+  // VS Code sends a patch under Claude's tool name `Edit` (#353).
+  it('is refused when an Edit call carries the patch as its input', async () => {
+    const verdict = await judgeAddOnlyGrant(
+      request({ toolName: 'Edit', isPatch: true, command, edits: [edit] }),
       [target('src/existing.ts')],
       [grant()],
     );
@@ -240,7 +259,12 @@ describe('judgeAddOnlyGrant: a patch that moves a file', () => {
 
   it('is refused when it moves the target away, though it removes no line', async () => {
     const verdict = await judgeAddOnlyGrant(
-      request({ toolName: 'apply_patch', command, edits: [edit] }),
+      request({
+        toolName: 'apply_patch',
+        isPatch: true,
+        command,
+        edits: [edit],
+      }),
       [target('src/existing.ts')],
       [grant()],
     );
@@ -314,5 +338,61 @@ describe('recordAdditions: a record that cannot be read', () => {
       path: 'as/named/new.ts',
       reason: expect.stringContaining('could not record this change'),
     });
+  });
+});
+
+// VS Code sends a patch under Claude's tool name `Edit` (#353): its edits are
+// patch fragments, so the call is judged as the patch it is.
+describe('judgeAddOnlyGrant: an Edit call whose input is a patch', () => {
+  it('allows a patch that only inserts lines', async () => {
+    const verdict = await judgeAddOnlyGrant(
+      request({
+        toolName: 'Edit',
+        isPatch: true,
+        command: '*** Update File: src/existing.ts\n@@\n+export const b = 2;',
+        edits: [
+          {
+            file: 'src/existing.ts',
+            before: '',
+            after: 'export const b = 2;',
+            isWholeFile: false,
+            isReplaceAll: false,
+          },
+        ],
+      }),
+      [target('src/existing.ts')],
+      [grant()],
+    );
+    expect(verdict).toMatchObject({
+      kind: 'allowed',
+      additions: [{ change: 'added-to' }],
+    });
+  });
+
+  it('refuses a patch with a removed line, though the line comes back', async () => {
+    const verdict = await judgeAddOnlyGrant(
+      request({
+        toolName: 'Edit',
+        isPatch: true,
+        command: [
+          '*** Update File: src/existing.ts',
+          '-export const a = 1;',
+          '+export const a = 1;',
+          '+export const b = 2;',
+        ].join('\n'),
+        edits: [
+          {
+            file: 'src/existing.ts',
+            before: 'export const a = 1;',
+            after: 'export const a = 1;\nexport const b = 2;',
+            isWholeFile: false,
+            isReplaceAll: false,
+          },
+        ],
+      }),
+      [target('src/existing.ts')],
+      [grant()],
+    );
+    expect(verdict.kind).toBe('denied');
   });
 });

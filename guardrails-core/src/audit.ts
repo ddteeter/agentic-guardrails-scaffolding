@@ -225,11 +225,18 @@ const SIGNATURES: readonly Signature[] = [
   // analyzer's suppression syntax must be known HERE, or a fixer can quiet a
   // violation with a comment the auditor never sees. `directive` class, so a
   // mention in prose or a string is not a finding. The bare `fallow-ignore`
-  // form is covered by the optional suffix group.
+  // form is covered by the optional suffix group, and so are fallow 3.53's
+  // clone ranges (`fallow-ignore-start` / `-end`): `\b` holds at the `-`.
+  //
+  // fallow 3.53 also reads `fallow-override-threshold-next-line
+  // maxCognitive=40`, which raises the complexity ceilings for the function
+  // below it -- a gate threshold raised by a comment, the same escape as
+  // `fallow-ignore-next-line complexity`, so the same kind.
   {
     kind: 'analyzer-ignore',
     class: 'directive',
-    pattern: /^fallow-ignore(?:-next-line|-line|-file)?\b/,
+    pattern:
+      /^fallow-(?:ignore(?:-next-line|-line|-file)?|override-threshold-next-line)\b/,
   },
 ];
 

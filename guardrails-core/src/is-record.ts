@@ -12,3 +12,19 @@ not be able to drift between them.
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+/**
+Is this optional field of a stored record absent, or of the type named?
+
+Every boundary validator of a record with optional fields needs it, once
+per field: `decision-log.ts` and `state.ts` carried the same chain of
+`field === undefined || typeof field === '<type>'` until a new field made
+the duplication detector match them (#348). One definition, for the reason
+`isRecord` above is shared.
+*/
+export function isAbsentOr(
+  value: unknown,
+  type: 'boolean' | 'number' | 'string',
+): boolean {
+  return value === undefined || typeof value === type;
+}

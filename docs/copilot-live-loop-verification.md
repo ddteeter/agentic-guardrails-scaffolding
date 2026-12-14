@@ -317,7 +317,9 @@ Deviations:
   other call carried an object. A string carries no `file_path`, so the
   scope-lock cannot see which file is being written. Here no fix loop was
   open, and an object payload was also allowed, so nothing slipped through.
-  Under an open loop it fails open (#353).
+  Under an open loop it failed open. Since #353 the hook reads a string
+  patch's files, and denies a confined fixer's edit whose file it cannot
+  read.
 - **The Copilot extension version was not captured.** No `copilot`
   extension was found under `~/.vscode/extensions`.
 

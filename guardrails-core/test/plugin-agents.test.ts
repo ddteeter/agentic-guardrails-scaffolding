@@ -509,3 +509,128 @@ describe('fixer agents — the check line says the fixer stopped (#287, decision
     expect(copilot).not.toContain('tells the gate you have stopped');
   });
 });
+
+/**
+What an absolute manifest path tells a line-level fixer (#349). A commit
+refused from another checkout names its manifest absolutely, so the fixer
+may run in one checkout while its manifest and files are in another. Said
+on every host, since the commit pointer is the same on each.
+*/
+const ABSOLUTE_MANIFEST =
+  'A manifest path that starts at `/` names the checkout the manifest is in';
+
+const ABSOLUTE_MANIFEST_FILES = 'by its full path there';
+
+const LINE_LEVEL_SHIPPED = [
+  ['claude', 'guardrail-fixer.md'],
+  ['claude', 'guardrail-fixer-thorough.md'],
+  ['codex', 'guardrail-fixer.toml'],
+  ['codex', 'guardrail-fixer-thorough.toml'],
+  ['copilot', 'guardrail-fixer.agent.md'],
+  ['copilot', 'guardrail-fixer-thorough.agent.md'],
+] as const;
+
+describe('fixer agents — an absolute manifest path (#349)', () => {
+  it.each(COPILOT_AGENTS)('tells %s which checkout it names', (name) => {
+    const source = paragraphs(agentSource(name)).join('\n');
+    expect(source).toContain(ABSOLUTE_MANIFEST);
+    expect(source).toContain(ABSOLUTE_MANIFEST_FILES);
+  });
+
+  it.each(LINE_LEVEL_SHIPPED)('ships it to the %s %s', (host, file) => {
+    const shipped = generatedAgent(
+      'guardrails-core',
+      'templates',
+      host,
+      'agents',
+      file,
+    ).replaceAll(/\s+/g, ' ');
+    expect(shipped).toContain(ABSOLUTE_MANIFEST);
+  });
+
+  it.each(COPILOT_AGENTS)('commits it to the Copilot %s', (name) => {
+    const copilot = generatedAgent(
+      '.github',
+      'agents',
+      `${name}.agent.md`,
+    ).replaceAll(/\s+/g, ' ');
+    expect(copilot).toContain(ABSOLUTE_MANIFEST);
+  });
+});
+
+/**
+What the Claude fixers are told of the Stop gate's absolute manifest
+(#334): the session root's Stop gate hands over an edited worktree's
+manifest that way. Only Claude Code's Stop gate checks edited worktrees,
+so this sentence is Claude's alone; the path's meaning is every host's
+(#349, above).
+*/
+const STOP_ABSOLUTE_MANIFEST =
+  "The main agent's Stop gate names a manifest by its full path too";
+
+describe('fixer agents — the Stop gate’s absolute manifest (#334)', () => {
+  it.each(COPILOT_AGENTS)('tells %s', (name) => {
+    expect(paragraphs(agentSource(name)).join('\n')).toContain(
+      STOP_ABSOLUTE_MANIFEST,
+    );
+  });
+
+  it.each(COPILOT_AGENTS)('keeps it out of the Codex %s', (name) => {
+    const codex = generatedAgent(
+      'guardrails-core',
+      'templates',
+      'codex',
+      'agents',
+      `${name}.toml`,
+    ).replaceAll(/\s+/g, ' ');
+    expect(codex).not.toContain(STOP_ABSOLUTE_MANIFEST);
+  });
+
+  it.each(COPILOT_AGENTS)('keeps it out of the Copilot %s', (name) => {
+    const copilot = generatedAgent(
+      '.github',
+      'agents',
+      `${name}.agent.md`,
+    ).replaceAll(/\s+/g, ' ');
+    expect(copilot).not.toContain(STOP_ABSOLUTE_MANIFEST);
+  });
+});
+
+/**
+What every fixer's prompt has to say about the tests its check line runs
+(#338). The check reported clean while the repository's own tests were
+red; it now runs the tests covering what it judges, and the prompt says
+what each line means: a failing test is the fixer's to fix when its own
+edit broke it, and a hand-back naming the test when it may not edit it.
+*/
+const TESTS_CONTRACT: readonly (readonly [string, string])[] = [
+  ['says the check runs the tests', 'The check also runs the tests that cover'],
+  ['names the always-run tests', 'fixerCheck.alwaysRun'],
+  [
+    'says a failing test fails the check',
+    'A `tests failing` list fails the check',
+  ],
+  ['says to fix what its own edit broke', 'fix what your own edit broke'],
+  [
+    'says a test it may not edit is a hand-back naming it',
+    'is a hand-back: name the test',
+  ],
+  ['says tests not run goes in the report', 'put it in your report'],
+  ['says a vitest failure is no verdict', '`analyzer failed: vitest'],
+];
+
+describe('fixer agents — the tests the check line runs (#338)', () => {
+  it.each(
+    AGENTS.flatMap((name) =>
+      TESTS_CONTRACT.map(([why, phrase]) => [name, why, phrase] as const),
+    ),
+  )('%s %s', (name, _why, phrase) => {
+    expect(paragraphs(agentSource(name)).join('\n')).toContain(phrase);
+  });
+
+  it('keeps the refactorer from running tests itself', () => {
+    expect(
+      paragraphs(agentSource('guardrail-refactorer')).join('\n'),
+    ).toContain('The check runs the tests; you do not.');
+  });
+});

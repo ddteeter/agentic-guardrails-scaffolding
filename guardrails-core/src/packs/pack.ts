@@ -172,9 +172,49 @@ export interface StackContext {
 }
 
 /**
+One failing test, or a test file that failed before any of its tests ran
+(#338).
+*/
+export interface TestFailure {
+  /**
+  The test file, repo-relative.
+  */
+  file: string;
+  /**
+  The test's titles, outermost first, `›`-joined. Absent for a file failure.
+  */
+  name?: string;
+  /**
+  The first line of what the failure said.
+  */
+  message: string;
+}
+
+/**
+What a test run said: how many test files it ran, and what failed.
+*/
+export interface TestVerdict {
+  files: number;
+  failures: TestFailure[];
+}
+
+/**
+What came of asking a pack to run tests: a verdict, and the tool that gave
+it; a reason they did not
+run (nothing to run them with, or nothing to run), which is no failure;
+or a run that gave no verdict, which is one (decision 19), with what an
+`analyzer-failed` finding would say of it. A message rather than the
+finding: `violation.ts` imports this file.
+*/
+export type TestRun =
+  | ({ outcome: 'ran'; tool: string } & TestVerdict)
+  | { outcome: 'not-run'; reason: string }
+  | { outcome: 'no-verdict'; message: string };
+
+/**
 A stack, plus what it takes to run one of its tools.
 */
-interface StackRun extends StackContext {
+export interface StackRun extends StackContext {
   exec: Exec;
   resolveBin: (tool: string) => string;
 }
@@ -255,6 +295,16 @@ export interface StackPack<Analyzer extends PackAnalyzer = PackAnalyzer> {
   function it returns is pure.
   */
   ownerOf(context: StackContext): (file: string) => string | undefined;
+  /**
+  Run `testFiles` (repo-relative, the stack's own) for at most `budgetMs`
+  and say what they did (#338): what `fixer-check` runs after a fixer's
+  edit. A pack with no test runner the guardrails can drive leaves it out.
+  */
+  runTests?(
+    run: StackRun,
+    testFiles: readonly string[],
+    budgetMs: number,
+  ): Promise<TestRun>;
   /**
   The tests that exercise a file. `undefined` means "not worked out" (a
   test file, or no way to ask); an empty list means none were found. Bound

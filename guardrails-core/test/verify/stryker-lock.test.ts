@@ -64,37 +64,53 @@ the caller, so the calls left are git, the locker and stryker.
 function machine(lock: { busy: boolean; timesOut?: boolean }) {
   const strykerRuns: string[][] = [];
   const lockedEnvironments: (NodeJS.ProcessEnv | undefined)[] = [];
+  /**
+  The locked stryker run: timed out, or recorded with its environment.
+  */
+  const lockedRun = (
+    args: string[],
+    environment: NodeJS.ProcessEnv | undefined,
+  ): ExecResult => {
+    if (lock.timesOut === true) {
+      return { stdout: '', stderr: '', code: 75 };
+    }
+    strykerRuns.push(args.slice(6));
+    lockedEnvironments.push(environment);
+    return ok('');
+  };
   const exec: Exec = (command, args, options) => {
     if (args.includes('--name-only')) return Promise.resolve(ok('src/foo.ts'));
-    if (command === 'sh') {
-      return Promise.resolve({
-        stdout: '',
-        stderr: '',
-        code: args.at(-1)?.endsWith(' lockf') === true ? 0 : 1,
-      });
-    }
-    if (command === 'lockf' && args.at(-1) === 'true') {
-      return Promise.resolve({
-        stdout: '',
-        stderr: '',
-        code: lock.busy ? 75 : 0,
-      });
+    const probe = probeCode(command, args, lock.busy);
+    if (probe !== undefined) {
+      return Promise.resolve({ stdout: '', stderr: '', code: probe });
     }
     if (command === 'lockf') {
-      if (lock.timesOut === true) {
-        return Promise.resolve({ stdout: '', stderr: '', code: 75 });
-      }
-      strykerRuns.push(args.slice(6));
-      lockedEnvironments.push(options?.env);
-      return Promise.resolve(ok(''));
+      return Promise.resolve(lockedRun(args, options?.env));
     }
     if (command === 'stryker') {
       strykerRuns.push(args);
-      return Promise.resolve(ok(''));
     }
     return Promise.resolve(ok(''));
   };
   return { exec, strykerRuns, lockedEnvironments };
+}
+
+/**
+The exit code of a call that runs nothing: the locker probe (`sh`, which
+finds `lockf`) and the `lockf … true` busy probe. `undefined` otherwise.
+*/
+function probeCode(
+  command: string,
+  args: string[],
+  isBusy: boolean,
+): number | undefined {
+  if (command === 'sh') {
+    return args.at(-1)?.endsWith(' lockf') === true ? 0 : 1;
+  }
+  if (command === 'lockf' && args.at(-1) === 'true') {
+    return isBusy ? 75 : 0;
+  }
+  return undefined;
 }
 
 function verify(

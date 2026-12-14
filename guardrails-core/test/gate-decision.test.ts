@@ -926,7 +926,7 @@ describe('decideGate — a fixer already holds these files (#76)', () => {
     // about its own manifest; the file that resulted did not compile.
     const decision = decideGate(input({ leaseOverlap: overlap }));
 
-    expect(decision.outcome).toBe('delegate');
+    expect(decision.outcome).toBe('defer');
     expect(decision.block).toBe(true);
     expect(decision.message).toContain(overlap.manifestPath);
     expect(decision.message).toContain('guardrail-fixer-thorough');
@@ -974,12 +974,117 @@ describe('decideGate — a fixer already holds these files (#76)', () => {
     expect(decision.message).not.toContain('Spawn the');
   });
 
-  it('charges the attempt, so a held lease cannot extend the ladder', () => {
-    // The wait is bounded by the lease (see MAX_LEASE_DEFERRALS), not by the
-    // attempt budget. Forgiving it here would let a stuck claim walk the loop
-    // forever.
-    const decision = decideGate(input({ leaseOverlap: overlap }));
+  it('charges no attempt, and leaves the stall digest alone (#348)', () => {
+    // A deferral tells the agent to spawn nothing, so charging it walked an
+    // agent that obeyed down the ladder, and its digest made the next Stop
+    // read as a stall: "a fixer you already spawned is most likely still
+    // running", of a fixer it was told not to spawn.
+    const previous = [v({ ruleId: 'a/one', file: 'src/z.ts' })];
+    const decision = decideGate(
+      input({
+        leaseOverlap: overlap,
+        session: {
+          ...createSession(),
+          attempts: 1,
+          lastViolationDigest: violationDigest(previous),
+          lastViolationKeys: violationKeys(previous),
+        },
+      }),
+    );
+
     expect(decision.nextSession.attempts).toBe(1);
+    expect(decision.nextSession.unchargedBlocks).toBe(1);
+    expect(decision.nextSession.lastViolationDigest).toBe(
+      violationDigest(previous),
+    );
+    expect(decision.nextSession.lastViolationKeys).toEqual(
+      violationKeys(previous),
+    );
+    expect(decision.fixerAgent).toBe('guardrail-fixer-thorough');
+    expect(decision.log).toEqual(
+      expect.objectContaining({
+        outcome: 'defer',
+        fixer: 'guardrail-fixer-thorough',
+        attempt: 0,
+      }),
+    );
+    expect(decision.log.reissued).toBeUndefined();
+  });
+
+  it('is bounded past the cap, so a held lease cannot extend the ladder', () => {
+    // The wait is bounded by the lease (see MAX_LEASE_DEFERRALS) and, where a
+    // host fires the Stop rung in a loop, by the uncharged-block cap: past it
+    // the block is charged, so a stuck claim cannot walk the loop forever.
+    const decision = decideGate(
+      input({
+        leaseOverlap: overlap,
+        session: { ...createSession(), unchargedBlocks: 2 },
+      }),
+    );
+
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.nextSession.attempts).toBe(1);
+    expect(decision.message).toContain('do NOT spawn');
+  });
+
+  it('defers rather than re-issues when no fixer ran and the files are held', () => {
+    const decision = decideGate(
+      input({
+        leaseOverlap: overlap,
+        isRetry: true,
+        isFixerSeen: false,
+        session: { ...createSession(), attempts: 1 },
+      }),
+    );
+
+    expect(decision.outcome).toBe('defer');
+    expect(decision.nextSession.attempts).toBe(1);
+    expect(decision.message).not.toContain('Spawn the');
+  });
+
+  it('defers on the last attempt the ladder has', () => {
+    const decision = decideGate(
+      input({
+        leaseOverlap: overlap,
+        session: { ...createSession(), attempts: 2 },
+      }),
+    );
+    expect(decision.outcome).toBe('defer');
+    expect(decision.nextSession.attempts).toBe(2);
+  });
+
+  it('defers rather than escalates when no fixer ran on a spent ladder', () => {
+    // No attempt is due where no fixer ran, so the ladder is not spent by it.
+    const decision = decideGate(
+      input({
+        leaseOverlap: overlap,
+        isRetry: true,
+        isFixerSeen: false,
+        session: { ...createSession(), attempts: 3 },
+      }),
+    );
+    expect(decision.outcome).toBe('defer');
+  });
+
+  it('delegates at attempt 1 with the terse pointer on the Stop after a deferral', () => {
+    // Run B of #348: the agent obeyed "do NOT spawn a fixer yet", and the next
+    // Stop, with the lease spent, has nothing to read as a stall.
+    const deferred = decideGate(input({ leaseOverlap: overlap }));
+    const next = decideGate(
+      input({
+        session: deferred.nextSession,
+        isRetry: true,
+        isFixerSeen: false,
+      }),
+    );
+
+    expect(next.outcome).toBe('delegate');
+    expect(next.log.attempt).toBe(1);
+    expect(next.message).toBe(
+      `1 guardrail violation(s) written to ${manifestPath}. Do NOT read it. ` +
+        'Spawn the guardrail-fixer subagent and give it that path to fix. ' +
+        `Then try to stop again.${CHECK_NOTE}`,
+    );
   });
 
   it('still escalates when the ladder is spent, with a wait-first caveat', () => {
@@ -1004,6 +1109,183 @@ describe('decideGate — a fixer already holds these files (#76)', () => {
     );
     expect(decision.outcome).toBe('escalate');
     expect(decision.message).not.toContain('before editing them yourself');
+  });
+});
+
+describe('decideGate — no fixer ran since the last block (#348)', () => {
+  // Claude Code lists its background fixers on the Stop payload, and the gate
+  // stands down while one runs. So a list with none in it, on a lease no fixer
+  // has stamped since the last block, means the pointer was never acted on:
+  // charging that turn-end walked a session that never spawned to escalation
+  // in four Stops, telling it a fixer it never started was "still running".
+  const stuck = [v({ ruleId: 'no-console', file: 'src/a.ts', line: 9 })];
+
+  function unspawned({
+    overrides = {},
+    session = {},
+  }: {
+    overrides?: Partial<Parameters<typeof decideGate>[0]>;
+    session?: Partial<GateDecision['nextSession']>;
+  } = {}) {
+    return input({
+      violations: stuck,
+      isRetry: true,
+      isFixerSeen: false,
+      session: {
+        ...createSession(),
+        attempts: 1,
+        lastViolationDigest: violationDigest(stuck),
+        lastViolationKeys: violationKeys(stuck),
+        ...session,
+      },
+      ...overrides,
+    });
+  }
+
+  it('re-issues the spawn pointer without charging an attempt', () => {
+    const decision = decideGate(unspawned());
+
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.block).toBe(true);
+    expect(decision.message).toBe(
+      'No guardrail-fixer has run since the last block. 1 guardrail ' +
+        `violation(s) written to ${manifestPath}. Do NOT read it. Spawn the ` +
+        'guardrail-fixer subagent and give it that path to fix. Then try to ' +
+        `stop again.${CHECK_NOTE}`,
+    );
+    expect(decision.message).not.toContain('still running');
+    expect(decision.fixerAgent).toBe('guardrail-fixer');
+    expect(decision.nextSession.attempts).toBe(1);
+    expect(decision.nextSession.unchargedBlocks).toBe(1);
+    expect(decision.log).toEqual(
+      expect.objectContaining({
+        outcome: 'delegate',
+        fixer: 'guardrail-fixer',
+        attempt: 1,
+        reissued: true,
+        stalled: true,
+      }),
+    );
+  });
+
+  it('counts on from an uncharged block already spent', () => {
+    const decision = decideGate(unspawned({ session: { unchargedBlocks: 1 } }));
+    expect(decision.nextSession.attempts).toBe(1);
+    expect(decision.nextSession.unchargedBlocks).toBe(2);
+  });
+
+  it('keeps the tier the last charged attempt reached', () => {
+    const decision = decideGate(unspawned({ session: { attempts: 3 } }));
+
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.fixerAgent).toBe('guardrail-fixer-thorough');
+    expect(decision.message).toContain(
+      'No guardrail-fixer-thorough has run since the last block.',
+    );
+    expect(decision.nextSession.attempts).toBe(3);
+  });
+
+  it('says nothing of a regression, since no fixer made one', () => {
+    const introduced = v({ ruleId: 'no-alert', file: 'src/a.ts', line: 2 });
+    const decision = decideGate(
+      unspawned({ overrides: { violations: [...stuck, introduced] } }),
+    );
+
+    expect(decision.message).not.toContain('regression');
+    expect(decision.message).toContain('No guardrail-fixer has run');
+    expect(decision.nextSession.forgivenAttempts).toBe(0);
+    expect(decision.log.introduced).toBe(1);
+  });
+
+  it('records the new manifest, so the next block compares against it', () => {
+    const changed = [v({ ruleId: 'no-alert', file: 'src/b.ts', line: 4 })];
+    const decision = decideGate(
+      unspawned({ overrides: { violations: changed } }),
+    );
+
+    expect(decision.nextSession.lastViolationDigest).toBe(
+      violationDigest(changed),
+    );
+    expect(decision.nextSession.lastViolationKeys).toEqual(
+      violationKeys(changed),
+    );
+  });
+
+  it('charges the block at the cap, still without "still running"', () => {
+    const decision = decideGate(unspawned({ session: { unchargedBlocks: 2 } }));
+
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.nextSession.attempts).toBe(2);
+    expect(decision.nextSession.unchargedBlocks).toBe(2);
+    expect(decision.message).toContain('No guardrail-fixer has run');
+    expect(decision.message).not.toContain('still running');
+    expect(decision.log.attempt).toBe(2);
+    expect(decision.log.reissued).toBeUndefined();
+  });
+
+  it('escalates at the cap on the last attempt, with no in-flight caveat', () => {
+    const decision = decideGate(
+      unspawned({ session: { attempts: 3, unchargedBlocks: 2 } }),
+    );
+
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message).not.toContain('may still be running');
+    expect(decision.nextSession.unchargedBlocks).toBe(0);
+  });
+
+  it('charges as today when a fixer was seen since the last block', () => {
+    const decision = decideGate(
+      unspawned({ overrides: { isFixerSeen: true } }),
+    );
+
+    expect(decision.nextSession.attempts).toBe(2);
+    expect(decision.message).toContain('still running');
+    expect(decision.log.reissued).toBeUndefined();
+  });
+
+  it('charges as today when the host cannot say (Codex, Copilot)', () => {
+    const decision = decideGate(
+      unspawned({ overrides: { isFixerSeen: undefined } }),
+    );
+
+    expect(decision.nextSession.attempts).toBe(2);
+    expect(decision.message).toContain('still running');
+  });
+
+  it('keeps the in-flight caveat when a fixer was seen', () => {
+    const decision = decideGate(
+      unspawned({
+        overrides: { isFixerSeen: true },
+        session: { attempts: 3 },
+      }),
+    );
+    expect(decision.outcome).toBe('escalate');
+    expect(decision.message).toContain('may still be running');
+  });
+
+  it('counts from zero on a session written before the count existed', () => {
+    const decision = decideGate(
+      unspawned({
+        overrides: {
+          session: {
+            attempts: 1,
+            ruleCounts: {},
+            corrected: [],
+            lastViolationDigest: violationDigest(stuck),
+          },
+        },
+      }),
+    );
+    expect(decision.nextSession.unchargedBlocks).toBe(1);
+  });
+
+  it('is the ordinary first delegate when no attempt has been charged', () => {
+    const decision = decideGate(unspawned({ session: { attempts: 0 } }));
+
+    expect(decision.nextSession.attempts).toBe(1);
+    expect(decision.nextSession.unchargedBlocks).toBe(0);
+    expect(decision.message).not.toContain('No guardrail-fixer has run');
+    expect(decision.log.reissued).toBeUndefined();
   });
 });
 

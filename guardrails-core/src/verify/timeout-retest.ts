@@ -44,6 +44,29 @@ export const RETESTED_REASON =
   'timeout was the machine’s load, not this mutant';
 
 /**
+How the reason of a timeout the cap left unexamined begins (#254), up to
+the limit it names.
+*/
+const UNEXAMINED_PREFIX =
+  'not re-tested alone: this run had more timed-out mutants than ' +
+  'mutationTimeouts.retestLimit (';
+
+/**
+What an unexamined timeout's `statusReason` says, and so what its
+`stryker/timeout-unexamined` message says (`stryker-adapter.ts`).
+*/
+export function unexaminedReason(limit: number): string {
+  return `${UNEXAMINED_PREFIX}${String(limit)})`;
+}
+
+/**
+`unexaminedReason`'s text, whatever limit it names.
+*/
+export function isUnexaminedReason(reason: unknown): boolean {
+  return typeof reason === 'string' && reason.startsWith(UNEXAMINED_PREFIX);
+}
+
+/**
 One end of a mutant's location as stryker's report writes it, or
 `undefined` when it is not all there.
 */
@@ -156,6 +179,12 @@ interface RetestScope {
   At most this many are re-tested; `0` re-tests none.
   */
   limit: number;
+  /**
+  `--retest-all` (#254): no cap, and a Timeout the cache held counts as a
+  candidate too, so a timeout an older version cached unexamined is
+  measured.
+  */
+  retestAll: boolean;
 }
 
 export interface RetestPlan {
@@ -171,6 +200,11 @@ export interface RetestPlan {
   How many qualified before the cap.
   */
   candidates: number;
+  /**
+  The candidates the cap left out, by key (#254): nobody measured them, so
+  they count as not killed.
+  */
+  unexamined: ReadonlySet<string>;
 }
 
 function isCandidate(each: KeyedMutant, scope: RetestScope): boolean {
@@ -193,23 +227,42 @@ function byFileThenLine(left: KeyedMutant, right: KeyedMutant): number {
 }
 
 /**
+The `--mutate` entry naming a mutant's lines.
+*/
+function mutateEntry(each: KeyedMutant): string {
+  const { start, end } = each.span;
+  return `${each.file}:${String(start)}-${String(end)}`;
+}
+
+/**
 Which of a finished run's timeouts to re-test: in scope, unattributed, not
-hit-limit, measured this run — the first `limit` of them by file and line.
+hit-limit, measured this run — the first `limit` of them by file and line,
+and every other candidate on a span those name, since the re-test measures
+it anyway. The rest are `unexamined` (#254).
 */
 export function planRetest(reportJson: string, scope: RetestScope): RetestPlan {
   const inScope = new Set(scope.inScope);
+  const qualifying = scope.retestAll
+    ? { ...scope, cachedTimeouts: new Set<string>() }
+    : scope;
   const candidates = keyedMutants(parseIncrementalCache(reportJson))
-    .filter((each) => inScope.has(each.file) && isCandidate(each, scope))
+    .filter((each) => inScope.has(each.file) && isCandidate(each, qualifying))
     .toSorted(byFileThenLine);
-  const picked = candidates.slice(0, scope.limit);
-  const mutate = picked.map((each) => {
-    const { start, end } = each.span;
-    return `${each.file}:${String(start)}-${String(end)}`;
-  });
+  const limit = scope.retestAll ? candidates.length : scope.limit;
+  const spans = new Set(
+    candidates.slice(0, limit).map((each) => mutateEntry(each)),
+  );
+  const keysWhere = (isPicked: boolean) =>
+    new Set(
+      candidates
+        .filter((each) => spans.has(mutateEntry(each)) === isPicked)
+        .map((each) => each.key),
+    );
   return {
-    keys: new Set(picked.map((each) => each.key)),
-    mutate: [...new Set(mutate)],
+    keys: keysWhere(true),
+    mutate: [...spans],
     candidates: candidates.length,
+    unexamined: keysWhere(false),
   };
 }
 
@@ -338,19 +391,52 @@ function replaceVerdicts(
   first: IncrementalCache,
   verdicts: ReadonlyMap<string | undefined, Readonly<Record<string, unknown>>>,
 ): string {
+  return rewriteMutants(first, (key, raw) => {
+    const verdict = verdicts.get(key);
+    return verdict === undefined ? raw : rescoredMutant(raw, verdict);
+  });
+}
+
+/**
+`cache`'s text with each mutant as `rewrite` makes it from its key.
+*/
+function rewriteMutants(
+  cache: IncrementalCache,
+  rewrite: (
+    key: string | undefined,
+    raw: Readonly<Record<string, unknown>>,
+  ) => Readonly<Record<string, unknown>>,
+): string {
   const files = new Map(
-    [...first.files].map(([file, entry]) => [
+    [...cache.files].map(([file, entry]) => [
       file,
       {
         ...entry,
-        mutants: entry.mutants.map((each) => {
-          const verdict = verdicts.get(mutantKey(file, each));
-          return verdict === undefined
-            ? each
-            : { ...each, raw: rescoredMutant(each.raw, verdict) };
-        }),
+        mutants: entry.mutants.map((each) => ({
+          ...each,
+          raw: rewrite(mutantKey(file, each), each.raw),
+        })),
       },
     ]),
   );
-  return serializeIncrementalCache({ ...first, files });
+  return serializeIncrementalCache({ ...cache, files });
+}
+
+/**
+The report's text with each keyed mutant's `statusReason` saying the cap
+left it unexamined (#254). Its status stays `Timeout`, so the adapter, not
+the status, decides what it counts as. A report that cannot be read is
+returned unchanged.
+*/
+export function markUnexamined(
+  reportJson: string,
+  keys: ReadonlySet<string | undefined>,
+  limit: number,
+): string {
+  const report = parseIncrementalCache(reportJson);
+  return report === undefined
+    ? reportJson
+    : rewriteMutants(report, (key, raw) =>
+        keys.has(key) ? { ...raw, statusReason: unexaminedReason(limit) } : raw,
+      );
 }

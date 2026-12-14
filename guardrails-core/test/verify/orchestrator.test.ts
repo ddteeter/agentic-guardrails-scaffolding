@@ -132,6 +132,36 @@ interface Call {
 }
 
 /**
+The git listings the fake exec answers, by the flag that asks for each.
+*/
+const GIT_LISTINGS: readonly (readonly [string, string])[] = [
+  ['--name-only', 'src/foo.ts\nREADME.md'],
+  ['--others', 'src/new.ts'],
+];
+
+/**
+Each analyzer's canned report, matched as the command or one of its args.
+*/
+const TOOL_REPORTS: readonly (readonly [string, string])[] = [
+  ['eslint', eslintJson],
+  ['tsc', tscOut],
+  ['knip', knipJson],
+  ['depcruise', depcruiseJson],
+  ['fallow', fallowJson],
+];
+
+/**
+The canned stdout for a call: a git listing first, then a tool's report.
+*/
+function cannedStdout(command: string, args: string[]): string {
+  const listing = GIT_LISTINGS.find(([flag]) => args.includes(flag));
+  const report = TOOL_REPORTS.find(
+    ([tool]) => command === tool || args.includes(tool),
+  );
+  return (listing ?? report)?.[1] ?? '';
+}
+
+/**
 A fake exec that records calls and dispatches canned output by command.
 */
 function fakeExec(overrides: Record<string, ExecResult> = {}): {
@@ -139,36 +169,12 @@ function fakeExec(overrides: Record<string, ExecResult> = {}): {
   calls: Call[];
 } {
   const calls: Call[] = [];
-  const ok = (stdout: string): ExecResult => ({ stdout, stderr: '', code: 0 });
   const exec: Exec = (command, args, options) => {
     calls.push({ command, args, options });
-    const key = [command, ...args].join(' ');
-    const override = overrides[key];
-    if (override) {
-      return Promise.resolve(override);
-    }
-    if (args.includes('--name-only')) {
-      return Promise.resolve(ok('src/foo.ts\nREADME.md'));
-    }
-    if (args.includes('--others')) {
-      return Promise.resolve(ok('src/new.ts'));
-    }
-    if (command === 'eslint' || args.includes('eslint')) {
-      return Promise.resolve(ok(eslintJson));
-    }
-    if (command === 'tsc' || args.includes('tsc')) {
-      return Promise.resolve(ok(tscOut));
-    }
-    if (command === 'knip' || args.includes('knip')) {
-      return Promise.resolve(ok(knipJson));
-    }
-    if (command === 'depcruise' || args.includes('depcruise')) {
-      return Promise.resolve(ok(depcruiseJson));
-    }
-    if (command === 'fallow' || args.includes('fallow')) {
-      return Promise.resolve(ok(fallowJson));
-    }
-    return Promise.resolve(ok(''));
+    const override = overrides[[command, ...args].join(' ')];
+    return Promise.resolve(
+      override ?? { stdout: cannedStdout(command, args), stderr: '', code: 0 },
+    );
   };
   return { exec, calls };
 }
@@ -705,6 +711,10 @@ describe('runStryker', () => {
     );
     expect(failed).toHaveLength(1);
     expect(failed[0]?.message).toContain('2 mutant(s)');
+    // The one known cause has a fixed release; naming it is the remedy.
+    expect(failed[0]?.message).toContain(
+      '@stryker-mutator/vitest-runner before 10.1.1',
+    );
     expect(failed[0]?.severity).toBe('error');
     // Not fixer-routable: no edit to the code under test can make a run that
     // never happened into evidence.

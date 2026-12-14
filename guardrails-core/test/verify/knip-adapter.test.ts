@@ -88,6 +88,31 @@ describe('parseKnipJson', () => {
     });
   });
 
+  it('maps an unused package.json subpath (knip 6.51) with its line', () => {
+    // A `#internal` import map entry or an exports subpath nothing imports.
+    // Same `{ name, line }` shape as an unused export, reported on the
+    // manifest.
+    const report = JSON.stringify({
+      issues: [
+        {
+          file: 'package.json',
+          subpaths: [{ name: '#internal/clock', line: 12, col: 5, pos: 230 }],
+        },
+      ],
+    });
+    expect(parseKnipJson(report, root)).toEqual([
+      {
+        ruleId: 'knip/subpaths',
+        file: 'package.json',
+        line: 12,
+        message: 'Unused subpath: #internal/clock',
+        severity: 'error',
+        fixable: false,
+        tool: 'knip',
+      },
+    ]);
+  });
+
   it('never marks a knip violation fixable', () => {
     const violations = parseKnipJson(stdout, root);
     // `!v.fixable`, not `=== false`: `fixable` is a required `boolean`, so the

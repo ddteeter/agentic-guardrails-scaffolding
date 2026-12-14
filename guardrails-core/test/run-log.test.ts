@@ -67,6 +67,7 @@ const GATE: GateRow = {
     noCoverage: 0,
     retested: 4,
     rescored: 1,
+    unexamined: 2,
     retestMutatingMs: 40_000,
     retestBudgetMs: 24_000,
     retestTimedOut: 3,

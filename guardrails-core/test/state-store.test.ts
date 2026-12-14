@@ -22,11 +22,13 @@ import {
   baseReferenceCache,
   decisionsFile,
   deleteSession,
+  loadEditedWorktrees,
   refusalsFile,
   isAgentIdentityReported,
   leasesFile,
   markAgentIdentityReported,
   manifestPointerPath,
+  printedManifestPath,
   loadCleanTree,
   loadLeases,
   loadLoopAdditions,
@@ -36,6 +38,7 @@ import {
   loadSession,
   loadStructuralLoop,
   saveCleanTree,
+  saveEditedWorktrees,
   saveLeases,
   saveLoopAdditions,
   savePreflightPass,
@@ -90,6 +93,7 @@ describe('session round-trip', () => {
       attempts: 2,
       escalated: false,
       forgivenAttempts: 0,
+      unchargedBlocks: 1,
       ruleCounts: { 'ts/no-stub': 3 },
       corrected: [],
     };
@@ -108,6 +112,7 @@ describe('session round-trip', () => {
       attempts: 1,
       escalated: false,
       forgivenAttempts: 0,
+      unchargedBlocks: 0,
       ruleCounts: {},
       corrected: [],
       lastViolationDigest: 'src/a.ts:3:eslint/no-console',
@@ -158,6 +163,7 @@ describe('session round-trip', () => {
       attempts: 1,
       escalated: false,
       forgivenAttempts: 1,
+      unchargedBlocks: 2,
       ruleCounts: {},
       corrected: [],
       lastViolationDigest: '["src/a.ts",3,"eslint/no-console"]',
@@ -219,6 +225,22 @@ describe('session round-trip', () => {
     expect(loadSession(directory, 'sid-bad-forgiven').forgivenAttempts).toBe(0);
   });
 
+  it('discards a non-number uncharged-block count (#348)', () => {
+    // A string here would make `count + 1` produce `"oops1"` and silently
+    // uncap the blocks the ceiling exists to bound.
+    writeFileSync(
+      sessionFile(directory, 'sid-bad-uncharged'),
+      JSON.stringify({
+        attempts: 1,
+        ruleCounts: {},
+        corrected: [],
+        unchargedBlocks: 'oops',
+      }),
+    );
+
+    expect(loadSession(directory, 'sid-bad-uncharged').unchargedBlocks).toBe(0);
+  });
+
   it('loads a session written before the delta fields existed', () => {
     writeFileSync(
       sessionFile(directory, 'sid-pre-delta'),
@@ -228,6 +250,7 @@ describe('session round-trip', () => {
     const loaded = loadSession(directory, 'sid-pre-delta');
     expect(loaded.lastViolationKeys).toBeUndefined();
     expect(loaded.forgivenAttempts).toBe(0);
+    expect(loaded.unchargedBlocks).toBe(0);
   });
 
   it('returns a fresh session when the file is missing', () => {
@@ -254,6 +277,7 @@ describe('session round-trip', () => {
       attempts: 1,
       escalated: false,
       forgivenAttempts: 0,
+      unchargedBlocks: 0,
       ruleCounts: { good: 2 },
       corrected: ['ok'],
     });
@@ -340,6 +364,67 @@ describe('deleteSession', () => {
     deleteSession(directory, 'sid1');
     expect(loadSession(directory, 'sid1')).toEqual(createSession());
     expect(readViolations(directory, 'sid1')).toEqual([]);
+  });
+});
+
+function editedWorktreesPath(): string {
+  return path.join(directory, 'sid1.worktrees.json');
+}
+
+describe('edited worktrees record (#334)', () => {
+  it('round-trips the worktrees a session edited, sorted', () => {
+    saveEditedWorktrees(directory, 'sid1', ['/work/b', '/work/a']);
+    expect(loadEditedWorktrees(directory, 'sid1')).toEqual([
+      '/work/a',
+      '/work/b',
+    ]);
+    expect(loadEditedWorktrees(directory, 'sid2')).toEqual([]);
+  });
+
+  it('creates the state directory when it does not exist yet', () => {
+    rmSync(directory, { recursive: true, force: true });
+    saveEditedWorktrees(directory, 'sid1', ['/work/a']);
+    expect(loadEditedWorktrees(directory, 'sid1')).toEqual(['/work/a']);
+  });
+
+  it.each([
+    ['not JSON', '{'],
+    ['an object', '{"roots":["/work/a"]}'],
+    ['null', 'null'],
+  ])('reads %s as no worktrees', (_name, text) => {
+    writeFileSync(editedWorktreesPath(), text);
+    expect(loadEditedWorktrees(directory, 'sid1')).toEqual([]);
+  });
+
+  it('keeps only the entries that are paths', () => {
+    writeFileSync(editedWorktreesPath(), '["/work/a", 3, null]');
+    expect(loadEditedWorktrees(directory, 'sid1')).toEqual(['/work/a']);
+  });
+
+  it('removes the file when saved empty, and tolerates it missing', () => {
+    saveEditedWorktrees(directory, 'sid1', ['/work/a']);
+    saveEditedWorktrees(directory, 'sid1', []);
+    expect(existsSync(editedWorktreesPath())).toBe(false);
+    expect(() => {
+      saveEditedWorktrees(directory, 'sid1', []);
+    }).not.toThrow();
+  });
+
+  it('goes with the session on deleteSession', () => {
+    saveEditedWorktrees(directory, 'sid1', ['/work/a']);
+    deleteSession(directory, 'sid1');
+    expect(existsSync(editedWorktreesPath())).toBe(false);
+  });
+
+  it('is swept when stale without being reported as a deleted session', () => {
+    const now = 1_000_000_000_000;
+    const dayMs = 86_400_000;
+    saveEditedWorktrees(directory, 'old', ['/work/a']);
+    const stale = path.join(directory, 'old.worktrees.json');
+    const oldTime = new Date(now - 2 * dayMs);
+    utimesSync(stale, oldTime, oldTime);
+    expect(sweepStale(directory, dayMs, now)).toEqual([]);
+    expect(existsSync(stale)).toBe(false);
   });
 });
 
@@ -1135,6 +1220,20 @@ describe('manifestPointerPath (#287)', () => {
     writeViolations(directory, 'sid', []);
     expect(existsSync(path.join(root, manifestPointerPath(root, 'sid')))).toBe(
       true,
+    );
+  });
+});
+
+describe('printedManifestPath (#349)', () => {
+  it('is the relative pointer path when the pointer is read from the checkout itself', () => {
+    expect(printedManifestPath(root, 'sid-commit', { isAbsolute: false })).toBe(
+      path.join('.guardrails', 'state', 'sid-commit.last.json'),
+    );
+  });
+
+  it('is the manifest file itself when the pointer is read from elsewhere', () => {
+    expect(printedManifestPath(root, 'sid-commit', { isAbsolute: true })).toBe(
+      path.join(stateDirectory(root), 'sid-commit.last.json'),
     );
   });
 });

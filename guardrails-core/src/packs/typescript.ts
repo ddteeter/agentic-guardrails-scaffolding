@@ -13,6 +13,7 @@ from it. Everything else TypeScript-specific is reached through here.
 import { coveringTestsFinder, readTestCorpus } from '../covering-tests.js';
 import { createImportResolver } from '../import-graph.js';
 import { repoSourceReader } from '../repo-source.js';
+import { runVitest } from '../vitest-run.js';
 import { loadWorkspaceResolver } from '../workspaces.js';
 import type { PackAnalyzer, StackPack } from './pack.js';
 import {
@@ -55,5 +56,6 @@ export function typescriptPack<Analyzer extends PackAnalyzer>(
         () => createImportResolver(context.repoRoot),
         repoSourceReader(context.repoRoot),
       ),
+    runTests: (run, testFiles, budgetMs) => runVitest(run, testFiles, budgetMs),
   };
 }

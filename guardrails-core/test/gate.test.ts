@@ -234,6 +234,57 @@ describe('runStopGate: a pointer counts, and a fixer is handed, what blocks', ()
   });
 });
 
+/**
+The absolute path of session `sid`'s Stop manifest in `root`.
+*/
+function absoluteManifest(): string {
+  return path.join(root, '.guardrails', 'state', 'sid.last.json');
+}
+
+describe('runStopGate names its manifest by its absolute path on request (#334)', () => {
+  /**
+  The session root's Stop gate also checks a worktree its main thread
+  edited. The pointer is read in the session root, so a path relative to
+  the worktree would name the wrong file.
+  */
+  it('names the absolute manifest, and an absolute fixer-check line', async () => {
+    const result = await runStopGate({
+      ...stopOver(eslintErrorAndWarnings),
+      isPointerAbsolute: true,
+    });
+
+    expect(result.manifestPath).toBe(absoluteManifest());
+    expect(result.decision.message).toContain(
+      `written to ${absoluteManifest()}`,
+    );
+    expect(result.decision.message).toContain(
+      `\`${String(fixerCheckLine(absoluteManifest()))}\``,
+    );
+  });
+
+  it('names it absolutely while it waits on a fixer, too', async () => {
+    const result = await runStopGate({
+      ...stopOver(eslintErrorAndWarnings),
+      isPointerAbsolute: true,
+      fixersInFlight: { listed: ['guardrail-fixer'] },
+    });
+
+    expect(result.manifestPath).toBe(absoluteManifest());
+  });
+
+  it('names it relative to the checkout without the option', async () => {
+    const relative = path.join('.guardrails', 'state', 'sid.last.json');
+
+    const result = await runStopGate(stopOver(eslintErrorAndWarnings));
+
+    expect(result.manifestPath).toBe(relative);
+    expect(result.decision.message).toContain(`written to ${relative}`);
+    expect(result.decision.message).toContain(
+      `\`${String(fixerCheckLine(relative))}\``,
+    );
+  });
+});
+
 describe('runStopGate', () => {
   /**
   #83: the caller, not `decideGate`, writes the decision log — the engine is
@@ -1659,7 +1710,7 @@ describe('fixer leases across the two rungs', () => {
     await runCommitGate(blockedOptions());
     const { decision } = await runStopGate(options(blockingExec()));
 
-    expect(decision.outcome).toBe('delegate');
+    expect(decision.outcome).toBe('defer');
     expect(decision.block).toBe(true);
     expect(decision.message).toContain('sid-commit.last.json');
     expect(decision.message).toContain('src/foo.ts');
@@ -1956,14 +2007,8 @@ function pushRepo(tree: {
 }) {
   let eslintRuns = 0;
   const exec = makeExec((line) => {
-    if (line.includes('--git-path')) return ok('.git/index');
-    if (line.includes('write-tree'))
-      return tree.failing === true
-        ? { stdout: '', stderr: 'boom', code: 128 }
-        : ok(`${tree.current}\n`);
-    if (line.includes('merge-base'))
-      return ok(`${tree.mergeBase ?? 'BASESHA'}\n`);
-    if (line.includes('--name-only')) return ok('src/foo.ts');
+    const gitReply = pushRepoGit(line, tree);
+    if (gitReply !== undefined) return gitReply;
     if (line.includes('eslint')) {
       eslintRuns += 1;
       return ok(tree.violating === true ? eslintError() : '[]');
@@ -1975,6 +2020,23 @@ function pushRepo(tree: {
     );
   });
   return { exec, eslintRuns: () => eslintRuns };
+}
+
+/** `pushRepo`'s git answers: what `tree` holds, or `undefined` for a line
+that is not one of its git calls. */
+function pushRepoGit(
+  line: string,
+  tree: { current: string; mergeBase?: string; failing?: boolean },
+): ExecResult | undefined {
+  if (line.includes('--git-path')) return ok('.git/index');
+  if (line.includes('write-tree'))
+    return tree.failing === true
+      ? { stdout: '', stderr: 'boom', code: 128 }
+      : ok(`${tree.current}\n`);
+  if (line.includes('merge-base'))
+    return ok(`${tree.mergeBase ?? 'BASESHA'}\n`);
+  if (line.includes('--name-only')) return ok('src/foo.ts');
+  return undefined;
 }
 
 function push(exec: Exec, baseBranch = 'main', hasEslintDeclared = true) {
@@ -2939,7 +3001,9 @@ describe('runStopGate stands down while a fixer of this session is in flight (de
       { lastSeenAt: Date.now() - FIXER_IDLE_MS - 1000 },
     ],
     ['past its TTL', { grantedAt: Date.now() - LEASE_TTL_MS }],
-    ['of another session', { owner: 'stop:other' }],
+    // On files of its own: one this block names is another rung's claim,
+    // which defers (#348).
+    ['of another session', { owner: 'stop:other', files: ['src/other.ts'] }],
     ['whose fixer reported', { isReported: true }],
   ])(
     'gates as today on a lease %s when the host lists no tasks',
@@ -3085,5 +3149,150 @@ describe('runStopGate stands down while a fixer of this session is in flight (de
     expect(collectSessionScope([root], 'sid', Date.now()).checkLines).toContain(
       stopLine,
     );
+  });
+});
+
+function stopRows(): ReturnType<typeof readDecisions> {
+  return decisionRows().filter((row) => row.rung === 'stop');
+}
+
+/**
+#348: a Stop where the host lists no fixer in flight, on a lease no fixer
+has stamped since the last block, is a pointer never acted on. It is
+re-issued uncharged, and a deferral to another rung's fixer is charged
+nothing either.
+*/
+describe('runStopGate: a block no fixer acted on is not charged (#348)', () => {
+  const noneListed = { listed: [] };
+
+  it('re-issues the pointer when the host lists none and the lease is unstamped', async () => {
+    await runStopGate({ ...options(stuckExec()), fixersInFlight: noneListed });
+
+    const { decision } = await runStopGate({
+      ...options(stuckExec()),
+      isRetry: true,
+      fixersInFlight: noneListed,
+    });
+
+    expect(decision.outcome).toBe('delegate');
+    expect(decision.message).toContain(
+      'No guardrail-fixer has run since the last block.',
+    );
+    expect(decision.message).not.toContain('still running');
+    expect(loadSession(stateDirectory(root), 'sid').attempts).toBe(1);
+    expect(stopRows()[1]).toMatchObject({ attempt: 1, reissued: true });
+    expect(leases()).toEqual([
+      expect.not.objectContaining({ lastSeenAt: expect.any(Number) }),
+    ]);
+  });
+
+  it('reads only its own lease, not another session’s stamped one', async () => {
+    await runStopGate({ ...options(stuckExec()), fixersInFlight: noneListed });
+    holdLeases(
+      workingLease({ owner: 'stop:other', files: ['src/other.ts'] }),
+      ...leases(),
+    );
+
+    const { decision } = await runStopGate({
+      ...options(stuckExec()),
+      isRetry: true,
+      fixersInFlight: noneListed,
+    });
+
+    expect(decision.message).toContain(
+      'No guardrail-fixer has run since the last block.',
+    );
+    expect(loadSession(stateDirectory(root), 'sid').attempts).toBe(1);
+  });
+
+  it('charges as today when a fixer stamped the lease since the block', async () => {
+    await runStopGate({ ...options(stuckExec()), fixersInFlight: noneListed });
+    holdLeases(...leases().map((lease) => ({ ...lease, lastSeenAt: 1 })));
+
+    const { decision } = await runStopGate({
+      ...options(stuckExec()),
+      isRetry: true,
+      fixersInFlight: noneListed,
+    });
+
+    expect(decision.message).toContain('still running');
+    expect(loadSession(stateDirectory(root), 'sid').attempts).toBe(2);
+  });
+
+  it('charges as today when the host sends no list (Codex, Copilot)', async () => {
+    await runStopGate({
+      ...options(stuckExec()),
+      fixersInFlight: { listed: undefined },
+    });
+
+    const { decision } = await runStopGate({
+      ...options(stuckExec()),
+      isRetry: true,
+      fixersInFlight: { listed: undefined },
+    });
+
+    expect(decision.message).toContain('still running');
+    expect(loadSession(stateDirectory(root), 'sid').attempts).toBe(2);
+  });
+
+  it('walks a session that never spawns to release in seven Stops, never saying "still running" (run A)', async () => {
+    const decisions: GateDecision[] = [];
+    for (let stop = 0; stop < 7; stop += 1) {
+      const { decision } = await runStopGate({
+        ...options(stuckExec()),
+        isRetry: stop > 0,
+        fixersInFlight: noneListed,
+      });
+      decisions.push(decision);
+    }
+
+    expect(decisions.map((decision) => decision.outcome)).toEqual([
+      'delegate',
+      'delegate',
+      'delegate',
+      'delegate',
+      'delegate',
+      'escalate',
+      'release',
+    ]);
+    expect(stopRows().map((row) => row.attempt)).toEqual([1, 1, 1, 2, 3, 4, 0]);
+    for (const decision of decisions) {
+      expect(decision.message).not.toContain('still running');
+    }
+  });
+
+  it('defers to the commit rung’s fixer uncharged, then delegates at attempt 1 (run B)', async () => {
+    await runCommitGate(blockedOptions());
+    const holder = leases()[0]?.fixerAgent;
+
+    const deferred = await runStopGate({
+      ...options(blockingExec()),
+      fixersInFlight: noneListed,
+    });
+    const next = await runStopGate({
+      ...options(blockingExec()),
+      isRetry: true,
+      fixersInFlight: noneListed,
+    });
+
+    expect(deferred.decision.outcome).toBe('defer');
+    expect(next.decision.outcome).toBe('delegate');
+    expect(next.decision.message).toContain(
+      'Spawn the guardrail-fixer subagent',
+    );
+    expect(stopRows()).toEqual([
+      expect.objectContaining({ outcome: 'defer', attempt: 0, fixer: holder }),
+      expect.objectContaining({ outcome: 'delegate', attempt: 1 }),
+    ]);
+  });
+
+  it('keeps the fix loop open on a defer, and logs it as a block', async () => {
+    await runCommitGate(blockedOptions());
+
+    const { decision } = await loggedStop(options(blockingExec()));
+
+    expect(decision.outcome).toBe('defer');
+    expect(existsSync(stopMarker())).toBe(true);
+    expect(onlyRow()).toMatchObject({ rung: 'stop', outcome: 'block' });
   });
 });

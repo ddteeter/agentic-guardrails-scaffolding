@@ -30,6 +30,10 @@ const LOOSE_RULE_NAMES = new Set([
   'no-trivial-assertions',
   'assertions-in-tests',
   'no-assertionless-test',
+  // sonarjs 4.2.3: `it.each([])`, a test whose body never runs. As with the
+  // assertionless rules above, deleting it or inventing a row is green, and
+  // which case the author meant is judgment.
+  'no-empty-parameterized-test-dataset',
   'no-restricted-imports',
 ]);
 
@@ -71,6 +75,16 @@ const BEHAVIOUR_CHANGING_FIX_RULE_NAMES = new Set([
   'no-null',
   'no-unnecessary-condition',
   'no-unnecessary-boolean-literal-compare',
+  // typescript-eslint 8.74, the same belief-about-a-type shape: a value not
+  // proven to be in the enum. The rule flags the `as` cast too, so the green
+  // edits left are validating -- which decides what an out-of-range value
+  // does -- or declaring the source enum-typed, which at a trust boundary
+  // moves the lie upstream.
+  'no-unsafe-enum-assignment',
+  // sonarjs 4.2.3. Its own alternatives, `x.trim()` for `$.trim(x)` and
+  // `xs.indexOf(v)` for `$.inArray(v, xs)`, throw on the null or undefined
+  // jQuery answered with '' or -1.
+  'prefer-native-jquery-alternative',
   // unicorn 80 widened it to `x ?? d` / `x || d` reads. Its fix is a
   // suggestion that makes the fallback a default, and a default applies to
   // `undefined` alone: `??` also caught `null`, `||` every falsy value. The

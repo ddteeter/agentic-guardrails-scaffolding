@@ -10,6 +10,7 @@ stack that sets none reads exactly as it did before these keys existed.
 import path from 'node:path';
 
 import { isRecord } from '../is-record.js';
+import { fromList, parseEntryList } from '../parse-list.js';
 import { type RunnerSettings, parseSettings } from '../swift-mutate/request.js';
 import { namesIn } from './names.js';
 import type {
@@ -149,29 +150,23 @@ function allowanceOf(entry: unknown): Allowance | undefined {
 version that is not exact, approves nothing and is named by its position.
 */
 function parseAllowlist(value: unknown, label: string): Parsed<Allowance[]> {
-  if (value === undefined) {
-    return { value: undefined, warnings: [] };
-  }
-  if (!Array.isArray(value)) {
-    return {
-      value: undefined,
-      warnings: [`${label}: allowlist is not a list; ignored`],
-    };
-  }
-  const allowlist: Allowance[] = [];
-  const warnings: string[] = [];
-  for (const [index, entry] of value.entries()) {
-    const allowance = allowanceOf(entry);
-    if (allowance === undefined) {
-      warnings.push(
-        `${label}: allowlist entry ${String(index + 1)} needs an identity ` +
-          `and an exact x.y.z version; ignored`,
-      );
-    } else {
-      allowlist.push(allowance);
-    }
-  }
-  return { value: allowlist, warnings };
+  return fromList(
+    value,
+    `${label}: allowlist is not a list; ignored`,
+    (list) => {
+      const { values, malformed } = parseEntryList(list, (entry, position) => {
+        const allowance = allowanceOf(entry);
+        return allowance === undefined
+          ? {
+              malformed:
+                `${label}: allowlist entry ${String(position)} needs an ` +
+                `identity and an exact x.y.z version; ignored`,
+            }
+          : { value: allowance };
+      });
+      return { value: values, warnings: malformed };
+    },
+  );
 }
 
 /**

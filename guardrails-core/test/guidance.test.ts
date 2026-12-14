@@ -16,8 +16,14 @@ function violation(ruleId: string, extra: Partial<Violation> = {}): Violation {
 }
 
 describe('withGuidance', () => {
-  it('attaches the mutation doc to a surviving-mutant violation', () => {
-    const [tagged] = withGuidance([violation('stryker/survived')]);
+  // Matched on prefix, not exact id: `stryker/timeout` and the unexamined
+  // timeout (#254) reach the doc as a survivor does.
+  it.each([
+    'stryker/survived',
+    'stryker/timeout',
+    'stryker/timeout-unexamined',
+  ])('attaches the mutation doc to %s', (ruleId) => {
+    const [tagged] = withGuidance([violation(ruleId)]);
     expect(tagged?.guidance).toBe('docs/guardrails/crushing-mutants.md');
   });
 
@@ -32,11 +38,6 @@ describe('withGuidance', () => {
       violation('stryker/survived', { guidance: 'docs/custom.md' }),
     ]);
     expect(tagged?.guidance).toBe('docs/custom.md');
-  });
-
-  it('matches on prefix, not exact id', () => {
-    const [tagged] = withGuidance([violation('stryker/timeout')]);
-    expect(tagged?.guidance).toBe('docs/guardrails/crushing-mutants.md');
   });
 
   it('preserves every other field and the input order', () => {

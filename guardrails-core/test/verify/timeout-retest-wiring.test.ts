@@ -8,13 +8,14 @@ arguments, the cache it reads, and the verdict that comes out.
 Stryker is faked: each call "writes" the next report in `reports` to the
 report path and the incremental cache, the way stryker writes both.
 */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Exec, ExecResult } from '../../src/exec.js';
+import type { Violation } from '../../src/violation.js';
 import { runCommitGate, runStopGate } from '../../src/gate.js';
 import type { GateConfig } from '../../src/gate-decision.js';
 import {
@@ -24,7 +25,10 @@ import {
 import { parseIncrementalCache } from '../../src/verify/incremental-cache.js';
 import { runVerify } from '../../src/verify/index.js';
 import type { MutationRunRecord } from '../../src/verify/mutation-run.js';
-import { RETESTED_REASON } from '../../src/verify/timeout-retest.js';
+import {
+  RETESTED_REASON,
+  unexaminedReason,
+} from '../../src/verify/timeout-retest.js';
 import {
   timeoutFixtureExec,
   writeTimeoutFixture,
@@ -123,6 +127,7 @@ function gate(
   calls: StrykerCall[],
   options: {
     retestLimit?: number;
+    retestAll?: boolean;
     cache?: string;
     lockPath?: string;
     /**
@@ -234,6 +239,7 @@ function gate(
     ...(options.retestLimit !== undefined && {
       mutationTimeoutRetestLimit: options.retestLimit,
     }),
+    mutationTimeoutRetestAll: options.retestAll,
     readFile: (filePath) => {
       const text = files.get(filePath);
       return text === undefined
@@ -339,6 +345,7 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
       timeouts: 1,
       retested: 1,
       rescored: 1,
+      unexamined: 0,
     });
   });
 
@@ -445,6 +452,47 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
     expect(run.strykerArgs).toHaveLength(1);
   });
 
+  it('reports every timeout as unexamined, and caches none, at a limit of 0 (#254)', async () => {
+    const run = gate([{ report: report(KILLED, TIMED_OUT) }], {
+      retestLimit: 0,
+    });
+    const { violations } = await run.result;
+    expect(violations).toEqual([
+      expect.objectContaining({
+        ruleId: 'stryker/timeout-unexamined',
+        file: 'src/foo.ts',
+        line: 3,
+        severity: 'error',
+        message: expect.stringContaining(unexaminedReason(0)),
+      }),
+    ]);
+    expect(mutantsAt(run.files.get(CACHE))).toEqual([['Killed', '7']]);
+    expect(run.records[0]?.stryker).toMatchObject({
+      retested: 0,
+      rescored: 0,
+      unexamined: 1,
+    });
+    expect(run.progress).toContain(
+      'guardrails: mutationTimeouts.retestLimit is 0, so 1 timed-out ' +
+        'mutant is not re-tested alone. 1 is not counted as killed: ' +
+        'reported as stryker/timeout-unexamined.',
+    );
+  });
+
+  it('says "are" when a limit of 0 leaves two unexamined', async () => {
+    const run = gate(
+      [{ report: report(KILLED, { status: 'Timeout', line: 2 }, TIMED_OUT) }],
+      { retestLimit: 0 },
+    );
+    const { violations } = await run.result;
+    expect(violations).toHaveLength(2);
+    expect(run.progress).toContain(
+      'guardrails: mutationTimeouts.retestLimit is 0, so 2 timed-out ' +
+        'mutants are not re-tested alone. 2 are not counted as killed: ' +
+        'reported as stryker/timeout-unexamined.',
+    );
+  });
+
   it('says how many it left counted as killed when the cap bites', async () => {
     const run = gate(
       [
@@ -453,14 +501,111 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
       ],
       { retestLimit: 1 },
     );
-    await run.result;
+    const { violations } = await run.result;
     expect(run.progress).toContain(
       'guardrails: re-testing 1 of 2 timed-out mutants alone, in one more ' +
-        'stryker run (at most 1: mutationTimeouts.retestLimit); 1 stays ' +
-        'counted as killed.',
+        'stryker run (at most 1: mutationTimeouts.retestLimit); 1 is not ' +
+        'counted as killed: reported as stryker/timeout-unexamined.',
     );
+    expect(violations).toEqual([
+      expect.objectContaining({
+        ruleId: 'stryker/timeout-unexamined',
+        line: 3,
+      }),
+    ]);
+    expect(run.records[0]?.stryker).toMatchObject({
+      retested: 1,
+      unexamined: 1,
+    });
     const second = run.strykerArgs[1] ?? [];
     expect(second[second.indexOf('--mutate') + 1]).toBe('src/foo.ts:2-2');
+  });
+
+  it('launches the re-test over a cache with neither the planned nor the unexamined', async () => {
+    const run = gate(
+      [
+        { report: report(KILLED, { status: 'Timeout', line: 2 }, TIMED_OUT) },
+        { report: report(KILLED, { status: 'Timeout', line: 2 }) },
+      ],
+      { retestLimit: 1 },
+    );
+    await run.result;
+    expect(mutantsAt(run.cacheAtCall[1])).toEqual([['Killed', '7']]);
+    expect(mutantsAt(run.files.get(CACHE))).toEqual([
+      ['Killed', '7'],
+      ['Timeout', '2'],
+    ]);
+  });
+
+  it('still reports the unexamined when the re-test does not finish', async () => {
+    const run = gate(
+      [
+        { report: report(KILLED, { status: 'Timeout', line: 2 }, TIMED_OUT) },
+        { code: 1 },
+      ],
+      { retestLimit: 1 },
+    );
+    const { violations } = await run.result;
+    expect(violations).toEqual([
+      expect.objectContaining({
+        ruleId: 'stryker/timeout-unexamined',
+        line: 3,
+      }),
+    ]);
+    expect(mutantsAt(run.files.get(CACHE))).toEqual([['Killed', '7']]);
+  });
+
+  it('measures an unexamined timeout again on the next run, and re-tests it', async () => {
+    const first = gate([{ report: report(KILLED, TIMED_OUT) }], {
+      retestLimit: 0,
+    });
+    await first.result;
+    const next = gate(
+      [
+        { report: report(KILLED, TIMED_OUT) },
+        { report: report(KILLED, TIMED_OUT) },
+      ],
+      { cache: first.files.get(CACHE) ?? '' },
+    );
+    const { violations } = await next.result;
+    expect(mutantsAt(next.cacheAtCall[0])).toEqual([['Killed', '7']]);
+    const second = next.strykerArgs[1] ?? [];
+    expect(second[second.indexOf('--mutate') + 1]).toBe('src/foo.ts:3-3');
+    expect(violations).toEqual([]);
+  });
+
+  it('re-tests every candidate past the limit under --retest-all (#254)', async () => {
+    const twelve = Array.from({ length: 12 }, (_, index) => ({
+      status: 'Timeout',
+      line: 11 + index,
+    }));
+    const run = gate(
+      [
+        { report: report(KILLED, ...twelve) },
+        { report: report(KILLED, ...twelve) },
+      ],
+      { retestAll: true },
+    );
+    const { violations } = await run.result;
+    expect(run.progress).toContain(
+      'guardrails: re-testing 12 timed-out mutants alone, in one more ' +
+        'stryker run, before counting them killed.',
+    );
+    const second = run.strykerArgs[1] ?? [];
+    expect(second[second.indexOf('--mutate') + 1]?.split(',')).toHaveLength(12);
+    expect(violations).toEqual([]);
+  });
+
+  it('re-tests a Timeout the cache held under --retest-all (#254)', async () => {
+    const run = gate(
+      [
+        { report: report(KILLED, TIMED_OUT) },
+        { report: report(KILLED, TIMED_OUT) },
+      ],
+      { cache: report(TIMED_OUT), retestAll: true },
+    );
+    await run.result;
+    expect(run.strykerArgs).toHaveLength(2);
   });
 
   it('re-tests without the cache when the run left one it cannot read', async () => {
@@ -547,8 +692,8 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
     await run.result;
     expect(run.progress).toContain(
       'guardrails: re-testing 1 of 3 timed-out mutants alone, in one more ' +
-        'stryker run (at most 1: mutationTimeouts.retestLimit); 2 stay ' +
-        'counted as killed.',
+        'stryker run (at most 1: mutationTimeouts.retestLimit); 2 are not ' +
+        'counted as killed: reported as stryker/timeout-unexamined.',
     );
   });
 
@@ -692,5 +837,108 @@ describe.each<[string, number | undefined, number]>([
       ...policy,
     });
     expect(strykerRuns()).toBe(runs);
+  });
+});
+
+/**
+The `stryker/timeout-unexamined` findings among `violations`.
+*/
+function unexamined(violations: readonly Violation[]): Violation[] {
+  return violations.filter(
+    (violation) => violation.ruleId === 'stryker/timeout-unexamined',
+  );
+}
+
+/**
+Stryker alone, so a block is the finding's and no other analyzer's.
+*/
+const ONLY_STRYKER = {
+  eslint: 'off',
+  tsc: 'off',
+  knip: 'off',
+  'npm-peers': 'off',
+  'dependency-cruiser': 'off',
+  stryker: 'required',
+  dupes: 'off',
+  complexity: 'off',
+} as const;
+
+/**
+A timeout past the limit is a finding at every rung, but it blocks only
+where the rung measures it again (#254): push and ci. At commit and stop it
+asks for a measurement those rungs do not take, so it is advisory there.
+*/
+describe('a timeout past the limit, by rung (#254)', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'guardrails-unexamined-'));
+    writeTimeoutFixture(root);
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function commitRung(profile: 'commit' | 'push' | 'ci') {
+    const { exec } = timeoutFixtureExec(root);
+    return runCommitGate({
+      repoRoot: root,
+      baseBranch: 'main',
+      exec,
+      config: GATE_CONFIG,
+      resolveBin: (tool) => tool,
+      analyzers: ONLY_STRYKER,
+      profile,
+      changedScope: profile === 'commit' ? 'staged' : 'branch',
+      mutationTimeoutRetestLimit: 0,
+    });
+  }
+
+  it('is a warning that does not block at the commit rung', async () => {
+    const result = await commitRung('commit');
+    expect(unexamined(result.violations)).toEqual([
+      expect.objectContaining({
+        file: 'src/loop.ts',
+        line: 1,
+        severity: 'warn',
+      }),
+    ]);
+    expect(result.blocked).toBe(false);
+  });
+
+  it.each(['push', 'ci'] as const)(
+    'is an error that blocks, and is in the manifest, at the %s rung',
+    async (profile) => {
+      const result = await commitRung(profile);
+      expect(unexamined(result.violations)).toEqual([
+        expect.objectContaining({ line: 1, severity: 'error' }),
+      ]);
+      expect(result.blocked).toBe(true);
+      const manifest = readFileSync(
+        path.join(root, result.delegation?.manifestPath ?? ''),
+        'utf8',
+      );
+      expect(manifest).toContain('stryker/timeout-unexamined');
+    },
+  );
+
+  it('is an advisory, not a block, at the stop rung', async () => {
+    const { exec } = timeoutFixtureExec(root);
+    const result = await runStopGate({
+      repoRoot: root,
+      sessionId: 'sid',
+      baseBranch: 'main',
+      exec,
+      config: GATE_CONFIG,
+      resolveBin: (tool) => tool,
+      analyzers: ONLY_STRYKER,
+      analyzerRungs: { stryker: 'stop' },
+      mutationTimeoutRetestLimit: 0,
+    });
+    expect(unexamined(result.advisories)).toEqual([
+      expect.objectContaining({ line: 1, severity: 'warn' }),
+    ]);
+    expect(result.decision.block).toBe(false);
   });
 });
