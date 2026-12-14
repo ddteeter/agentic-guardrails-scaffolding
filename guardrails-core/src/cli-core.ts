@@ -131,7 +131,11 @@ import {
   isBypassingGit,
   isBypassOutOfReach,
 } from './hook-bypass.js';
-import { HOOK_DEADLINE_VARIABLE, hookDeadline } from './hook-deadline.js';
+import {
+  HOOK_DEADLINE_VARIABLE,
+  hookDeadline,
+  mutationBudgetEnd,
+} from './hook-deadline.js';
 import { lockCommand } from './command-lock.js';
 import { commandTarget } from './command-target.js';
 import { isPushGatedByHook, PUSH_GATE_ARGS } from './push-hook.js';
@@ -195,6 +199,7 @@ import {
   type Violation,
 } from './violation.js';
 import type { Rung } from './verify/analyzer-policy.js';
+import { OVER_BUDGET_MARKER } from './verify/lock-violations.js';
 import {
   runVerify,
   silentSkipWarning,
@@ -1072,9 +1077,26 @@ function isIndexOnly(
 function deferredMutationNote(
   violations: readonly Violation[],
 ): string | undefined {
-  const deferred = violations.filter(
+  const deferrals = violations.filter(
     (violation) => violation.ruleId === MUTATION_DEFERRED_RULE,
-  ).length;
+  );
+  const deferred = deferrals.length;
+  // Over its hook budget (#317), git's own hook may measure it before the
+  // push does: the two causes share a rule id, so the marker tells them apart.
+  if (
+    deferrals.some((violation) =>
+      violation.message.startsWith(OVER_BUDGET_MARKER),
+    )
+  ) {
+    return (
+      `mutation testing was deferred for ${deferred} file(s) because this ` +
+      `hook ran out of time for it, so this rung did not measure them. A ` +
+      `rung with no deadline runs it: git's own pre-commit hook if it runs ` +
+      `the gate, and the push rung in any case. Do not report the work done ` +
+      `before that push has passed, and do not start a push-rung run only ` +
+      `for this.`
+    );
+  }
   return deferred === 0
     ? undefined
     : `mutation testing was deferred for ${deferred} file(s) because the ` +
@@ -1795,9 +1817,15 @@ async function gatePreToolUseCommand(
       repoRoot,
       dialect,
     ),
+    // Stryker stops in time for this gate to decide on everything else
+    // (#317); a rung with no deadline measures what it left.
+    mutationBudgetEnd: mutationBudgetEnd(
+      run.deadline,
+      config.mutationLock.stopGraceSeconds,
+    ),
   });
   if (!blocked) {
-    allowCommit(dependencies, release, dialect);
+    allowCommit(dependencies, { release, violations }, dialect);
     return;
   }
   if (unreadable !== undefined) {
@@ -1915,18 +1943,25 @@ function didStandDownForFixer(
 }
 
 /**
- * Allow an agent's commit the gate passed. In Claude Code a release line
- * (#298) rides along as context, the one thing a passing PreToolUse hook can
- * say to the agent: its stderr is not shown. Copilot and Codex have no such
- * channel, so there the allow stays silent, as it is with no line.
+ * Allow an agent's commit the gate passed. In Claude Code a deferred mutation
+ * run (#317) and a release line (#298) ride along as context, the one thing a
+ * passing PreToolUse hook can say to the agent: its stderr is not shown.
+ * Copilot and Codex have no such channel, so there the allow stays silent, as
+ * it is with nothing to say.
  */
 function allowCommit(
   dependencies: CliDependencies,
-  release: string | undefined,
+  passed: { release: string | undefined; violations: readonly Violation[] },
   dialect: Dialect,
 ): void {
-  if (release !== undefined && dialect === 'claude') {
-    dependencies.stdout(JSON.stringify(formatPreToolUseContext(release)));
+  const deferred = deferredMutationNote(passed.violations);
+  const lines = [
+    deferred === undefined ? undefined : `guardrails: ${deferred}`,
+    passed.release,
+  ].filter((line) => line !== undefined);
+  if (dialect === 'claude' && lines.length > 0) {
+    const context = formatPreToolUseContext(lines.join('\n\n'));
+    dependencies.stdout(JSON.stringify(context));
   }
 }
 

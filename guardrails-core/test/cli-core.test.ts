@@ -8114,6 +8114,144 @@ function manifestOf(id: string): Violation[] {
   ) as Violation[];
 }
 
+/**
+ * `changedExec`, on a machine with `lockf` whose lock is free: each stryker
+ * run's `timeoutMs` is pushed onto `budgets`, and it writes no report.
+ */
+function freeLockExec(changed: string, budgets: (number | undefined)[]): Exec {
+  const inner = changedExec(changed);
+  return (command, args, options) => {
+    if (command === 'sh') {
+      return Promise.resolve({
+        stdout: '',
+        stderr: '',
+        code: args.at(-1)?.endsWith(' lockf') === true ? 0 : 1,
+      });
+    }
+    if (command === 'lockf' && args.includes('--mutate')) {
+      budgets.push(options?.timeoutMs);
+    }
+    return command === 'lockf'
+      ? Promise.resolve(ok(''))
+      : inner(command, args, options);
+  };
+}
+
+/**
+A Claude Code `git commit` through Bash, from a hook process started at `startedAt`.
+*/
+async function commitStartedAt(exec: Exec, startedAt: number): Promise<void> {
+  const stdin = JSON.stringify({
+    cwd: root,
+    session_id: 'sid',
+    tool_name: 'Bash',
+    tool_input: { command: 'git commit -m x' },
+  });
+  await runCommand(
+    'gate',
+    ['--mode=pretooluse'],
+    dependencies({ exec, startedAt, readStdin: () => Promise.resolve(stdin) }),
+  );
+}
+
+describe('the PreToolUse commit gate gives stryker a budget (#317)', () => {
+  beforeEach(() => {
+    vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));
+    configureBusyLockRepo({ eslint: 'off' });
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        enforcement: 'block',
+        hookDeadlineSeconds: 240,
+        mutationLock: { stopGraceSeconds: 10 },
+        analyzers: {
+          eslint: 'off',
+          tsc: 'off',
+          knip: 'off',
+          'dependency-cruiser': 'off',
+          dupes: 'off',
+        },
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('stops stryker its stop grace and twenty seconds before the deadline', async () => {
+    const budgets: (number | undefined)[] = [];
+    // 240s from a start 100s ago, less 10s of grace and 20s after stryker.
+    await commitStartedAt(
+      freeLockExec('src/feature.ts', budgets),
+      Date.now() - 100_000,
+    );
+    expect(budgets).toHaveLength(1);
+    expect(budgets[0]).toBeGreaterThan(105_000);
+    expect(budgets[0]).toBeLessThanOrEqual(110_000);
+  });
+
+  it('gives stryker no budget at git’s own pre-commit hook', async () => {
+    const budgets: (number | undefined)[] = [];
+    await runCommand(
+      'gate',
+      ['--mode=commit'],
+      dependencies({ exec: freeLockExec('src/feature.ts', budgets) }),
+    );
+    expect(budgets).toEqual([undefined]);
+  });
+
+  it('allows a commit whose budget ran out, saying mutation was deferred for it', async () => {
+    const budgets: (number | undefined)[] = [];
+    // The budget ended 10s ago; the deadline is 20s off.
+    await commitStartedAt(
+      freeLockExec('src/feature.ts', budgets),
+      Date.now() - 220_000,
+    );
+    expect(budgets).toEqual([]);
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    expect(printed.hookSpecificOutput.additionalContext).toBe(
+      'guardrails: mutation testing was deferred for 1 file(s) because this ' +
+        'hook ran out of time for it, so this rung did not measure them. A ' +
+        "rung with no deadline runs it: git's own pre-commit hook if it runs " +
+        'the gate, and the push rung in any case. Do not report the work ' +
+        'done before that push has passed, and do not start a push-rung run ' +
+        'only for this.',
+    );
+    expect(out.join('')).not.toContain('permissionDecision');
+  });
+
+  it('allows a commit whose lock was busy, saying the lock was busy', async () => {
+    await commitStartedAt(lockHeldExec('src/feature.ts'), Date.now());
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    expect(printed.hookSpecificOutput.additionalContext).toContain(
+      'guardrails: mutation testing was deferred for 1 file(s) because the ' +
+        'mutation lock is busy',
+    );
+  });
+
+  it('stays silent on a Copilot commit that deferred, which has no channel for it', async () => {
+    const stdin = JSON.stringify({
+      cwd: root,
+      toolName: 'bash',
+      toolArgs: { command: 'git commit -m x' },
+    });
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse', '--dialect=copilot'],
+      dependencies({
+        exec: lockHeldExec('src/feature.ts'),
+        readStdin: () => Promise.resolve(stdin),
+      }),
+    );
+    expect(out.join('')).toBe('');
+  });
+});
+
 describe('a blocked commit while the mutation lock is busy', () => {
   beforeEach(() => {
     vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));

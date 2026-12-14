@@ -333,6 +333,11 @@ export interface CommitGateOptions extends ForwardedVerifyOptions {
    */
   profile?: Rung;
   /**
+   * When stryker must have stopped by, epoch milliseconds (#317): set only by
+   * the PreToolUse commit gate, the one commit-rung gate with a deadline.
+   */
+  mutationBudgetEnd?: number | undefined;
+  /**
    * Which change set the diff-scoped analyzers see. `'staged'` at the
    * pre-commit rung, `'branch'` (the default) at pre-push and CI.
    *
@@ -2038,6 +2043,7 @@ async function commitGate(
     ...(options.changedScope && { changedScope: options.changedScope }),
     loopFiles: openLoopFiles(directory, manifestId),
     mutationLock: options.mutationLock,
+    mutationBudgetEnd: options.mutationBudgetEnd,
     onMutationRun: recorder.onMutationRun,
     onCloneReport: (groups) => {
       cloneReport = groups;
