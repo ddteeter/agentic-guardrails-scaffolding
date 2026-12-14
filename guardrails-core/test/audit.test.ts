@@ -84,6 +84,40 @@ describe('auditDiff', () => {
     );
   });
 
+  it('flags the range directives fallow 3.53 added for clones', () => {
+    // `fallow-ignore-start code-duplication` ... `fallow-ignore-end` silences
+    // every clone inside the range. Both ends are flagged, as Stryker's
+    // disable/restore pair is, so the region is reviewed as one grant.
+    expect(
+      auditDiff(diff('a.ts', '+// fallow-ignore-start code-duplication'))[0]
+        ?.kind,
+    ).toBe('analyzer-ignore');
+    expect(
+      auditDiff(diff('a.ts', '+// fallow-ignore-end code-duplication'))[0]
+        ?.kind,
+    ).toBe('analyzer-ignore');
+  });
+
+  it('flags an inline complexity-threshold override', () => {
+    // fallow 3.53's `fallow-override-threshold-next-line maxCognitive=40`
+    // raises the health ceilings of the function below it: a raised gate
+    // threshold written as a comment, which quiets a complexity finding as
+    // surely as `fallow-ignore-next-line complexity` does.
+    expect(
+      auditDiff(
+        diff(
+          'a.ts',
+          '+  // fallow-override-threshold-next-line maxCognitive=40 -- big switch',
+        ),
+      )[0]?.kind,
+    ).toBe('analyzer-ignore');
+    expect(
+      auditDiff(
+        diff('a.ts', '+  // never add a fallow-override-threshold-next-line'),
+      ),
+    ).toEqual([]);
+  });
+
   it('does not flag a fallow directive merely mentioned in prose or a string', () => {
     expect(
       auditDiff(diff('a.ts', '+  // never add a fallow-ignore-next-line here')),
