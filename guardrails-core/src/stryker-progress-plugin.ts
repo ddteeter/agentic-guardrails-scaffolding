@@ -88,7 +88,7 @@ The slice of `process` that signal handling needs.
 export interface SignalTarget {
   on: (event: string, listener: () => void) => unknown;
   off: (event: string, listener: () => void) => unknown;
-  removeAllListeners: (event: string) => unknown;
+  listeners: (event: string) => readonly (() => void)[];
 }
 
 /**
@@ -111,15 +111,23 @@ function ignoreRepeatStop(): void {
  * On the first stop signal every stop listener is replaced with one that does
  * nothing, so repeats neither reach stryker nor fall to the default kill.
  * Node hands that first signal to a copy of the listener list, so stryker's
- * own handler still runs for it, saves, and exits. A run that hangs instead
+ * own handler still runs for it, saves, and exits.
+ *
+ * The do-nothing listener goes in BEFORE the others come out. A signal left
+ * with no listener at all is handed back to its default action, and a repeat
+ * that landed in that gap would kill stryker before it saved (#358). A run that hangs instead
  * is the gate's to end: it SIGKILLs the group after
  * `mutationLock.stopGraceSeconds`. Returns the function that undoes it.
  */
 export function absorbRepeatStopSignals(target: SignalTarget): () => void {
   const firstStop = (): void => {
     for (const signal of STOP_SIGNALS) {
-      target.removeAllListeners(signal);
       target.on(signal, ignoreRepeatStop);
+      for (const listener of target.listeners(signal)) {
+        if (listener !== ignoreRepeatStop) {
+          target.off(signal, listener);
+        }
+      }
     }
   };
   for (const signal of STOP_SIGNALS) {
