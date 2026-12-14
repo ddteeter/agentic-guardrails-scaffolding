@@ -3196,6 +3196,25 @@ describe('runStopGate: a block no fixer acted on is not charged (#348)', () => {
     ]);
   });
 
+  it('reads only its own lease, not another session’s stamped one', async () => {
+    await runStopGate({ ...options(stuckExec()), fixersInFlight: noneListed });
+    holdLeases(
+      workingLease({ owner: 'stop:other', files: ['src/other.ts'] }),
+      ...leases(),
+    );
+
+    const { decision } = await runStopGate({
+      ...options(stuckExec()),
+      isRetry: true,
+      fixersInFlight: noneListed,
+    });
+
+    expect(decision.message).toContain(
+      'No guardrail-fixer has run since the last block.',
+    );
+    expect(loadSession(stateDirectory(root), 'sid').attempts).toBe(1);
+  });
+
   it('charges as today when a fixer stamped the lease since the block', async () => {
     await runStopGate({ ...options(stuckExec()), fixersInFlight: noneListed });
     holdLeases(...leases().map((lease) => ({ ...lease, lastSeenAt: 1 })));
