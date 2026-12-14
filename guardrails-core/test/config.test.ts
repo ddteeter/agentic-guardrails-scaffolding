@@ -2040,3 +2040,44 @@ describe('stacks: the Swift keys (GR-07)', () => {
     ]);
   });
 });
+
+function fixerCheckOf(
+  fixerCheck: unknown,
+): ReturnType<typeof loadConfig>['fixerCheck'] {
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify({ fixerCheck }),
+  );
+  return loadConfig(root).fixerCheck;
+}
+
+describe('fixerCheck.alwaysRun (#338)', () => {
+  it('runs no extra test by default', () => {
+    expect(defaultConfig().fixerCheck).toEqual({ alwaysRun: [] });
+    expect(loadConfig(root).fixerCheck).toEqual({ alwaysRun: [] });
+  });
+
+  it('keeps each glob, trimmed, in order', () => {
+    expect(
+      fixerCheckOf({ alwaysRun: [' test/architecture/**/*.test.ts ', 'a'] }),
+    ).toEqual({ alwaysRun: ['test/architecture/**/*.test.ts', 'a'] });
+  });
+
+  it('drops an entry that is blank or not a string', () => {
+    expect(
+      fixerCheckOf({
+        alwaysRun: [1, '', 'test/x.test.ts', ' '.repeat(3), null],
+      }),
+    ).toEqual({ alwaysRun: ['test/x.test.ts'] });
+  });
+
+  it.each([
+    ['a missing key', {}],
+    ['a fixerCheck that is not an object', 3],
+    ['a fixerCheck that is a list', ['test/x.test.ts']],
+    ['an alwaysRun that is a string', { alwaysRun: 'test/x.test.ts' }],
+    ['an alwaysRun that is an object', { alwaysRun: { 0: 'test/x.test.ts' } }],
+  ])('reads %s as no extra test', (_label, fixerCheck) => {
+    expect(fixerCheckOf(fixerCheck)).toEqual({ alwaysRun: [] });
+  });
+});
