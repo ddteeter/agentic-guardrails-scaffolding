@@ -132,7 +132,7 @@ export interface SanctionProposalContext {
  * over `AuditKind` so a new signature cannot be added to the auditor without
  * someone stating what granting it costs.
  */
-const COST: Readonly<Record<AuditKind, string>> = {
+export const COST: Readonly<Record<AuditKind, string>> = {
   'eslint-disable':
     'the ESLint rule(s) this line names stop being enforced here, for every future edit to the line',
   'eslint-inline-config':
@@ -358,6 +358,39 @@ function hasWholeFileGrant(
 }
 
 /**
+What a keyed grant of `count` occurrences of `key` would be, and what it raises.
+*/
+interface GrantTerms {
+  /**
+  The occurrences the config already grants this key.
+  */
+  budget: number;
+  entry: SanctionedSuppression;
+  mechanismNote: string;
+  precedent: number;
+}
+
+/**
+ * The counted entry for `key`, its mechanism (with the raise sentence when the
+ * config already grants some of it) and its precedent. Shared with
+ * `clone-sanction.ts`, whose keys come from a directive not yet written.
+ */
+export function grantTerms(
+  key: string,
+  count: number,
+  kind: AuditKind,
+  context: SanctionProposalContext,
+): GrantTerms {
+  const budget = grantedBudget(key, context.sanctions);
+  return {
+    budget,
+    entry: countedEntry(key, count),
+    mechanismNote: mechanismNoteFor(count) + raiseNote(count, budget),
+    precedent: precedentFor(key, kind, context),
+  };
+}
+
+/**
  * The proposal for one key, or `undefined` when the config already covers it:
  * a whole-file grant for its path and kind, or keyed grants with budget for
  * every occurrence in the file.
@@ -370,8 +403,8 @@ function toProposal(
   const source = context.readSource(finding.file);
   const count =
     source === undefined ? 1 : occurrencesOf(key, finding.file, source);
-  const budget = grantedBudget(key, context.sanctions);
-  if (hasWholeFileGrant(finding, context.files) || budget >= count) {
+  const terms = grantTerms(key, count, finding.kind, context);
+  if (hasWholeFileGrant(finding, context.files) || terms.budget >= count) {
     return undefined;
   }
   const isGenerated =
@@ -382,16 +415,16 @@ function toProposal(
     kind: finding.kind,
     key,
     count,
-    entry: countedEntry(key, count),
+    entry: terms.entry,
     cost: COST[finding.kind],
-    mechanismNote: mechanismNoteFor(count) + raiseNote(count, budget),
+    mechanismNote: terms.mechanismNote,
     ...(isGenerated && {
       wholeFile: {
         entry: { path: finding.file, kind: finding.kind, reason: '' },
         question: wholeFileQuestion(finding.file, finding.kind),
       },
     }),
-    precedent: precedentFor(key, finding.kind, context),
+    precedent: terms.precedent,
   };
 }
 
@@ -490,12 +523,21 @@ const ASK_FIRST: readonly string[] = [
   'why no test can kill it; for anything else, what you tried first), and what',
   'it costs. Add the entry only if they say yes, and put the argument they',
   'accepted into `reason`: that text is what a reviewer reads later.',
+  'If the developer’s approval reached you through another agent, write',
+  'nothing: hand the derived entry back to the session that asked them.',
+  'That session writes it.',
 ];
 
-function entryLines(entry: SanctionedSuppression | SanctionedFile): string[] {
+/**
+An entry as indented JSON, `indent` before each line.
+*/
+export function entryLines(
+  entry: SanctionedSuppression | SanctionedFile,
+  indent = ' '.repeat(6),
+): string[] {
   return JSON.stringify(entry, null, 2)
     .split('\n')
-    .map((line) => `      ${line}`);
+    .map((line) => `${indent}${line}`);
 }
 
 /**
@@ -537,20 +579,38 @@ function grantedLines(granted: number): string[] {
 }
 
 /**
-Render derived proposals for the agent that must take them to a human.
-*/
-export function formatProposals({
+ * The suppression half of a report, with no closing: the header and each
+ * proposal, or only the granted line when nothing needs a grant.
+ */
+export function suppressionBody({
   proposals,
   granted,
 }: SanctionDerivation): string[] {
   if (proposals.length === 0) {
-    return [...grantedLines(granted), NOTHING_TO_GRANT];
+    return grantedLines(granted);
   }
   return [
     `guardrails: ${proposals.length} suppression(s) would need a grant.`,
     ...grantedLines(granted),
     '',
     ...proposals.flatMap((proposal) => proposalLines(proposal)),
-    ...ASK_FIRST,
+  ];
+}
+
+/**
+ * How a report ends: the ask when it proposes anything, and otherwise the
+ * one line saying there is nothing to derive.
+ */
+export function closingLines(hasProposals: boolean): readonly string[] {
+  return hasProposals ? ASK_FIRST : [NOTHING_TO_GRANT];
+}
+
+/**
+Render derived proposals for the agent that must take them to a human.
+*/
+export function formatProposals(derivation: SanctionDerivation): string[] {
+  return [
+    ...suppressionBody(derivation),
+    ...closingLines(derivation.proposals.length > 0),
   ];
 }

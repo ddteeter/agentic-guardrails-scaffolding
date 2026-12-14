@@ -616,6 +616,18 @@ describe('formatProposals', () => {
     expect(printed).toContain('Ask the developer');
   });
 
+  it('sends a relayed approval back to the session that asked (#365)', () => {
+    const printed = formatProposals(proposeSanctions(findings, context()))
+      .join(' ')
+      .replaceAll(/\s+/g, ' ');
+
+    expect(printed).toContain(
+      'If the developer’s approval reached you through another agent, write ' +
+        'nothing: hand the derived entry back to the session that asked ' +
+        'them. That session writes it.',
+    );
+  });
+
   it('prints the precedent count so the ninth grant of a shape is visible', () => {
     const sanctions: SanctionedSuppression[] = Array.from(
       { length: 8 },

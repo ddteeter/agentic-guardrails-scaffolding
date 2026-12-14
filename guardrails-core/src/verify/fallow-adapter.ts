@@ -190,6 +190,19 @@ function toEvidenceGroup(group: CloneGroup): EvidenceGroup {
 }
 
 /**
+ * The whole-tree clone report's arguments, run from the repository root with
+ * no `--config` or path so the adopter's own fallow config decides the rest.
+ * Shared by `runDupes` and `guardrails sanction` (#365), so the report one
+ * reads is the report the other blocked on.
+ */
+export const FALLOW_DUPES_ARGS: readonly string[] = [
+  'dupes',
+  '--format',
+  'json',
+  '--quiet',
+];
+
+/**
  * Every usable clone group of a `fallow dupes --format json` report, with
  * each instance's span, for the clone record (#287). Not diff-scoped: a
  * group that only left the changed-file set has not gone away. `undefined`

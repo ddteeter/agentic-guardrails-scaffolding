@@ -72,9 +72,20 @@ import {
 } from './sanctions.js';
 import {
   findingsFromManifest,
-  formatProposals,
   proposeSanctions,
+  type SanctionDerivation,
+  type SanctionProposalContext,
 } from './sanction-proposal.js';
+import {
+  type CloneDerivation,
+  formatSanctionReport,
+  namedGroups,
+  proposeCloneSanctions,
+} from './clone-sanction.js';
+import {
+  FALLOW_DUPES_ARGS,
+  parseFallowCloneGroups,
+} from './verify/fallow-adapter.js';
 import { readJsonFile } from './json-file.js';
 import {
   FIXER_CHECK_COMMAND,
@@ -192,6 +203,7 @@ import {
 import {
   advisoryViolations,
   blockingViolations,
+  DUPLICATION_RULE,
   hasErrors,
   isViolation,
   MUTATION_DEFERRED_RULE,
@@ -2313,32 +2325,107 @@ async function sanctionCommand(
     return 1;
   }
   const manifest = flag(rest, 'from');
-  const readSource = repoSourceReader(dependencies.cwd);
-  let findings;
-  if (manifest === undefined) {
-    const diff = await dependencies.exec('git', ['diff', 'HEAD'], {
-      cwd: dependencies.cwd,
-    });
-    findings = auditDiff(diff.stdout);
-  } else {
-    const violations = readManifest(dependencies, manifest);
-    if (violations === undefined) {
-      return 1;
-    }
-    findings = findingsFromManifest(violations, readSource);
-  }
   const { valid, files } = parseSanctionsJson(
     readConfigText(dependencies.cwd) ?? '',
   );
-  const proposals = proposeSanctions(findings, {
-    readSource,
+  const context: SanctionProposalContext = {
+    readSource: repoSourceReader(dependencies.cwd),
     sanctions: valid,
     files,
-  });
-  for (const line of formatProposals(proposals)) {
+  };
+  const derived =
+    manifest === undefined
+      ? await derivedFromDiff(dependencies, context)
+      : await derivedFromManifest(dependencies, manifest, context);
+  if (derived === undefined) {
+    return 1;
+  }
+  for (const line of formatSanctionReport(
+    derived.suppressions,
+    derived.clones,
+  )) {
     dependencies.stderr(`${line}\n`);
   }
   return 0;
+}
+
+/**
+What `sanction` derives: the suppressions in scope and the clone groups.
+*/
+interface SanctionScope {
+  suppressions: SanctionDerivation;
+  clones: CloneDerivation;
+}
+
+const NO_CLONES: CloneDerivation = { proposals: [], missing: [], reshaped: 0 };
+
+async function derivedFromDiff(
+  dependencies: CliDependencies,
+  context: SanctionProposalContext,
+): Promise<SanctionScope> {
+  const diff = await dependencies.exec('git', ['diff', 'HEAD'], {
+    cwd: dependencies.cwd,
+  });
+  return {
+    suppressions: proposeSanctions(auditDiff(diff.stdout), context),
+    clones: NO_CLONES,
+  };
+}
+
+async function derivedFromManifest(
+  dependencies: CliDependencies,
+  manifest: string,
+  context: SanctionProposalContext,
+): Promise<SanctionScope | undefined> {
+  const violations = readManifest(dependencies, manifest);
+  if (violations === undefined) {
+    return undefined;
+  }
+  const clones = await cloneProposalsFor(dependencies, violations, context);
+  if (clones === undefined) {
+    return undefined;
+  }
+  return {
+    suppressions: proposeSanctions(
+      findingsFromManifest(violations, context.readSource),
+      context,
+    ),
+    clones,
+  };
+}
+
+/**
+ * The clone groups a manifest names, from fallow's CURRENT report (#365):
+ * the directive must sit directly above an instance's start line as fallow
+ * reports it now, so a line remembered from the block could put it one line
+ * off. fallow runs only when the manifest holds a duplication finding, and
+ * `undefined` means its output was no clone report.
+ */
+async function cloneProposalsFor(
+  dependencies: CliDependencies,
+  violations: readonly Violation[],
+  context: SanctionProposalContext,
+): Promise<CloneDerivation | undefined> {
+  if (violations.every((violation) => violation.ruleId !== DUPLICATION_RULE)) {
+    return proposeCloneSanctions(namedGroups(violations, []), [], context);
+  }
+  const result = await dependencies.exec(
+    binResolver(dependencies.cwd)('fallow'),
+    [...FALLOW_DUPES_ARGS],
+    { cwd: dependencies.cwd },
+  );
+  const current = parseFallowCloneGroups(result.stdout);
+  if (current === undefined) {
+    dependencies.stderr(
+      "guardrails: could not read fallow's clone report; nothing derived.\n",
+    );
+    return undefined;
+  }
+  return proposeCloneSanctions(
+    namedGroups(violations, current),
+    current,
+    context,
+  );
 }
 
 /**
