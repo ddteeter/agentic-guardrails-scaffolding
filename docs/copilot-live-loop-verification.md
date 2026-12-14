@@ -246,7 +246,48 @@ cloud row gates PR 2b.
 
 **Run (cloud) —** _not yet run._
 
-**Run (VS Code) —** _not yet run._
+**Run (VS Code) — 2026-12-13, VS Code 1.149.0, agent mode.** The probe was
+wired as the first `PreToolUse` entry in `.claude/settings.json`, with no
+matcher. Hooks fired on the account's plan. VS Code sends Claude-shaped
+payloads to these hooks: snake_case keys, Claude tool names, `tool_input`, and
+no `toolArgs`.
+
+The reduced rows:
+
+| Call                        | `toolName` | `agent_id` | `agent_type`      | `parent_agent_id` | `typeof tool_input` |
+| --------------------------- | ---------- | ---------- | ----------------- | ----------------- | ------------------- |
+| main read                   | `Read`     | absent     | absent            | absent            | object              |
+| main shell (`echo main`)    | `Bash`     | absent     | absent            | absent            | object              |
+| main delegation             | `Agent`    | absent     | absent            | absent            | object              |
+| subagent read               | `Read`     | present    | `guardrail-fixer` | present           | object              |
+| subagent edit (new file)    | `Edit`     | present    | `guardrail-fixer` | present           | **string**          |
+| subagent shell (`echo sub`) | —          | —          | —                 | —                 | —                   |
+
+The main thread's payload keys were `cwd`, `hook_event_name`, `session_id`,
+`timestamp`, `tool_input`, `tool_name` and `tool_use_id`. The subagent's
+payloads added `agent_id`, `agent_type` and `parent_agent_id`.
+
+**Result: met.** A VS Code subagent's `preToolUse` says who it is, with the
+fixer's own type.
+
+Deviations:
+
+- **The fixer refused at first.** On the first try it would not attempt any
+  call: its prompt keeps it to the manifest, and there was none. The rows
+  above come from a second delegation that told it to attempt each call.
+- **The probe logged no row for the subagent's shell call.** The call was
+  denied with "Fixer capability-lock: shell and MCP tools are unavailable
+  while a guardrail fixer is active". That denial comes from `scope-check`, so
+  a `preToolUse` did fire for the call. Its matcher (`…|Bash`) and the
+  shell-tool test both matched, so the shell tool's name is `Bash` or close to
+  it. Why the probe recorded nothing is unexplained.
+- **The subagent's file creation arrived with a string `tool_input`.** Every
+  other call carried an object. A string carries no `file_path`, so the
+  scope-lock cannot see which file is being written. Here no fix loop was
+  open, and an object payload was also allowed, so nothing slipped through.
+  Under an open loop it fails open (#353).
+- **The Copilot extension version was not captured.** No `copilot`
+  extension was found under `~/.vscode/extensions`.
 
 ---
 
