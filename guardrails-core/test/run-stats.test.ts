@@ -1197,6 +1197,40 @@ describe('what timeouts cost, in the stats (#236)', () => {
   });
 });
 
+describe('stryker over its hook budget, in the stats (#317)', () => {
+  function cut(overBudget: 'run' | 'retest'): GateRow {
+    return gate({
+      rung: 'commit',
+      outcome: 'over-budget',
+      stryker: { files: 1, report: 'read', budgetMs: 150_000, overBudget },
+    });
+  }
+  const rows = [cut('run'), cut('retest'), gate({ rung: 'commit' })];
+
+  it('counts the runs the budget stopped, and those stopped at the re-test', () => {
+    const stats = summarizeRuns(rows, { now: NOW, sinceMs: WEEK });
+    expect(stats.rungs.commit?.overBudget).toEqual({ runs: 2, atRetest: 1 });
+  });
+
+  it('has no count on a rung no budget stopped', () => {
+    const stats = summarizeRuns([gate()], { now: NOW, sinceMs: WEEK });
+    expect(stats.rungs.push).not.toHaveProperty('overBudget');
+  });
+
+  it('prints the count under its rung', () => {
+    const text = formatStats(summarizeRuns(rows, { now: NOW, sinceMs: WEEK }));
+    expect(text).toContain(
+      'commit: 3 run(s) (over-budget 2, pass 1)\n  stryker over its hook budget: 2 run(s) (1 at the re-test)\n',
+    );
+  });
+
+  it('prints no budget line on a rung no budget stopped', () => {
+    expect(
+      formatStats(summarizeRuns([gate()], { now: NOW, sinceMs: WEEK })),
+    ).not.toContain('hook budget');
+  });
+});
+
 describe('duration', () => {
   it.each([
     [0, '0s'],
