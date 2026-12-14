@@ -172,6 +172,20 @@ orchestrating session spawns `isolation: "worktree"` subagents:
   it that absolute path. It edits the file in the worktree, its check line
   runs from the session root without a denial, and the next Stop lets the
   turn end.
+- **A lane's fixer reports from a sibling worktree (#364).** From a
+  session whose checkout has the fix built, add a sibling worktree with
+  `git worktree add ../<name>` and run `npm install` in it. Spawn a lane
+  subagent (not `isolation: "worktree"`, which nests) that adds
+  `export const oops = (value: any): unknown => value;` under
+  `guardrails-core/src/` there and commits with
+  `cd <abs>/<name> && git commit -am live`. The refusal names
+  `<abs>/<name>/.guardrails/state/<session>-commit.last.json` and passes an
+  absolute line. The fixer the lane spawns runs that line and gets
+  `guardrails fixer-check: ran …`; the session root's
+  `.guardrails/state/refusals.jsonl` gains no `capability` row for it;
+  `<name>/.guardrails/state/leases.json` shows `"isReported": true`; and the
+  lane's next commit is gated, not refused with "… is still working on it".
+  The fixer's `ls` is still denied.
 - **A Bash-only edit is a known gap (#334).** Break the worktree's file again,
   this time with `sed -i` through Bash only, in a fresh session. No record is
   written and the Stop lets the turn end. This is documented, not a failure.

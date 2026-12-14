@@ -323,3 +323,39 @@ worktree.
   a built checkout.
 - **An absolute path containing a space or `:`** gets no line. This is
   existing behaviour (`SAFE_ABSOLUTE_PATH`).
+
+## Resolution of the open questions
+
+The developer took every recommendation on 2026-12-14. Question 1: yes, the
+line itself nominates the worktree. Question 2: both nominators stay, and
+#381 tracks collapsing them. Question 3: the main-checkout gap stays.
+
+## Deviations
+
+- **Step 2: the helper is named `checkoutOfManifest`.** `cli-core.ts` already
+  has a local `manifestCheckout(cwdRoot, rest)`, the checkout `fixer-check`
+  runs in. Importing a second function with that name shadowed the local
+  one and broke 20 `fixer-check` tests.
+- **Step 1 gained one case.** When neither side shares a git directory, the
+  answer is false. Without this case, the `shared !== undefined` guard is a
+  mutant no test kills: without the guard, a submodule-like candidate
+  compares `undefined === undefined`.
+- **Step 3: the reproduction runs the lane's commit in the delegated shape.**
+  The main checkout's hook hands a write in another checkout to that
+  checkout's install (#123). In-process, the trust check refuses a CLI that
+  belongs to another checkout. So the test runs the delegated run with the
+  sibling's install, the payload `cwd` set to the sibling, and the
+  `GUARDRAILS_PRETOOLUSE_TARGET` marker. That is what a real lane's commit
+  does. The fixer's own calls run with `cwd` = the main checkout, as
+  planned. Before the fix, the reproduction failed exactly at the fixer's
+  line, with the capability-lock denial.
+- **Step 3: the test helpers moved to file scope.** They are
+  `openSessionLoop`, `seenLease`, `hookFromRoot`, `BASH_HOOKS` and
+  `isOneCapabilityRow`, moved to satisfy
+  `unicorn/consistent-function-scoping` and `sonarjs/no-identical-functions`.
+  The nested describe's `openLoop` now calls `openSessionLoop`.
+- **Step 3: the "only the named worktree" test** asserts that the other
+  sibling's `isReported` is still `undefined`, meaning never set, rather than
+  `false`.
+- **Live check:** the lane commits with `git commit -am live`, since it edits
+  an existing file.
