@@ -2031,14 +2031,8 @@ function pushRepo(tree: {
 }) {
   let eslintRuns = 0;
   const exec = makeExec((line) => {
-    if (line.includes('--git-path')) return ok('.git/index');
-    if (line.includes('write-tree'))
-      return tree.failing === true
-        ? { stdout: '', stderr: 'boom', code: 128 }
-        : ok(`${tree.current}\n`);
-    if (line.includes('merge-base'))
-      return ok(`${tree.mergeBase ?? 'BASESHA'}\n`);
-    if (line.includes('--name-only')) return ok('src/foo.ts');
+    const gitReply = pushRepoGit(line, tree);
+    if (gitReply !== undefined) return gitReply;
     if (line.includes('eslint')) {
       eslintRuns += 1;
       return ok(tree.violating === true ? eslintError() : '[]');
@@ -2048,6 +2042,23 @@ function pushRepo(tree: {
     return ok('');
   });
   return { exec, eslintRuns: () => eslintRuns };
+}
+
+/** `pushRepo`'s git answers: what `tree` holds, or `undefined` for a line
+ *  that is not one of its git calls. */
+function pushRepoGit(
+  line: string,
+  tree: { current: string; mergeBase?: string; failing?: boolean },
+): ExecResult | undefined {
+  if (line.includes('--git-path')) return ok('.git/index');
+  if (line.includes('write-tree'))
+    return tree.failing === true
+      ? { stdout: '', stderr: 'boom', code: 128 }
+      : ok(`${tree.current}\n`);
+  if (line.includes('merge-base'))
+    return ok(`${tree.mergeBase ?? 'BASESHA'}\n`);
+  if (line.includes('--name-only')) return ok('src/foo.ts');
+  return undefined;
 }
 
 function push(exec: Exec, baseBranch = 'main', hasEslintDeclared = true) {

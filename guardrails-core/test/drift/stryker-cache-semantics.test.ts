@@ -10,8 +10,11 @@
  * 1. **Report shape.** A Killed mutant's `killedBy` names test ids, and each id
  *    resolves to exactly one test under `testFiles[<file>].tests` — which is
  *    how the rewriter learns which FILE killed a mutant. The vitest runner
- *    gives tests an id and a name and nothing else (no `location`), so the
- *    file is known only from the `testFiles` key.
+ *    gives tests an id, a name and a start `location` (since stryker 10.1,
+ *    stryker-js#6188) and nothing else: no per-test file, so the file is
+ *    known only from the `testFiles` key. The location is a position in that
+ *    file, read from its source — which `merge-reports.ts` relies on when it
+ *    matches one test across reports by name and location.
  * 2. **The upstream gap (#67, stryker-js#6119).** A module-level ("static")
  *    mutant that survived is reused on the next run even after a killing test
  *    is added, because static mutants have no per-test coverage for stryker's
@@ -24,7 +27,7 @@
  *    and the cache it writes keeps them too. So a line-range gate must filter
  *    its own verdicts by range; stryker will not do it for it.
  *
- * Measured on @stryker-mutator/core 10.0.0 with the vitest runner. Fixtures
+ * Measured on @stryker-mutator/core 10.1.1 with the vitest runner. Fixtures
  * are written to a temp directory and skipped under this repo's own mutation
  * pass, for the reasons `stryker-runner.test.ts` gives.
  */
@@ -167,6 +170,10 @@ interface ObservedReport {
   Every test entry's own keys, to pin what the vitest runner records.
   */
   testKeys: string[][];
+  /**
+  Every test entry's `location`, as written.
+  */
+  testLocations: unknown[];
 }
 
 function observedMutant(file: string, value: unknown): ObservedMutant {
@@ -214,6 +221,7 @@ async function readObserved(filePath: string): Promise<ObservedReport> {
     testKeys: tests.map(({ test }) =>
       Object.keys(test).toSorted((a, b) => a.localeCompare(b)),
     ),
+    testLocations: tests.map(({ test }) => test.location),
   };
 }
 
@@ -269,12 +277,22 @@ describeUnlessMutating(here)(
       );
       expect(killerFiles).toEqual(new Set(['tier.test.ts', 'unit.test.ts']));
       expect(cache.testFileOf.size).toBe(cache.testKeys.length);
-      // What a test records under the vitest runner: an id and a name. No
-      // `location` and no per-test `file`, so the `testFiles` key is the only
-      // source of a test's file.
+      // What a test records under the vitest runner: an id, a name and a
+      // location (stryker 10.1, stryker-js#6188), and no per-test `file` — so
+      // the `testFiles` key is still the only source of a test's file. A new
+      // key here is a notice to re-read the rewriter and `merge-reports.ts`.
       expect(cache.testKeys).toEqual([
-        ['id', 'name'],
-        ['id', 'name'],
+        ['id', 'location', 'name'],
+        ['id', 'location', 'name'],
+      ]);
+      // The location is a start position in the test's own file and nothing
+      // more: each fixture file's one `it(` sits on line 6, column 3.
+      // `merge-reports.ts` identifies a test across reports by its name and
+      // this value, which is sound only while it is derived from the source
+      // alone — no file name, no end, nothing run-specific.
+      expect(cache.testLocations).toEqual([
+        { start: { line: 6, column: 3 } },
+        { start: { line: 6, column: 3 } },
       ]);
       // Survivors carry no `killedBy` and do carry `coveredBy` — the shape the
       // coverage rule (a cache with no `coveredBy` anywhere is rejected) reads.

@@ -222,65 +222,93 @@ interface Call {
   isStreamed: boolean;
 }
 
-/**
- * A machine with `lockf`. The lock is free or busy; the locked run either
- * times out (exit 75 and the shim never ran) or runs, as the shim does:
- * it marks the start, writes the holder file, and exits `commandCode`.
- */
-function machine(state: {
+interface MachineState {
   hasLocker?: boolean;
   busy?: boolean;
   timesOut?: boolean;
   commandCode?: number;
   holderToken?: string;
   markFails?: boolean;
-}) {
+}
+
+function callOf(
+  command: string,
+  args: string[],
+  options: Parameters<Exec>[2],
+): Call {
+  return {
+    command,
+    args,
+    env: options?.env,
+    processGroup: options?.processGroup === true,
+    isStreamed: options?.stream !== undefined,
+  };
+}
+
+/**
+ * The exit code of a call that answers without running anything: the locker
+ * probe (`sh`), the holder lookup (`ps`) and the `lockf … true` busy probe.
+ * `undefined` for the locked run itself.
+ */
+function probeCode(
+  state: MachineState,
+  command: string,
+  args: string[],
+): number | undefined {
+  if (command === 'sh') {
+    return state.hasLocker === false ? 1 : 0;
+  }
+  if (command === 'ps') {
+    return 0;
+  }
+  if (command === 'lockf' && args.at(-1) === 'true') {
+    return state.busy === true ? 75 : 0;
+  }
+  return undefined;
+}
+
+/**
+ * The locked run, as the shim does it: the exit code when it never gets to
+ * run the command (75 timed out, 73 could not mark the start), or
+ * `undefined` once it has marked the start and written the holder file.
+ */
+function lockedRun(state: MachineState, args: string[]): number | undefined {
+  if (state.timesOut === true) {
+    return 75;
+  }
+  if (state.markFails === true) {
+    return 73;
+  }
+  const [started = '', holderFile = ''] = args.slice(9, 11);
+  writeFileSync(started, '');
+  writeFileSync(
+    holderFile,
+    JSON.stringify({
+      kind: 'lock',
+      repo: '/dev/app',
+      pid: 1,
+      startedAt: 0,
+      command: 'npm',
+      token: state.holderToken ?? 'tok-1',
+    }),
+  );
+  return undefined;
+}
+
+/**
+ * A machine with `lockf`. The lock is free or busy; the locked run either
+ * times out (exit 75 and the shim never ran) or runs, as the shim does:
+ * it marks the start, writes the holder file, and exits `commandCode`.
+ */
+function machine(state: MachineState) {
   const calls: Call[] = [];
   const exec: Exec = (command, args, options) => {
-    calls.push({
-      command,
-      args,
-      env: options?.env,
-      processGroup: options?.processGroup === true,
-      isStreamed: options?.stream !== undefined,
-    });
-    if (command === 'sh') {
-      return Promise.resolve({
-        stdout: '',
-        stderr: '',
-        code: state.hasLocker === false ? 1 : 0,
-      });
-    }
-    if (command === 'ps') {
-      return Promise.resolve({ stdout: '', stderr: '', code: 0 });
-    }
-    if (command === 'lockf' && args.at(-1) === 'true') {
-      return Promise.resolve({
-        stdout: '',
-        stderr: '',
-        code: state.busy === true ? 75 : 0,
-      });
-    }
-    if (command === 'lockf') {
-      if (state.timesOut === true) {
-        return Promise.resolve({ stdout: '', stderr: '', code: 75 });
-      }
-      if (state.markFails === true) {
-        return Promise.resolve({ stdout: '', stderr: '', code: 73 });
-      }
-      const [started = '', holderFile = ''] = args.slice(9, 11);
-      writeFileSync(started, '');
-      writeFileSync(
-        holderFile,
-        JSON.stringify({
-          kind: 'lock',
-          repo: '/dev/app',
-          pid: 1,
-          startedAt: 0,
-          command: 'npm',
-          token: state.holderToken ?? 'tok-1',
-        }),
-      );
+    calls.push(callOf(command, args, options));
+    const early =
+      probeCode(state, command, args) ??
+      (command === 'lockf' ? lockedRun(state, args) : undefined);
+    if (early !== undefined) {
+      return Promise.resolve({ stdout: '', stderr: '', code: early });
     }
     options?.stream?.stdout('out');
     return Promise.resolve({

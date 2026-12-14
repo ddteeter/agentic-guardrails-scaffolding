@@ -3541,16 +3541,8 @@ function writeRepoConfig(sanctions: unknown[], files: unknown[] = []): void {
       sanctionedFiles: files,
     }),
   );
-  const declared = new Map<string, number>();
-  for (const entry of sanctions as { key?: string; count?: number }[]) {
-    if (typeof entry.key !== 'string') {
-      continue;
-    }
-    const count = typeof entry.count === 'number' ? entry.count : 1;
-    declared.set(entry.key, (declared.get(entry.key) ?? 0) + count);
-  }
   const linesByFile = new Map<string, string[]>();
-  for (const [key, total] of declared) {
+  for (const [key, total] of declaredCounts(sanctions)) {
     const [file, , text] = key.split('|', 3);
     if (file === undefined || text === undefined || total < 1) {
       continue;
@@ -3563,6 +3555,20 @@ function writeRepoConfig(sanctions: unknown[], files: unknown[] = []): void {
   for (const [file, lines] of linesByFile) {
     writeFileSync(path.join(root, file), `${lines.join('\n')}\n`);
   }
+}
+
+/** Each sanctioned key's declared count, summed over the entries naming it;
+ *  an entry with no count counts once, and one with no key is skipped. */
+function declaredCounts(sanctions: unknown[]): Map<string, number> {
+  const declared = new Map<string, number>();
+  for (const entry of sanctions as { key?: string; count?: number }[]) {
+    if (typeof entry.key !== 'string') {
+      continue;
+    }
+    const count = typeof entry.count === 'number' ? entry.count : 1;
+    declared.set(entry.key, (declared.get(entry.key) ?? 0) + count);
+  }
+  return declared;
 }
 
 /** git fake where the base branch resolves ONLY as `origin/<branch>` (the CI
