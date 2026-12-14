@@ -61,6 +61,23 @@ describe('isDecisionRecord', () => {
     ).toBe(true);
   });
 
+  it('accepts a defer row (#348)', () => {
+    expect(
+      isDecisionRecord(
+        record({
+          outcome: 'defer',
+          fixer: 'guardrail-fixer-thorough',
+          attempt: 0,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('accepts a reissued flag, and only a boolean one (#348)', () => {
+    expect(isDecisionRecord(record({ reissued: true }))).toBe(true);
+    expect(isDecisionRecord({ ...record(), reissued: 'yes' })).toBe(false);
+  });
+
   it('accepts a well-formed row', () => {
     expect(isDecisionRecord(record())).toBe(true);
   });
@@ -261,6 +278,23 @@ describe('summarizeDecisions', () => {
     ]);
   });
 
+  it('counts the deferrals apart from what a fixer handled (#348)', () => {
+    // A defer names no fixer to spawn, so counting it as blocking would read
+    // as an escalation-free loop the main agent never saw.
+    const defer = record({ outcome: 'defer', attempt: 0 });
+    const summary = summarizeDecisions([record(), defer, defer]);
+    expect(summary.rungs).toEqual([
+      expect.objectContaining({
+        rung: 'stop',
+        total: 3,
+        defer: 2,
+        delegate: 1,
+        blocking: 1,
+        delegationShare: 1,
+      }),
+    ]);
+  });
+
   it('summarizes an empty log without inventing a span', () => {
     const summary = summarizeDecisions([]);
     expect(summary.total).toBe(0);
@@ -340,6 +374,23 @@ describe('formatDecisionReport', () => {
     expect(text).toContain(
       '  waited              2  (firings that stood down for a fixer of ' +
         'the session still at work, or said it had finished)',
+    );
+  });
+
+  it('prints the deferrals on one line (#348)', () => {
+    const defer = record({ outcome: 'defer', attempt: 0 });
+    const text = formatDecisionReport(
+      summarizeDecisions([record(), defer, defer]),
+    );
+    expect(text).toContain(
+      '  deferred            2  (blocks that told the agent to wait for ' +
+        "another rung's fixer in the same files, and charged no attempt)",
+    );
+  });
+
+  it('prints no defer line for a rung that never deferred', () => {
+    expect(formatDecisionReport(summarizeDecisions([record()]))).not.toContain(
+      'deferred',
     );
   });
 

@@ -153,3 +153,18 @@ when its tests pass and `npx --no-install guardrails-core verify` is green.
   `withReport` stamps no heartbeat. The cap bounds this.
 - **Another rung's fixer heartbeat counts as "seen"**, so the block is charged.
   That is the safe direction.
+
+## Deviations
+
+- **Steps 2 and 3 are one commit.** One helper (`chargeBlock`) decides all
+  three kinds of block (charged, re-issue, defer), so the re-issue could not
+  land without the `defer` outcome, and `defer` does not typecheck without
+  `decision-log.ts`'s `RungSummary` counting it.
+- **No regression where no fixer ran, past the cap too.** Decision 2 forces
+  `regression` to undefined on a re-issue. It is also forced on a charged
+  block past the cap when no fixer ran: "The last fixer resolved … its own
+  regression" is not honest text when no fixer ran, which decision 4 asks for.
+- **A shared optional-field guard.** Adding `reissued` to `isDecisionRecord`
+  made the duplication detector match its optional-field chain with
+  `isFixerLease`'s. Both now call `isAbsentOr` in `is-record.ts`, the module
+  both already import, where `isRecord` was shared for the same reason.

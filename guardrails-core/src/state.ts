@@ -6,7 +6,7 @@
  * layer (see `./state-store.js`). The gate composes them.
  */
 
-import { isRecord } from './is-record.js';
+import { isAbsentOr, isRecord } from './is-record.js';
 import { recurrenceKey, type Violation } from './violation.js';
 
 /**
@@ -489,9 +489,9 @@ export function isFixerLease(value: unknown): value is FixerLease {
     isStringArray(value.files) &&
     typeof value.grantedAt === 'number' &&
     typeof value.deferrals === 'number' &&
-    (value.lastSeenAt === undefined || typeof value.lastSeenAt === 'number') &&
-    (value.isReported === undefined || typeof value.isReported === 'boolean') &&
-    (value.waitedAt === undefined || typeof value.waitedAt === 'number')
+    isAbsentOr(value.lastSeenAt, 'number') &&
+    isAbsentOr(value.isReported, 'boolean') &&
+    isAbsentOr(value.waitedAt, 'number')
   );
 }
 
