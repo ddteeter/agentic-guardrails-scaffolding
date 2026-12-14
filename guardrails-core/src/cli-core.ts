@@ -51,6 +51,7 @@ import {
 } from './gate.js';
 import {
   cloneReshapedPointer,
+  type GateDecision,
   leaseWaitNote,
   ruleBreakdown,
   structuralHandBackPointer,
@@ -163,7 +164,10 @@ import {
   stateDirectory,
   sweepStale,
 } from './state-store.js';
-import { recordEditedWorktrees } from './session-worktrees.js';
+import {
+  liveEditedWorktrees,
+  recordEditedWorktrees,
+} from './session-worktrees.js';
 import {
   type PreflightRun,
   preflightErrorLine,
@@ -683,31 +687,97 @@ function claudeSessionRoot(
   return isMainThread ? findGitRoot(projectDirectory) : undefined;
 }
 
+/**
+What one Stop hook call gates: whose session, and where its root is.
+*/
+interface StopCall {
+  dependencies: CliDependencies;
+  input: HookInput;
+  dialect: Dialect;
+  sessionRoot: string;
+  sessionId: string;
+}
+
+/**
+ * The Stop gate, over every checkout this session answers for: the session
+ * root, then each worktree its main thread edited (#334). One block at a
+ * time: the first checkout that blocks, or waits on a fixer, decides the
+ * turn, and the rest are checked at a later Stop.
+ */
 async function gateStopCommand(
   dependencies: CliDependencies,
   dialect: Dialect,
 ): Promise<number> {
   const input = parseHookInput(await dependencies.readStdin());
-  const repoRoot = await commandRepoRoot(
+  const call: StopCall = {
     dependencies,
-    sessionCwd(dependencies, input, dialect),
-  );
-  const sessionId = input.sessionId ?? 'default';
-  const config = loadConfig(repoRoot);
+    input,
+    dialect,
+    sessionRoot: await commandRepoRoot(
+      dependencies,
+      sessionCwd(dependencies, input, dialect),
+    ),
+    sessionId: input.sessionId ?? 'default',
+  };
+  for (const checkout of stopCheckouts(call)) {
+    if (isStopDecided(await gateCheckout(call, checkout))) {
+      break;
+    }
+  }
+  return 0;
+}
+
+/**
+ * The checkouts a Stop gates, in order: the session root, then -- for a
+ * Claude Code main thread only -- each live worktree it edited, sorted. A
+ * subagent, Codex and Copilot gate the one checkout they always did.
+ */
+function stopCheckouts(call: StopCall): string[] {
+  const isMainThread =
+    claudeSessionRoot(call.dependencies, call.input, call.dialect) !==
+    undefined;
+  return isMainThread
+    ? [
+        call.sessionRoot,
+        ...liveEditedWorktrees(call.sessionRoot, call.sessionId),
+      ]
+    : [call.sessionRoot];
+}
+
+/**
+Does this checkout's decision end the Stop's walk over its checkouts?
+*/
+function isStopDecided(decision: GateDecision): boolean {
+  return decision.block || decision.outcome === 'wait';
+}
+
+/**
+ * Run the Stop gate over one checkout, with that checkout's own config and
+ * bins, and say what it decided. A worktree's manifest is named by its
+ * absolute path, since the pointer is read in the session root; agent
+ * definitions are read from the session root, where the fixer is spawned.
+ */
+async function gateCheckout(
+  call: StopCall,
+  checkout: string,
+): Promise<GateDecision> {
+  const { dependencies, input, dialect } = call;
+  const config = loadConfig(checkout);
   // Quiet, and cached: this runs on every turn, so it must cost at most one
   // host call per branch per TTL and must not add a line to the hook channel.
-  const base = await resolveBase(dependencies, repoRoot, config);
+  const base = await resolveBase(dependencies, checkout, config);
   const { decision, advisories, waitFor, manifestPath } = await runStopGate({
-    repoRoot,
-    sessionId,
+    repoRoot: checkout,
+    sessionId: call.sessionId,
     baseBranch: base.base,
     exec: dependencies.exec,
     config: toGateConfig(config, dialect),
-    resolveBin: binResolver(repoRoot),
+    resolveBin: binResolver(checkout),
     ...verifySettingsOf(config),
     isRetry: input.stopHookActive,
     mutationLock: machineLock(config.mutationLock),
     fixersInFlight: fixersInFlight(input, dialect),
+    isPointerAbsolute: checkout !== call.sessionRoot,
   });
   const told = {
     ...decision,
@@ -716,7 +786,7 @@ async function gateStopCommand(
       // Read only when the turn is blocked: a turn that ends prints nothing.
       advisoryNote(advisories) +
       missingFixerNote({
-        repoRoot,
+        repoRoot: call.sessionRoot,
         // A decision that names no fixer has no agent to be missing: the
         // empty name has no source, so it adds nothing.
         fixerAgent: decision.fixerAgent ?? '',
@@ -738,7 +808,7 @@ async function gateStopCommand(
   if (output) {
     dependencies.stdout(JSON.stringify(output));
   }
-  return 0;
+  return decision;
 }
 
 /**

@@ -46,6 +46,7 @@ import {
   markAgentIdentityReported,
   readDecisions,
   readRefusals,
+  saveEditedWorktrees,
   saveLeases,
   saveLoopAdditions,
   saveSession,
@@ -7139,6 +7140,211 @@ describe('session-scoped rungs anchor on the session root (CLAUDE_PROJECT_DIR)',
     );
 
     expect(existsSync(sessionFile(stateDirectory(root), 'sid'))).toBe(false);
+  });
+});
+
+/**
+ * An exec under which every checkout in `failing` has one eslint error on a
+ * changed `src/foo.ts`, and every other checkout is clean. Checkouts are
+ * compared by real path, since a recorded worktree is.
+ */
+function failingIn(failing: readonly string[]): Exec {
+  const real = new Set(failing.map((checkout) => realpathSync(checkout)));
+  return (command, args, options) => {
+    const cwd = options?.cwd ?? root;
+    if (!real.has(realpathSync(cwd))) return Promise.resolve(ok(''));
+    const line = [command, ...args].join(' ');
+    if (line.includes('--name-only')) return Promise.resolve(ok('src/foo.ts'));
+    if (line.includes('HEAD')) return Promise.resolve(ok(''));
+    if (line.includes('eslint')) {
+      return Promise.resolve(
+        ok(
+          JSON.stringify([
+            {
+              filePath: path.join(cwd, 'src/foo.ts'),
+              messages: [
+                { ruleId: 'no-console', severity: 2, message: 'x', line: 1 },
+              ],
+            },
+          ]),
+        ),
+      );
+    }
+    return Promise.resolve(ok(''));
+  };
+}
+
+/**
+The relative path of session `sid`'s Stop manifest, as a checkout's own pointer prints it.
+*/
+const SID_STOP_MANIFEST = path.join('.guardrails', 'state', 'sid.last.json');
+
+/**
+A linked worktree of `root` with a config and an install of its own.
+*/
+function adoptedWorktree(checkout: string): string {
+  linkWorktree(path.join(root, '.git'), checkout, path.basename(checkout));
+  writeFileSync(path.join(checkout, 'guardrails.config.json'), '{}');
+  installStub(checkout);
+  return realpathSync(checkout);
+}
+
+/**
+Record `worktrees` as the ones session `sid` edited, at `root`.
+*/
+function recordEdit(...worktrees: string[]): void {
+  saveEditedWorktrees(stateDirectory(root), 'sid', worktrees);
+}
+
+/**
+A Claude main-thread Stop of session `sid` at `root`, and what it printed.
+*/
+async function stopAtSessionRoot(
+  exec: Exec,
+  payload: Record<string, unknown> = {},
+  rest: string[] = ['--mode=stop'],
+): Promise<string> {
+  await runCommand(
+    'gate',
+    rest,
+    dependencies({
+      exec,
+      env: { CLAUDE_PROJECT_DIR: root },
+      readStdin: () =>
+        Promise.resolve(
+          JSON.stringify({ session_id: 'sid', cwd: root, ...payload }),
+        ),
+    }),
+  );
+  return out.join('');
+}
+
+/**
+The reason a printed Stop block gives.
+*/
+function blockReasonOf(printed: string): string {
+  const decision: unknown = JSON.parse(printed);
+  return isRecord(decision) ? String(decision.reason) : '';
+}
+
+describe('the Stop gate also checks the worktrees the main thread edited (#334)', () => {
+  let lane: string;
+  let sibling: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    lane = adoptedWorktree(path.join(root, '.claude', 'worktrees', 'lane'));
+    sibling = adoptedWorktree(`${root}-sibling`);
+  });
+
+  afterEach(() => {
+    rmSync(sibling, { recursive: true, force: true });
+  });
+
+  it('gates an edited nested worktree, naming its manifest absolutely', async () => {
+    recordEdit(lane);
+
+    const printed = await stopAtSessionRoot(failingIn([lane]));
+
+    const manifest = path.join(lane, SID_STOP_MANIFEST);
+    expect(blockReasonOf(printed)).toContain(`written to ${manifest}`);
+    expect(blockReasonOf(printed)).toContain(
+      `\`${String(fixerCheckLine(manifest))}\``,
+    );
+    expect(hasDecisionsIn(root)).toBe(true);
+    expect(hasDecisionsIn(lane)).toBe(true);
+  });
+
+  it('gates an edited sibling worktree', async () => {
+    recordEdit(sibling);
+
+    const printed = await stopAtSessionRoot(failingIn([sibling]));
+
+    expect(blockReasonOf(printed)).toContain(
+      `written to ${path.join(sibling, SID_STOP_MANIFEST)}`,
+    );
+  });
+
+  it('blocks on the session root first, and gives the worktree no decision yet', async () => {
+    recordEdit(lane);
+
+    const printed = await stopAtSessionRoot(failingIn([root, lane]));
+
+    expect(blockReasonOf(printed)).toContain(`written to ${SID_STOP_MANIFEST}`);
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('gates the worktrees in order, and stops at the first that blocks', async () => {
+    recordEdit(lane, sibling);
+    const [first, second] = [lane, sibling].toSorted((left, right) =>
+      left.localeCompare(right),
+    );
+
+    const printed = await stopAtSessionRoot(failingIn([lane, sibling]));
+
+    expect(blockReasonOf(printed)).toContain(
+      `written to ${path.join(first ?? '', SID_STOP_MANIFEST)}`,
+    );
+    expect(hasDecisionsIn(second ?? '')).toBe(false);
+  });
+
+  it('ends the turn when every checkout is clean', async () => {
+    recordEdit(lane, sibling);
+
+    const printed = await stopAtSessionRoot(failingIn([]));
+
+    expect(printed).toBe('');
+    expect(hasDecisionsIn(lane)).toBe(true);
+    expect(hasDecisionsIn(sibling)).toBe(true);
+  });
+
+  it('leaves a worktree the shell only wandered into alone', async () => {
+    const printed = await stopAtSessionRoot(failingIn([lane]), { cwd: lane });
+
+    expect(printed).toBe('');
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it("covers one checkout on a subagent's Stop", async () => {
+    recordEdit(lane);
+
+    await stopAtSessionRoot(failingIn([lane]), {
+      agent_id: 'lane',
+      agent_type: 'general-purpose',
+    });
+
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('ignores the record on Codex', async () => {
+    recordEdit(lane);
+
+    await stopAtSessionRoot(failingIn([lane]), {}, [
+      '--mode=stop',
+      '--dialect=codex',
+    ]);
+
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('checks no worktree while a fixer of the session is in flight', async () => {
+    recordEdit(lane);
+
+    const printed = await stopAtSessionRoot(failingIn([lane]), {
+      background_tasks: [backgroundAgent('subagent', 'guardrail-fixer')],
+    });
+
+    expect(printed).toBe('');
+    expect(hasDecisionsIn(lane)).toBe(false);
+  });
+
+  it('drops a removed worktree from the record', async () => {
+    recordEdit(lane, sibling);
+    rmSync(sibling, { recursive: true, force: true });
+
+    await stopAtSessionRoot(failingIn([]));
+
+    expect(editedWorktreesAt(root)).toEqual([lane]);
   });
 });
 
