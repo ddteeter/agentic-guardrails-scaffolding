@@ -26,7 +26,7 @@ import { isRecord } from '../src/is-record.js';
 import { fixerCheckLine, fixerCheckNote } from '../src/fixer-check-line.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { collectSessionScope } from '../src/scope.js';
-import { runLogPath } from '../src/run-log.js';
+import { parseRuns, runLogPath } from '../src/run-log.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
 import { gateFailures } from '../src/ship.js';
 import {
@@ -7594,6 +7594,15 @@ function eslintOnlyWithDeadline(): void {
   );
 }
 
+/**
+The rows of the run log beside `root/gate.lock`.
+*/
+function loggedRows() {
+  return parseRuns(
+    readFileSync(runLogPath(path.join(root, 'gate.lock')), 'utf8'),
+  );
+}
+
 describe('hook gates finish before the host gives up on them', () => {
   /**
    * Every host treats a hook timeout as fail-open, so a gate still running
@@ -7959,6 +7968,51 @@ describe('hook gates finish before the host gives up on them', () => {
         'It was waiting for the mutation lock: app (push) is mutating.',
       );
       expect(reason).not.toContain('running eslint');
+    });
+
+    describe('an abandoned gate leaves its row in the run log', () => {
+      beforeEach(() => {
+        vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));
+        eslintOnlyWithDeadline();
+      });
+
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      it('at the commit rung, with the phase it was in', async () => {
+        await runCommand('gate', ['--mode=pretooluse'], {
+          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+          startedAt: Date.now() - 59_000,
+        });
+
+        expect(loggedRows()).toEqual([
+          expect.objectContaining({
+            kind: 'gate',
+            rung: 'commit',
+            outcome: 'abandoned',
+            phase: 'running eslint',
+          }),
+        ]);
+      });
+
+      it('at the stop rung', async () => {
+        await runCommand('gate', ['--mode=stop'], {
+          ...deadlined(
+            JSON.stringify({ cwd: root, session_id: 'sid' }),
+            hangingAtEslint,
+          ),
+          startedAt: Date.now() - 59_000,
+        });
+
+        expect(loggedRows()).toEqual([
+          expect.objectContaining({
+            rung: 'stop',
+            outcome: 'abandoned',
+            phase: 'running eslint',
+          }),
+        ]);
+      });
     });
 
     it('counts from the start of the process when no start is injected', async () => {

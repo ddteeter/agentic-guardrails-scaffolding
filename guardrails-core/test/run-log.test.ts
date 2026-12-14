@@ -546,6 +546,29 @@ describe('a stryker run over its hook budget (#317)', () => {
   });
 });
 
+describe('an abandoned gate’s row (#317)', () => {
+  const ABANDONED = {
+    v: 1,
+    kind: 'gate',
+    rung: 'commit',
+    repo: 'dialed.run',
+    startedAt: GATE.startedAt,
+    finishedAt: GATE.finishedAt,
+    outcome: 'abandoned',
+    phase: 'running eslint',
+  };
+
+  it('round-trips the phase it was in', () => {
+    expect(parseRuns(JSON.stringify(ABANDONED))).toEqual([ABANDONED]);
+  });
+
+  it('drops a phase that is not text, and keeps the row', () => {
+    const [parsed] = parseRuns(JSON.stringify({ ...ABANDONED, phase: 3 }));
+    expect(parsed).toEqual({ ...ABANDONED, phase: undefined });
+    expect(parsed).not.toHaveProperty('phase');
+  });
+});
+
 describe('lock rows (#201)', () => {
   it('round-trips a lock row', () => {
     const file = path.join(directory, 'runs.jsonl');

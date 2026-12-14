@@ -229,6 +229,10 @@ export interface GateRow extends RowBase {
   Present only when the gate had a clone record with a group to check.
   */
   clones?: ClonesPart | undefined;
+  /**
+  What an abandoned gate was doing when its hook deadline came (#317).
+  */
+  phase?: string | undefined;
 }
 
 export interface ShipRow extends RowBase {
@@ -566,6 +570,7 @@ function gateOf(fields: Fields, base: RowBase): GateRow | undefined {
         diff: diffOf(fields.diff),
         analyzers: analyzersOf(fields.analyzers),
         clones: clonesOf(fields.clones),
+        phase: stringOf(fields, 'phase'),
       };
 }
 

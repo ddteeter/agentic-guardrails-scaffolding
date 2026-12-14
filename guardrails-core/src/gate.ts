@@ -129,7 +129,13 @@ import {
   settleLoopAdditions,
 } from './loop-additions.js';
 import { diffStat } from './diff-stat.js';
-import { type GateChecked, logGateRun, startRun } from './gate-run-log.js';
+import {
+  beginPendingGate,
+  endPendingGate,
+  type GateChecked,
+  logGateRun,
+  startRun,
+} from './gate-run-log.js';
 import { setGatePhase } from './gate-phase.js';
 import type { ClonesPart } from './run-log.js';
 import type { MutationRunRecord } from './verify/mutation-run.js';
@@ -1260,20 +1266,34 @@ async function loggedGateRun<Result>(
   isBlocked: (result: Result) => boolean,
 ): Promise<Result> {
   const start = startRun();
+  // Noted for a hook deadline that abandons this gate, which then writes its
+  // row instead (#317).
+  const pendingGate = {
+    lockPath: options.mutationLock?.path,
+    repoRoot: options.repoRoot,
+    rung,
+    start,
+  };
+  beginPendingGate(pendingGate);
   let mutationRun: MutationRunRecord | undefined;
   let checked: GateChecked = {};
   let clones: ClonesPart | undefined;
-  const result = await run({
-    onMutationRun: (record) => {
-      mutationRun = record;
-    },
-    onChecked: (reported) => {
-      checked = reported;
-    },
-    onClones: (counted) => {
-      clones = counted;
-    },
-  });
+  let result: Result;
+  try {
+    result = await run({
+      onMutationRun: (record) => {
+        mutationRun = record;
+      },
+      onChecked: (reported) => {
+        checked = reported;
+      },
+      onClones: (counted) => {
+        clones = counted;
+      },
+    });
+  } finally {
+    endPendingGate(pendingGate);
+  }
   await logGateRun({
     lockPath: options.mutationLock?.path,
     repoRoot: options.repoRoot,

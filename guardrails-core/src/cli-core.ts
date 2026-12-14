@@ -201,6 +201,7 @@ import {
 import type { Rung } from './verify/analyzer-policy.js';
 import { OVER_BUDGET_MARKER } from './verify/lock-violations.js';
 import { clearGatePhase, currentGatePhase } from './gate-phase.js';
+import { logAbandonedGate } from './gate-run-log.js';
 import {
   runVerify,
   silentSkipWarning,
@@ -3795,10 +3796,19 @@ function abandonGate(
   dialect: Dialect,
   seconds: number,
 ): void {
+  const phase = (dependencies.gatePhase ?? currentGatePhase)();
+  // Before the decision is written: the process ends straight after it.
+  logAbandonedGate({
+    phase,
+    environment: dependencies.env ?? process.env,
+    warn: (line) => {
+      dependencies.stderr(`${line}\n`);
+    },
+  });
   if (mode === 'pretooluse') {
     const why = deadlineReason(
       (dependencies.lockWait ?? lockWaitInProgress)(),
-      (dependencies.gatePhase ?? currentGatePhase)(),
+      phase,
     );
     denyGitWrite(
       dependencies,
