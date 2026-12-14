@@ -199,9 +199,21 @@ export interface TestVerdict {
 }
 
 /**
+ * What came of asking a pack to run tests: a verdict; a reason they did not
+ * run (nothing to run them with, or nothing to run), which is no failure;
+ * or a run that gave no verdict, which is one (decision 19), with what an
+ * `analyzer-failed` finding would say of it. A message rather than the
+ * finding: `violation.ts` imports this file.
+ */
+export type TestRun =
+  | ({ outcome: 'ran' } & TestVerdict)
+  | { outcome: 'not-run'; reason: string }
+  | { outcome: 'no-verdict'; message: string };
+
+/**
 A stack, plus what it takes to run one of its tools.
 */
-interface StackRun extends StackContext {
+export interface StackRun extends StackContext {
   exec: Exec;
   resolveBin: (tool: string) => string;
 }

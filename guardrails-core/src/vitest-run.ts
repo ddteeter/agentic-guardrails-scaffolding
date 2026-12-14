@@ -7,10 +7,19 @@
  * the fields read here are checked; anything else in the report is ignored.
  */
 
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import type { ExecResult } from './exec.js';
 import { isRecord } from './is-record.js';
-import type { TestFailure, TestVerdict } from './packs/pack.js';
+import type {
+  StackRun,
+  TestFailure,
+  TestRun,
+  TestVerdict,
+} from './packs/pack.js';
+import { analyzerFailedViolation } from './verify/analyzer-failure.js';
 
 /**
  * `file` as a repo-relative POSIX path when it is under `repoRoot`; any
@@ -18,14 +27,12 @@ import type { TestFailure, TestVerdict } from './packs/pack.js';
  */
 function repoRelative(file: string, repoRoot: string): string {
   const relative = path.relative(repoRoot, file);
-  return relative.startsWith('..') || path.isAbsolute(relative)
-    ? file
-    : relative.split(path.sep).join('/');
+  return relative.startsWith('..') ? file : relative.split(path.sep).join('/');
 }
 
 function firstLine(text: unknown, fallback: string): string {
   const line = typeof text === 'string' ? text.split('\n', 1)[0] : undefined;
-  return line === undefined || line.trim() === '' ? fallback : line;
+  return line === undefined || line === '' ? fallback : line;
 }
 
 function titlesOf(assertion: Record<string, unknown>): string {
@@ -106,4 +113,85 @@ export function parseVitestReport(
     failures.push(...found);
   }
   return { files: report.testResults.length, failures };
+}
+
+function readReport(file: string): string {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * What a finished vitest run came to: a budget stop or a crash is no
+ * verdict, a run of no test file is not a run.
+ */
+function outcomeOf(
+  result: ExecResult,
+  text: string,
+  repoRoot: string,
+  budgetMs: number,
+): TestRun {
+  if (result.spawnFailed === true) {
+    return { outcome: 'not-run', reason: 'vitest could not be started' };
+  }
+  if (result.timedOut === true) {
+    return {
+      outcome: 'no-verdict',
+      message:
+        `vitest was stopped at the ${String(budgetMs / 1000)} s fixer-check ` +
+        `gives the tests, before it reported, so the tests gave no verdict.`,
+    };
+  }
+  const verdict =
+    result.signal === undefined
+      ? parseVitestReport(text, realpathSync(repoRoot))
+      : undefined;
+  if (verdict === undefined) {
+    return {
+      outcome: 'no-verdict',
+      message: analyzerFailedViolation('vitest', result).message,
+    };
+  }
+  return verdict.files === 0
+    ? { outcome: 'not-run', reason: "vitest's config includes none of them" }
+    : { outcome: 'ran', ...verdict };
+}
+
+/**
+ * Run `files` (repo-relative test files) with the repository's own vitest,
+ * from its root, for at most `budgetMs`. Coverage is off, so a repository's
+ * coverage thresholds cannot fail a partial run; the report goes to a
+ * temporary file, because what the tests print would corrupt stdout, and the
+ * file is removed afterwards.
+ */
+export async function runVitest(
+  run: Pick<StackRun, 'exec' | 'repoRoot' | 'resolveBin'>,
+  files: readonly string[],
+  budgetMs: number,
+): Promise<TestRun> {
+  const bin = run.resolveBin('vitest');
+  if (bin === 'vitest') {
+    return { outcome: 'not-run', reason: 'vitest is not installed' };
+  }
+  const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-vitest-'));
+  const reportFile = path.join(directory, 'report.json');
+  try {
+    const result = await run.exec(
+      bin,
+      [
+        'run',
+        '--reporter=json',
+        `--outputFile.json=${reportFile}`,
+        '--coverage.enabled=false',
+        '--passWithNoTests',
+        ...files,
+      ],
+      { cwd: run.repoRoot, timeoutMs: budgetMs },
+    );
+    return outcomeOf(result, readReport(reportFile), run.repoRoot, budgetMs);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
