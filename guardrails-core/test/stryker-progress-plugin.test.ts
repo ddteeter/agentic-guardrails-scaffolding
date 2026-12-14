@@ -28,30 +28,40 @@ import {
  * A `process` stand-in for signal listeners. `emit` calls a COPY of the
  * listener list, as Node does -- which is what lets the first stop signal
  * still reach stryker while the absorber swaps the listeners out.
+ *
+ * `unheard` records each time an event is left with no listener: on a real
+ * process that restores the signal's default action, the kill (#358).
  */
 class FakeSignals implements SignalTarget {
   readonly #listeners = new Map<string, (() => void)[]>();
+  readonly unheard: string[] = [];
 
   #of(event: string): (() => void)[] {
     return this.#listeners.get(event) ?? [];
   }
 
+  #set(event: string, listeners: (() => void)[]): void {
+    this.#listeners.set(event, listeners);
+    if (listeners.length === 0) {
+      this.unheard.push(event);
+    }
+  }
+
   on(event: string, listener: () => void): this {
-    this.#listeners.set(event, [...this.#of(event), listener]);
+    this.#set(event, [...this.#of(event), listener]);
     return this;
   }
 
   off(event: string, listener: () => void): this {
-    this.#listeners.set(
+    this.#set(
       event,
       this.#of(event).filter((other) => other !== listener),
     );
     return this;
   }
 
-  removeAllListeners(event: string): this {
-    this.#listeners.delete(event);
-    return this;
+  listeners(event: string): (() => void)[] {
+    return [...this.#of(event)];
   }
 
   emit(event: string): void {
@@ -846,6 +856,14 @@ describe('absorbRepeatStopSignals', () => {
     expect(STOP_SIGNALS.map((signal) => signals.listenerCount(signal))).toEqual(
       [1, 1, 1, 1],
     );
+  });
+
+  it('never leaves a stop signal with no listener while it swaps them', () => {
+    const signals = new FakeSignals();
+    withStrykerHandler(signals);
+    absorbRepeatStopSignals(signals);
+    signals.emit('SIGTERM');
+    expect(signals.unheard).toEqual([]);
   });
 
   it('leaves stryker alone until a signal arrives', () => {
