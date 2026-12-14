@@ -130,6 +130,22 @@ const QUEUED_ONLY: MutationRunRecord = {
   },
 };
 
+/**
+A run its hook budget stopped part-way (#317).
+*/
+const CUT: MutationRunRecord = {
+  ...RAN,
+  stryker: { ...RAN.stryker, budgetMs: 150_000, overBudget: 'run' },
+};
+
+/**
+A run whose hook budget was spent before it could start (#317).
+*/
+const NEVER_STARTED: MutationRunRecord = {
+  ...QUEUED_ONLY,
+  stryker: { ...QUEUED_ONLY.stryker, budgetMs: 0, overBudget: 'run' },
+};
+
 const CLONES = { judged: 1, reshaped: 0, released: 2 };
 
 function ignoreWarning(line: string): void {
@@ -199,6 +215,20 @@ describe('logGateRun', () => {
     ['a block', RAN, true, 'block'],
     ['a deferral', QUEUED_ONLY, false, 'defer'],
     ['a lock timeout', QUEUED_ONLY, true, 'lock-timeout'],
+    ['a pass whose run its budget cut', CUT, false, 'over-budget'],
+    [
+      'a pass whose run its budget never started',
+      NEVER_STARTED,
+      false,
+      'over-budget',
+    ],
+    ['a block whose run its budget cut', CUT, true, 'block'],
+    [
+      'a block whose run its budget never started',
+      NEVER_STARTED,
+      true,
+      'block',
+    ],
     ['a pass with nothing to mutate', undefined, false, 'pass'],
     [
       'a pass whose stryker ran in no time and left no report',

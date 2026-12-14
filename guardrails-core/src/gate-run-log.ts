@@ -95,12 +95,17 @@ export interface GateRunInput {
 
 /**
  * What the gate amounted to: a block or a pass, or -- when stryker never got
- * the lock -- a timeout (blocking) or a deferral (passing).
+ * the lock -- a timeout (blocking) or a deferral (passing). A pass whose
+ * stryker run its hook budget cut or never started is `over-budget` (#317);
+ * a block is a block whatever its budget did.
  */
 function outcomeOf(
   mutationRun: MutationRunRecord | undefined,
   isBlocked: boolean,
 ): string {
+  if (mutationRun?.stryker.overBudget !== undefined) {
+    return isBlocked ? 'block' : 'over-budget';
+  }
   if (mutationRun?.didRun === false) {
     return isBlocked ? 'lock-timeout' : 'defer';
   }

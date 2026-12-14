@@ -123,6 +123,14 @@ interface StrykerPart {
   */
   mutantRuns?: MutantRuns | undefined;
   /**
+  The hook budget the run had (#317).
+  */
+  budgetMs?: number | undefined;
+  /**
+  What its budget cut: the run, or only the timeout re-test (#317).
+  */
+  overBudget?: 'run' | 'retest' | undefined;
+  /**
   Whether stryker's JSON report could be read for the counts.
   */
   report: 'read' | 'missing';
@@ -438,7 +446,15 @@ const STRYKER_COUNTS = [
   'retestMutatingMs',
   'retestBudgetMs',
   'retestTimedOut',
+  'budgetMs',
 ] as const;
+
+/**
+What a hook budget cut, when the value is one of the two parts it can cut.
+*/
+function overBudgetOf(value: unknown): 'run' | 'retest' | undefined {
+  return value === 'run' || value === 'retest' ? value : undefined;
+}
 
 function strykerOf(value: unknown): StrykerPart | undefined {
   if (!isRecord(value)) {
@@ -459,6 +475,7 @@ function strykerOf(value: unknown): StrykerPart | undefined {
     timeoutSettings: timeoutSettingsOf(value.timeoutSettings),
     dryRunCounts: dryRunCountsOf(value.dryRunCounts),
     mutantRuns: mutantRunsOf(value.mutantRuns),
+    overBudget: overBudgetOf(value.overBudget),
     report,
   };
 }
