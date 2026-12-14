@@ -1951,6 +1951,43 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
   check misses it, and an unrecognised type with an `agentId` is not confined
   at all, so its `ls` ran. 2a's decision 9 normaliser has to land before the
   fixer-check release and before PR 3 adds the refactorer to the set.
+- **Open (2026-12-13, the unicorn 74→80 bump, #279): autofix moves code
+  under a `next-line` Stryker directive.** unicorn 80's `prefer-ternary` now
+  rewrites `if (c) { return a; } return b;`. In `audit.ts` it folded a guard
+  that sat under `// Stryker disable next-line BlockStatement,ConditionalExpression`
+  into one `return` line, so the directive suddenly covered the whole
+  expression, killable mutants included. The directive's text did not change,
+  so the diff-auditor and `sanctions-check` saw nothing. PostToolUse autofix
+  would do the same to a fixer's or main agent's edit silently. The
+  `prefer-combined-guards` fix has the same reach. Reverted by hand here (a
+  named intermediate keeps the guard on its own line). A guard would compare,
+  per directive, the line it covered before and after the change.
+- **Open (same bump): two rule fights.** `unicorn/no-unnecessary-array-flat-map`
+  wants `flatMap` callbacks to return `x`, not `[x]`; with an early
+  `return []` that trips `sonarjs/function-return-type`, and the fix for that
+  puts the brackets back. And `unicorn/prefer-continue`'s autofix writes
+  `!(a > b)` to keep NaN semantics, which `sonarjs/no-inverted-boolean-check`
+  flags with `a <= b` as its fix, a NaN-semantics change. Fixers handed
+  either rule can oscillate; this bump resolved both by restructuring.
+- **Open (same bump): an autofix trade and a false positive in tests.** `prefer-ternary`
+  folded 8 redundant `if (x) return ok(''); return ok('');` stubs in
+  `gate.test.ts` into `x ? ok('') : ok('')`, which
+  `sonarjs/no-all-duplicated-branches` then flags: one finding traded for
+  another, the `autofix-trade` class. And `unicorn/consistent-boolean-name`
+  false-positives on vitest spies: `const kill = vi.spyOn(process, 'kill')`
+  reads as a boolean to the rule, though it is a spy on a function. An explicit
+  `MockInstance<typeof process.kill>` annotation resolved it; a fixer told to
+  rename it to `shouldKill` would have made the name wrong.
+- **Open (same bump): the clone sanction route has two gaps.** My own
+  `prefer-logical-operator-over-ternary` rewrite of `isDecisionRecord`
+  (ternary to `&&` chain) made it a fallow clone of `isFixerLease` in
+  `state.ts`, which is a lint fix trading for a duplication finding in an
+  unrelated file. Taking the sanction route then showed two problems.
+  `guardrails sanction --from=<manifest>` printed "no suppression in scope
+  needs a grant. Nothing to derive." for the clone manifest, though the
+  removing-duplication skill says it prints the entry. And the
+  `guardrail-refactorer` reported that the capability lock denied the exact
+  `fixer-check` line the gate's pointer told it to run.
 
 ## Roadmap: analyzer opt-in (pack composition, not all-or-nothing) — shipped
 

@@ -40,9 +40,9 @@ This checkout's fingerprint.
 const CURRENT = fingerprintOf('{"lockfileVersion":3}');
 
 /**
- * A report at `name` with its fingerprint sidecar beside it, as CI uploads
- * the pair.
- */
+A report at `name` with its fingerprint sidecar beside it, as CI uploads
+the pair.
+*/
 function uploaded(
   name: string,
   report: string,
@@ -84,9 +84,9 @@ interface Call {
 }
 
 /**
- * Seams over an in-memory seed directory: `landed` is what the command
- * "downloads" into it, keyed by path relative to the directory.
- */
+Seams over an in-memory seed directory: `landed` is what the command
+"downloads" into it, keyed by path relative to the directory.
+*/
 function fakeSeams(
   landed: Record<string, string>,
   result: Partial<ExecResult> = {},

@@ -1,7 +1,7 @@
 /**
- * `swift test`'s failures and its coverage export (GR-09), read from the
- * recordings of the real tool with the package placed at `/repo/ios`.
- */
+`swift test`'s failures and its coverage export (GR-09), read from the
+recordings of the real tool with the package placed at `/repo/ios`.
+*/
 
 import { describe, expect, it } from 'vitest';
 

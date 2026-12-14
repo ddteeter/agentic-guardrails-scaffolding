@@ -1,9 +1,9 @@
 /**
- * `swift-app-build` (GR-10): the project is generated on every run, built
- * for a generic iOS device, and the verdict read from the result bundle.
- * The tools' answers are the recordings under `fixtures/swift-tools/`, read
- * as if the stack were at `/repo/ios`.
- */
+`swift-app-build` (GR-10): the project is generated on every run, built
+for a generic iOS device, and the verdict read from the result bundle.
+The tools' answers are the recordings under `fixtures/swift-tools/`, read
+as if the stack were at `/repo/ios`.
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -51,9 +51,9 @@ const KILLED: Answer = { signal: 'SIGTERM' };
 const NOT_STARTED: Answer = { code: 127, spawnFailed: true };
 
 /**
- * A machine with XcodeGen at its pin, which answers `generate`, the build
- * and the reading of the bundle with what it is given.
- */
+A machine with XcodeGen at its pin, which answers `generate`, the build
+and the reading of the bundle with what it is given.
+*/
 function machine(answers: {
   generate?: Answer;
   build?: Answer;
@@ -100,9 +100,9 @@ const SEAMS: SwiftSeams = {
 };
 
 function table(written: [string, string][] = []): SwiftAnalyzer[] {
-  return swiftAnalyzers(
-    SEAMS,
-    {
+  return swiftAnalyzers({
+    seams: SEAMS,
+    mutation: {
       writeFile: (file, text) => {
         written.push([file, text]);
       },
@@ -110,8 +110,8 @@ function table(written: [string, string][] = []): SwiftAnalyzer[] {
         throw new Error('swift-app-build starts no mutation runner');
       },
     },
-    { withScratch: (use) => use('/scratch') },
-  );
+    scratch: { withScratch: (use) => use('/scratch') },
+  });
 }
 
 function analyzer(written?: [string, string][]): SwiftAnalyzer {

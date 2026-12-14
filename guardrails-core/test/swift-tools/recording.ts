@@ -1,8 +1,8 @@
 /**
- * Recorded Swift tool output: how a scenario is run through the real tool,
- * how what it printed is made machine-independent, and how a recording is
- * read back by a unit test.
- */
+Recorded Swift tool output: how a scenario is run through the real tool,
+how what it printed is made machine-independent, and how a recording is
+read back by a unit test.
+*/
 
 import {
   existsSync,
@@ -87,12 +87,12 @@ interface LiveRun {
 }
 
 /**
- * `text` with everything that names this machine or this run replaced: the
- * package's directory (in its real-path form first, which is the longer),
- * the temporary directory, the home directory, the package directory's
- * own name, SwiftPM's build progress lines, its per-run temporary
- * directory names, and the build's elapsed time.
- */
+`text` with everything that names this machine or this run replaced: the
+package's directory (in its real-path form first, which is the longer),
+the temporary directory, the home directory, the package directory's
+own name, SwiftPM's build progress lines, its per-run temporary
+directory names, and the build's elapsed time.
+*/
 export function normaliseRecorded(text: string, root: string): string {
   const pairs: [string, string][] = [
     [realpathSync(root), ROOT_TOKEN],
@@ -149,10 +149,10 @@ export function writeFiles(
 }
 
 /**
- * Run `scenario` through the real tool in a fresh directory, which is
- * removed afterwards (a Swift build leaves a `.build` of some megabytes).
- * `inspect` sees the run while its directory still exists.
- */
+Run `scenario` through the real tool in a fresh directory, which is
+removed afterwards (a Swift build leaves a `.build` of some megabytes).
+`inspect` sees the run while its directory still exists.
+*/
 export async function runScenario<Result>(
   scenario: Scenario,
   inspect: (run: LiveRun) => Result,
@@ -217,9 +217,9 @@ export function writeRecording(recording: Recording): void {
 }
 
 /**
- * The recording of scenario `name`, with its package placed at `root`: the
- * absolute paths in it then read as if the tool had run there.
- */
+The recording of scenario `name`, with its package placed at `root`: the
+absolute paths in it then read as if the tool had run there.
+*/
 export function readRecording(name: string, root = '/repo'): Recording {
   const text = readFileSync(recordingPath(name), 'utf8');
   return JSON.parse(text.replaceAll(ROOT_TOKEN, () => root)) as Recording;
@@ -252,9 +252,9 @@ function withSortedKeys(value: unknown): unknown {
 }
 
 /**
- * `text`, a JSON document, with every object's keys sorted and a top-level
- * list's entries in a fixed order; `text` itself when it is not JSON.
- */
+`text`, a JSON document, with every object's keys sorted and a top-level
+list's entries in a fixed order; `text` itself when it is not JSON.
+*/
 export function canonicalJson(text: string): string {
   let parsed: unknown;
   try {

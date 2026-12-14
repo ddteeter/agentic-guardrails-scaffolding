@@ -7,9 +7,9 @@ const ok: ExecResult = { stdout: '', stderr: '', code: 0 };
 const BASE_SHA = '1111111111111111111111111111111111111111';
 
 /**
- * A git that answers `answers` by the argument list, joined by spaces, and
- * records what it was asked. Anything unlisted answers empty, exit 0.
- */
+A git that answers `answers` by the argument list, joined by spaces, and
+records what it was asked. Anything unlisted answers empty, exit 0.
+*/
 function fakeGit(answers: Record<string, Partial<ExecResult>>): {
   exec: Exec;
   asked: string[];

@@ -124,9 +124,9 @@ describe('detectLocker', () => {
 });
 
 /**
- * A machine with `lockf`, where the lock is free or busy and the locked
- * command exits `commandCode`. Records every call it sees.
- */
+A machine with `lockf`, where the lock is free or busy and the locked
+command exits `commandCode`. Records every call it sees.
+*/
 function lockfMachine(state: {
   busy: boolean;
   timesOut?: boolean;
@@ -162,16 +162,12 @@ function lockfMachine(state: {
   return { exec, calls };
 }
 
-function locked(
-  exec: Exec,
-  rung: 'stop' | 'commit' | 'push' | 'ci',
-  lockPath = '/locks/gate.lock',
-) {
+function locked(exec: Exec, rung: 'stop' | 'commit' | 'push' | 'ci') {
   const lines: string[] = [];
   const run = runUnderLock({
     exec,
     rung,
-    lock: { path: lockPath, config: lockConfig },
+    lock: { path: '/locks/gate.lock', config: lockConfig },
     command: 'stryker',
     args: ['run'],
     cwd: '/repo',
@@ -335,9 +331,9 @@ describe('runUnderLock', () => {
 });
 
 /**
- * A machine with `lockf` but no `stryker`: the locker reports the missing
- * command, the bare spawn fails to start.
- */
+A machine with `lockf` but no `stryker`: the locker reports the missing
+command, the bare spawn fails to start.
+*/
 const missingStrykerMachine =
   (calls: string[]): Exec =>
   (command, args) => {
@@ -742,9 +738,9 @@ function queuePs(isSelfHolding: boolean): string {
 }
 
 /**
- * A busy lockf machine whose locked run stays pending until `finish` is
- * called with its exit code, so a test can look at what happens mid-wait.
- */
+A busy lockf machine whose locked run stays pending until `finish` is
+called with its exit code, so a test can look at what happens mid-wait.
+*/
 function pendingMachine() {
   let finish: (code: number) => void = ignoreCode;
   let ps = queuePs(false);

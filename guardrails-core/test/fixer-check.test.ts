@@ -1,8 +1,8 @@
 /**
- * `fixer-check` (#287): a fixer re-runs the checks behind its manifest and
- * reads what is still there and what is new, with nothing written and no
- * mutation testing. Every test runs on a fake `Exec`; no real tool is needed.
- */
+`fixer-check` (#287): a fixer re-runs the checks behind its manifest and
+reads what is still there and what is new, with nothing written and no
+mutation testing. Every test runs on a fake `Exec`; no real tool is needed.
+*/
 
 import {
   mkdirSync,
@@ -102,10 +102,10 @@ function gitAnswer(tools: Tools, args: readonly string[]): string {
 }
 
 /**
- * A project with no references: what `tsc --showConfig` answers after a
- * clean run. Without it a clean tsc reads as a failed one (decision 19 made
- * that visible).
- */
+A project with no references: what `tsc --showConfig` answers after a
+clean run. Without it a clean tsc reads as a failed one (decision 19 made
+that visible).
+*/
 const SHOWN_CONFIG = JSON.stringify({ compilerOptions: {} });
 
 function toolAnswer(
@@ -859,9 +859,9 @@ describe('the clone evidence check', () => {
 });
 
 /**
- * What the refactorer added under the add-only grant (#287), as the loop's
- * record beside the manifest holds it.
- */
+What the refactorer added under the add-only grant (#287), as the loop's
+record beside the manifest holds it.
+*/
 function recordAdditions(additions: {
   created?: string[];
   addedTo?: string[];

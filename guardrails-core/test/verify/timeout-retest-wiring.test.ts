@@ -1,13 +1,13 @@
 /**
- * #202 through `runVerify`: a timed-out mutant no test is named as killing is
- * re-tested once, alone, in a second stryker run, and the gate scores what
- * that run found. The selection and merge rules are tested in
- * `timeout-retest.test.ts`; this pins the wiring — the second run's
- * arguments, the cache it reads, and the verdict that comes out.
- *
- * Stryker is faked: each call "writes" the next report in `reports` to the
- * report path and the incremental cache, the way stryker writes both.
- */
+#202 through `runVerify`: a timed-out mutant no test is named as killing is
+re-tested once, alone, in a second stryker run, and the gate scores what
+that run found. The selection and merge rules are tested in
+`timeout-retest.test.ts`; this pins the wiring — the second run's
+arguments, the cache it reads, and the verdict that comes out.
+
+Stryker is faked: each call "writes" the next report in `reports` to the
+report path and the incremental cache, the way stryker writes both.
+*/
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -267,9 +267,9 @@ function gate(
   };
 }
 
-function mutantsAt(cacheText: string | undefined): unknown[] {
+function mutantsAt(cacheText = ''): unknown[] {
   return (
-    parseIncrementalCache(cacheText ?? '')
+    parseIncrementalCache(cacheText)
       ?.files.get('src/foo.ts')
       ?.mutants.map((each) => [each.status, each.raw.id]) ?? []
   );
@@ -643,10 +643,10 @@ const GATE_CONFIG: GateConfig = {
 };
 
 /**
- * `mutationTimeoutRetestLimit` reaches the re-test through both gates: a
- * limit of 0 leaves the fixture's timeout un-re-tested, one stryker run; the
- * default re-tests it, two. The CLI's half is in `cli-core.test.ts`.
- */
+`mutationTimeoutRetestLimit` reaches the re-test through both gates: a
+limit of 0 leaves the fixture's timeout un-re-tested, one stryker run; the
+default re-tests it, two. The CLI's half is in `cli-core.test.ts`.
+*/
 describe.each<[string, number | undefined, number]>([
   ['re-tested by default', undefined, 2],
   ['not re-tested at a limit of 0', 0, 1],

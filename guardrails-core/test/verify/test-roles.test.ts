@@ -26,11 +26,11 @@ describe('isTestSpecFile', () => {
 });
 
 /**
- * Code the tests run that is not itself a test. A change here can weaken a
- * test that killed a mutant without touching that test's own file, so the
- * targeted cache rule — which asks only "did the killing test's file change?"
- * — cannot vouch for anything, and the whole cache goes.
- */
+Code the tests run that is not itself a test. A change here can weaken a
+test that killed a mutant without touching that test's own file, so the
+targeted cache rule — which asks only "did the killing test's file change?"
+— cannot vouch for anything, and the whole cache goes.
+*/
 describe('isTestSupportFile', () => {
   it.each([
     ['a helper under a test directory', 'guardrails-core/test/helpers.ts'],
@@ -64,11 +64,11 @@ describe('isTestSupportFile', () => {
 });
 
 /**
- * A support file the runner hands every test without an import (#197): a
- * setup file, a config, a manual mock, a snapshot, or a file a test reads as
- * data. No import graph says which tests it reaches, so a change to one still
- * discards the whole cache; the rest are traced to the tests that import them.
- */
+A support file the runner hands every test without an import (#197): a
+setup file, a config, a manual mock, a snapshot, or a file a test reads as
+data. No import graph says which tests it reaches, so a change to one still
+discards the whole cache; the rest are traced to the tests that import them.
+*/
 describe('isWiredToEveryTest', () => {
   it.each([
     ['a vitest setup file', 'vitest.setup.ts'],

@@ -1,8 +1,8 @@
 /**
- * What a run of the Swift mutation runner will do (GR-15), worked out
- * before anything is built: each file's mutants, which worker takes which
- * file, and how the workers' outcomes go back beside the mutants.
- */
+What a run of the Swift mutation runner will do (GR-15), worked out
+before anything is built: each file's mutants, which worker takes which
+file, and how the workers' outcomes go back beside the mutants.
+*/
 
 import { describe, expect, it } from 'vitest';
 

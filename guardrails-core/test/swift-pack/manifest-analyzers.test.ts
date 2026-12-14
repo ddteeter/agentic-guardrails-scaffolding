@@ -1,9 +1,9 @@
 /**
- * The manifest-reading analyzers' runners (GR-08): `swift-settings` and
- * `spm-lock`. What they spawn and read, which packages they cover, and what
- * they make of `swift package dump-package` as recorded from the real tool
- * (the package placed at `/repo/ios`).
- */
+The manifest-reading analyzers' runners (GR-08): `swift-settings` and
+`spm-lock`. What they spawn and read, which packages they cover, and what
+they make of `swift package dump-package` as recorded from the real tool
+(the package placed at `/repo/ios`).
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -92,7 +92,7 @@ function world(given: World) {
 }
 
 function analyzer(tool: string, seams: SwiftSeams): SwiftAnalyzer {
-  const found = swiftAnalyzers(seams).find(
+  const found = swiftAnalyzers({ seams: seams }).find(
     (candidate) => candidate.tool === tool,
   );
   if (found === undefined) {
@@ -153,7 +153,7 @@ async function pluginRules(allowPluginsIn: string[]): Promise<number> {
 
 describe('the manifest analyzers in the Swift table', () => {
   it('are whole-project analyzers of the toolchain, at the commit rung, and the app build is the only other one', () => {
-    const table = swiftAnalyzers(world({}).seams);
+    const table = swiftAnalyzers({ seams: world({}).seams });
     expect(
       table
         .filter(({ scope }) => scope === 'whole-project')
@@ -429,7 +429,7 @@ describe('spm-lock', () => {
 describe('one manifest, read once per run', () => {
   it('is dumped once however many analyzers read it, and again in the next run', async () => {
     const first = world({ manifests: RICH });
-    const table = swiftAnalyzers(first.seams);
+    const table = swiftAnalyzers({ seams: first.seams });
     const options = { exec: first.exec, repoRoot: '/repo' };
     for (const tool of ['swift-settings', 'spm-lock']) {
       const found = table.find((candidate) => candidate.tool === tool);

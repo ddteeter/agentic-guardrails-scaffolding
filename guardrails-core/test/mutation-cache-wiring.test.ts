@@ -1,12 +1,12 @@
 /**
- * `mutationCache.invalidation` reaches the rewriter through both gates.
- *
- * The rule itself is tested in `verify/prepare-cache.test.ts`; this pins the
- * wiring, which is the part that regresses silently — the key would parse, be
- * forwarded nowhere, and every gate would quietly run the default. The fixture
- * is described in `mutation-cache-fixture.ts`; the CLI's half of the wiring is
- * in `cli-core.test.ts`.
- */
+`mutationCache.invalidation` reaches the rewriter through both gates.
+
+The rule itself is tested in `verify/prepare-cache.test.ts`; this pins the
+wiring, which is the part that regresses silently — the key would parse, be
+forwarded nowhere, and every gate would quietly run the default. The fixture
+is described in `mutation-cache-fixture.ts`; the CLI's half of the wiring is
+in `cli-core.test.ts`.
+*/
 import {
   existsSync,
   mkdirSync,
@@ -18,7 +18,15 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest';
 
 import type { Exec } from '../src/exec.js';
 import { runCommitGate, runStopGate } from '../src/gate.js';
@@ -107,10 +115,10 @@ describe.each<[string, CacheInvalidation | undefined, number]>([
 });
 
 /**
- * `mutationCache.seedFrom` reaches the seeder through both gates (#157). The
- * fixture's worktree has no cache; a gate that runs the seed leaves the CI
- * report's one kill behind, and one that does not leaves no cache at all.
- */
+`mutationCache.seedFrom` reaches the seeder through both gates (#157). The
+fixture's worktree has no cache; a gate that runs the seed leaves the CI
+report's one kill behind, and one that does not leaves no cache at all.
+*/
 describe.each<
   [string, { command: string; timeoutSeconds: number } | undefined, number]
 >([
@@ -168,10 +176,10 @@ function writtenSidecar(): string {
 }
 
 /**
- * The fingerprint's dependency pins reach the sidecar through both gates
- * (#177), with `mutationCache.verdictDependencies` added to them. The
- * fixture tracks one manifest depending on an installed `zod`.
- */
+The fingerprint's dependency pins reach the sidecar through both gates
+(#177), with `mutationCache.verdictDependencies` added to them. The
+fixture tracks one manifest depending on an installed `zod`.
+*/
 describe.each<[string, readonly string[] | undefined, string[]]>([
   ['by default', undefined, ['zod@4.1.0']],
   ['with extra names', ['extra'], ['extra@missing', 'zod@4.1.0']],
@@ -238,11 +246,11 @@ function supportKills(): [number, number] {
 }
 
 /**
- * A changed test-support file reaches the import graph through both gates
- * (#197): traced by the repo's own TypeScript, it costs only the kill of the
- * test that imports it, unless `mutationCache.maxTracedModules` is too small
- * to trace that far, which discards both.
- */
+A changed test-support file reaches the import graph through both gates
+(#197): traced by the repo's own TypeScript, it costs only the kill of the
+test that imports it, unless `mutationCache.maxTracedModules` is too small
+to trace that far, which discards both.
+*/
 // A run given no tracing (a library caller of `runVerify`) traces as a repo
 // with no `mutationCache` section does: the two defaults must not drift.
 it('traces by the config’s defaults when given no tracing (#265)', () => {
@@ -319,10 +327,10 @@ const ONLY_STRYKER = {
 } as const;
 
 /**
- * Both gates write their row to the run log beside the gate lock (#176). The
- * fixture's fake git answers everything with success, so it reads as a
- * machine with `lockf`, and the lock file is a real one in the temp repo.
- */
+Both gates write their row to the run log beside the gate lock (#176). The
+fixture's fake git answers everything with success, so it reads as a
+machine with `lockf`, and the lock file is a real one in the temp repo.
+*/
 describe('the gates’ rows in the run log', () => {
   const lockConfig = {
     commitWaitSeconds: 60,
@@ -382,9 +390,9 @@ describe('the gates’ rows in the run log', () => {
   });
 
   /**
-   * The fixture's git, with a stryker that leaves an empty report behind, so
-   * the gate has nothing to block on.
-   */
+  The fixture's git, with a stryker that leaves an empty report behind, so
+  the gate has nothing to block on.
+  */
   const passing: Exec = (command, args) => {
     const line = new Set([command, ...args]);
     if (line.has('stryker') && line.has('run')) {
@@ -400,10 +408,10 @@ describe('the gates’ rows in the run log', () => {
   const HEAD_SHA = '0123456789abcdef0123456789abcdef01234567';
 
   /**
-   * `passing`, answering the questions a row asks (#284) as a checkout does:
-   * HEAD names a commit, the branch changed one file and the index another,
-   * and the working tree has a fingerprint.
-   */
+  `passing`, answering the questions a row asks (#284) as a checkout does:
+  HEAD names a commit, the branch changed one file and the index another,
+  and the working tree has a fingerprint.
+  */
   const checkout: Exec = (command, args) => {
     const line = args.join(' ');
     const answers: Record<string, string> = {
@@ -624,7 +632,9 @@ describe('the gates’ rows in the run log', () => {
 
   it('warns on stderr, and still answers, when its row cannot be written', async () => {
     mkdirSync(path.join(root, 'gate.lock.runs.jsonl'));
-    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const stderr: MockInstance<typeof process.stderr.write> = vi
+      .spyOn(process.stderr, 'write')
+      .mockReturnValue(true);
     try {
       const result = await runCommitGate({
         repoRoot: root,

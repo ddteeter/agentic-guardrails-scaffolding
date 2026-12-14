@@ -1,34 +1,34 @@
 /**
- * Drift guard for stryker's INCREMENTAL REUSE semantics.
- *
- * `runStryker` keeps (a rewrite of) stryker's incremental cache whenever the
- * cache shows per-test coverage (`hasPerTestCoverage`, #59, #156). That
- * rule rests on two things this repo does not control, and which no
- * hand-written report can test:
- *
- * 1. A real `@stryker-mutator/vitest-runner` cache records `coveredBy`, so the
- *    predicate's coverage rule can ever answer `true`. If it stopped, reuse
- *    would silently switch off for every consumer and the flag would go back to
- *    being the no-op #59 reported — a performance regression nothing else here
- *    would notice.
- * 2. Stryker re-runs a cached `Survived` mutant once the test covering it
- *    changes. This is the load-bearing one: if it stopped, a cached survivor
- *    would outlive the very test written to kill it, the fixer loop could never
- *    go green, and the gate would report a violation that no longer exists.
- *    Since #67 the gate no longer DEPENDS on this — it discards a cache older
- *    than a changed test itself — but this is still where the behaviour is
- *    observed, and a change here is the notice that the belt is doing all the
- *    work.
- *
- * So this runs REAL stryker twice over a fixture whose expected verdicts are
- * known: once with an under-asserting test that leaves exactly one survivor,
- * then again — cache kept, exactly as the gate keeps it — with that test
- * strengthened. The survivor must come back killed, and the untouched second
- * module's results must come back reused.
- *
- * Fixture written to a temp directory at run time, and skipped under this
- * repo's own mutation pass, for the reasons `stryker-runner.test.ts` gives.
- */
+Drift guard for stryker's INCREMENTAL REUSE semantics.
+
+`runStryker` keeps (a rewrite of) stryker's incremental cache whenever the
+cache shows per-test coverage (`hasPerTestCoverage`, #59, #156). That
+rule rests on two things this repo does not control, and which no
+hand-written report can test:
+
+1. A real `@stryker-mutator/vitest-runner` cache records `coveredBy`, so the
+   predicate's coverage rule can ever answer `true`. If it stopped, reuse
+   would silently switch off for every consumer and the flag would go back to
+   being the no-op #59 reported — a performance regression nothing else here
+   would notice.
+2. Stryker re-runs a cached `Survived` mutant once the test covering it
+   changes. This is the load-bearing one: if it stopped, a cached survivor
+   would outlive the very test written to kill it, the fixer loop could never
+   go green, and the gate would report a violation that no longer exists.
+   Since #67 the gate no longer DEPENDS on this — it discards a cache older
+   than a changed test itself — but this is still where the behaviour is
+   observed, and a change here is the notice that the belt is doing all the
+   work.
+
+So this runs REAL stryker twice over a fixture whose expected verdicts are
+known: once with an under-asserting test that leaves exactly one survivor,
+then again — cache kept, exactly as the gate keeps it — with that test
+strengthened. The survivor must come back killed, and the untouched second
+module's results must come back reused.
+
+Fixture written to a temp directory at run time, and skipped under this
+repo's own mutation pass, for the reasons `stryker-runner.test.ts` gives.
+*/
 
 import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
@@ -53,11 +53,11 @@ const repoRoot = path.resolve(here, '../../..');
 const strykerBin = path.join(repoRoot, 'node_modules', '.bin', 'stryker');
 
 /** Both mutated files, named as stryker reports them: relative to the run's
- *  cwd, which is the fixture directory. */
+cwd, which is the fixture directory. */
 const MUTATED = ['src/tier.ts', 'src/label.ts'];
 
 /** The `>=` boundary is the whole fixture: `EqualityOperator` mutates it to
- *  `>`, which only a test asserting the boundary VALUE itself can kill. */
+`>`, which only a test asserting the boundary VALUE itself can kill. */
 const TIER_SOURCE = `export function tier(spend: number): string {
   if (spend >= 1000) {
     return 'gold';
@@ -67,7 +67,7 @@ const TIER_SOURCE = `export function tier(spend: number): string {
 `;
 
 /** Covers every line and kills every mutant except the `>=` → `>` boundary:
- *  1000 itself is never asserted, so that one survives. */
+1000 itself is never asserted, so that one survives. */
 const WEAK_TIER_TEST = `import { describe, expect, it } from 'vitest';
 
 import { tier } from './src/tier.js';
@@ -81,17 +81,17 @@ describe('tier', () => {
 `;
 
 /** The fix a fixer would write: the boundary value itself, which kills the
- *  surviving mutant. Production code is untouched, so the cached verdict is
- *  overturned only if stryker re-runs the mutant on the strengthened test.
- *
- *  The `it` NAME is deliberately identical to the weak test's. Stryker
- *  identifies a test by name + file + location, and the vitest runner reports
- *  no location (measured: `location` is absent from every test in a real
- *  incremental cache) — so a renamed test is a trivially `added` one, and a
- *  guard written against a rename would pass without ever exercising the
- *  source-diff that has to notice an edit made IN PLACE. Renaming is also not
- *  what the reported loop does (#67): the fixer strengthens the test that is
- *  already there. */
+surviving mutant. Production code is untouched, so the cached verdict is
+overturned only if stryker re-runs the mutant on the strengthened test.
+
+The `it` NAME is deliberately identical to the weak test's. Stryker
+identifies a test by name + file + location, and the vitest runner reports
+no location (measured: `location` is absent from every test in a real
+incremental cache) — so a renamed test is a trivially `added` one, and a
+guard written against a rename would pass without ever exercising the
+source-diff that has to notice an edit made IN PLACE. Renaming is also not
+what the reported loop does (#67): the fixer strengthens the test that is
+already there. */
 const STRONG_TIER_TEST = `import { describe, expect, it } from 'vitest';
 
 import { tier } from './src/tier.js';
@@ -106,9 +106,9 @@ describe('tier', () => {
 `;
 
 /** A second module, fully killed and never edited between the two runs. Its
- *  results are what the second run has left to REUSE — without it, editing the
- *  only test file would invalidate everything and the reuse count would be
- *  zero for an honest reason, making that half of the guard vacuous. */
+results are what the second run has left to REUSE — without it, editing the
+only test file would invalidate everything and the reuse count would be
+zero for an honest reason, making that half of the guard vacuous. */
 const LABEL_SOURCE = `export function label(count: number): string {
   return count === 1 ? 'item' : 'items';
 }
@@ -128,9 +128,9 @@ describe('label', () => {
 `;
 
 /** Stryker's incremental summary, e.g. `3 of 11 mutant result(s) are reused.`
- *  Hardcoded upstream text, and asserting on it is the point: this file IS the
- *  drift guard, so a reworded summary failing here is the loud notice that the
- *  reuse this feature depends on can no longer be observed. */
+Hardcoded upstream text, and asserting on it is the point: this file IS the
+drift guard, so a reworded summary failing here is the loud notice that the
+reuse this feature depends on can no longer be observed. */
 const REUSE_SUMMARY = /(\d{1,9}) of \d{1,9} mutant result\(s\) are reused/;
 
 async function buildFixture(
@@ -195,12 +195,12 @@ async function buildFixture(
 }
 
 /**
- * A default declared by stryker's own JSON schema, which ships in the package.
- *
- * Read from disk rather than restated here: the point of the assertions below
- * is that OUR reading of an absent key still matches stryker's, and a copy of
- * the value in this file could not tell us that.
- */
+A default declared by stryker's own JSON schema, which ships in the package.
+
+Read from disk rather than restated here: the point of the assertions below
+is that OUR reading of an absent key still matches stryker's, and a copy of
+the value in this file could not tell us that.
+*/
 function schemaDefault(key: string): unknown {
   const schemaPath = path.join(
     repoRoot,
@@ -227,8 +227,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * The report stryker wrote for the run that just finished in `directory`.
- */
+The report stryker wrote for the run that just finished in `directory`.
+*/
 async function readMutationReport(directory: string): Promise<string> {
   return readFile(
     path.join(directory, 'reports', 'mutation', 'mutation.json'),

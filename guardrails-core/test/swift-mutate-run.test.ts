@@ -1,9 +1,9 @@
 /**
- * The Swift mutation runner from its command line to its exit code
- * (GR-15): a request file in, a report file and a ledger row out. The
- * toolchain is a function of what is on the sandbox's disk; the live suite
- * runs the same entry point against the real one.
- */
+The Swift mutation runner from its command line to its exit code
+(GR-15): a request file in, a report file and a ledger row out. The
+toolchain is a function of what is on the sandbox's disk; the live suite
+runs the same entry point against the real one.
+*/
 
 import {
   existsSync,
@@ -73,8 +73,10 @@ const PLAIN_ENVIRONMENT: NodeJS.ProcessEnv = { PATH: '/bin' };
 
 function harness(
   files: Record<string, string>,
-  toolchain: Toolchain = PASSING,
-  env: NodeJS.ProcessEnv = PLAIN_ENVIRONMENT,
+  {
+    toolchain = PASSING,
+    env = PLAIN_ENVIRONMENT,
+  }: { toolchain?: Toolchain; env?: NodeJS.ProcessEnv } = {},
 ) {
   const held = new Map(
     Object.entries(files).map(([file, text]) => [`/repo/${file}`, text]),
@@ -167,7 +169,7 @@ describe('swiftMutate', () => {
   it('runs the request’s mutants and writes the report, the ledger row and a summary', async () => {
     const { seams, calls, lines, read } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      KILLS_NEGATION,
+      { toolchain: KILLS_NEGATION },
     );
 
     const code = await swiftMutate(ARGS, seams);
@@ -258,14 +260,16 @@ describe('swiftMutate', () => {
     let timeouts = 0;
     const { seams, calls, lines, read } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      // The boundary mutant times out the first time it is tested, and
-      // passes the second: the load's timeout, not the mutant's.
-      (call, onDisk) => {
-        if (call.args[0] !== 'test' || !onDisk(TIER).includes('a > b')) {
-          return {};
-        }
-        timeouts += 1;
-        return timeouts === 1 ? { timedOut: true } : {};
+      {
+        // The boundary mutant times out the first time it is tested, and
+        // passes the second: the load's timeout, not the mutant's.
+        toolchain: (call, onDisk) => {
+          if (call.args[0] !== 'test' || !onDisk(TIER).includes('a > b')) {
+            return {};
+          }
+          timeouts += 1;
+          return timeouts === 1 ? { timedOut: true } : {};
+        },
       },
     );
 
@@ -313,10 +317,12 @@ describe('swiftMutate', () => {
   it('counts a mutant that times out both times as timed out, and says so', async () => {
     const { seams, lines, read } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      (call, onDisk) =>
-        call.args[0] === 'test' && onDisk(TIER).includes('a > b')
-          ? { timedOut: true }
-          : {},
+      {
+        toolchain: (call, onDisk) =>
+          call.args[0] === 'test' && onDisk(TIER).includes('a > b')
+            ? { timedOut: true }
+            : {},
+      },
     );
 
     const code = await swiftMutate(ARGS, seams);
@@ -337,11 +343,13 @@ describe('swiftMutate', () => {
   it('builds a mutant whose build ran out of time once more after the workers finish, and leaves it unbuilt when it runs out again', async () => {
     const { seams, calls, lines, read } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      // The boundary mutant's build never finishes in time.
-      (call, onDisk) =>
-        call.args[0] === 'build' && onDisk(TIER).includes('a > b')
-          ? { timedOut: true }
-          : {},
+      {
+        // The boundary mutant's build never finishes in time.
+        toolchain: (call, onDisk) =>
+          call.args[0] === 'build' && onDisk(TIER).includes('a > b')
+            ? { timedOut: true }
+            : {},
+      },
     );
 
     const code = await swiftMutate(ARGS, seams);
@@ -387,12 +395,14 @@ describe('swiftMutate', () => {
     let builds = 0;
     const { seams, lines, read } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      (call, onDisk) => {
-        if (call.args[0] !== 'build' || !onDisk(TIER).includes('a > b')) {
-          return {};
-        }
-        builds += 1;
-        return builds === 1 ? { timedOut: true } : {};
+      {
+        toolchain: (call, onDisk) => {
+          if (call.args[0] !== 'build' || !onDisk(TIER).includes('a > b')) {
+            return {};
+          }
+          builds += 1;
+          return builds === 1 ? { timedOut: true } : {};
+        },
       },
     );
 
@@ -426,10 +436,12 @@ describe('swiftMutate', () => {
       COMPARE;
     const { seams, calls, read } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: source }),
-      (call, onDisk) =>
-        call.args[0] === 'build' && onDisk(TIER).includes('a > b')
-          ? { timedOut: true }
-          : {},
+      {
+        toolchain: (call, onDisk) =>
+          call.args[0] === 'build' && onDisk(TIER).includes('a > b')
+            ? { timedOut: true }
+            : {},
+      },
     );
 
     expect(await swiftMutate(ARGS, seams)).toBe(0);
@@ -456,10 +468,12 @@ describe('swiftMutate', () => {
   it('exits 3 when a re-tested mutant cannot be taken back out of its sandbox', async () => {
     const { seams, lines, read, held } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      (call, onDisk) =>
-        call.args[0] === 'test' && onDisk(TIER).includes('a > b')
-          ? { timedOut: true }
-          : {},
+      {
+        toolchain: (call, onDisk) =>
+          call.args[0] === 'test' && onDisk(TIER).includes('a > b')
+            ? { timedOut: true }
+            : {},
+      },
     );
     // The sandbox stops taking writes once the workers are done: the fifth
     // write is the re-test's own mutant, the sixth its restore.
@@ -513,8 +527,7 @@ describe('swiftMutate', () => {
   it('hands every command the environment it was given', async () => {
     const { seams, calls } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      PASSING,
-      { PATH: '/bin', DEVELOPER_DIR: '/clt' },
+      { toolchain: PASSING, env: { PATH: '/bin', DEVELOPER_DIR: '/clt' } },
     );
 
     await swiftMutate(ARGS, seams);
@@ -532,8 +545,7 @@ describe('swiftMutate', () => {
         { ...REQUEST, developerDir: '/Applications/Xcode.app/D' },
         { [`pkgs/Core/${TIER}`]: COMPARE },
       ),
-      PASSING,
-      { PATH: '/bin', DEVELOPER_DIR: '/clt' },
+      { toolchain: PASSING, env: { PATH: '/bin', DEVELOPER_DIR: '/clt' } },
     );
 
     await swiftMutate(ARGS, seams);
@@ -606,8 +618,11 @@ describe('swiftMutate', () => {
           [`pkgs/Core/${VERDICT}`]: 'let both = c && d\nlet more = e >= f\n',
         },
       ),
-      // The second worker's baseline test is the slow one.
-      (call) => (call.cwd.includes('/1/') ? { stdout: 'slow' } : {}),
+      {
+        // The second worker's baseline test is the slow one.
+        toolchain: (call) =>
+          call.cwd.includes('/1/') ? { stdout: 'slow' } : {},
+      },
     );
 
     const code = await swiftMutate(ARGS, seams);
@@ -720,8 +735,10 @@ describe('swiftMutate', () => {
   it('exits 2 with what the tool said when the baseline fails, and writes no report', async () => {
     const { seams, lines, read } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      (call) =>
-        call.args[0] === 'test' ? { code: 1, stdout: 'gold() failed\n' } : {},
+      {
+        toolchain: (call) =>
+          call.args[0] === 'test' ? { code: 1, stdout: 'gold() failed\n' } : {},
+      },
     );
 
     const code = await swiftMutate(ARGS, seams);
@@ -738,7 +755,10 @@ describe('swiftMutate', () => {
   it('exits 3 when a sandbox cannot be synced', async () => {
     const { seams, lines, read } = harness(
       withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-      (call) => (call.command === 'rsync' ? { code: 1, stderr: 'denied' } : {}),
+      {
+        toolchain: (call) =>
+          call.command === 'rsync' ? { code: 1, stderr: 'denied' } : {},
+      },
     );
 
     const code = await swiftMutate(ARGS, seams);
@@ -759,14 +779,16 @@ describe('swiftMutate', () => {
           [`pkgs/Core/${VERDICT}`]: COMPARE,
         },
       ),
-      (call) => {
-        // Worker 0's baseline fails; worker 1 cannot sync.
-        if (call.command === 'rsync') {
-          return call.args.at(-1)?.includes('/1/') === true
-            ? { code: 1, stderr: 'denied' }
-            : {};
-        }
-        return { code: 1 };
+      {
+        toolchain: (call) => {
+          // Worker 0's baseline fails; worker 1 cannot sync.
+          if (call.command === 'rsync') {
+            return call.args.at(-1)?.includes('/1/') === true
+              ? { code: 1, stderr: 'denied' }
+              : {};
+          }
+          return { code: 1 };
+        },
       },
     );
 
@@ -789,10 +811,12 @@ describe('swiftMutate', () => {
       // tests that were never started.
       const { seams, lines, read } = harness(
         withRequest(REQUEST, { [`pkgs/Core/${TIER}`]: COMPARE }),
-        (call, onDisk) =>
-          call.args[0] === step && onDisk(TIER) !== COMPARE
-            ? { code: 1, spawnFailed: true, stderr: 'spawn swift EAGAIN' }
-            : {},
+        {
+          toolchain: (call, onDisk) =>
+            call.args[0] === step && onDisk(TIER) !== COMPARE
+              ? { code: 1, spawnFailed: true, stderr: 'spawn swift EAGAIN' }
+              : {},
+        },
       );
 
       const code = await swiftMutate(ARGS, seams);

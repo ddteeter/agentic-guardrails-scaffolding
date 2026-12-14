@@ -1,19 +1,19 @@
 /**
- * One `npm ci` in a fresh clone or worktree of THIS repo must leave
- * `node_modules/.bin/guardrails-core` behind.
- *
- * The workspace's `bin` points at `dist/cli.mjs`, and `dist/` is gitignored:
- * the root `prepare` script builds it, AFTER npm has linked bins, and npm
- * skips a bin whose target does not exist. So a first install had no link, and
- * `npx guardrails-core ...` walked up to whatever an enclosing checkout had
- * built -- which the CLI then refuses as "resolved from ... which is outside".
- * A second `npm install --ignore-scripts` made the link; nobody runs one.
- *
- * Driven through REAL npm, in a throwaway workspace with no dependencies (so
- * nothing is fetched), running this repo's own `prepare` script verbatim. Only
- * `husky` and the build are stand-ins: the build writes the file the real one
- * would, at the path this repo's `bin` names.
- */
+One `npm ci` in a fresh clone or worktree of THIS repo must leave
+`node_modules/.bin/guardrails-core` behind.
+
+The workspace's `bin` points at `dist/cli.mjs`, and `dist/` is gitignored:
+the root `prepare` script builds it, AFTER npm has linked bins, and npm
+skips a bin whose target does not exist. So a first install had no link, and
+`npx guardrails-core ...` walked up to whatever an enclosing checkout had
+built -- which the CLI then refuses as "resolved from ... which is outside".
+A second `npm install --ignore-scripts` made the link; nobody runs one.
+
+Driven through REAL npm, in a throwaway workspace with no dependencies (so
+nothing is fetched), running this repo's own `prepare` script verbatim. Only
+`husky` and the build are stand-ins: the build writes the file the real one
+would, at the path this repo's `bin` names.
+*/
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,

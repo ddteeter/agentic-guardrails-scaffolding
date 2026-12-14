@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
   ANALYZER_PATTERNS,
@@ -56,8 +56,8 @@ const moved = (name: string, version: string): Moved => ({
 });
 
 /**
- * A package whose versions were each published `days` ago by `by`.
- */
+A package whose versions were each published `days` ago by `by`.
+*/
 function packument(
   versions: Record<string, { days: number; by?: string }>,
 ): Packument {
@@ -320,9 +320,9 @@ describe('movedVersions', () => {
   });
 });
 
-const trusted = (config: string, name = 'GitHub Actions') => ({
+const trusted = (config: string) => ({
   _npmUser: {
-    name,
+    name: 'GitHub Actions',
     trustedPublisher: { id: 'github', oidcConfigId: config },
   },
 });
@@ -684,8 +684,8 @@ async function classify(
     readonly env?: Record<string, string | undefined>;
     readonly routes?: Record<string, string>;
     /**
-     * URLs that answer 500, with their route's body.
-     */
+    URLs that answer 500, with their route's body.
+    */
     readonly failing?: readonly string[];
   } = {},
 ): Promise<Run> {
@@ -724,8 +724,8 @@ function delimiter(text: string): string | undefined {
 }
 
 /**
- * The two outputs a run wrote, read the way the runner reads them.
- */
+The two outputs a run wrote, read the way the runner reads them.
+*/
 function outputs(text: string): { merge: string; held: string } {
   const merge = /^merge=(.*)$/mu.exec(text)?.[1] ?? '';
   const held = /^held<<(\S+)\n([\s\S]*?)\n\1$/mu.exec(text)?.[2] ?? '';
@@ -911,7 +911,7 @@ describe('processIo', () => {
   });
 
   it('writes to stdout', () => {
-    const write = vi
+    const write: MockInstance<typeof process.stdout.write> = vi
       .spyOn(process.stdout, 'write')
       .mockImplementation(() => true);
     processIo.write('hello\n');

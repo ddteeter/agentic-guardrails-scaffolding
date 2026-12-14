@@ -7,10 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { legacyFingerprints } from '../../src/scaffold/templates.js';
 
 /**
- * The bundled checksum -> fingerprint table for manifests written before
- * fingerprints were recorded (0.11.1 and earlier). Generated once by
- * `scripts/legacy-fingerprints.mjs` from the release tags.
- */
+The bundled checksum -> fingerprint table for manifests written before
+fingerprints were recorded (0.11.1 and earlier). Generated once by
+`scripts/legacy-fingerprints.mjs` from the release tags.
+*/
 describe('legacyFingerprints', () => {
   let scratch: string | undefined;
   afterEach(() => {

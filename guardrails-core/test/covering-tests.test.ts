@@ -1,17 +1,17 @@
 /**
- * Which test files exercise a violated file.
- *
- * The second half of the fixer-search fix (plan.md, "fixer-loop hardening").
- * `Grep` lets a fixer FIND the test; this means it usually does not have to
- * look. A violation carries the test files that import the file it is in, so
- * "where does the missing assertion go" is answered in the manifest the fixer
- * already reads — the same channel, and the same reasoning, as `guidance`.
- *
- * Resolution is by import specifier rather than by filename convention,
- * because convention is exactly what failed: this repo's tests for
- * `src/verify/index.ts` live in `test/verify/orchestrator.test.ts`, a name
- * containing neither the module's name nor the symbol's.
- */
+Which test files exercise a violated file.
+
+The second half of the fixer-search fix (plan.md, "fixer-loop hardening").
+`Grep` lets a fixer FIND the test; this means it usually does not have to
+look. A violation carries the test files that import the file it is in, so
+"where does the missing assertion go" is answered in the manifest the fixer
+already reads — the same channel, and the same reasoning, as `guidance`.
+
+Resolution is by import specifier rather than by filename convention,
+because convention is exactly what failed: this repo's tests for
+`src/verify/index.ts` live in `test/verify/orchestrator.test.ts`, a name
+containing neither the module's name nor the symbol's.
+*/
 
 import {
   mkdirSync,
@@ -40,11 +40,11 @@ import {
 import { repoSourceReader } from '../src/repo-source.js';
 
 /**
- * An import graph declared outright: what each file imports, whatever its
- * text says. Which files a text imports is `import-graph.ts`'s question, and
- * its own tests answer it against real TypeScript; these tests are about what
- * the lookup does with the answer.
- */
+An import graph declared outright: what each file imports, whatever its
+text says. Which files a text imports is `import-graph.ts`'s question, and
+its own tests answer it against real TypeScript; these tests are about what
+the lookup does with the answer.
+*/
 /**
 A reader or loader with nothing to give: an unreadable file, or no TypeScript.
 */
@@ -138,13 +138,13 @@ describe('coveringTests', () => {
 
 describe('coveringTests — one hop through the module a test imports', () => {
   /**
-   * A helper extracted into its own file is exercised through its parent's
-   * tests, which import the PARENT. Direct importers alone named no test for
-   * it, so once the fixer scope-lock confined a fixer to its manifest's files
-   * and their related tests, a fixer handed the helper's surviving mutants
-   * could edit nothing that would kill them -- and extraction is the very fix
-   * fixers reach for on a duplication finding.
-   */
+  A helper extracted into its own file is exercised through its parent's
+  tests, which import the PARENT. Direct importers alone named no test for
+  it, so once the fixer scope-lock confined a fixer to its manifest's files
+  and their related tests, a fixer handed the helper's surviving mutants
+  could edit nothing that would kill them -- and extraction is the very fix
+  fixers reach for on a duplication finding.
+  */
   const imports = graph({
     'test/parent.test.ts': ['src/parent.ts'],
     'test/helper.test.ts': ['src/helper.ts'],
@@ -523,9 +523,9 @@ describe('withRelatedTests', () => {
 
 describe('coveringTests — end to end on a real repo', () => {
   /**
-   * The issues this replaced a regex for, through the real resolver and the
-   * real reader: #118's barrel import and prose, and #120's alias.
-   */
+  The issues this replaced a regex for, through the real resolver and the
+  real reader: #118's barrel import and prose, and #120's alias.
+  */
   let root: string;
 
   function write(file: string, contents: string): void {
@@ -534,13 +534,13 @@ describe('coveringTests — end to end on a real repo', () => {
     writeFileSync(full, contents);
   }
 
-  function lookup(target: string, testFile: string, text: string): string[] {
+  function lookup(testFile: string, text: string): string[] {
     const imports = createImportResolver(root, () => ts);
     if (imports === undefined) {
       throw new Error('typescript did not load');
     }
     return coveringTests(
-      target,
+      'src/a.ts',
       new Map([[testFile, text]]),
       imports,
       repoSourceReader(root),
@@ -568,25 +568,24 @@ describe('coveringTests — end to end on a real repo', () => {
   });
 
   it('reaches a file through a barrel directory a test imports', () => {
-    expect(
-      lookup('src/a.ts', 'test/x.test.ts', `import { a } from '../src/lib';`),
-    ).toEqual(['test/x.test.ts']);
+    expect(lookup('test/x.test.ts', `import { a } from '../src/lib';`)).toEqual(
+      ['test/x.test.ts'],
+    );
   });
 
   it('reaches a file through an alias, directly and through a barrel', () => {
-    expect(
-      lookup('src/a.ts', 'test/x.test.ts', `import { a } from '@/a';`),
-    ).toEqual(['test/x.test.ts']);
-    expect(
-      lookup('src/a.ts', 'test/y.test.ts', `import { a } from '@/lib';`),
-    ).toEqual(['test/y.test.ts']);
+    expect(lookup('test/x.test.ts', `import { a } from '@/a';`)).toEqual([
+      'test/x.test.ts',
+    ]);
+    expect(lookup('test/y.test.ts', `import { a } from '@/lib';`)).toEqual([
+      'test/y.test.ts',
+    ]);
   });
 
   it('survives a "." produced by prose between two quoted strings', () => {
     // #118's repro B: this crashed the commit gate with EISDIR.
     expect(
       lookup(
-        'src/a.ts',
         'test/y.test.ts',
         '// cards in `data-part="rail"` beside it. "The harness',
       ),

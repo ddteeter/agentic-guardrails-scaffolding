@@ -1,19 +1,19 @@
 /**
- * Verdict parity (GR-01). Every fixture under `fixtures/parity/` is a small
- * consumer repository; each is run through four guardrails commands with the
- * REAL analyzers, and the normalised exit code, stdout and stderr are held
- * against a golden recorded at the version this suite was added in.
- *
- * The claim the goldens support is that no later build changes a verdict a
- * TypeScript consumer gets today. So: **no later change may edit a golden.**
- * A golden changes only in its own owner-approved pull request that names the
- * behaviour change (see `docs/releasing.md`). `PARITY_RECORD=1` re-records;
- * without it a missing golden is a failure, never a silent pass.
- *
- * It stands down inside this repository's own mutation run, like the drift
- * guards and for the same reason: nested Stryker and ESLint do not start
- * inside Stryker's sandbox.
- */
+Verdict parity (GR-01). Every fixture under `fixtures/parity/` is a small
+consumer repository; each is run through four guardrails commands with the
+REAL analyzers, and the normalised exit code, stdout and stderr are held
+against a golden recorded at the version this suite was added in.
+
+The claim the goldens support is that no later build changes a verdict a
+TypeScript consumer gets today. So: **no later change may edit a golden.**
+A golden changes only in its own owner-approved pull request that names the
+behaviour change (see `docs/releasing.md`). `PARITY_RECORD=1` re-records;
+without it a missing golden is a failure, never a silent pass.
+
+It stands down inside this repository's own mutation run, like the drift
+guards and for the same reason: nested Stryker and ESLint do not start
+inside Stryker's sandbox.
+*/
 
 import {
   existsSync,
@@ -73,12 +73,12 @@ function readGolden(name: string): Golden {
 }
 
 /**
- * How many fixtures run their tools at once. Each fixture spawns real
- * analyzers (one of them a whole Stryker run), and the rest of the suite
- * holds timing-sensitive guards of its own: five fixtures at once on a
- * four-core machine starved `drift/stryker-timeout.test.ts` into a retest
- * it asserts does not happen.
- */
+How many fixtures run their tools at once. Each fixture spawns real
+analyzers (one of them a whole Stryker run), and the rest of the suite
+holds timing-sensitive guards of its own: five fixtures at once on a
+four-core machine starved `drift/stryker-timeout.test.ts` into a retest
+it asserts does not happen.
+*/
 const FIXTURES_AT_ONCE = 2;
 
 let running = 0;
@@ -103,10 +103,10 @@ async function inTurn<Result>(run: () => Promise<Result>): Promise<Result> {
 }
 
 /**
- * Every command against a fresh copy of the fixture, so no rung reads state
- * another wrote: the push rung remembers a passing tree, and a blocked gate
- * leaves a manifest behind.
- */
+Every command against a fresh copy of the fixture, so no rung reads state
+another wrote: the push rung remembers a passing tree, and a blocked gate
+leaves a manifest behind.
+*/
 async function runFixture(
   name: string,
   configure: (fixture: ParityFixture) => ParityFixture = (fixture) => fixture,
@@ -159,10 +159,10 @@ describeUnlessMutating(here)('verdict parity with the recorded goldens', () => {
 const CONFIG_FILE = 'guardrails.config.json';
 
 /**
- * The fixture, with the stack every repository has implicitly written out in
- * its config: one TypeScript stack at the root that always runs its
- * whole-project analyzers.
- */
+The fixture, with the stack every repository has implicitly written out in
+its config: one TypeScript stack at the root that always runs its
+whole-project analyzers.
+*/
 function withExplicitTypescriptStack(fixture: ParityFixture): ParityFixture {
   const config = JSON.parse(fixture.base[CONFIG_FILE] ?? '{}') as Record<
     string,
@@ -183,10 +183,10 @@ function withExplicitTypescriptStack(fixture: ParityFixture): ParityFixture {
 }
 
 /**
- * `outcomes` without the one thing a `stacks` key adds: each violation's
- * `stack` stamp. Returns how many stamps it removed, so a run that silently
- * ignored the key cannot pass as one that honoured it.
- */
+`outcomes` without the one thing a `stacks` key adds: each violation's
+`stack` stamp. Returns how many stamps it removed, so a run that silently
+ignored the key cannot pass as one that honoured it.
+*/
 function withoutStackStamps(outcomes: Golden): {
   outcomes: Golden;
   stamps: number;

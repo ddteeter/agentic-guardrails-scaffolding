@@ -1,8 +1,8 @@
 /**
- * `tool-config-escape` (GR-04): an added line in a Swift tool's own config
- * that switches a check off. These files are not source, so no line
- * signature applies; what matters is which key an added line sits under.
- */
+`tool-config-escape` (GR-04): an added line in a Swift tool's own config
+that switches a check off. These files are not source, so no line
+signature applies; what matters is which key an added line sits under.
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -25,10 +25,10 @@ function noSource(): undefined {
 }
 
 /**
- * Feed `lines` (each `+added` or ` context`) through the auditor for `file`,
- * given the post-change lines above the hunk, and answer the added lines it
- * called a weakening, as `audit.ts` does.
- */
+Feed `lines` (each `+added` or ` context`) through the auditor for `file`,
+given the post-change lines above the hunk, and answer the added lines it
+called a weakening, as `audit.ts` does.
+*/
 function flagged(
   file: string,
   lines: readonly string[],
@@ -858,9 +858,9 @@ const ABOVE_SWIFT_TOOLS = [
 ];
 
 /**
- * The added lines of a hunk inside the `tools` that `above` opens, closed
- * by a context line, that the auditor flags.
- */
+The added lines of a hunk inside the `tools` that `above` opens, closed
+by a context line, that the auditor flags.
+*/
 function flaggedPins(
   added: readonly string[],
   above: readonly string[] = ABOVE_SWIFT_TOOLS,

@@ -1,17 +1,17 @@
 /**
- * The silent autofix class removes findings; it must not CONVERT one.
- *
- * Found dogfooding: PostToolUse `eslint --fix` rewrote
- * `readSource: () => undefined` to `readSource: () => {}`, because
- * `unicorn/no-useless-undefined` is fixable and checks arrow-function bodies
- * by default. The result is a `@typescript-eslint/no-empty-function` error,
- * which has no autofix -- so a file that was clean when the agent wrote it
- * arrived at the gate with an error nobody typed, and no edit to undo.
- *
- * A live probe, like the other guards in this directory: what a fixer does is
- * a fact about the installed plugins, not something a fixture can pin. It runs
- * this repository's real `eslint.config.js` the way `runAutofix` does.
- */
+The silent autofix class removes findings; it must not CONVERT one.
+
+Found dogfooding: PostToolUse `eslint --fix` rewrote
+`readSource: () => undefined` to `readSource: () => {}`, because
+`unicorn/no-useless-undefined` is fixable and checks arrow-function bodies
+by default. The result is a `@typescript-eslint/no-empty-function` error,
+which has no autofix -- so a file that was clean when the agent wrote it
+arrived at the gate with an error nobody typed, and no edit to undo.
+
+A live probe, like the other guards in this directory: what a fixer does is
+a fact about the installed plugins, not something a fixture can pin. It runs
+this repository's real `eslint.config.js` the way `runAutofix` does.
+*/
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -36,10 +36,10 @@ interface LintResult {
 }
 
 /**
- * What `eslint --fix` would leave of `source`, and what it would still report,
- * with `rules` laid over the repository's own config.
- */
-async function fixed(source: string, ...rules: string[]): Promise<LintResult> {
+What `eslint --fix` would leave of `EXPLICIT_NO_OP`, and what it would still
+report, with `rules` laid over the repository's own config.
+*/
+async function fixed(...rules: string[]): Promise<LintResult> {
   const { stdout } = await spawnExec(
     eslintBin,
     [
@@ -51,7 +51,7 @@ async function fixed(source: string, ...rules: string[]): Promise<LintResult> {
       'json',
       ...rules.flatMap((rule) => ['--rule', rule]),
     ],
-    { cwd: repoRoot, input: source },
+    { cwd: repoRoot, input: EXPLICIT_NO_OP },
   );
   const [result] = JSON.parse(stdout) as LintResult[];
   return result ?? { messages: [] };
@@ -64,7 +64,7 @@ describeUnlessMutating(here)(
       'leaves an explicit no-op arrow function as it was written',
       { timeout: 120_000 },
       async () => {
-        const result = await fixed(EXPLICIT_NO_OP);
+        const result = await fixed();
         // No `output` means the fixer changed nothing.
         expect(result.output).toBeUndefined();
         expect(result.messages).toEqual([]);
@@ -79,7 +79,6 @@ describeUnlessMutating(here)(
         // stops failing the way it does, the option above has nothing left to
         // guard and can go.
         const result = await fixed(
-          EXPLICIT_NO_OP,
           'unicorn/no-useless-undefined: [error, { checkArguments: false }]',
         );
         expect(result.output).toBe(

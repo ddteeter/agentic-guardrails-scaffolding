@@ -1,10 +1,10 @@
 /**
- * `sanctions-check` and a Swift stack's loosenings (the Swift pack design,
- * Owner decisions 10 and 21). It FAILS on an import count the rules file no longer matches,
- * as it does on a sanction count. It PRINTS, and passes, a count lowered
- * since the merge base and any change to what mutation testing covers: the
- * pull request is where those are approved.
- */
+`sanctions-check` and a Swift stack's loosenings (the Swift pack design,
+Owner decisions 10 and 21). It FAILS on an import count the rules file no longer matches,
+as it does on a sanction count. It PRINTS, and passes, a count lowered
+since the merge base and any change to what mutation testing covers: the
+pull request is where those are approved.
+*/
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

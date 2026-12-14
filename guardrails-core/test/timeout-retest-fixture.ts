@@ -1,10 +1,10 @@
 /**
- * A repo whose stryker run leaves one timed-out mutant no test is named as
- * killing, for the tests that pin `mutationTimeouts.retestLimit`'s wiring
- * (#202). Stryker is faked by `timeoutFixtureExec`, which writes that report
- * on every run and counts the runs: two under the default limit (the run and
- * its re-test), one when the limit is 0.
- */
+A repo whose stryker run leaves one timed-out mutant no test is named as
+killing, for the tests that pin `mutationTimeouts.retestLimit`'s wiring
+(#202). Stryker is faked by `timeoutFixtureExec`, which writes that report
+on every run and counts the runs: two under the default limit (the run and
+its re-test), one when the limit is 0.
+*/
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 

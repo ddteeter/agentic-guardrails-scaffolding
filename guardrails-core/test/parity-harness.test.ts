@@ -1,8 +1,8 @@
 /**
- * The parity harness's own pieces (GR-01), checked without any analyzer: a
- * normaliser that rewrote too much would hide exactly the difference the
- * goldens exist to catch.
- */
+The parity harness's own pieces (GR-01), checked without any analyzer: a
+normaliser that rewrote too much would hide exactly the difference the
+goldens exist to catch.
+*/
 
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';

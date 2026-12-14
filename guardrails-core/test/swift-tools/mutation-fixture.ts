@@ -1,12 +1,12 @@
 /**
- * The package the Swift mutation runner is run over for real (GR-15): two
- * tiny packages, `Core` depending on `Base` by a relative path, with tests
- * that kill most mutants, miss one boundary, and hang on one loop. Held as
- * strings for the reason every Swift fixture here is (`scenarios.ts`).
- *
- * `Core` treats warnings as errors, as a consumer's packages will: what
- * that does to a mutant is part of what the live suite records.
- */
+The package the Swift mutation runner is run over for real (GR-15): two
+tiny packages, `Core` depending on `Base` by a relative path, with tests
+that kill most mutants, miss one boundary, and hang on one loop. Held as
+strings for the reason every Swift fixture here is (`scenarios.ts`).
+
+`Core` treats warnings as errors, as a consumer's packages will: what
+that does to a mutant is part of what the live suite records.
+*/
 
 const BASE_MANIFEST = `// swift-tools-version: 6.2
 import PackageDescription

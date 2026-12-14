@@ -21,11 +21,11 @@ import {
 } from '../src/fixer-read.js';
 
 /**
- * A trap for any git call that INHERITS this worker's environment: with
- * `GIT_DIR` pointing nowhere, a call that does not strip `GIT_*` fails rather
- * than reading -- or under a hook, writing -- the real repository. Every
- * command under test strips it, and so does `git()` below.
- */
+A trap for any git call that INHERITS this worker's environment: with
+`GIT_DIR` pointing nowhere, a call that does not strip `GIT_*` fails rather
+than reading -- or under a hook, writing -- the real repository. Every
+command under test strips it, and so does `git()` below.
+*/
 process.env.GIT_DIR = path.join(tmpdir(), 'guardrails-no-such-git-dir');
 
 const TRUNCATED = '… truncated: narrow the path or pattern';
@@ -95,10 +95,10 @@ function numbered(count: number, prefix: string): string {
 }
 
 /**
- * A file whose line `n` is the number `n` padded with `x` to `widths[n - 1]`
- * characters: `read` prints each as 6 columns of number, a tab, the text and a
- * newline, so a width of 1016 prints 1024 bytes.
- */
+A file whose line `n` is the number `n` padded with `x` to `widths[n - 1]`
+characters: `read` prints each as 6 columns of number, a tab, the text and a
+newline, so a width of 1016 prints 1024 bytes.
+*/
 function wide(widths: readonly number[]): string {
   return widths
     .map((width, index) => `${String(index + 1).padEnd(width, 'x')}\n`)

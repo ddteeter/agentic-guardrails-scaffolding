@@ -838,9 +838,9 @@ describe('fixer leases', () => {
 });
 
 /**
- * #104: the resolved base ref is remembered per branch so the Stop rung, which
- * runs every turn, costs at most one host call per branch per TTL.
- */
+#104: the resolved base ref is remembered per branch so the Stop rung, which
+runs every turn, costs at most one host call per branch per TTL.
+*/
 describe('baseReferenceCache', () => {
   it('round-trips an entry through the state directory', () => {
     const repoRoot = mkdtempSync(path.join(tmpdir(), 'guardrails-base-ref-'));

@@ -91,13 +91,13 @@ describe('parseEslintJson', () => {
 });
 
 /**
- * Guard-rejection suite. Each malformed case is paired with a VALID result
- * alongside it, so a guard that wrongly ACCEPTS the malformed shape emits a
- * violation and the `toEqual([])` assertion fails. Asserting `[]` against the
- * malformed shape alone is not enough: most guards fail open to `[]` anyway
- * (the malformed value never reaches a violation-producing code path), which
- * is why these mutants survived the original suite.
- */
+Guard-rejection suite. Each malformed case is paired with a VALID result
+alongside it, so a guard that wrongly ACCEPTS the malformed shape emits a
+violation and the `toEqual([])` assertion fails. Asserting `[]` against the
+malformed shape alone is not enough: most guards fail open to `[]` anyway
+(the malformed value never reaches a violation-producing code path), which
+is why these mutants survived the original suite.
+*/
 describe('parseEslintJson guard rejection', () => {
   it('returns an empty array when the top-level JSON is null or a plain object', () => {
     expect(parseEslintJson('null', root)).toEqual([]);

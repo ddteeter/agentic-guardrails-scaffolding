@@ -1,8 +1,8 @@
 /**
- * The `swift-imports` analyzer's runner (GR-08): the rules file it reads,
- * the manifests and sources it reads for each covered package, and what it
- * reports.
- */
+The `swift-imports` analyzer's runner (GR-08): the rules file it reads,
+the manifests and sources it reads for each covered package, and what it
+reports.
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -130,7 +130,7 @@ async function check(
   over: { stack?: StackConfig; files?: string[]; profile?: Rung } = {},
 ): Promise<{ violations: Violation[]; log: string[] }> {
   const made = world(given);
-  const analyzer = swiftAnalyzers(made.seams).find(
+  const analyzer = swiftAnalyzers({ seams: made.seams }).find(
     ({ tool }) => tool === 'swift-imports',
   );
   if (analyzer === undefined) {
@@ -179,7 +179,7 @@ const APP: World = {
 
 describe('the swift-imports analyzer', () => {
   it('is a whole-project analyzer of the toolchain, at the commit rung', () => {
-    const found = swiftAnalyzers(world(APP).seams).find(
+    const found = swiftAnalyzers({ seams: world(APP).seams }).find(
       ({ tool }) => tool === 'swift-imports',
     );
     expect([found?.provider, found?.minRung, found?.scope]).toStrictEqual([

@@ -158,9 +158,9 @@ describe('commandTarget: literal cd chains', () => {
 });
 
 /**
- * Five pathological shapes, each `repetitions` pieces long: option runs, cd
- * chains, nested substitutions, heredoc openers, and escaped quotes.
- */
+Five pathological shapes, each `repetitions` pieces long: option runs, cd
+chains, nested substitutions, heredoc openers, and escaped quotes.
+*/
 function pathological(repetitions: number): string[] {
   const many = (piece: string): string => piece.repeat(repetitions);
   const escapedQuotes = many(String.raw`\'`);

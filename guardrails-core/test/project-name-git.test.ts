@@ -1,8 +1,8 @@
 /**
- * Every worktree of one clone is one project (#236), against real git: the
- * run log's `repo` is the checkout's folder name, which differs per lane, so
- * `stats` needs a name the lanes share.
- */
+Every worktree of one clone is one project (#236), against real git: the
+run log's `repo` is the checkout's folder name, which differs per lane, so
+`stats` needs a name the lanes share.
+*/
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,9 +16,9 @@ let directory: string;
 let clone: string;
 
 /**
- * Inherited GIT_* variables are stripped: under a git hook they point at the
- * REAL repository, and this test's git calls would read (or write) it.
- */
+Inherited GIT_* variables are stripped: under a git hook they point at the
+REAL repository, and this test's git calls would read (or write) it.
+*/
 function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),

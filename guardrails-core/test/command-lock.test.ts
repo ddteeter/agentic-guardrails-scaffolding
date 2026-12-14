@@ -223,10 +223,10 @@ interface Call {
 }
 
 /**
- * A machine with `lockf`. The lock is free or busy; the locked run either
- * times out (exit 75 and the shim never ran) or runs, as the shim does:
- * it marks the start, writes the holder file, and exits `commandCode`.
- */
+A machine with `lockf`. The lock is free or busy; the locked run either
+times out (exit 75 and the shim never ran) or runs, as the shim does:
+it marks the start, writes the holder file, and exits `commandCode`.
+*/
 function machine(state: {
   hasLocker?: boolean;
   busy?: boolean;
@@ -1048,9 +1048,9 @@ describe('lockCommand', () => {
 });
 
 /**
- * A free-lock machine where the first call `isPending` matches never settles,
- * so a test can stop the run there. `onReach` sees that call's args.
- */
+A free-lock machine where the first call `isPending` matches never settles,
+so a test can stop the run there. `onReach` sees that call's args.
+*/
 function pendingAt(
   isPending: (command: string, args: string[]) => boolean,
   onReach: (args: string[]) => void = ignore,

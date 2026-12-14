@@ -1,8 +1,8 @@
 /**
- * `swift-settings` and `spm-lock` (GR-08): what each makes of the manifest
- * recorded from `swift package dump-package`, and of the `Package.resolved`
- * recorded from `swift package resolve`.
- */
+`swift-settings` and `spm-lock` (GR-08): what each makes of the manifest
+recorded from `swift package dump-package`, and of the `Package.resolved`
+recorded from `swift package resolve`.
+*/
 
 import { describe, expect, it } from 'vitest';
 

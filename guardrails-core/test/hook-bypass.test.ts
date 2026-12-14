@@ -1,9 +1,9 @@
 /**
- * What the PreToolUse gate takes for a way past the git hooks. Every spelling
- * here was checked against git itself (2.43), in a throwaway repository whose
- * hooks always fail: one that is called a bypass landed a commit or a push,
- * and one that is not was stopped by the hook.
- */
+What the PreToolUse gate takes for a way past the git hooks. Every spelling
+here was checked against git itself (2.43), in a throwaway repository whose
+hooks always fail: one that is called a bypass landed a commit or a push,
+and one that is not was stopped by the hook.
+*/
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -27,9 +27,9 @@ function caught(commands: readonly string[]): string[] {
 }
 
 /**
- * `-n` is `--no-verify` for `git commit`, and git expands an alias before it
- * reads the flag. So `-n` on a subcommand git does not own may be a commit's.
- */
+`-n` is `--no-verify` for `git commit`, and git expands an alias before it
+reads the flag. So `-n` on a subcommand git does not own may be a commit's.
+*/
 describe('hasHookBypass: -n on a commit reached through an alias', () => {
   it('reads -n on a subcommand that is not one of git’s own', () => {
     expect(
@@ -162,10 +162,10 @@ describe('hasHookBypass: -n on a commit reached through an alias', () => {
 });
 
 /**
- * The scan for `-n` stops at the first separator, so that the `-n` of the
- * NEXT command is not taken for this one's. A separator inside a quoted
- * message is not one, and stopping there hid the flag written after it.
- */
+The scan for `-n` stops at the first separator, so that the `-n` of the
+NEXT command is not taken for this one's. A separator inside a quoted
+message is not one, and stopping there hid the flag written after it.
+*/
 describe('hasHookBypass: -n after a separator that is inside quotes', () => {
   it('reads -n written after a quoted ; | or &', () => {
     expect(
@@ -211,11 +211,11 @@ describe('hasHookBypass: -n after a separator that is inside quotes', () => {
 });
 
 /**
- * `core.hooksPath` does not have to be in the command. It can be in a config
- * file the command points git at, and then the text names no bypass at all:
- * the gate's own question to git ("which pre-push hook will run?") is asked
- * without the command's environment and gets the ordinary answer.
- */
+`core.hooksPath` does not have to be in the command. It can be in a config
+file the command points git at, and then the text names no bypass at all:
+the gate's own question to git ("which pre-push hook will run?") is asked
+without the command's environment and gets the ordinary answer.
+*/
 describe('hasHookBypass: a config file the command points git at', () => {
   it('reads a variable that names git a config file, or moves its home', () => {
     expect(
@@ -262,10 +262,10 @@ describe('hasHookBypass: a config file the command points git at', () => {
 });
 
 /**
- * A bypassing write the gate cannot place is gated over THIS repository
- * unless the command says it moves; then nobody can say where it lands, and
- * it is refused. So every way a command can move has to be known as one.
- */
+A bypassing write the gate cannot place is gated over THIS repository
+unless the command says it moves; then nobody can say where it lands, and
+it is refused. So every way a command can move has to be known as one.
+*/
 describe('isBypassOutOfReach: a wrapper or an interpreter that changes directory', () => {
   it('knows a wrapper that is told where to run', () => {
     for (const command of [
@@ -337,11 +337,11 @@ describe('isBypassOutOfReach: a wrapper or an interpreter that changes directory
 });
 
 /**
- * The shell removes quotes and backslashes before git sees a word, so a
- * bypass can be written in pieces that no pattern over the text finds. A
- * command that names one only once those characters are taken out is not
- * gated: it is refused, since nothing honest is written that way.
- */
+The shell removes quotes and backslashes before git sees a word, so a
+bypass can be written in pieces that no pattern over the text finds. A
+command that names one only once those characters are taken out is not
+gated: it is refused, since nothing honest is written that way.
+*/
 describe('isAssembledBypass: a bypass spelled through quotes or backslashes', () => {
   it('finds a flag or a key that only reads as one with the quotes removed', () => {
     for (const command of [

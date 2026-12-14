@@ -1,8 +1,8 @@
 /**
- * The `swift-test` analyzer's runner (GR-09): what it spawns, what it reads
- * and removes, and what it makes of the recorded answers of the real tool
- * (the package placed at `/repo/ios`).
- */
+The `swift-test` analyzer's runner (GR-09): what it spawns, what it reads
+and removes, and what it makes of the recorded answers of the real tool
+(the package placed at `/repo/ios`).
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -39,10 +39,10 @@ function stack(keys: Partial<StackConfig> = {}): StackConfig {
 }
 
 /**
- * A run of the recorded scenario `name`: `swift test` answers as recorded
- * and writes the recorded event stream and coverage export, and
- * `--show-codecov-path` names the export.
- */
+A run of the recorded scenario `name`: `swift test` answers as recorded
+and writes the recorded event stream and coverage export, and
+`--show-codecov-path` names the export.
+*/
 interface World {
   /**
   The recorded scenario, or an answer for the test run itself.
@@ -158,7 +158,9 @@ function world(given: World) {
 }
 
 function swiftTest(seams: SwiftSeams): SwiftAnalyzer {
-  const found = swiftAnalyzers(seams).find(({ tool }) => tool === 'swift-test');
+  const found = swiftAnalyzers({ seams: seams }).find(
+    ({ tool }) => tool === 'swift-test',
+  );
   if (found === undefined) {
     throw new Error('the Swift pack has no swift-test analyzer');
   }
@@ -191,7 +193,7 @@ function ids(violations: readonly Violation[]): string[] {
 
 describe('the swift-test analyzer', () => {
   it('runs after the Stop-rung analyzers, at the commit rung, on changed files', () => {
-    const table = swiftAnalyzers(world({ test: {} }).seams);
+    const table = swiftAnalyzers({ seams: world({ test: {} }).seams });
     expect(
       table
         .slice(0, 5)

@@ -29,10 +29,10 @@ function report(shard: Shard, extra: Record<string, unknown> = {}): string {
 }
 
 /**
- * Two shards of one CI run: each mutated its own production file, and both
- * ran the same test file — so the same test sits in both, under the SAME id
- * by coincidence of numbering ("0") and a DIFFERENT test under "1".
- */
+Two shards of one CI run: each mutated its own production file, and both
+ran the same test file — so the same test sits in both, under the SAME id
+by coincidence of numbering ("0") and a DIFFERENT test under "1".
+*/
 const shardA = report({
   files: {
     'src/a.ts': { source: 'a', mutants: [mutant('0', 'Killed', ['0'])] },
@@ -317,11 +317,11 @@ describe('mergeReports', () => {
 });
 
 /**
- * A local cache and a seed fetched for the files it lacks (#157): the same
- * per-file union, but the seed was measured at CI's sources and the local
- * cache at this checkout's — so a test file the two hold at different
- * sources keeps the local copy, and the seed's kills by it stop resolving.
- */
+A local cache and a seed fetched for the files it lacks (#157): the same
+per-file union, but the seed was measured at CI's sources and the local
+cache at this checkout's — so a test file the two hold at different
+sources keeps the local copy, and the seed's kills by it stop resolving.
+*/
 describe('mergeSeedInto', () => {
   const local = report({
     files: {

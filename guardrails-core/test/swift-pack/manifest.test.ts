@@ -1,7 +1,7 @@
 /**
- * The manifest reader (GR-08), held to `swift package dump-package` as
- * recorded from the real tool, the package placed at `/repo/ios`.
- */
+The manifest reader (GR-08), held to `swift package dump-package` as
+recorded from the real tool, the package placed at `/repo/ios`.
+*/
 
 import { describe, expect, it } from 'vitest';
 

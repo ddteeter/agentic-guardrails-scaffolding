@@ -1,15 +1,15 @@
 /**
- * Parity fixtures (GR-01): a consumer repository described as data, written
- * to a temporary directory and run through the real analyzers.
- *
- * A fixture is JSON rather than files on disk for two reasons that both come
- * from this repository gating itself. The diff auditor reads `.ts` files
- * added in a commit, so a checked-in fixture holding a real suppression
- * would block the commit that adds it. And a fixture directory with its own
- * `package.json` and tool configs would need excluding by hand from this
- * repository's tsconfig, ESLint, knip and fallow, and would be copied into
- * Stryker's sandbox.
- */
+Parity fixtures (GR-01): a consumer repository described as data, written
+to a temporary directory and run through the real analyzers.
+
+A fixture is JSON rather than files on disk for two reasons that both come
+from this repository gating itself. The diff auditor reads `.ts` files
+added in a commit, so a checked-in fixture holding a real suppression
+would block the commit that adds it. And a fixture directory with its own
+`package.json` and tool configs would need excluding by hand from this
+repository's tsconfig, ESLint, knip and fallow, and would be copied into
+Stryker's sandbox.
+*/
 
 import { execFileSync } from 'node:child_process';
 import {
@@ -29,10 +29,10 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_DIRECTORY = path.resolve(here, '..', 'fixtures', 'parity');
 /**
- * The structural fixer's eval fixtures (#287): the same format, a common base
- * of their own, and a live guard (`drift/structural-fixtures.test.ts`) rather
- * than goldens.
- */
+The structural fixer's eval fixtures (#287): the same format, a common base
+of their own, and a live guard (`drift/structural-fixtures.test.ts`) rather
+than goldens.
+*/
 export const STRUCTURAL_FIXTURE_DIRECTORY = path.resolve(
   here,
   '..',
@@ -43,18 +43,18 @@ export const GOLDEN_DIRECTORY = path.join(here, 'goldens');
 const REPO_ROOT = path.resolve(here, '..', '..', '..');
 
 /**
- * The files every fixture in a directory starts from; a fixture's own `base`
- * is laid over it.
- */
+The files every fixture in a directory starts from; a fixture's own `base`
+is laid over it.
+*/
 const COMMON_BASE = '_base';
 
 export interface ParityFixture {
   description: string;
   /**
-   * `link` (the default) symlinks this repository's `node_modules`, so the
-   * real analyzers resolve. `none` leaves the fixture's own files alone: the
-   * `npm-peers` fixture ships a hand-built tree.
-   */
+  `link` (the default) symlinks this repository's `node_modules`, so the
+  real analyzers resolve. `none` leaves the fixture's own files alone: the
+  `npm-peers` fixture ships a hand-built tree.
+  */
   nodeModules?: 'link' | 'none';
   /**
   Committed on `main`. A `null` drops a file the common base provides.
@@ -95,10 +95,10 @@ export function loadFixture(
 }
 
 /**
- * The environment every git call in a fixture runs with. `GIT_*` is dropped:
- * git exports GIT_DIR and GIT_INDEX_FILE into hook processes, this suite runs
- * under the pre-push hook, and those variables override `cwd` (#223).
- */
+The environment every git call in a fixture runs with. `GIT_*` is dropped:
+git exports GIT_DIR and GIT_INDEX_FILE into hook processes, this suite runs
+under the pre-push hook, and those variables override `cwd` (#223).
+*/
 export function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
@@ -138,11 +138,11 @@ function writeFiles(
 }
 
 /**
- * Write `fixture` as a git repository and return its root: the base files
- * committed on `main`, then the change staged on `work`. One staged change
- * serves every rung: the commit rung reads the index, and the push and ci
- * rungs diff the working tree against the merge-base.
- */
+Write `fixture` as a git repository and return its root: the base files
+committed on `main`, then the change staged on `work`. One staged change
+serves every rung: the commit rung reads the index, and the push and ci
+rungs diff the working tree against the merge-base.
+*/
 export function materialise(fixture: ParityFixture): string {
   // realpath: on macOS the temporary directory is a symlink, and the tools
   // report the resolved path.

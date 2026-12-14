@@ -24,10 +24,10 @@ import {
 } from '../src/stryker-progress-plugin.js';
 
 /**
- * A `process` stand-in for signal listeners. `emit` calls a COPY of the
- * listener list, as Node does -- which is what lets the first stop signal
- * still reach stryker while the absorber swaps the listeners out.
- */
+A `process` stand-in for signal listeners. `emit` calls a COPY of the
+listener list, as Node does -- which is what lets the first stop signal
+still reach stryker while the absorber swaps the listeners out.
+*/
 class FakeSignals implements SignalTarget {
   readonly #listeners = new Map<string, (() => void)[]>();
 
@@ -101,10 +101,7 @@ function isAlive(): boolean {
   return true;
 }
 
-function fake(
-  environment: Record<string, string | undefined> = LOCK_ENV,
-  overrides: Partial<ProgressIo> = {},
-): Fake {
+function fake(overrides: Partial<ProgressIo> = {}): Fake {
   let now = 1_000_000;
   const writes: Holder[] = [];
   const removed: string[] = [];
@@ -113,7 +110,7 @@ function fake(
   const signals = new FakeSignals();
   const io: ProgressIo = {
     signals,
-    environment,
+    environment: LOCK_ENV,
     now: () => now,
     pid: 4242,
     write: (filePath, content) => {
@@ -209,7 +206,7 @@ describe('ProgressReporter', () => {
     ['the repo', { ...LOCK_ENV, GUARDRAILS_LOCK_REPO: undefined }],
     ['a non-empty repo', { ...LOCK_ENV, GUARDRAILS_LOCK_REPO: '' }],
   ])('does nothing without %s', (_missing, environment) => {
-    const f = fake(environment);
+    const f = fake({ environment });
     const reporter = new ProgressReporter(f.io);
     expect(f.exitListeners()).toBe(0);
     reporter.onMutationTestingPlanReady(plans(2, 0));
@@ -316,7 +313,7 @@ describe('ProgressReporter', () => {
   });
 
   it('swallows every fs error', () => {
-    const f = fake(LOCK_ENV, { write: failing, remove: failing });
+    const f = fake({ write: failing, remove: failing });
     const reporter = new ProgressReporter(f.io);
     f.advance(10_000);
     expect(() => {
@@ -358,7 +355,8 @@ describe('ProgressReporter: the run summary (#176)', () => {
   } {
     const summaries: unknown[] = [];
     const elsewhere: string[] = [];
-    const f = fake(environment, {
+    const f = fake({
+      environment,
       write: (filePath, content) => {
         if (filePath === SUMMARY_FILE) {
           summaries.push(JSON.parse(content));
@@ -440,16 +438,14 @@ describe('ProgressReporter: the run summary (#176)', () => {
   });
 
   it('never fails the run over a summary it cannot write', () => {
-    const f = fake(
-      { ...LOCK_ENV, GUARDRAILS_RUN_SUMMARY_FILE: SUMMARY_FILE },
-      {
-        write: (filePath) => {
-          if (filePath === SUMMARY_FILE) {
-            failing();
-          }
-        },
+    const f = fake({
+      environment: { ...LOCK_ENV, GUARDRAILS_RUN_SUMMARY_FILE: SUMMARY_FILE },
+      write: (filePath) => {
+        if (filePath === SUMMARY_FILE) {
+          failing();
+        }
       },
-    );
+    });
     const reporter = new ProgressReporter(f.io);
     expect(() => {
       reporter.onMutationTestingPlanReady(plans(1, 0));
@@ -474,7 +470,8 @@ describe('ProgressReporter: what timeouts cost (#236)', () => {
     summaries: Record<string, unknown>[];
   } {
     const summaries: Record<string, unknown>[] = [];
-    const f = fake(SUMMARY_ENV, {
+    const f = fake({
+      environment: SUMMARY_ENV,
       write: (filePath, content) => {
         if (filePath === SUMMARY_FILE) {
           summaries.push(JSON.parse(content) as Record<string, unknown>);
@@ -712,14 +709,12 @@ describe('ProgressReporter: what timeouts cost (#236)', () => {
 
   it('measures nothing when the run holds no lock', () => {
     const summaries: unknown[] = [];
-    const f = fake(
-      { GUARDRAILS_RUN_SUMMARY_FILE: SUMMARY_FILE },
-      {
-        write: (_filePath, content) => {
-          summaries.push(content);
-        },
+    const f = fake({
+      environment: { GUARDRAILS_RUN_SUMMARY_FILE: SUMMARY_FILE },
+      write: (_filePath, content) => {
+        summaries.push(content);
       },
-    );
+    });
     const reporter = new ProgressReporter(f.io, { timeoutMS: 1 });
     reporter.onDryRunCompleted({ timing: { net: 1, overhead: 1 } });
     reporter.onMutationTestingPlanReady({ mutantPlans: [runPlan('1', 1)] });
@@ -737,16 +732,14 @@ describe('ProgressReporter: what the dry run and each mutant run did (#200)', ()
     summaries: Record<string, unknown>[];
   } {
     const summaries: Record<string, unknown>[] = [];
-    const f = fake(
-      { ...LOCK_ENV, GUARDRAILS_RUN_SUMMARY_FILE: SUMMARY_FILE },
-      {
-        write: (filePath, content) => {
-          if (filePath === SUMMARY_FILE) {
-            summaries.push(JSON.parse(content) as Record<string, unknown>);
-          }
-        },
+    const f = fake({
+      environment: { ...LOCK_ENV, GUARDRAILS_RUN_SUMMARY_FILE: SUMMARY_FILE },
+      write: (filePath, content) => {
+        if (filePath === SUMMARY_FILE) {
+          summaries.push(JSON.parse(content) as Record<string, unknown>);
+        }
       },
-    );
+    });
     return { reporter: new ProgressReporter(f.io), summaries };
   }
 
@@ -892,7 +885,7 @@ describe('ProgressReporter absorbs repeat stop signals for the run', () => {
   });
 
   it('installs nothing when the env asks for no holder', () => {
-    const f = fake({});
+    const f = fake({ environment: {} });
     new ProgressReporter(f.io).onMutantTested({ status: 'Killed' });
     expect(f.signals.listenerCount('SIGTERM')).toBe(0);
   });

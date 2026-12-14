@@ -170,11 +170,11 @@ describe('decideGate — the refactorer’s check line (#287, decision 11)', () 
 });
 
 /**
- * The pointer once added that a new module was the main agent's to create:
- * the fixer, locked to the manifest's files, put shared code inside one copy.
- * The refactorer's add-only grant (#287, PR 3b) lets it create the module, so
- * a spawn pointer ends at its check line.
- */
+The pointer once added that a new module was the main agent's to create:
+the fixer, locked to the manifest's files, put shared code inside one copy.
+The refactorer's add-only grant (#287, PR 3b) lets it create the module, so
+a spawn pointer ends at its check line.
+*/
 describe('decideGate — a manifest with duplication findings', () => {
   const duplicated = clones;
 
@@ -294,16 +294,16 @@ describe('decideGate — escalate', () => {
   });
 
   /**
-   * #80: the escalation used to enumerate every violation inline, so the one
-   * message the design cannot afford to be verbose in — it fires only after
-   * BOTH fixer tiers are spent, i.e. on the hardest and therefore longest
-   * manifests — was the only one that was. Observed at 17 violations dumped
-   * into the main thread in one live case.
-   *
-   * The aggregate is strictly less context and strictly more useful: the
-   * manifest it points at holds the per-violation detail the summary elides,
-   * and reading it HERE is correct, because no fixer is left to read it.
-   */
+  #80: the escalation used to enumerate every violation inline, so the one
+  message the design cannot afford to be verbose in — it fires only after
+  BOTH fixer tiers are spent, i.e. on the hardest and therefore longest
+  manifests — was the only one that was. Observed at 17 violations dumped
+  into the main thread in one live case.
+  
+  The aggregate is strictly less context and strictly more useful: the
+  manifest it points at holds the per-violation detail the summary elides,
+  and reading it HERE is correct, because no fixer is left to read it.
+  */
   it('does not enumerate the violations it is escalating', () => {
     const decision = decideGate(
       input({
@@ -343,15 +343,15 @@ describe('decideGate — escalate', () => {
   });
 
   /**
-   * The bound test above happens to push rule-ids in already-sorted order (all
-   * counts equal to 1, so the tie-break — alphabetical — coincides with the
-   * insertion order), which cannot distinguish a real frequency sort from a
-   * no-op. This case sets the counts so that the FIRST-seen rule-id ('A') has
-   * the LOWEST count: a correct descending sort must move it to the end, so
-   * this fails under a comparator that leaves the input order unchanged
-   * (whether from an emptied comparator body, a conditional collapsed to
-   * `false`, or an arithmetic flip that never satisfies "should swap").
-   */
+  The bound test above happens to push rule-ids in already-sorted order (all
+  counts equal to 1, so the tie-break — alphabetical — coincides with the
+  insertion order), which cannot distinguish a real frequency sort from a
+  no-op. This case sets the counts so that the FIRST-seen rule-id ('A') has
+  the LOWEST count: a correct descending sort must move it to the end, so
+  this fails under a comparator that leaves the input order unchanged
+  (whether from an emptied comparator body, a conditional collapsed to
+  `false`, or an arithmetic flip that never satisfies "should swap").
+  */
   it('reorders by frequency even when the first-seen rule is least frequent', () => {
     const decision = decideGate(
       input({
@@ -370,19 +370,19 @@ describe('decideGate — escalate', () => {
   });
 
   /**
-   * The tie-break half of the comparator (`byCount === 0 ? alphabetical :
-   * byCount`) is a separate mutation target from the descending-frequency
-   * half exercised above. A `ConditionalExpression` mutant that forces the
-   * ternary's CONDITION to `false` always falls through to the `byCount`
-   * branch — which is what the real condition also returns whenever counts
-   * differ, so a test with no ties cannot see it. It only shows up on a real
-   * tie: the mutant then returns `byCount`, which is `0` ("equal") for a tie,
-   * leaving the pair in insertion order instead of sorting it alphabetically.
-   * The bound test above ties every rule-id, but its insertion order is
-   * already alphabetical, so it can't distinguish the two either (see its
-   * comment). This test puts the alphabetically-LATER rule-id first so
-   * insertion order and alphabetical order disagree.
-   */
+  The tie-break half of the comparator (`byCount === 0 ? alphabetical :
+  byCount`) is a separate mutation target from the descending-frequency
+  half exercised above. A `ConditionalExpression` mutant that forces the
+  ternary's CONDITION to `false` always falls through to the `byCount`
+  branch — which is what the real condition also returns whenever counts
+  differ, so a test with no ties cannot see it. It only shows up on a real
+  tie: the mutant then returns `byCount`, which is `0` ("equal") for a tie,
+  leaving the pair in insertion order instead of sorting it alphabetically.
+  The bound test above ties every rule-id, but its insertion order is
+  already alphabetical, so it can't distinguish the two either (see its
+  comment). This test puts the alphabetically-LATER rule-id first so
+  insertion order and alphabetical order disagree.
+  */
   it('breaks a tie alphabetically rather than leaving insertion order', () => {
     const decision = decideGate(
       input({
@@ -397,22 +397,22 @@ describe('decideGate — escalate', () => {
   });
 
   /**
-   * Escalation hands the violations to the MAIN agent to edit directly. When it
-   * fires on a retry whose manifest is unchanged, the fixer from the previous
-   * attempt has not reported yet — so the agent is being told to edit files a
-   * subagent is still editing.
-   *
-   * Observed live: the main agent followed the instruction, its edit raced the
-   * fixer's, and it survived only because the stale text no longer matched.
-   * The `delegate` path already guards this case (`unchangedPointer`); this is
-   * the same signal, on the exit that lacked it.
-   *
-   * The escalation itself is NOT withheld. An unchanged digest cannot
-   * distinguish "fixer still running" from "fixer finished and achieved
-   * nothing", so waiting for a change that may never come would trade a race
-   * for a hang. The budget is spent either way; what changes is that the agent
-   * is told to let the in-flight fixer land first.
-   */
+  Escalation hands the violations to the MAIN agent to edit directly. When it
+  fires on a retry whose manifest is unchanged, the fixer from the previous
+  attempt has not reported yet — so the agent is being told to edit files a
+  subagent is still editing.
+  
+  Observed live: the main agent followed the instruction, its edit raced the
+  fixer's, and it survived only because the stale text no longer matched.
+  The `delegate` path already guards this case (`unchangedPointer`); this is
+  the same signal, on the exit that lacked it.
+  
+  The escalation itself is NOT withheld. An unchanged digest cannot
+  distinguish "fixer still running" from "fixer finished and achieved
+  nothing", so waiting for a change that may never come would trade a race
+  for a hang. The budget is spent either way; what changes is that the agent
+  is told to let the in-flight fixer land first.
+  */
   it('warns that a fixer may still be running when the manifest is unchanged', () => {
     const violations = [v({ ruleId: 'no-console', file: 'src/a.ts', line: 9 })];
     const decision = decideGate(
@@ -625,7 +625,7 @@ describe('decideGate: a retry that changed nothing', () => {
   const stuck: Violation[] = [blocked];
 
   /** Drive the loop the way a host actually does: block, then retry with the
-   *  session the previous decision produced. */
+  session the previous decision produced. */
   function retryWith(violations: Violation[]): GateDecision {
     const first = decideGate({
       violations: stuck,
@@ -694,9 +694,9 @@ describe('decideGate: a retry that changed nothing', () => {
 });
 
 /**
- * A retry whose previous block reported `previous`, and whose manifest now
- * holds `now` — the shape every regression case below is a variation of.
- */
+A retry whose previous block reported `previous`, and whose manifest now
+holds `now` — the shape every regression case below is a variation of.
+*/
 function afterFixer(
   previous: Violation[],
   now: Violation[],
@@ -721,13 +721,13 @@ function afterFixer(
 }
 
 /**
- * #81: the attempt budget spent one attempt per firing, unconditionally, so a
- * fixer that broke something walked the ladder to escalation on its own mess.
- * `lastViolationDigest` cannot see this — it answers "did anything change?" and
- * a fixer that resolves three and introduces four has certainly changed
- * something. Both escalations observed in a live adoption were this, not a
- * violation that was genuinely too hard.
- */
+#81: the attempt budget spent one attempt per firing, unconditionally, so a
+fixer that broke something walked the ladder to escalation on its own mess.
+`lastViolationDigest` cannot see this — it answers "did anything change?" and
+a fixer that resolves three and introduces four has certainly changed
+something. Both escalations observed in a live adoption were this, not a
+violation that was genuinely too hard.
+*/
 describe('decideGate: a retry whose fixer introduced new violations', () => {
   const inherited = v({ ruleId: 'a/one', file: 'src/a.ts', line: 1 });
   const collateral = v({ ruleId: 'tsc/2322', file: 'src/b.ts', line: 7 });
@@ -829,11 +829,11 @@ describe('decideGate: a retry whose fixer introduced new violations', () => {
 });
 
 /**
- * #83: `decideGate` computed the outcome, the fixer it named and the delta on
- * every firing and then threw all three away, so nothing in the loop could
- * report whether work was landing on the cheap agent. The decision carries them
- * out as one row; the CALLER persists it, so the engine stays pure.
- */
+#83: `decideGate` computed the outcome, the fixer it named and the delta on
+every firing and then threw all three away, so nothing in the loop could
+report whether work was landing on the cheap agent. The decision carries them
+out as one row; the CALLER persists it, so the engine stays pure.
+*/
 describe('decideGate: the decision log row', () => {
   it('carries the delegation and the rules behind it', () => {
     const decision = decideGate(
@@ -1140,10 +1140,10 @@ describe('decideGate — clone-reshaped goes to the main agent (#287)', () => {
 });
 
 /**
- * #287: a pointer that orders a spawn hands the main agent the one command
- * line the fixer may run, so it can pass it on. A pointer that says to wait,
- * or that gives the work to the main agent, has no fixer to hand it to.
- */
+#287: a pointer that orders a spawn hands the main agent the one command
+line the fixer may run, so it can pass it on. A pointer that says to wait,
+or that gives the work to the main agent, has no fixer to hand it to.
+*/
 describe('decideGate — the fixer-check line rides on spawn pointers (#287)', () => {
   const inherited = v({ ruleId: 'a/one', file: 'src/a.ts', line: 1 });
   const collateral = v({ ruleId: 'tsc/2322', file: 'src/b.ts', line: 7 });
@@ -1206,9 +1206,9 @@ describe('decideGate — the fixer-check line rides on spawn pointers (#287)', (
 });
 
 /**
- * #287, step 7: at Stop a structural finding goes to the refactorer first,
- * and the other findings wait (decision 6).
- */
+#287, step 7: at Stop a structural finding goes to the refactorer first,
+and the other findings wait (decision 6).
+*/
 describe('decideGate — a structural finding is sequenced behind the refactorer (#287)', () => {
   const other = v({ ruleId: 'no-console', file: 'src/c.ts', line: 9 });
   const mixed = [...clones, other];

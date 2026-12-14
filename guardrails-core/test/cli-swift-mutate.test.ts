@@ -1,10 +1,10 @@
 /**
- * `guardrails swift-mutate --request <file>` (GR-15): the CLI's side of the
- * Swift mutation runner. The runner declares the spawn it needs and the CLI
- * supplies it; what is held here is that every command it starts is in a
- * process group of its own (so a run that is out of time is interrupted,
- * which is what stops `swift test`'s helper), and where its lines go.
- */
+`guardrails swift-mutate --request <file>` (GR-15): the CLI's side of the
+Swift mutation runner. The runner declares the spawn it needs and the CLI
+supplies it; what is held here is that every command it starts is in a
+process group of its own (so a run that is out of time is interrupted,
+which is what stops `swift test`'s helper), and where its lines go.
+*/
 
 import {
   mkdirSync,

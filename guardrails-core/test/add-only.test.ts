@@ -9,11 +9,11 @@ describe('isEveryLineKept (#287)', () => {
     ['an insertion at the end', 'a\nb\n', 'a\nb\nx\n'],
     ['a final newline added', 'a\nb', 'a\nb\n'],
     ['an empty file to anything', '', 'x'],
-    ['an empty file to a BOM', '', '﻿x\n'],
+    ['an empty file to a BOM', '', '\u{FEFF}x\n'],
     ['a line repeated below itself', 'a\nb\n', 'a\nb\na\n'],
     ['a CRLF file with CRLF lines inserted', 'a\r\nb\r\n', 'a\r\nx\r\nb\r\n'],
     ['nothing changed', 'a\nb\n', 'a\nb\n'],
-    ['a BOM kept on the first line', '﻿a\n', '﻿a\nx\n'],
+    ['a BOM kept on the first line', '\u{FEFF}a\n', '\u{FEFF}a\nx\n'],
   ])('keeps every line after %s', (_name, before, after) => {
     expect(isEveryLineKept(before, after)).toBe(true);
   });
@@ -33,10 +33,10 @@ describe('isEveryLineKept (#287)', () => {
     ['text prepended to a line', 'a\n', 'ba\n'],
     ['a line split in two', 'ab\n', 'a\nb\n'],
     ['one of two equal lines removed', 'a\na\n', 'a\n'],
-    ['a BOM added', 'a\n', '﻿a\n'],
-    ['a BOM added on a new first line', 'a\n', '﻿x\na\n'],
-    ['a BOM removed', '﻿a\n', 'a\n'],
-    ['a BOM removed above a kept line', '﻿\na\n', '\na\n'],
+    ['a BOM added', 'a\n', '\u{FEFF}a\n'],
+    ['a BOM added on a new first line', 'a\n', '\u{FEFF}x\na\n'],
+    ['a BOM removed', '\u{FEFF}a\n', 'a\n'],
+    ['a BOM removed above a kept line', '\u{FEFF}\na\n', '\na\n'],
     ['everything removed', 'a\n', ''],
   ])('does not keep every line after %s', (_name, before, after) => {
     expect(isEveryLineKept(before, after)).toBe(false);

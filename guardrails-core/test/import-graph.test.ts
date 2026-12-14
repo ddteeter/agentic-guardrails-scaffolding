@@ -1,12 +1,12 @@
 /**
- * Which in-repo files a source text imports, answered by TypeScript (#120).
- *
- * The covering-test lookup used to find imports with a regex and resolve them
- * by guessing paths. The regex matched prose (#118), and the guessing never
- * knew about tsconfig `paths`, so an alias-heavy repo got no `relatedTests` at
- * all. These tests run the consumer-shaped path: a real tsconfig in a tmp repo,
- * resolved by the real `typescript`.
- */
+Which in-repo files a source text imports, answered by TypeScript (#120).
+
+The covering-test lookup used to find imports with a regex and resolve them
+by guessing paths. The regex matched prose (#118), and the guessing never
+knew about tsconfig `paths`, so an alias-heavy repo got no `relatedTests` at
+all. These tests run the consumer-shaped path: a real tsconfig in a tmp repo,
+resolved by the real `typescript`.
+*/
 
 import {
   existsSync,
@@ -554,10 +554,10 @@ describe('createImportResolver — what the old lookup matched (PR #121 review)'
 
 describe('createImportResolver — cost', () => {
   /**
-   * The lookup asks about every test file once per violated file. Without
-   * this, a manifest naming ten files scanned and resolved the whole corpus
-   * ten times: 2.2 s against the regex's 93 ms, on this repo's 535 tests.
-   */
+  The lookup asks about every test file once per violated file. Without
+  this, a manifest naming ten files scanned and resolved the whole corpus
+  ten times: 2.2 s against the regex's 93 ms, on this repo's 535 tests.
+  */
   it('scans a file once, however often it is asked about', () => {
     const { typescript, scans } = counting();
     const imports = createImportResolver(root, () => typescript);
@@ -656,11 +656,11 @@ describe('createImportResolver — without typescript', () => {
 });
 
 /**
- * The tracer the mutation cache asks which tests a changed helper reaches
- * (#197). The resolver above may lose an import and only miss a hint; a lost
- * import there would keep a verdict nothing re-checked, so the tracer answers
- * `undefined` wherever the resolver answers less.
- */
+The tracer the mutation cache asks which tests a changed helper reaches
+(#197). The resolver above may lose an import and only miss a hint; a lost
+import there would keep a verdict nothing re-checked, so the tracer answers
+`undefined` wherever the resolver answers less.
+*/
 function traced(
   text: string,
   runtimeModules: readonly string[] = [],

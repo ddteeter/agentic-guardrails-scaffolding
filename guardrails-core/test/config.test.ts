@@ -390,17 +390,17 @@ describe('analyzers', () => {
 });
 
 /**
- * The object form of an `analyzers` entry, which carries a cadence rung
- * alongside the mode (#61).
- *
- * The string and boolean forms stay exactly as they were: an adopter who never
- * heard of this keeps the config they wrote, and gets the rungs the built-in
- * table declares.
- */
+The object form of an `analyzers` entry, which carries a cadence rung
+alongside the mode (#61).
+
+The string and boolean forms stay exactly as they were: an adopter who never
+heard of this keeps the config they wrote, and gets the rungs the built-in
+table declares.
+*/
 /**
- * `loadConfig` over a throwaway repo whose config declares just this
- * `analyzers` block.
- */
+`loadConfig` over a throwaway repo whose config declares just this
+`analyzers` block.
+*/
 function configured(analyzers: unknown): ReturnType<typeof loadConfig> {
   const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-config-'));
   writeFileSync(

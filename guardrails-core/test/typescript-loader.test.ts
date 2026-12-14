@@ -1,7 +1,7 @@
 /**
- * The consumer's own `typescript`, loaded for parsing (#196) — the same
- * optional peer the import graph resolves with (#120).
- */
+The consumer's own `typescript`, loaded for parsing (#196) — the same
+optional peer the import graph resolves with (#120).
+*/
 
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

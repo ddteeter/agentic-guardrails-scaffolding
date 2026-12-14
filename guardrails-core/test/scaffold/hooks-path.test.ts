@@ -1,9 +1,9 @@
 /**
- * The `core.hooksPath` non-overwrite rule, tested where it is decided rather
- * than at each of the three call sites that read it (`plan.ts`, `init.ts`,
- * `cli-core.ts`'s `install-hooks`). Those have their own tests for the
- * behaviour they add; this one pins the rule itself.
- */
+The `core.hooksPath` non-overwrite rule, tested where it is decided rather
+than at each of the three call sites that read it (`plan.ts`, `init.ts`,
+`cli-core.ts`'s `install-hooks`). Those have their own tests for the
+behaviour they add; this one pins the rule itself.
+*/
 import { describe, expect, it } from 'vitest';
 
 import {

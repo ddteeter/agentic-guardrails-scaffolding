@@ -80,12 +80,12 @@ function memoryFs(initial: Record<string, string | Entry>) {
   };
 }
 
-function sidecar(config = CONFIG, version = '10.0.0', lock = LOCK): string {
+function sidecar(config = CONFIG): string {
   const fingerprint = computeFingerprint({
-    strykerVersion: version,
+    strykerVersion: '10.0.0',
     config,
     dependencies: {
-      lockfiles: [{ name: 'package-lock.json', contents: lock }],
+      lockfiles: [{ name: 'package-lock.json', contents: LOCK }],
     },
   });
   if (fingerprint === undefined) {
@@ -118,7 +118,7 @@ function mutant(status: string, killedBy: string[], line = 1): unknown {
 }
 
 /** A cache over `src/a.ts` (killed by a.test.ts, plus one survivor) and
- *  `src/b.ts` (killed by b.test.ts). */
+`src/b.ts` (killed by b.test.ts). */
 function cacheJson(): string {
   return JSON.stringify({
     schemaVersion: '1.0',
@@ -222,10 +222,10 @@ function oldCheckout(seedJson: string) {
 }
 
 /**
- * A CI seed over `src/a.ts`, `src/b.ts` and `src/c.ts`, each with one kill
- * per line in `lines`, all by `c.test.ts` unless `killer` says otherwise.
- */
-function ciSeed(lines: number[], killer = 'c.test.ts', source = 'ci'): string {
+A CI seed over `src/a.ts`, `src/b.ts` and `src/c.ts`, each with one kill
+per line in `lines`, all by `c.test.ts` unless `killer` says otherwise.
+*/
+function ciSeed(lines: number[], killer = 'c.test.ts'): string {
   const mutants = lines.map((line) => mutant('Killed', ['0'], line));
   return JSON.stringify({
     schemaVersion: '1.0',
@@ -235,7 +235,7 @@ function ciSeed(lines: number[], killer = 'c.test.ts', source = 'ci'): string {
         { language: 'typescript', source: file, mutants },
       ]),
     ),
-    testFiles: { [killer]: { source, tests: [{ id: '0', name: 'c' }] } },
+    testFiles: { [killer]: { source: 'ci', tests: [{ id: '0', name: 'c' }] } },
   });
 }
 
@@ -1036,8 +1036,8 @@ describe('prepareIncrementalCache says what it did (#176)', () => {
 });
 
 /**
- * An `importersOf` seam answering `answer`, recording what it was asked.
- */
+An `importersOf` seam answering `answer`, recording what it was asked.
+*/
 function importersSeam(
   answer: Record<string, string[]> | Error | { untraced: string },
 ): {

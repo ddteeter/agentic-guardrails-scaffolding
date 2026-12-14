@@ -8,8 +8,8 @@ The repo every fixture below is installed inside.
 const REPO = '/repo';
 
 /** A node physically installed in this repo's `node_modules`. `--long` supplies
- *  this `path`, and it is what separates this repo's graph from a linked
- *  dependency's. */
+this `path`, and it is what separates this repo's graph from a linked
+dependency's. */
 function inRepo(
   name: string,
   node: Record<string, unknown>,

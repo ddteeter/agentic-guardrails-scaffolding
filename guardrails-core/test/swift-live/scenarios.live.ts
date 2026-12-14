@@ -1,15 +1,15 @@
 /**
- * The live Swift guard (`npm run test:swift-live`; the Swift pack design,
- * Owner decisions 18).
- *
- * Runs every scenario in `swift-tools/scenarios.ts` through the REAL tool
- * and holds what it did to the committed recording. With `SWIFT_RECORD=1` it
- * writes the recordings instead. It is a separate suite because the Ubuntu
- * CI job has no Swift toolchain, and it FAILS rather than skips on a machine
- * without the pinned Xcode and tools: a live guard that quietly passes is
- * the failure the drift rule exists for. A tool bump and the macOS CI job
- * run it (`guardrails-core/docs/releasing.md`).
- */
+The live Swift guard (`npm run test:swift-live`; the Swift pack design,
+Owner decisions 18).
+
+Runs every scenario in `swift-tools/scenarios.ts` through the REAL tool
+and holds what it did to the committed recording. With `SWIFT_RECORD=1` it
+writes the recordings instead. It is a separate suite because the Ubuntu
+CI job has no Swift toolchain, and it FAILS rather than skips on a machine
+without the pinned Xcode and tools: a live guard that quietly passes is
+the failure the drift rule exists for. A tool bump and the macOS CI job
+run it (`guardrails-core/docs/releasing.md`).
+*/
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';

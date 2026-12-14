@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { isArrayOfRecords, isRecord } from '../../src/verify/report-shape.js';
 
 /**
- * These two guards exist as their own tested module for a mutation-testing
- * reason, not only a DRY one. Inline in an adapter, the `typeof x === 'object'`
- * clause is a provably EQUIVALENT mutant — a primitive that slips through is
- * rejected by the field check on the next line anyway — so three adapters each
- * carried a sanctioned suppression for it. Extracted and called directly, the
- * same clause is observable, and the tests below kill the mutant instead of
- * exempting it. Three grants deleted, none added.
- */
+These two guards exist as their own tested module for a mutation-testing
+reason, not only a DRY one. Inline in an adapter, the `typeof x === 'object'`
+clause is a provably EQUIVALENT mutant — a primitive that slips through is
+rejected by the field check on the next line anyway — so three adapters each
+carried a sanctioned suppression for it. Extracted and called directly, the
+same clause is observable, and the tests below kill the mutant instead of
+exempting it. Three grants deleted, none added.
+*/
 describe('isRecord', () => {
   it('accepts a plain object', () => {
     expect(isRecord({ a: 1 })).toBe(true);

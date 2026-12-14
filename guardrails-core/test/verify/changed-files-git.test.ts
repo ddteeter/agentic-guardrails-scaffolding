@@ -1,11 +1,11 @@
 /**
- * The changed-file list, read from a real `git` over a throwaway repository.
- *
- * Every other suite hands `runVerify` a canned file list, so none of them can
- * see a change git reports in a shape the list's reader does not expect. Here
- * git answers for real and only the analyzers are stubbed: what reaches the
- * linter is what the gate would have checked.
- */
+The changed-file list, read from a real `git` over a throwaway repository.
+
+Every other suite hands `runVerify` a canned file list, so none of them can
+see a change git reports in a shape the list's reader does not expect. Here
+git answers for real and only the analyzers are stubbed: what reaches the
+linter is what the gate would have checked.
+*/
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

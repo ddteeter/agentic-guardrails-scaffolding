@@ -1,9 +1,9 @@
 /**
- * `guardrails-core/cli` is what every generated hook command imports, so this
- * `exports` entry is public API — the only public API in this package that no
- * source file in this repo consumes. Narrowing the map, or renaming the built
- * file, would break every adopter's hooks simultaneously with no local signal.
- */
+`guardrails-core/cli` is what every generated hook command imports, so this
+`exports` entry is public API — the only public API in this package that no
+source file in this repo consumes. Narrowing the map, or renaming the built
+file, would break every adopter's hooks simultaneously with no local signal.
+*/
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 

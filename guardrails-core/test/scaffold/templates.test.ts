@@ -1,11 +1,11 @@
 /**
- * The `desired` content map -- what `guardrails init` intends every scaffolded
- * path to contain. This is where SPEC §6.4's analyzer gating lives: `plan.ts`
- * reads only the manifest, so "written only when that analyzer is enabled and
- * no config already exists" can only be expressed by leaving the path out of
- * this map. The gating tests below are therefore the only place that property
- * is provable.
- */
+The `desired` content map -- what `guardrails init` intends every scaffolded
+path to contain. This is where SPEC §6.4's analyzer gating lives: `plan.ts`
+reads only the manifest, so "written only when that analyzer is enabled and
+no config already exists" can only be expressed by leaving the path out of
+this map. The gating tests below are therefore the only place that property
+is provable.
+*/
 import {
   existsSync,
   mkdtempSync,
@@ -55,7 +55,7 @@ function facts(over: Partial<RepoFacts> = {}): RepoFacts {
 }
 
 /** Reads one entry, failing the test (rather than throwing later) when the
- *  desired map does not carry it at all. */
+desired map does not carry it at all. */
 function contentOf(
   desired: Readonly<Record<string, string>>,
   key: string,
@@ -81,7 +81,7 @@ const KNIP_PATH = 'knip.json';
 const FALLOW_PATH = '.fallowrc.jsonc';
 
 /** `toHaveProperty` reads a dot as a nested-path separator, and every key in
- *  this map contains dots -- so membership is asserted on the key list. */
+this map contains dots -- so membership is asserted on the key list. */
 function keysOf(desired: Readonly<Record<string, string>>): string[] {
   return Object.keys(desired);
 }
@@ -355,13 +355,13 @@ describe('buildDesiredFiles — Codex', () => {
 });
 
 /**
- * The doc index above is deliberately trigger-gated ("read this when that
- * applies"), which is right for method but wrong for a prohibition: an agent
- * about to write `eslint-disable` has no reason to open a mutation-testing
- * doc, so a contract that only lives behind a trigger is a contract the agent
- * never reads. These pin the parts that must be stated unconditionally, in
- * every host's always-loaded instruction file.
- */
+The doc index above is deliberately trigger-gated ("read this when that
+applies"), which is right for method but wrong for a prohibition: an agent
+about to write `eslint-disable` has no reason to open a mutation-testing
+doc, so a contract that only lives behind a trigger is a contract the agent
+never reads. These pin the parts that must be stated unconditionally, in
+every host's always-loaded instruction file.
+*/
 const NEVER_WEAKEN_HEADING = 'Never satisfy a gate by weakening it';
 
 describe.each([
@@ -672,13 +672,13 @@ describe('buildDesiredFiles — analyzer gating (spec §6.4 SEED-ONCE)', () => {
   });
 
   /**
-   * `guardrails.config.json` is SEED-ONCE, so on a re-run `--analyzers` cannot
-   * change the policy -- but it was still driving what got seeded FROM that
-   * policy. `--analyzers=stryker=required` on an already-configured repo left
-   * every unnamed analyzer at `auto`, so dependency-cruiser looked asked-for
-   * and got a config seeded, while the real config said `off`. Orphans are
-   * never removed, so that file stays forever, for a tool that never runs.
-   */
+  `guardrails.config.json` is SEED-ONCE, so on a re-run `--analyzers` cannot
+  change the policy -- but it was still driving what got seeded FROM that
+  policy. `--analyzers=stryker=required` on an already-configured repo left
+  every unnamed analyzer at `auto`, so dependency-cruiser looked asked-for
+  and got a config seeded, while the real config said `off`. Orphans are
+  never removed, so that file stays forever, for a tool that never runs.
+  */
   it('follows an existing config over the flags when deciding what to seed', () => {
     const desired = buildDesiredFiles(
       facts({

@@ -1,9 +1,9 @@
 /**
- * The Swift tool adapters, held to output recorded from the real tools
- * (`fixtures/swift-tools/`, see `swift-tools/scenarios.ts`). Each recording
- * is read with its package placed at `/repo/ios`, the shape of a consumer
- * whose Swift stack is rooted at `ios`.
- */
+The Swift tool adapters, held to output recorded from the real tools
+(`fixtures/swift-tools/`, see `swift-tools/scenarios.ts`). Each recording
+is read with its package placed at `/repo/ios`, the shape of a consumer
+whose Swift stack is rooted at `ios`.
+*/
 
 import { describe, expect, it } from 'vitest';
 

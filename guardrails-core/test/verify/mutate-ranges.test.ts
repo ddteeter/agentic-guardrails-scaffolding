@@ -784,9 +784,9 @@ describe('planRunRanges', () => {
 });
 
 /**
- * 300 lines: constants, with `big` (lines 140–161) among them, and `callee`
- * (lines 200–202), an export a deleted file called.
- */
+300 lines: constants, with `big` (lines 140–161) among them, and `callee`
+(lines 200–202), an export a deleted file called.
+*/
 function sourceWithFunctions(): string {
   const lines = Array.from(
     { length: 300 },

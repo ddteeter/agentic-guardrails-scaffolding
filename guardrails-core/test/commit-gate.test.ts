@@ -45,7 +45,7 @@ import {
 import { DUPLICATION_RULE } from '../src/violation.js';
 
 /** Fixer names for the delegation pointer; these tests are about the auditor
- *  and the sanction budget, so the routing itself is exercised elsewhere. */
+and the sanction budget, so the routing itself is exercised elsewhere. */
 const config: GateConfig = {
   maxAttempts: 3,
   recurThreshold: 3,
@@ -55,11 +55,11 @@ const config: GateConfig = {
 };
 
 /**
- * A real directory, because a blocking `runCommitGate` now writes the
- * violations manifest the commit-rung fixer is pointed at (#49) -- the same
- * side effect `runStopGate` has always had. These tests predate that and used
- * a `/repo` path that never existed on disk.
- */
+A real directory, because a blocking `runCommitGate` now writes the
+violations manifest the commit-rung fixer is pointed at (#49) -- the same
+side effect `runStopGate` has always had. These tests predate that and used
+a `/repo` path that never existed on disk.
+*/
 let root: string;
 
 beforeEach(() => {
@@ -271,9 +271,9 @@ function recordingExec(resolvable: readonly string[]): {
           : { stdout: '', stderr: 'fatal: bad revision', code: 128 },
       );
     }
-    if (args[0] === 'merge-base')
-      return Promise.resolve(execResult('BASESHA\n'));
-    return Promise.resolve(execResult(''));
+    return Promise.resolve(
+      execResult(args[0] === 'merge-base' ? 'BASESHA\n' : ''),
+    );
   };
   return { exec, calls };
 }
@@ -302,8 +302,8 @@ describe('commit gate base branch resolution', () => {
 });
 
 /**
- * Every tool this gate might spawn, recorded.
- */
+Every tool this gate might spawn, recorded.
+*/
 function spawnRecorder(): { exec: Exec; commands: string[] } {
   const commands: string[] = [];
   const exec: Exec = (command, args) => {
@@ -340,15 +340,15 @@ async function gateSpawns(
 }
 
 /**
- * The rung a gate invocation IS, which `gate --mode=push` and `--mode=ci` now
- * pass through (#61).
- *
- * Before this, `runCommitGate` hardcoded `profile: 'commit'` for all three
- * modes — they differed only in diff scope — so an analyzer a consumer moved
- * to `push` would have run at commit anyway, which is the whole thing the
- * config change is meant to prevent. The wiring is the part that regresses
- * silently: the override would parse, be forwarded, and never take effect.
- */
+The rung a gate invocation IS, which `gate --mode=push` and `--mode=ci` now
+pass through (#61).
+
+Before this, `runCommitGate` hardcoded `profile: 'commit'` for all three
+modes — they differed only in diff scope — so an analyzer a consumer moved
+to `push` would have run at commit anyway, which is the whole thing the
+config change is meant to prevent. The wiring is the part that regresses
+silently: the override would parse, be forwarded, and never take effect.
+*/
 describe('the gate rung', () => {
   it('does not run a push-rung analyzer at the commit gate', async () => {
     expect(await gateSpawns('commit')).not.toContain('stryker');
@@ -370,9 +370,11 @@ describe('the gate rung', () => {
 });
 
 /**
-An added suppression in `file`, as the branch diff the gate audits.
+An added suppression in `packages/billing/src/a.ts`, as the branch diff the
+gate audits.
 */
-function addedDisableIn(file: string): string {
+function addedBillingDisable(): string {
+  const file = 'packages/billing/src/a.ts';
   return [
     `diff --git a/${file} b/${file}`,
     `--- a/${file}`,
@@ -407,7 +409,7 @@ describe('the manifest a blocked commit gate writes, across stacks', () => {
       repoRoot: root,
       config,
       baseBranch: 'main',
-      exec: fakeExec(addedDisableIn('packages/billing/src/a.ts')),
+      exec: fakeExec(addedBillingDisable()),
       analyzers: NO_ANALYZERS,
     });
     expect(
@@ -439,7 +441,7 @@ describe('the manifest a blocked commit gate writes, across stacks', () => {
       repoRoot: root,
       config,
       baseBranch: 'main',
-      exec: fakeExec(addedDisableIn('packages/billing/src/a.ts')),
+      exec: fakeExec(addedBillingDisable()),
       analyzers: NO_ANALYZERS,
       stacks,
     });
@@ -556,9 +558,9 @@ describe('the commit gate audits Swift', () => {
 });
 
 /**
- * Inherited GIT_* variables are stripped: under a git hook they point at the
- * REAL repository, and these tests' git calls would write blobs into it.
- */
+Inherited GIT_* variables are stripped: under a git hook they point at the
+REAL repository, and these tests' git calls would write blobs into it.
+*/
 function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
@@ -591,9 +593,9 @@ const CLONE_BODY = [
 ];
 
 /**
- * What the fake `fallow dupes` prints next: a report with one eight-line group
- * across `files`, a report with no group, or output that is not a report.
- */
+What the fake `fallow dupes` prints next: a report with one eight-line group
+across `files`, a report with no group, or output that is not a report.
+*/
 interface FallowOutput {
   stdout: string;
 }
@@ -622,9 +624,9 @@ function dupesReport(files: readonly string[]): string {
 const CLONE_FILES = ['src/a.ts', 'src/b.ts'];
 
 /**
- * A real repository at `root`: one commit on `main` holding a tracked
- * `src/c.ts`, and the two clone files untracked, so they are changed files.
- */
+A real repository at `root`: one commit on `main` holding a tracked
+`src/c.ts`, and the two clone files untracked, so they are changed files.
+*/
 function seedCloneRepo(): void {
   gitIn(root, ['init', '-q', '-b', 'main']);
   gitIn(root, ['config', 'user.email', 'test@example.com']);
@@ -666,9 +668,15 @@ const REFACTORER_CONFIG: GateConfig = {
 
 async function cloneGate(
   output: FallowOutput,
-  checkout?: { repoRoot: string; environment: NodeJS.ProcessEnv },
-  lockPath?: string,
-  overrides: Partial<CommitGateOptions> = {},
+  {
+    checkout,
+    lockPath,
+    overrides = {},
+  }: {
+    checkout?: { repoRoot: string; environment: NodeJS.ProcessEnv };
+    lockPath?: string;
+    overrides?: Partial<CommitGateOptions>;
+  } = {},
 ): ReturnType<typeof runCommitGate> {
   return runCommitGate({
     repoRoot: checkout?.repoRoot ?? root,
@@ -916,12 +924,12 @@ describe('the commit gate’s clone record (#287)', () => {
         },
       };
       const output = { stdout: dupesReport(CLONE_FILES) };
-      await cloneGate(output, checkout);
+      await cloneGate(output, { checkout });
       const blob = cloneRecord(worktree)[0]?.instances[0]?.blob ?? '';
       reshapeFirstCopy(worktree);
       output.stdout = dupesReport([]);
 
-      const result = await cloneGate(output, checkout);
+      const result = await cloneGate(output, { checkout });
 
       // The blob landed in the main checkout's object store, where the
       // worktree's git reads it back.
@@ -940,7 +948,7 @@ async function structuralGate(
   output: FallowOutput,
   overrides: Partial<CommitGateOptions> = {},
 ): ReturnType<typeof runCommitGate> {
-  return cloneGate(output, undefined, undefined, overrides);
+  return cloneGate(output, { overrides });
 }
 
 function directory(): string {
@@ -952,9 +960,9 @@ function marker(): string {
 }
 
 /**
- * Block on the clone, then reshape one copy while an added suppression
- * waits: the second firing raises clone-reshaped beside one other finding.
- */
+Block on the clone, then reshape one copy while an added suppression
+waits: the second firing raises clone-reshaped beside one other finding.
+*/
 async function reshapedBesideASuppression(): ReturnType<typeof runCommitGate> {
   const output = { stdout: dupesReport(CLONE_FILES) };
   await cloneGate(output);
@@ -1116,9 +1124,9 @@ describe('the commit gate hands clone-reshaped to the main agent (#287)', () => 
 });
 
 /**
- * A hook caller at `root` whose fallow answers with `output`, writing each
- * command it runs to `calls` and what it prints on stdout to `printed`.
- */
+A hook caller at `root` whose fallow answers with `output`, writing each
+command it runs to `calls` and what it prints on stdout to `printed`.
+*/
 function hookCaller(
   output: FallowOutput,
   calls: string[],
@@ -1157,10 +1165,8 @@ function addSuppression(): void {
   );
 }
 
-function structuralLoop(
-  id = CLONE_MANIFEST_ID,
-): ReturnType<typeof loadStructuralLoop> {
-  return loadStructuralLoop(directory(), id);
+function structuralLoop(): ReturnType<typeof loadStructuralLoop> {
+  return loadStructuralLoop(directory(), CLONE_MANIFEST_ID);
 }
 
 function hasLoopFile(id: string): boolean {
@@ -1600,9 +1606,9 @@ function loopRecord(
 }
 
 /**
- * What the refactorer did under the add-only grant: created
- * `src/total.ts`, and inserted a line into the tracked `src/c.ts`.
- */
+What the refactorer did under the add-only grant: created
+`src/total.ts`, and inserted a line into the tracked `src/c.ts`.
+*/
 function addUnderTheGrant(): void {
   writeRepoFile('src/total.ts', `${CLONE_BODY.join('\n')}\n`);
   writeRepoFile('src/c.ts', 'export const c = 1;\nexport const d = 2;\n');
@@ -1822,10 +1828,10 @@ function ranTools(
 }
 
 /**
- * Every clone-evidence path still writes the run-log row #284 gave each
- * gate, saying what it checked: the hand-off and the release return through
- * arms #284 never saw (#287).
- */
+Every clone-evidence path still writes the run-log row #284 gave each
+gate, saying what it checked: the hand-off and the release return through
+arms #284 never saw (#287).
+*/
 describe('the commit gate’s run-log row on the clone-evidence paths (#287)', () => {
   let lockDirectory: string;
   let lockPath: string;
@@ -1856,11 +1862,11 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
 
   it('writes the hand-off to the main agent as a block that ran its analyzers', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
     reshapeFirstCopy();
     output.stdout = dupesReport([]);
 
-    const result = await cloneGate(output, undefined, lockPath);
+    const result = await cloneGate(output, { lockPath });
 
     expect(result.direct?.count).toBe(2);
     expect(rows()).toHaveLength(2);
@@ -1877,11 +1883,11 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
 
   it('counts the group judged and the two findings raised on the row that raises them (#296)', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
     reshapeFirstCopy();
     output.stdout = dupesReport([]);
 
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
 
     expect(cloneCounts()).toEqual([
       undefined,
@@ -1891,12 +1897,12 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
 
   it('counts the group judged and the two findings released on the row that releases them (#296)', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
     reshapeFirstCopy();
     output.stdout = dupesReport([]);
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
 
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
 
     expect(cloneCounts().at(-1)).toEqual({
       judged: 1,
@@ -1907,9 +1913,9 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
 
   it('counts a group still reported as not judged (#296)', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
 
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
 
     expect(cloneCounts()).toEqual([
       undefined,
@@ -1919,7 +1925,7 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
 
   it('leaves the counts off a run with a record but no duplication report (#296)', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
     reshapeFirstCopy();
     // Keeps the gate blocked, so the record it had is still there after.
     writeRepoFile(
@@ -1928,7 +1934,7 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
     );
     output.stdout = 'thread panicked';
 
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
 
     expect(cloneRecord()).toHaveLength(1);
     expect(rows()).toHaveLength(2);
@@ -1937,12 +1943,12 @@ describe('the commit gate’s run-log row on the clone-evidence paths (#287)', (
 
   it('writes the release as a pass that ran its analyzers', async () => {
     const output = { stdout: dupesReport(CLONE_FILES) };
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
     reshapeFirstCopy();
     output.stdout = dupesReport([]);
-    await cloneGate(output, undefined, lockPath);
+    await cloneGate(output, { lockPath });
 
-    const result = await cloneGate(output, undefined, lockPath);
+    const result = await cloneGate(output, { lockPath });
 
     expect(result.blocked).toBe(false);
     expect(rows().map((row) => row.kind === 'gate' && row.outcome)).toEqual([

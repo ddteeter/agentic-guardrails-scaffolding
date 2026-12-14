@@ -1,7 +1,7 @@
 /**
- * The packages whose versions can change a mutation verdict (#177), read from
- * a real `node_modules` layout on disk.
- */
+The packages whose versions can change a mutation verdict (#177), read from
+a real `node_modules` layout on disk.
+*/
 import {
   mkdirSync,
   mkdtempSync,
@@ -255,8 +255,8 @@ describe('verdictDependencyPins', () => {
 });
 
 /**
- * GIT_* stripped: under a hook they point at the real repository.
- */
+GIT_* stripped: under a hook they point at the real repository.
+*/
 const exec: Exec = (command, args, options) =>
   spawnExec(command, args, {
     ...options,

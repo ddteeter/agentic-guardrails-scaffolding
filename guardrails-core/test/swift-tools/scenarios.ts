@@ -1,19 +1,19 @@
 /**
- * The Swift tool runs this repository records and re-checks.
- *
- * Each scenario is a tiny package, held as strings and written to a
- * temporary directory at run time, plus the one command run in it. Strings
- * rather than checked-in `.swift` files for the reason the parity fixtures
- * are JSON: the diff auditor reads every added `.swift` file, and a fixture
- * whose point is a force cast would block the commit that adds it.
- *
- * Two suites read this list. `SWIFT_RECORD=1 npm run test:swift-live` runs
- * every scenario through the real tool and writes what it said to
- * `fixtures/swift-tools/<name>.json`; the adapters' unit tests, in the
- * default suite, read those recordings and need no toolchain. Without
- * `SWIFT_RECORD`, the live suite runs the same scenarios and holds each
- * adapter's reading of the real output to its reading of the recording.
- */
+The Swift tool runs this repository records and re-checks.
+
+Each scenario is a tiny package, held as strings and written to a
+temporary directory at run time, plus the one command run in it. Strings
+rather than checked-in `.swift` files for the reason the parity fixtures
+are JSON: the diff auditor reads every added `.swift` file, and a fixture
+whose point is a force cast would block the commit that adds it.
+
+Two suites read this list. `SWIFT_RECORD=1 npm run test:swift-live` runs
+every scenario through the real tool and writes what it said to
+`fixtures/swift-tools/<name>.json`; the adapters' unit tests, in the
+default suite, read those recordings and need no toolchain. Without
+`SWIFT_RECORD`, the live suite runs the same scenarios and holds each
+adapter's reading of the real output to its reading of the recording.
+*/
 
 export type ScenarioTool =
   | 'swift'
@@ -46,31 +46,31 @@ export interface Scenario {
   */
   files: Readonly<Record<string, string>>;
   /**
-   * `xcode` (the default) runs with the pinned Xcode as `DEVELOPER_DIR`;
-   * `no-xcode` with an empty directory in its place, the shape of a machine
-   * whose active developer directory is the Command Line Tools.
-   */
+  `xcode` (the default) runs with the pinned Xcode as `DEVELOPER_DIR`;
+  `no-xcode` with an empty directory in its place, the shape of a machine
+  whose active developer directory is the Command Line Tools.
+  */
   developerDir?: 'xcode' | 'no-xcode';
   /**
-   * The tool prints its stdout lines in an order that differs from run to
-   * run (ast-grep's `--json=stream`), so the recording holds them sorted.
-   */
+  The tool prints its stdout lines in an order that differs from run to
+  run (ast-grep's `--json=stream`), so the recording holds them sorted.
+  */
   hasUnorderedOutput?: true;
   /**
-   * The tool prints one JSON document whose object keys (and top-level
-   * list) come out in an order that differs from run to run (Periphery), so
-   * the recording holds it with keys and entries sorted.
-   */
+  The tool prints one JSON document whose object keys (and top-level
+  list) come out in an order that differs from run to run (Periphery), so
+  the recording holds it with keys and entries sorted.
+  */
   hasUnorderedJson?: true;
   /**
   Files the tool writes that the recording keeps, relative to the package.
   */
   captures?: readonly string[];
   /**
-   * Commands run first, in the same directory and in this order. What they
-   * print is not kept (a build log is hundreds of lines no adapter reads);
-   * how each exited is.
-   */
+  Commands run first, in the same directory and in this order. What they
+  print is not kept (a build log is hundreds of lines no adapter reads);
+  how each exited is.
+  */
   setup?: readonly Step[];
 }
 
@@ -158,10 +158,10 @@ rule:
 `;
 
 /**
- * One finding left standing of each severity, one suppressed in each live
- * form, one suppression that suppresses nothing, and two that look like
- * suppressions and are not.
- */
+One finding left standing of each severity, one suppressed in each live
+form, one suppression that suppresses nothing, and two that look like
+suppressions and are not.
+*/
 const PRINTING = `public func shout() {
     print("a")
     dump("b")
@@ -212,8 +212,8 @@ const TEST_ARGS = [
 ] as const;
 
 /**
- * One failure of each library, and a known issue, which is not a failure.
- */
+One failure of each library, and a known issue, which is not a failure.
+*/
 export const FAILING_TESTS = `import Testing
 import XCTest
 @testable import Demo
@@ -242,10 +242,10 @@ final class LegacyTests: XCTestCase {
 `;
 
 /**
- * Passing tests that leave code unrun: one arm of a ternary, a whole
- * function, and a target (`Idle`) no test target links. `Clock.swift` has
- * no executable code at all.
- */
+Passing tests that leave code unrun: one arm of a ternary, a whole
+function, and a target (`Idle`) no test target links. `Clock.swift` has
+no executable code at all.
+*/
 export const PARTLY_COVERED: Readonly<Record<string, string>> = {
   'Package.swift': `// swift-tools-version: 6.2
 import PackageDescription
@@ -304,12 +304,12 @@ public struct Tick {
 };
 
 /**
- * A manifest with one of everything the manifest-reading analyzers judge:
- * the strict settings on one target and their opposites on another, a local
- * dependency, a remote one under each kind of requirement, a binary target,
- * a plugin and a use of it. `dump-package` resolves nothing, so no network
- * is touched.
- */
+A manifest with one of everything the manifest-reading analyzers judge:
+the strict settings on one target and their opposites on another, a local
+dependency, a remote one under each kind of requirement, a binary target,
+a plugin and a use of it. `dump-package` resolves nothing, so no network
+is touched.
+*/
 export const RICH_MANIFEST = `// swift-tools-version: 6.2
 import PackageDescription
 
@@ -382,12 +382,12 @@ let package = Package(
 `;
 
 /**
- * `Package.resolved` as `swift package resolve` wrote it on 2026-11-26
- * (Swift 6.3.3) for a package with one dependency,
- * `.package(url: "https://github.com/pointfreeco/swift-tagged", exact:
- * "0.10.0")`. Kept as text, not as a live scenario: resolving needs the
- * network, and the live suite must not.
- */
+`Package.resolved` as `swift package resolve` wrote it on 2026-11-26
+(Swift 6.3.3) for a package with one dependency,
+`.package(url: "https://github.com/pointfreeco/swift-tagged", exact:
+"0.10.0")`. Kept as text, not as a live scenario: resolving needs the
+network, and the live suite must not.
+*/
 export const RESOLVED_FILE = `{
   "originHash" : "fd067232e74060264ef06a9da93fe7f8df78ddd03051080ef56730be4a51474e",
   "pins" : [
@@ -447,10 +447,10 @@ const INDEX_STORE_ARGS = [
 ] as const;
 
 /**
- * A two-target package and the import rules it breaks three ways: an
- * import of a sibling target it does not declare, a module its layer may
- * not use, and a test reaching inside a target that is not its own.
- */
+A two-target package and the import rules it breaks three ways: an
+import of a sibling target it does not declare, a module its layer may
+not use, and a test reaching inside a target that is not its own.
+*/
 export const LAYERED_PACKAGE: Readonly<Record<string, string>> = {
   'Package.swift': `// swift-tools-version: 6.2
 import PackageDescription
@@ -499,9 +499,9 @@ public func hidden() -> Int { shared() }
 };
 
 /**
- * One package with a known finding for each analyzer, for the live suite's
- * end-to-end run of the pack (`swift-live/pack.live.ts`).
- */
+One package with a known finding for each analyzer, for the live suite's
+end-to-end run of the pack (`swift-live/pack.live.ts`).
+*/
 export const LIVE_PACKAGE: Readonly<Record<string, string>> = {
   ...PACKAGE,
   ...AST_GREP_PROJECT,
@@ -516,12 +516,12 @@ export const LIVE_PACKAGE: Readonly<Record<string, string>> = {
 };
 
 /**
- * The SwiftLint rules `loose-rules.ts` names (the behaviour-changing-fix
- * class). `swiftlint rules <id>` exits 0 for a rule that exists and 1 for
- * one that does not, so each of these recordings is the id-existence drift
- * check `test/drift/registry.test.ts` makes for the ESLint plugins: a
- * SwiftLint release that renames one fails the live suite.
- */
+The SwiftLint rules `loose-rules.ts` names (the behaviour-changing-fix
+class). `swiftlint rules <id>` exits 0 for a rule that exists and 1 for
+one that does not, so each of these recordings is the id-existence drift
+check `test/drift/registry.test.ts` makes for the ESLint plugins: a
+SwiftLint release that renames one fails the live suite.
+*/
 export const LOOSE_SWIFTLINT_RULES = [
   'force_unwrapping',
   'force_try',
@@ -531,9 +531,9 @@ export const LOOSE_SWIFTLINT_RULES = [
 ] as const;
 
 /**
- * An app target (GR-10): an XcodeGen spec and one SwiftUI file. It builds
- * for a generic iOS device with no signing.
- */
+An app target (GR-10): an XcodeGen spec and one SwiftUI file. It builds
+for a generic iOS device with no signing.
+*/
 const APP_SPEC = `name: Demo
 options:
   bundleIdPrefix: run.example

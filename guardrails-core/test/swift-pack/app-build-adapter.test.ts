@@ -1,9 +1,9 @@
 /**
- * The app build's adapter (GR-10): where XcodeGen says it wrote the
- * project, and what `xcresulttool get build-results` says of a build, read
- * from what the real tools printed (`fixtures/swift-tools/xcodegen-*` and
- * `app-build-*`).
- */
+The app build's adapter (GR-10): where XcodeGen says it wrote the
+project, and what `xcresulttool get build-results` says of a build, read
+from what the real tools printed (`fixtures/swift-tools/xcodegen-*` and
+`app-build-*`).
+*/
 
 import { describe, expect, it } from 'vitest';
 

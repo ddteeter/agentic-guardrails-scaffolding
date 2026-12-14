@@ -46,9 +46,9 @@ interface Call {
 }
 
 /**
- * A git and sh whose every answer is `answers[<command line prefix>]`, else a
- * success with no output. An array answers in turn. Records every call.
- */
+A git and sh whose every answer is `answers[<command line prefix>]`, else a
+success with no output. An array answers in turn. Records every call.
+*/
 function fakeExec(answers: Record<string, ExecResult | ExecResult[]>): {
   exec: Exec;
   calls: Call[];
@@ -93,13 +93,13 @@ function hashOf(commands: readonly string[]): string {
   return createHash('sha256').update(JSON.stringify(commands)).digest('hex');
 }
 
-function keyFor(
-  tree: string,
-  commands: readonly string[] = COMMANDS,
-): PreflightPass {
+/**
+The pass a run of `COMMANDS` over tree `tree1` records.
+*/
+function tree1Key(): PreflightPass {
   return {
-    fingerprint: `${tree}|${packageVersion()}`,
-    commands: hashOf(commands),
+    fingerprint: `tree1|${packageVersion()}`,
+    commands: hashOf(COMMANDS),
     node: process.version,
   };
 }
@@ -131,7 +131,7 @@ function directory(): string {
 describe('preflightKey (#243, #263)', () => {
   it('keys the tree, the command list and Node', async () => {
     const { exec } = fakeExec(fingerprinted());
-    expect(await preflightKey(options(exec))).toEqual(keyFor('tree1'));
+    expect(await preflightKey(options(exec))).toEqual(tree1Key());
   });
 
   // #263: the commands build and test the working tree, so where the base
@@ -279,11 +279,11 @@ describe('runPreflight: the pass record (#243)', () => {
   it('writes the record once every command passed', async () => {
     const { exec } = fakeExec(fingerprinted());
     await runPreflight(options(exec));
-    expect(loadPreflightPass(directory())).toEqual(keyFor('tree1'));
+    expect(loadPreflightPass(directory())).toEqual(tree1Key());
   });
 
   it('skips every command when the record matches', async () => {
-    savePreflightPass(directory(), keyFor('tree1'));
+    savePreflightPass(directory(), tree1Key());
     const { exec, calls } = fakeExec(fingerprinted());
     expect(await runPreflight(options(exec))).toEqual({
       verdict: 'remembered',
@@ -309,7 +309,7 @@ describe('runPreflight: the pass record (#243)', () => {
   });
 
   it('runs the commands despite a match when not asked to remember', async () => {
-    savePreflightPass(directory(), keyFor('tree1'));
+    savePreflightPass(directory(), tree1Key());
     const { exec, calls } = fakeExec(fingerprinted());
     expect(await runPreflight(options(exec, { remember: false }))).toEqual({
       verdict: 'passed',
@@ -327,11 +327,11 @@ describe('runPreflight: the pass record (#243)', () => {
       { fingerprint: `tree1|base1|${packageVersion()}` },
     ],
   ])('re-runs the commands for a record of %s', async (_label, over) => {
-    savePreflightPass(directory(), { ...keyFor('tree1'), ...over });
+    savePreflightPass(directory(), { ...tree1Key(), ...over });
     const { exec, calls } = fakeExec(fingerprinted());
     expect(await runPreflight(options(exec))).toEqual({ verdict: 'passed' });
     expect(shLines(calls)).toHaveLength(2);
-    expect(loadPreflightPass(directory())).toEqual(keyFor('tree1'));
+    expect(loadPreflightPass(directory())).toEqual(tree1Key());
   });
 
   it('writes nothing when the tree changed while the commands ran', async () => {

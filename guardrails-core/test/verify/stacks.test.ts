@@ -1,12 +1,12 @@
 /**
- * `runVerify` across stacks (GR-02, GR-03): which analyzers a change set
- * selects, in which order, on which files, and how each pack is asked the
- * questions that used to be answered for TypeScript alone.
- *
- * Every pack here is a recording stand-in injected through
- * `VerifyOptions.packs`, so nothing depends on a real tool. The goldens
- * (`parity.test.ts`) are what hold the real TypeScript pack still.
- */
+`runVerify` across stacks (GR-02, GR-03): which analyzers a change set
+selects, in which order, on which files, and how each pack is asked the
+questions that used to be answered for TypeScript alone.
+
+Every pack here is a recording stand-in injected through
+`VerifyOptions.packs`, so nothing depends on a real tool. The goldens
+(`parity.test.ts`) are what hold the real TypeScript pack still.
+*/
 
 import { describe, expect, it } from 'vitest';
 

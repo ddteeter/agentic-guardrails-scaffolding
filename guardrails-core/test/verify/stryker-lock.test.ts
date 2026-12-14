@@ -4,7 +4,15 @@ import path from 'node:path';
 
 import process from 'node:process';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest';
 
 import type { Exec, ExecResult } from '../../src/exec.js';
 import { LOCK_TIMEOUT_MARKER } from '../../src/ship.js';
@@ -49,10 +57,10 @@ const report = JSON.stringify({
 });
 
 /**
- * A repo whose only changed file is `src/foo.ts`, on a machine with `lockf`
- * whose lock is free or busy. Every analyzer but stryker is switched off by
- * the caller, so the calls left are git, the locker and stryker.
- */
+A repo whose only changed file is `src/foo.ts`, on a machine with `lockf`
+whose lock is free or busy. Every analyzer but stryker is switched off by
+the caller, so the calls left are git, the locker and stryker.
+*/
 function machine(lock: { busy: boolean; timesOut?: boolean }) {
   const strykerRuns: string[][] = [];
   const lockedEnvironments: (NodeJS.ProcessEnv | undefined)[] = [];
@@ -92,8 +100,13 @@ function machine(lock: { busy: boolean; timesOut?: boolean }) {
 function verify(
   exec: Exec,
   profile: Rung,
-  progress: string[] = [],
-  analyzerRungs: Readonly<Record<string, Rung>> = {},
+  {
+    progress = [],
+    analyzerRungs = {},
+  }: {
+    progress?: string[];
+    analyzerRungs?: Readonly<Record<string, Rung>>;
+  } = {},
 ) {
   return runVerify({
     ...verifyOptions(exec, profile, analyzerRungs),
@@ -202,7 +215,9 @@ describe('runStryker under the mutation lock', () => {
 
   it('defers the stop rung to commit without waiting', async () => {
     const { exec } = machine({ busy: true });
-    const { violations } = await verify(exec, 'stop', [], { stryker: 'stop' });
+    const { violations } = await verify(exec, 'stop', {
+      analyzerRungs: { stryker: 'stop' },
+    });
     const message = strykerViolations(violations)
       .map((violation) => violation.message)
       .join('\n');
@@ -232,14 +247,14 @@ describe('runStryker under the mutation lock', () => {
   it('prints the waiting line before a real wait', async () => {
     const { exec } = machine({ busy: true });
     const progress: string[] = [];
-    await verify(exec, 'push', progress);
+    await verify(exec, 'push', { progress });
     expect(progress.join('\n')).toContain('waiting for the mutation lock');
   });
 
   it('prints the lock lines to stderr, one per line, when no progress sink is given', async () => {
     const { exec } = machine({ busy: true });
     const written: string[] = [];
-    const write = vi
+    const write: MockInstance<typeof process.stderr.write> = vi
       .spyOn(process.stderr, 'write')
       .mockImplementation((chunk) => {
         written.push(String(chunk));

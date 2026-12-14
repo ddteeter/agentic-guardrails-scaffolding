@@ -45,14 +45,14 @@ const eslintJson = JSON.stringify([
 const tscOut = "src/new.ts(2,1): error TS2304: Cannot find name 'oops'.";
 
 /**
- * A stryker run that completed and found nothing — the stub every test that is
- * not about stryker wants for the `readFile` seam.
- *
- * It has to be a REPORT, not just valid JSON. `runStryker` distinguishes a
- * completed run from a crash by whether the default report path holds something
- * that parses as one, so a bare `{}` is now (correctly) "stryker wrote nothing
- * usable" — `analyzer-failed`, not clean.
- */
+A stryker run that completed and found nothing — the stub every test that is
+not about stryker wants for the `readFile` seam.
+
+It has to be a REPORT, not just valid JSON. `runStryker` distinguishes a
+completed run from a crash by whether the default report path holds something
+that parses as one, so a bare `{}` is now (correctly) "stryker wrote nothing
+usable" — `analyzer-failed`, not clean.
+*/
 const emptyStrykerReport = JSON.stringify({
   schemaVersion: '1.0',
   thresholds: { high: 80, low: 60 },
@@ -97,10 +97,10 @@ const depcruiseJson = JSON.stringify({
 });
 
 /**
- * A `fallow dupes --format json` report holding one cross-file clone. The
- * changed set the fake exec reports is `src/foo.ts` + `src/new.ts`, so this
- * group is in scope for the diff filter with `src/new.ts` as the changed side.
- */
+A `fallow dupes --format json` report holding one cross-file clone. The
+changed set the fake exec reports is `src/foo.ts` + `src/new.ts`, so this
+group is in scope for the diff filter with `src/new.ts` as the changed side.
+*/
 const fallowJson = JSON.stringify({
   kind: 'dupes',
   schema_version: 7,
@@ -818,29 +818,29 @@ describe('runStryker', () => {
 });
 
 /**
- * The project's own mutation exclusions, honoured by the commit gate.
- *
- * `--mutate` REPLACES `stryker.conf.json`'s `mutate` array rather than
- * intersecting with it — stryker's documented behaviour, and the right one for
- * a scope override. The consequence, reported from a real adoption (#56), is
- * that a file the project has deliberately excluded from mutation testing
- * still gets mutated the moment it appears in a diff, producing
- * `stryker/no-coverage` violations no test can fix and no grant can name. A
- * TanStack Start route that cannot be imported by any test at all is the
- * concrete case; any framework with virtual server entries guarantees one.
- *
- * The fix carries the project's `!` negations through onto the CLI, which
- * stryker honours when they are mixed with explicit paths. No new
- * configuration surface: the exclusion the project already declared, in the
- * one place it declares it, is the exclusion the gate applies.
- */
+The project's own mutation exclusions, honoured by the commit gate.
+
+`--mutate` REPLACES `stryker.conf.json`'s `mutate` array rather than
+intersecting with it — stryker's documented behaviour, and the right one for
+a scope override. The consequence, reported from a real adoption (#56), is
+that a file the project has deliberately excluded from mutation testing
+still gets mutated the moment it appears in a diff, producing
+`stryker/no-coverage` violations no test can fix and no grant can name. A
+TanStack Start route that cannot be imported by any test at all is the
+concrete case; any framework with virtual server entries guarantees one.
+
+The fix carries the project's `!` negations through onto the CLI, which
+stryker honours when they are mixed with explicit paths. No new
+configuration surface: the exclusion the project already declared, in the
+one place it declares it, is the exclusion the gate applies.
+*/
 /**
- * Runs the commit rung with one stryker config on disk, and hands back what
- * stryker was actually invoked with.
- *
- * `config: undefined` is "no config file at all" — the readFile seam rejects,
- * exactly as `fs.readFile` does for ENOENT.
- */
+Runs the commit rung with one stryker config on disk, and hands back what
+stryker was actually invoked with.
+
+`config: undefined` is "no config file at all" — the readFile seam rejects,
+exactly as `fs.readFile` does for ENOENT.
+*/
 async function strykerMutateArgument(
   config: string | undefined,
   changed: string,
@@ -957,63 +957,63 @@ describe('stryker honours the project’s own mutate negations', () => {
 });
 
 /**
- * The negation reader, exercised directly.
- *
- * Called as a function rather than only through `runVerify`, so each rejection
- * clause is separately observable — the same reason `report-shape.ts` exists.
- */
+The negation reader, exercised directly.
+
+Called as a function rather than only through `runVerify`, so each rejection
+clause is separately observable — the same reason `report-shape.ts` exists.
+*/
 /**
- * The negation filter that decides which changed files an incremental cache is
- * allowed to hold.
- *
- * Both failure directions cost something, so it aims to match exactly what
- * stryker matches. Under-matching would let a cache holding a file the project
- * negated survive, and stryker folds such a cache's verdicts into the report —
- * raising violations on a file no test can fix and no grant can name (#56).
- * Over-matching drops cached files the run could have reused, and a pattern
- * read as excluding EVERYTHING deletes the cache before every run (#168).
- * Every case below pins one of those two directions.
- */
+The negation filter that decides which changed files an incremental cache is
+allowed to hold.
+
+Both failure directions cost something, so it aims to match exactly what
+stryker matches. Under-matching would let a cache holding a file the project
+negated survive, and stryker folds such a cache's verdicts into the report —
+raising violations on a file no test can fix and no grant can name (#56).
+Over-matching drops cached files the run could have reused, and a pattern
+read as excluding EVERYTHING deletes the cache before every run (#168).
+Every case below pins one of those two directions.
+*/
 /**
- * Whether the run ABOUT TO START will be able to tell a stale verdict from a
- * live one.
- *
- * `hasPerTestCoverage` reads the cache and answers "could this file be
- * reused soundly". That is the wrong side of the question on its own:
- * `mutantCanBeReused` reads `testCoverage.hasCoverage`, and `testCoverage` is
- * built from THIS run's dry run, not from the cache. A repo that switches from
- * the vitest runner to `command` therefore keeps a coverage-rich cache and then
- * reuses every stored verdict unconditionally, survivors included — one bad
- * gate run, landing exactly when someone is changing test infrastructure.
- *
- * The runner is the whole discriminator, measured rather than read off
- * stryker's source: with the vitest runner the survivor is re-run whatever
- * `coverageAnalysis` says, and only `command` blanket-reuses. The live proof of
- * both ends is in `test/drift/stryker-incremental.test.ts`.
- */
+Whether the run ABOUT TO START will be able to tell a stale verdict from a
+live one.
+
+`hasPerTestCoverage` reads the cache and answers "could this file be
+reused soundly". That is the wrong side of the question on its own:
+`mutantCanBeReused` reads `testCoverage.hasCoverage`, and `testCoverage` is
+built from THIS run's dry run, not from the cache. A repo that switches from
+the vitest runner to `command` therefore keeps a coverage-rich cache and then
+reuses every stored verdict unconditionally, survivors included — one bad
+gate run, landing exactly when someone is changing test infrastructure.
+
+The runner is the whole discriminator, measured rather than read off
+stryker's source: with the vitest runner the survivor is re-run whatever
+`coverageAnalysis` says, and only `command` blanket-reuses. The live proof of
+both ends is in `test/drift/stryker-incremental.test.ts`.
+*/
 /**
- * The cadence rung an analyzer runs at, and the consumer's ability to move it.
- *
- * Reported from an adoption (#61): stryker's cost is dominated by a fixed
- * per-invocation overhead — a full dry run of the suite before a single mutant
- * is tested — so a repo that commits often pays it on every checkpoint. On the
- * reporting repo a one-file change still cost ~5 minutes, which is a floor the
- * #59 cache work cannot get under, because that makes a REPEAT run cheap rather
- * than making runs rarer.
- *
- * `push` did not exist as a rung before this: `runCommitGate` hardcoded
- * `profile: 'commit'`, and `gate --mode=push` and `--mode=ci` differed from
- * `--mode=commit` only in diff scope. So the ask was not expressible even
- * internally.
- *
- * Which rung is right is a per-repo judgement — at commit you learn sooner on a
- * smaller diff; at push you learn later but pay once — so this is a config
- * choice rather than a moved default. Nothing changes for a repo that does not
- * set it.
- */
+The cadence rung an analyzer runs at, and the consumer's ability to move it.
+
+Reported from an adoption (#61): stryker's cost is dominated by a fixed
+per-invocation overhead — a full dry run of the suite before a single mutant
+is tested — so a repo that commits often pays it on every checkpoint. On the
+reporting repo a one-file change still cost ~5 minutes, which is a floor the
+#59 cache work cannot get under, because that makes a REPEAT run cheap rather
+than making runs rarer.
+
+`push` did not exist as a rung before this: `runCommitGate` hardcoded
+`profile: 'commit'`, and `gate --mode=push` and `--mode=ci` differed from
+`--mode=commit` only in diff scope. So the ask was not expressible even
+internally.
+
+Which rung is right is a per-repo judgement — at commit you learn sooner on a
+smaller diff; at push you learn later but pay once — so this is a config
+choice rather than a moved default. Nothing changes for a repo that does not
+set it.
+*/
 /**
- * Did `runVerify` at this profile spawn stryker?
- */
+Did `runVerify` at this profile spawn stryker?
+*/
 async function didRunStrykerAt(
   profile: Rung,
   analyzerRungs?: Record<string, Rung>,
@@ -1053,10 +1053,10 @@ const survivorOn = (line: number): object => ({
 });
 
 /**
- * A branch that changed one line of a 300-line file, and added a file. The
- * report it reads back holds a survivor on the changed line and one far from
- * it, which is what stryker folds back from its cache on a ranged run.
- */
+A branch that changed one line of a 300-line file, and added a file. The
+report it reads back holds a survivor on the changed line and one far from
+it, which is what stryker folds back from its cache on a ranged run.
+*/
 async function runLineRanged(
   extra: Partial<VerifyOptions> = {},
   config = '',
@@ -1503,12 +1503,12 @@ describe('strykerMutateNegations', () => {
 });
 
 /**
- * The intersection, through `runVerify` (#69).
- *
- * `strykerMutateArgument` above already runs the commit rung with one config
- * on disk; these reuse it, and a second helper collects the violations for the
- * out-of-scope signal that replaces the block.
- */
+The intersection, through `runVerify` (#69).
+
+`strykerMutateArgument` above already runs the commit rung with one config
+on disk; these reuse it, and a second helper collects the violations for the
+out-of-scope signal that replaces the block.
+*/
 async function strykerScopeViolations(
   config: string | undefined,
   changed: string,
@@ -1577,9 +1577,11 @@ describe('stryker honours the project’s declared mutation scope', () => {
       profile: 'commit',
       resolveBin: (tool) => tool,
       readFile: (filePath: string) =>
-        path.basename(filePath).endsWith('stryker.conf.json')
-          ? Promise.resolve(JSON.stringify({ mutate: ['src/**/*.ts'] }))
-          : Promise.resolve(emptyStrykerReport),
+        Promise.resolve(
+          path.basename(filePath).endsWith('stryker.conf.json')
+            ? JSON.stringify({ mutate: ['src/**/*.ts'] })
+            : emptyStrykerReport,
+        ),
     });
     expect(calls.some((call) => call.command === 'stryker')).toBe(false);
   });
@@ -1655,28 +1657,28 @@ describe('stryker honours the project’s declared mutation scope', () => {
 });
 
 /**
- * The positive-glob reader, exercised directly.
- *
- * The other half of the same `mutate` array (#69). `strykerMutateNegations`
- * reads what the project excluded; this reads what it declared mutation
- * testing is FOR. Without it the analyzer's effective scope is "every changed
- * TypeScript file that is not explicitly negated" — the whole repo minus
- * exclusions, which is not what a reader of `stryker.conf.json` assumes.
- */
+The positive-glob reader, exercised directly.
+
+The other half of the same `mutate` array (#69). `strykerMutateNegations`
+reads what the project excluded; this reads what it declared mutation
+testing is FOR. Without it the analyzer's effective scope is "every changed
+TypeScript file that is not explicitly negated" — the whole repo minus
+exclusions, which is not what a reader of `stryker.conf.json` assumes.
+*/
 /**
- * The intersection with the project's declared mutation scope (#69).
- *
- * The mirror of `applyMutateNegations`, and its fail-safe direction is the
- * opposite one. A negation read too broadly costs a cold mutation run; a
- * POSITIVE glob read too narrowly drops a file the project declared in scope
- * from the gate entirely, which is the under-reporting this pack exists to
- * prevent. So every degradation here widens rather than narrows: no declared
- * scope means every changed file stays in.
- *
- * Matching is `path.matchesGlob` over paths resolved against `repoRoot`, which
- * is how stryker's own `FileMatcher` resolves them. `test/drift/
- * stryker-scope.test.ts` is what notices the two drifting apart.
- */
+The intersection with the project's declared mutation scope (#69).
+
+The mirror of `applyMutateNegations`, and its fail-safe direction is the
+opposite one. A negation read too broadly costs a cold mutation run; a
+POSITIVE glob read too narrowly drops a file the project declared in scope
+from the gate entirely, which is the under-reporting this pack exists to
+prevent. So every degradation here widens rather than narrows: no declared
+scope means every changed file stays in.
+
+Matching is `path.matchesGlob` over paths resolved against `repoRoot`, which
+is how stryker's own `FileMatcher` resolves them. `test/drift/
+stryker-scope.test.ts` is what notices the two drifting apart.
+*/
 describe('applyMutateScope', () => {
   it('keeps every file when the project declares no scope', () => {
     // The degradation that matters most: a repo with no stryker config, an
@@ -2894,11 +2896,11 @@ describe('analyzers that run and then fail (defect 1: exit code ignored)', () =>
 });
 
 /**
- * Verbatim eslint stderr for the single most likely first-adoption failure:
- * a repo with no flat config. The actionable sentence is on MEANINGFUL line
- * 3, behind a decorative banner and a version line -- so keeping only the
- * first line handed an unattended agent the word "Oops!" and nothing else.
- */
+Verbatim eslint stderr for the single most likely first-adoption failure:
+a repo with no flat config. The actionable sentence is on MEANINGFUL line
+3, behind a decorative banner and a version line -- so keeping only the
+first line handed an unattended agent the word "Oops!" and nothing else.
+*/
 const eslintNoConfigStderr = [
   'Oops! Something went wrong! :(',
   '',
@@ -3140,7 +3142,7 @@ describe('git exit code ignored (defect 2)', () => {
 });
 
 /** The sidecar the previous run left for `config`, with stryker 10.0.0
- *  installed and no lockfile. */
+installed and no lockfile. */
 function sidecarFor(config: string): string {
   const fingerprint = computeFingerprint({
     strykerVersion: '10.0.0',
@@ -3172,7 +3174,7 @@ describe('stryker fails open twice (defect 3)', () => {
     },
   });
   /** A cache stryker would have written for a previous run over exactly this
-   *  run's changed file: one kill traced to its test file, one survivor. */
+  run's changed file: one kill traced to its test file, one survivor. */
   const reusableCache = JSON.stringify({
     schemaVersion: '1.0',
     files: {
@@ -3212,11 +3214,11 @@ describe('stryker fails open twice (defect 3)', () => {
   });
   const VITEST_CONFIG = JSON.stringify({ testRunner: 'vitest' });
   /**
-   * A `readFile` seam over a repo whose cache the previous run left in good
-   * order: a real runner, `cache` on disk, the sidecar that run wrote, and
-   * stryker installed. Anything else reads as missing, except the report,
-   * which reads as a clean run.
-   */
+  A `readFile` seam over a repo whose cache the previous run left in good
+  order: a real runner, `cache` on disk, the sidecar that run wrote, and
+  stryker installed. Anything else reads as missing, except the report,
+  which reads as a clean run.
+  */
   function cacheRepoReader(
     cache: string,
     config: string = VITEST_CONFIG,
@@ -3688,11 +3690,11 @@ describe('stryker fails open twice (defect 3)', () => {
   });
 
   /**
-   * The changed set for the #67 / #156 loop: one production file AND `extra`
-   * — the test written to kill its survivor, or a helper beside it.
-   * `execWithStryker` alone reports production only, so the test-suite axis
-   * is never exercised by it.
-   */
+  The changed set for the #67 / #156 loop: one production file AND `extra`
+  — the test written to kill its survivor, or a helper beside it.
+  `execWithStryker` alone reports production only, so the test-suite axis
+  is never exercised by it.
+  */
   function execWithChangedTest(extra = 'guardrails-core/test/foo.test.ts'): {
     exec: Exec;
     calls: Call[];
@@ -3716,7 +3718,7 @@ describe('stryker fails open twice (defect 3)', () => {
   }
 
   /** What `runVerify` did to the cache: the statuses it wrote back per file,
-   *  or `removed` when it deleted it instead. */
+  or `removed` when it deleted it instead. */
   async function cacheOutcome(
     options: Partial<VerifyOptions> & { exec: Exec },
   ): Promise<Record<string, string[]> | 'removed'> {
@@ -3898,7 +3900,7 @@ describe('stryker fails open twice (defect 3)', () => {
   );
 
   /** `runVerify` over a config negating `negation`, with stryker reporting
-   *  mutants for `reported`; answers the progress lines it emitted. */
+  mutants for `reported`; answers the progress lines it emitted. */
   async function progressLines(
     negation: string,
     reported: string[],
@@ -4354,7 +4356,7 @@ describe('base branch resolution (the CI checkout case)', () => {
 });
 
 /** knip walking into a nested worktree: a second checkout of this repository
- *  reported as dead code in THIS one, alongside one genuine finding. */
+reported as dead code in THIS one, alongside one genuine finding. */
 const knipWithWorktreeJson = JSON.stringify({
   issues: [
     { file: '.claude/worktrees/wt/src/dead.ts', files: [{ name: 'dead' }] },
@@ -4378,8 +4380,8 @@ function worktreeAwareExec(worktreeStdout: string): Exec {
 }
 
 /** Distinguishes the two change sets: the branch diff names one file, the
- *  staged diff names a different one, so which files reach the analyzers says
- *  unambiguously which scope was used. */
+staged diff names a different one, so which files reach the analyzers says
+unambiguously which scope was used. */
 function scopeExec(): { exec: Exec; calls: Call[] } {
   return fakeExec({
     'git diff --name-only --diff-filter=ACMR main': {
@@ -4591,7 +4593,7 @@ describe('changed-file scope', () => {
 });
 
 /** The greenfield failure, in npm's own words: `npm i -D typescript` installs a
- *  major no released typescript-eslint accepts. */
+major no released typescript-eslint accepts. */
 const npmLsInvalidJson = JSON.stringify({
   dependencies: {
     typescript: {
@@ -4934,10 +4936,10 @@ describe('runVerify: the dupes analyzer', () => {
 const complexityCommand = 'fallow health --complexity --format json --quiet';
 
 /**
- * A `fallow health --complexity --format json` report. The fake exec's changed
- * set is `src/foo.ts` + `src/new.ts`, so a finding at `src/new.ts` is in scope
- * and one at `src/other.ts` is not.
- */
+A `fallow health --complexity --format json` report. The fake exec's changed
+set is `src/foo.ts` + `src/new.ts`, so a finding at `src/new.ts` is in scope
+and one at `src/other.ts` is not.
+*/
 function complexityReport(paths: string[]): string {
   return JSON.stringify({
     kind: 'health',
@@ -5188,13 +5190,13 @@ describe('runVerify: the complexity analyzer', () => {
 });
 
 /**
- * #103: the sanction-integrity check runs on every local rung, because it is
- * file reads and costs milliseconds. Before this, a count that no longer
- * matched the source passed the commit gate, passed the push gate, and failed
- * in CI over an hour later — and the commit gate cannot catch it by design, as
- * `spendBudget` measures a key's occurrences in the branch DIFF while the
- * drift is in the FILE total.
- */
+#103: the sanction-integrity check runs on every local rung, because it is
+file reads and costs milliseconds. Before this, a count that no longer
+matched the source passed the commit gate, passed the push gate, and failed
+in CI over an hour later — and the commit gate cannot catch it by design, as
+`spendBudget` measures a key's occurrences in the branch DIFF while the
+drift is in the FILE total.
+*/
 const sanctionReadSource =
   (contents: Record<string, string>) =>
   (file: string): string | undefined =>
@@ -5279,15 +5281,15 @@ describe('runVerify sanction integrity', () => {
 });
 
 /**
- * #105: a failed Stryker DRY RUN is not the same failure as a crash, a bad
- * flag, or a version mismatch, and it must not report as one.
- *
- * The distinction is the one the mutation gate exists to make. A crash is the
- * operator's to fix before the gate can run at all; a red dry run means the
- * gate ran correctly and the SUITE is the problem — frequently a flake rather
- * than a defect. Conflated, an agent cannot tell "your code got worse" from "a
- * test is unreliable".
- */
+#105: a failed Stryker DRY RUN is not the same failure as a crash, a bad
+flag, or a version mismatch, and it must not report as one.
+
+The distinction is the one the mutation gate exists to make. A crash is the
+operator's to fix before the gate can run at all; a red dry run means the
+gate ran correctly and the SUITE is the problem — frequently a flake rather
+than a defect. Conflated, an agent cannot tell "your code got worse" from "a
+test is unreliable".
+*/
 describe('stryker dry-run failure', () => {
   // Stryker's real shape: 13 config warnings, THEN the verdict. Taking the
   // head of this is why the actionable line never reached anyone.
@@ -5311,12 +5313,12 @@ describe('stryker dry-run failure', () => {
   const STRYKER_RUN =
     'stryker run --incremental --reporters json --mutate src/foo.ts,src/new.ts';
 
-  const strykerFails = (stdout: string): Record<string, ExecResult> => ({
-    [STRYKER_RUN]: { stdout, stderr: '', code: 1 },
+  const strykerFails = (): Record<string, ExecResult> => ({
+    [STRYKER_RUN]: { stdout: dryRunOutput, stderr: '', code: 1 },
   });
 
   it('reports its own violation, not the generic analyzer failure', async () => {
-    const { exec } = fakeExec(strykerFails(dryRunOutput));
+    const { exec } = fakeExec(strykerFails());
     const { violations } = await runVerify({
       repoRoot: '/repo',
       baseBranch: 'main',
@@ -5331,7 +5333,7 @@ describe('stryker dry-run failure', () => {
 
   it('names the tests that failed', async () => {
     // The one actionable fact, and the one that used to be truncated away.
-    const { exec } = fakeExec(strykerFails(dryRunOutput));
+    const { exec } = fakeExec(strykerFails());
     const { violations } = await runVerify({
       repoRoot: '/repo',
       baseBranch: 'main',
@@ -5351,7 +5353,7 @@ describe('stryker dry-run failure', () => {
   });
 
   it('does not quote the config warnings that precede the verdict', async () => {
-    const { exec } = fakeExec(strykerFails(dryRunOutput));
+    const { exec } = fakeExec(strykerFails());
     const { violations } = await runVerify({
       repoRoot: '/repo',
       baseBranch: 'main',
@@ -5366,7 +5368,7 @@ describe('stryker dry-run failure', () => {
   });
 
   it('says the suite is red rather than guessing at the config', async () => {
-    const { exec } = fakeExec(strykerFails(dryRunOutput));
+    const { exec } = fakeExec(strykerFails());
     const { violations } = await runVerify({
       repoRoot: '/repo',
       baseBranch: 'main',
@@ -5443,10 +5445,10 @@ describe('stryker dry-run failure', () => {
 });
 
 /**
- * #105, second half: when the generic failure message IS the right one, it
- * should quote the part of the output that says what went wrong — not the
- * first five lines, which for a chatty tool are its warm-up.
- */
+#105, second half: when the generic failure message IS the right one, it
+should quote the part of the output that says what went wrong — not the
+first five lines, which for a chatty tool are its warm-up.
+*/
 describe('analyzer-failed output detail', () => {
   it('quotes from the first error marker rather than the head', async () => {
     const { exec } = fakeExec({
@@ -5507,11 +5509,11 @@ describe('analyzer-failed output detail', () => {
 });
 
 /**
- * #105: the error-marker window, pinned from both sides. The marker is
- * deliberately a convention ("a line that says error or fail") rather than any
- * tool's wording, so each half gets a case and a line with neither falls back
- * to the head.
- */
+#105: the error-marker window, pinned from both sides. The marker is
+deliberately a convention ("a line that says error or fail") rather than any
+tool's wording, so each half gets a case and a line with neither falls back
+to the head.
+*/
 const knipFailure = async (stdout: string): Promise<string | undefined> => {
   const { exec } = fakeExec({
     'knip --reporter json': { stdout, stderr: '', code: 2 },
@@ -5560,9 +5562,9 @@ describe('error-marker detection', () => {
 });
 
 /**
- * #105: what the dry-run violation says about WHICH tests failed — the one
- * fact the generic message truncated away, so each shape of it is pinned.
- */
+#105: what the dry-run violation says about WHICH tests failed — the one
+fact the generic message truncated away, so each shape of it is pinned.
+*/
 const named = (count: number): string[] =>
   Array.from({ length: count }, (_unused, index) => `\ttest number ${index}`);
 

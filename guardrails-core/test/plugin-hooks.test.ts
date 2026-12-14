@@ -7,15 +7,15 @@ import { describe, expect, it } from 'vitest';
 import { CLI_PREFIX, cliCommand } from './hook-command.js';
 
 /**
- * Wiring guard for the Claude Code plugin. `guardrails-plugin/hooks/hooks.json`
- * is what a CONSUMER repo installs, so a missing event there is a guard that
- * silently does not run in the product.
- *
- * It also pins WHERE the scope-lock lives. Live Claude Code 2.1.258 did not
- * execute repo-local agent-frontmatter hooks, so scope-check is session-level
- * and self-activates only while the exact session's fix loop marker exists.
- * That makes it enforceable without confining later main-agent turns.
- */
+Wiring guard for the Claude Code plugin. `guardrails-plugin/hooks/hooks.json`
+is what a CONSUMER repo installs, so a missing event there is a guard that
+silently does not run in the product.
+
+It also pins WHERE the scope-lock lives. Live Claude Code 2.1.258 did not
+execute repo-local agent-frontmatter hooks, so scope-check is session-level
+and self-activates only while the exact session's fix loop marker exists.
+That makes it enforceable without confining later main-agent turns.
+*/
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDirectory = path.resolve(here, '../../guardrails-plugin');
 const repoDirectory = path.resolve(here, '../..');

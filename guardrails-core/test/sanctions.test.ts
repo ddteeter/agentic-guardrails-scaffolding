@@ -321,12 +321,12 @@ describe('sanctionCountDrift with path grants', () => {
 });
 
 /**
- * Placement, not just count (#79). A granted Stryker directive means one thing
- * when it is written and can mean something else after a reformat or a moved
- * statement — and the over-extension direction FAILS OPEN: an unbound
- * `restore` lets its `disable` run to end of file, and the mutation score
- * reads clean while whole functions go unmutated.
- */
+Placement, not just count (#79). A granted Stryker directive means one thing
+when it is written and can mean something else after a reformat or a moved
+statement — and the over-extension direction FAILS OPEN: an unbound
+`restore` lets its `disable` run to end of file, and the mutation score
+reads clean while whole functions go unmutated.
+*/
 const mutationKey = (file: string, text: string): SanctionedSuppression =>
   sanction(`${file}|mutation-suppress|${text}`);
 

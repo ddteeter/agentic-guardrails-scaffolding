@@ -1,9 +1,9 @@
 /**
- * The Swift mutation runner's sandbox (GR-15): where a worker's mirror of
- * the package is, how it is synced, and how a mutant is written and taken
- * back out. The commands are the ones measured by hand and then by the live
- * suite; here they are held as text against a fake spawn.
- */
+The Swift mutation runner's sandbox (GR-15): where a worker's mirror of
+the package is, how it is synced, and how a mutant is written and taken
+back out. The commands are the ones measured by hand and then by the live
+suite; here they are held as text against a fake spawn.
+*/
 
 import { describe, expect, it } from 'vitest';
 

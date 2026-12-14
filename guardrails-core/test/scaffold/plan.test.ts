@@ -23,10 +23,10 @@ const DEFAULT_DECISIONS: ScaffoldDecisions = {
 };
 
 /**
- * Every analyzer provider, so the default fixture produces no silent-skip
- * warning and each test below isolates the warning it is actually about. The
- * silent-skip tests pass their own set.
- */
+Every analyzer provider, so the default fixture produces no silent-skip
+warning and each test below isolates the warning it is actually about. The
+silent-skip tests pass their own set.
+*/
 const ALL_PROVIDERS: ReadonlySet<string> = new Set([
   'eslint',
   'typescript',
@@ -61,10 +61,10 @@ interface OneFileOptions {
 }
 
 /**
- * Builds a `PlanInput` with exactly one file and returns the single resulting
- * action, so each decision-table row reads as one row instead of twenty lines
- * of setup.
- */
+Builds a `PlanInput` with exactly one file and returns the single resulting
+action, so each decision-table row reads as one row instead of twenty lines
+of setup.
+*/
 function planOneFile(path: string, options: OneFileOptions): PlannedAction {
   const input: PlanInput = {
     facts: facts(options.manifest),
@@ -398,13 +398,13 @@ describe('planScaffold — cross-cutting properties', () => {
 });
 
 /**
- * `core.hooksPath` is the one piece of guardrails' wiring that lives in git
- * config rather than in a file, and a consumer who already has one (husky
- * sets `.husky/_`) would lose every hook they own if `--apply` repointed it.
- * The plan is where that is announced, so `--plan` says it before `--apply`
- * does it -- and `printApply` re-emits `plan.warnings`, so one warning here
- * covers both runs.
- */
+`core.hooksPath` is the one piece of guardrails' wiring that lives in git
+config rather than in a file, and a consumer who already has one (husky
+sets `.husky/_`) would lose every hook they own if `--apply` repointed it.
+The plan is where that is announced, so `--plan` says it before `--apply`
+does it -- and `printApply` re-emits `plan.warnings`, so one warning here
+covers both runs.
+*/
 function planWithHooksPath(hooksPath: string | undefined): readonly string[] {
   return planScaffold({
     facts: { ...facts(), hooksPath },
@@ -434,18 +434,18 @@ describe('plan — an existing foreign core.hooksPath', () => {
 });
 
 /**
- * The fail-quiet default, seen from a real first adoption. `init` seeds
- * `"analyzers": {}` -- every analyzer `auto` -- and `decideAnalyzer('auto',
- * false)` is run-but-never-report-missing. So in a repo that has not installed
- * eslint (the current Vite react-ts template ships oxlint instead), eslint,
- * knip, dependency-cruiser and stryker all no-op and `verify` prints
- * `clean (0 violations)`. A gate that looks green while checking almost
- * nothing is the one outcome worse than no gate, and nothing in `--plan` or
- * `--apply` said a word about it.
- *
- * `npm-peers` is deliberately never named here: its provider is `npm`, which
- * no repo declares and which the analyzer table documents as run-by-default.
- */
+The fail-quiet default, seen from a real first adoption. `init` seeds
+`"analyzers": {}` -- every analyzer `auto` -- and `decideAnalyzer('auto',
+false)` is run-but-never-report-missing. So in a repo that has not installed
+eslint (the current Vite react-ts template ships oxlint instead), eslint,
+knip, dependency-cruiser and stryker all no-op and `verify` prints
+`clean (0 violations)`. A gate that looks green while checking almost
+nothing is the one outcome worse than no gate, and nothing in `--plan` or
+`--apply` said a word about it.
+
+`npm-peers` is deliberately never named here: its provider is `npm`, which
+no repo declares and which the analyzer table documents as run-by-default.
+*/
 function planWithProviders(
   declaredProviders: ReadonlySet<string>,
   analyzers: ScaffoldDecisions['analyzers'] = {},

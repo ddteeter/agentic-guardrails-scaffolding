@@ -32,8 +32,8 @@ function line(text: string, state: SwiftLexState = SWIFT_INITIAL_STATE) {
 /**
 The `kind:text` view of one line's tokens.
 */
-function shown(text: string, state: SwiftLexState = SWIFT_INITIAL_STATE) {
-  return line(text, state).tokens.map((token) => show(token));
+function shown(text: string) {
+  return line(text, SWIFT_INITIAL_STATE).tokens.map((token) => show(token));
 }
 
 /**
@@ -478,7 +478,7 @@ describe('lexSwiftLine: block comments', () => {
   );
 
   it('starts a continuation line token at column 1, whitespace included', () => {
-    const [token] = lexSwiftLine('  x */', IN_COMMENT, 4).tokens;
+    const [token] = lexSwiftLine('  x */', IN_COMMENT, { line: 4 }).tokens;
     expect(token).toMatchObject({ line: 4, column: 1, endColumn: 7 });
   });
 });
@@ -1655,8 +1655,7 @@ describe('lexSwiftLine: positions and neighbours', () => {
     const { tokens } = lexSwiftLine(
       '/* c */ a /* d */ b',
       SWIFT_INITIAL_STATE,
-      2,
-      earlier,
+      { line: 2, previous: earlier },
     );
     expect(tokens.map((token) => token.previous)).toEqual([
       earlier,
@@ -1682,7 +1681,7 @@ describe('lexSwiftLine: positions and neighbours', () => {
   });
 
   it('numbers its tokens with the line it is told it is lexing', () => {
-    const [token] = lexSwiftLine(' a', SWIFT_INITIAL_STATE, 7).tokens;
+    const [token] = lexSwiftLine(' a', SWIFT_INITIAL_STATE, { line: 7 }).tokens;
     expect([token?.line, token?.endLine, token?.column]).toEqual([7, 7, 2]);
   });
 
@@ -1744,7 +1743,10 @@ describe('lexSwiftLine: positions and neighbours', () => {
 
   it('links the first token of a line to the token it is handed', () => {
     const [earlier] = line('x').tokens;
-    const { tokens } = lexSwiftLine('a b', SWIFT_INITIAL_STATE, 2, earlier);
+    const { tokens } = lexSwiftLine('a b', SWIFT_INITIAL_STATE, {
+      line: 2,
+      previous: earlier,
+    });
     expect(tokens.map((token) => token.previous)).toEqual([earlier, tokens[0]]);
   });
 });

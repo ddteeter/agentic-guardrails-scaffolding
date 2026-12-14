@@ -1,31 +1,31 @@
 /**
- * Drift guard for `swift-dupes`: the real jscpd, at the pinned version,
- * run by the real analyzer over Swift written here.
- *
- * Every other test of this analyzer hands the adapter a report written by
- * hand, and hands the diff auditor a marker or a file name that this
- * repository says jscpd honours. Each of those is a fact about a
- * third-party tool, measured once. This file measures them again on every
- * run of the suite, so an upgrade that changed one fails here:
- *
- * - **the detector**: a copy, a copy with its names changed, a copy behind
- *   a multi-line string that blinds the token pass, and a copy with
- *   comments put into it are each still found, with both sides named;
- * - **the marker**: every spelling the auditor's `dupes-ignore` row flags
- *   still suppresses a clone, and every spelling it leaves alone still
- *   does not. The two lists are checked against the auditor in the same
- *   test, so the row cannot say one thing and the tool another;
- * - **the config**: jscpd still reads its settings from the four places
- *   `tool-config-escape` watches and from no other that was tried.
- *
- * It needs no Swift toolchain (jscpd reads text), so unlike the live Swift
- * suite it runs wherever `npm test` does, Linux included.
- *
- * Each case is a git repository of its own in a temporary directory: the
- * analyzer asks git which files there are. git is run without this
- * process's `GIT_*` variables, which inside a hook name the real
- * repository whatever the working directory is.
- */
+Drift guard for `swift-dupes`: the real jscpd, at the pinned version,
+run by the real analyzer over Swift written here.
+
+Every other test of this analyzer hands the adapter a report written by
+hand, and hands the diff auditor a marker or a file name that this
+repository says jscpd honours. Each of those is a fact about a
+third-party tool, measured once. This file measures them again on every
+run of the suite, so an upgrade that changed one fails here:
+
+- **the detector**: a copy, a copy with its names changed, a copy behind
+  a multi-line string that blinds the token pass, and a copy with
+  comments put into it are each still found, with both sides named;
+- **the marker**: every spelling the auditor's `dupes-ignore` row flags
+  still suppresses a clone, and every spelling it leaves alone still
+  does not. The two lists are checked against the auditor in the same
+  test, so the row cannot say one thing and the tool another;
+- **the config**: jscpd still reads its settings from the four places
+  `tool-config-escape` watches and from no other that was tried.
+
+It needs no Swift toolchain (jscpd reads text), so unlike the live Swift
+suite it runs wherever `npm test` does, Linux included.
+
+Each case is a git repository of its own in a temporary directory: the
+analyzer asks git which files there are. git is run without this
+process's `GIT_*` variables, which inside a hook name the real
+repository whatever the working directory is.
+*/
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -128,9 +128,9 @@ const COPY_FILE = 'ios/Sources/Copy.swift';
 const roots: string[] = [];
 
 /**
- * A repository holding `files` (repo-relative path to text), with the
- * original function already in it.
- */
+A repository holding `files` (repo-relative path to text), with the
+original function already in it.
+*/
 function repo(files: Readonly<Record<string, string>>): string {
   const root = mkdtempSync(path.join(tmpdir(), 'guardrails-swift-dupes-'));
   roots.push(root);
@@ -143,10 +143,10 @@ function repo(files: Readonly<Record<string, string>>): string {
 }
 
 /**
- * What `swift-dupes` reports for a change to `changed` in a repository
- * holding `files`, as `file:line`. `prepare` is run in the repository once
- * git knows it, before the scan.
- */
+What `swift-dupes` reports for a change to `changed` in a repository
+holding `files`, as `file:line`. `prepare` is run in the repository once
+git knows it, before the scan.
+*/
 async function reported(
   files: Readonly<Record<string, string>>,
   changed: readonly string[] = [COPY_FILE],
@@ -156,8 +156,7 @@ async function reported(
   await exec('git', ['init', '--quiet'], { cwd: root });
   await prepare(root);
   const analyzer = swiftAnalyzers({
-    ...nodeSwiftSeams,
-    env: isolatedEnvironment,
+    seams: { ...nodeSwiftSeams, env: isolatedEnvironment },
   }).find((candidate) => candidate.tool === 'swift-dupes');
   const violations =
     (await analyzer?.run(
@@ -186,10 +185,10 @@ function copyBetween(before: string, after = ''): Record<string, string> {
 }
 
 /**
- * Every spelling of the marker that was measured to suppress the clone
- * that follows it: what stands before the copy, and what closes the region
- * after it.
- */
+Every spelling of the marker that was measured to suppress the clone
+that follows it: what stands before the copy, and what closes the region
+after it.
+*/
 const SUPPRESSING: readonly (readonly [string, string, string])[] = [
   ['a line comment', '// jscpd:ignore-start\n', '// jscpd:ignore-end\n'],
   ['no space after the slashes', '//jscpd:ignore-start\n', ''],

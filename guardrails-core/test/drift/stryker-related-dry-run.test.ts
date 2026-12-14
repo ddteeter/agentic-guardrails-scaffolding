@@ -1,32 +1,32 @@
 /**
- * #200's spike: what does stryker's `--testFiles` buy the dry run, and what
- * does it cost the verdicts?
- *
- * The push gate's dry run is already related-only: the vitest runner's
- * `related` option defaults on, and stryker hands it the files to mutate. So
- * vitest runs only the specs whose import graph reaches them -- but to find
- * those it walks EVERY spec's graph first. Naming the covering spec files
- * with `--testFiles` would skip that walk. The question is how much it saves,
- * and whether it is safe: any test filter makes stryker activate mutants at
- * runtime (in a `beforeAll`), after module-level code has already run, so a
- * STATIC mutant -- one only module-level code reaches -- may never be active
- * while its tests run, and survive though they would kill it.
- *
- * The fixture: a target with one static mutant and runtime ones; six spec
- * files, two reaching the target (one through a helper) and four that do not,
- * each of those with an import chain of its own and a marker it writes if it runs. Real
- * stryker runs it twice, without and with `--testFiles` naming the two that
- * reach it, and the guard records both answers whichever way they come out:
- *
- * - how much the dry run's overhead shrinks (printed: a measurement, not pinned);
- * - whether the static mutant falsely survives under `--testFiles`.
- *
- * It pins what stryker 10.0 does. Where an assertion pins a stryker bug, it
- * says so, so the guard failing there is the news that stryker fixed it.
- *
- * Fixture written to a temp directory at run time, and skipped under this
- * repo's own mutation pass, for the reasons `stryker-runner.test.ts` gives.
- */
+#200's spike: what does stryker's `--testFiles` buy the dry run, and what
+does it cost the verdicts?
+
+The push gate's dry run is already related-only: the vitest runner's
+`related` option defaults on, and stryker hands it the files to mutate. So
+vitest runs only the specs whose import graph reaches them -- but to find
+those it walks EVERY spec's graph first. Naming the covering spec files
+with `--testFiles` would skip that walk. The question is how much it saves,
+and whether it is safe: any test filter makes stryker activate mutants at
+runtime (in a `beforeAll`), after module-level code has already run, so a
+STATIC mutant -- one only module-level code reaches -- may never be active
+while its tests run, and survive though they would kill it.
+
+The fixture: a target with one static mutant and runtime ones; six spec
+files, two reaching the target (one through a helper) and four that do not,
+each of those with an import chain of its own and a marker it writes if it runs. Real
+stryker runs it twice, without and with `--testFiles` naming the two that
+reach it, and the guard records both answers whichever way they come out:
+
+- how much the dry run's overhead shrinks (printed: a measurement, not pinned);
+- whether the static mutant falsely survives under `--testFiles`.
+
+It pins what stryker 10.0 does. Where an assertion pins a stryker bug, it
+says so, so the guard failing there is the news that stryker fixed it.
+
+Fixture written to a temp directory at run time, and skipped under this
+repo's own mutation pass, for the reasons `stryker-runner.test.ts` gives.
+*/
 import {
   existsSync,
   mkdirSync,
@@ -64,9 +64,9 @@ const builtPlugin = path.resolve(
 );
 
 /**
- * `GREETING` is evaluated once, when the module loads: its `StringLiteral`
- * mutant is static. `isPositive`'s mutants are reached from inside a test.
- */
+`GREETING` is evaluated once, when the module loads: its `StringLiteral`
+mutant is static. `isPositive`'s mutants are reached from inside a test.
+*/
 const TARGET_SOURCE = `export const GREETING = 'hello';
 
 export function isPositive(value: number): boolean {
@@ -186,8 +186,8 @@ The specs that reach the target: what a scope planner would name.
 const COVERING_SPECS = ['target.test.ts', 'helper.test.ts'];
 
 /** Inherited GIT_* variables are stripped: under a git hook they point at the
- *  REAL repository. Nothing here runs git, but stryker's children inherit
- *  this environment. */
+REAL repository. Nothing here runs git, but stryker's children inherit
+this environment. */
 function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
@@ -243,10 +243,10 @@ interface StrykerRun {
 }
 
 /**
- * Real stryker over `directory`, with the built plugin loaded as a locked
- * gate loads it, and `extra` on its command line. Answers the plugin's run
- * summary and the report's mutants.
- */
+Real stryker over `directory`, with the built plugin loaded as a locked
+gate loads it, and `extra` on its command line. Answers the plugin's run
+summary and the report's mutants.
+*/
 async function strykerRun(
   directory: string,
   extra: readonly string[],

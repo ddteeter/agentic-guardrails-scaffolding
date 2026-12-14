@@ -1,8 +1,8 @@
 /**
- * The Swift mutation runner's report (GR-15), held against the reader that
- * consumes it: `stryker-adapter.ts` reads the mutation-testing-elements
- * schema, and the runner writes it. Needs no toolchain.
- */
+The Swift mutation runner's report (GR-15), held against the reader that
+consumes it: `stryker-adapter.ts` reads the mutation-testing-elements
+schema, and the runner writes it. Needs no toolchain.
+*/
 
 import { describe, expect, it } from 'vitest';
 

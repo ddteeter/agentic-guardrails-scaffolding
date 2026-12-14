@@ -1,8 +1,8 @@
 /**
- * What the `swift-mutate` analyzer works out before it starts the runner
- * (GR-15): the test targets that test the mutated files, the local packages
- * to mirror beside the package, and the request itself.
- */
+What the `swift-mutate` analyzer works out before it starts the runner
+(GR-15): the test targets that test the mutated files, the local packages
+to mirror beside the package, and the request itself.
+*/
 
 import { describe, expect, it } from 'vitest';
 

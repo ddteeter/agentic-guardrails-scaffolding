@@ -12,12 +12,12 @@ import {
 } from '../src/verify/index.js';
 
 /**
- * The pack shells out to tools the CONSUMER repo provides — guardrails-core
- * never imports them. `peerDependencies` is how that requirement is declared at
- * install time; the runtime `guardrails/analyzer-missing` check is what enforces
- * it. An analyzer added without its declaration would surface only as a runtime
- * failure in someone else's repo, so the two are pinned together here.
- */
+The pack shells out to tools the CONSUMER repo provides — guardrails-core
+never imports them. `peerDependencies` is how that requirement is declared at
+install time; the runtime `guardrails/analyzer-missing` check is what enforces
+it. An analyzer added without its declaration would surface only as a runtime
+failure in someone else's repo, so the two are pinned together here.
+*/
 const here = path.dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(
   readFileSync(path.resolve(here, '../package.json'), 'utf8'),
@@ -40,9 +40,9 @@ const packageProviders = ANALYZER_PROVIDERS.filter(
 );
 
 /**
- * The Swift pack's one provider that is an npm package. Its other tools
- * are installed with Homebrew and pinned by the stack.
- */
+The Swift pack's one provider that is an npm package. Its other tools
+are installed with Homebrew and pinned by the stack.
+*/
 const JSCPD = 'jscpd';
 
 describe('analyzer peer dependencies', () => {

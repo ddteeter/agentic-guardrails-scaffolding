@@ -137,9 +137,9 @@ describe('parseStrykerJson', () => {
     // everything, or nothing, fails one of the three.
     const result = parseStrykerJson(report, ['src/changed.ts']);
     expect(result).toHaveLength(2);
-    expect(
-      result.map((v) => v.line).toSorted((a, b) => (a ?? 0) - (b ?? 0)),
-    ).toEqual([12, 30]);
+    expect(result.map((v) => v.line).toSorted((a = 0, b = 0) => a - b)).toEqual(
+      [12, 30],
+    );
     expect(result.every((v) => v.file === 'src/changed.ts')).toBe(true);
   });
 
@@ -161,12 +161,12 @@ describe('parseStrykerJson', () => {
 });
 
 /**
- * Guard-rejection suite. Every case pairs the malformed entry with a VALID
- * Survived mutant in a changed file, so a guard that wrongly ACCEPTS the input
- * emits a violation and the `toEqual([])` assertion fails. Asserting `[]`
- * against malformed input alone is not enough: most guards fail open to `[]`
- * anyway, which is why these mutants survived the original suite.
- */
+Guard-rejection suite. Every case pairs the malformed entry with a VALID
+Survived mutant in a changed file, so a guard that wrongly ACCEPTS the input
+emits a violation and the `toEqual([])` assertion fails. Asserting `[]`
+against malformed input alone is not enough: most guards fail open to `[]`
+anyway, which is why these mutants survived the original suite.
+*/
 const validMutant = {
   id: 'ok',
   mutatorName: 'ConditionalExpression',
@@ -504,10 +504,10 @@ describe('unrunSurvivedMutants', () => {
 });
 
 /**
- * The message a surviving mutant carrying `replacement` renders to. Built on
- * the module's existing `reportWith` rather than a second report builder --
- * `dupes` would rightly flag a near-copy, and the two want the same thing.
- */
+The message a surviving mutant carrying `replacement` renders to. Built on
+the module's existing `reportWith` rather than a second report builder --
+`dupes` would rightly flag a near-copy, and the two want the same thing.
+*/
 function messageFor(replacement: unknown): string {
   const [violation] = parseStrykerJson(
     reportWith([{ ...validMutant, status: 'Survived', replacement }]),
@@ -518,17 +518,17 @@ function messageFor(replacement: unknown): string {
 
 describe('parseStrykerJson: what the mutation actually did', () => {
   /**
-   * The fixer that resolves a surviving mutant has Read/Edit/Write and no way
-   * to run stryker, so it writes assertions blind — reported from a real
-   * adoption (#49), where it claimed eight mutants addressed and several were
-   * still alive on the re-run.
-   *
-   * Stryker's report already says what each mutant replaced the code WITH; the
-   * adapter parsed that field and discarded it. Carrying it into the message
-   * turns "assert something about this line" into "assert the thing that
-   * distinguishes it from this value" — without giving the fixer the ability
-   * to execute anything, which would weaken the scope-lock the design rests on.
-   */
+  The fixer that resolves a surviving mutant has Read/Edit/Write and no way
+  to run stryker, so it writes assertions blind — reported from a real
+  adoption (#49), where it claimed eight mutants addressed and several were
+  still alive on the re-run.
+  
+  Stryker's report already says what each mutant replaced the code WITH; the
+  adapter parsed that field and discarded it. Carrying it into the message
+  turns "assert something about this line" into "assert the thing that
+  distinguishes it from this value" — without giving the fixer the ability
+  to execute anything, which would weaken the scope-lock the design rests on.
+  */
   it('names the replacement the mutant substituted', () => {
     const message = messageFor('false');
 
@@ -628,12 +628,12 @@ describe('parseStrykerJson: what the mutation actually did', () => {
 });
 
 /**
- * The verdict of a line-ranged run (#155). Stryker folds every cached verdict
- * back into the report it writes, in range or not (drift test 0.3), so a
- * survivor outside the planned ranges reaches the report although this run
- * never tested it. Each mutant is judged by its `location`, with stryker's own
- * inclusion rule: the whole span inside one range.
- */
+The verdict of a line-ranged run (#155). Stryker folds every cached verdict
+back into the report it writes, in range or not (drift test 0.3), so a
+survivor outside the planned ranges reaches the report although this run
+never tested it. Each mutant is judged by its `location`, with stryker's own
+inclusion rule: the whole span inside one range.
+*/
 const span = (start: number, end: number) => ({
   start: { line: start, column: 1 },
   end: { line: end, column: 4 },
@@ -689,15 +689,15 @@ describe('the verdict of a line-ranged run', () => {
 });
 
 /**
- * The test-suite half of the reuse question (#67).
- *
- * The cache's old scope rule asked only about its PRODUCTION files, so a
- * cache stayed reusable however much the suite had changed underneath it — and
- * the gate's own loop is "add the test that kills the survivor, run again",
- * where the mutate set is usually the same one file. This predicate is the
- * other axis: the cache is stale the moment a test that changed is newer than
- * it.
- */
+The test-suite half of the reuse question (#67).
+
+The cache's old scope rule asked only about its PRODUCTION files, so a
+cache stayed reusable however much the suite had changed underneath it — and
+the gate's own loop is "add the test that kills the survivor, run again",
+where the mutate set is usually the same one file. This predicate is the
+other axis: the cache is stale the moment a test that changed is newer than
+it.
+*/
 describe('haveTestsChangedSinceCache', () => {
   it('accepts a cache written after every changed test was last touched', () => {
     expect(haveTestsChangedSinceCache(2000, [1000, 1500])).toBe(false);
@@ -739,9 +739,9 @@ describe('haveTestsChangedSinceCache', () => {
 });
 
 /**
- * #105: reading the failing test names out of a dry-run failure, by
- * indentation rather than by knowing anything about the test framework.
- */
+#105: reading the failing test names out of a dry-run failure, by
+indentation rather than by knowing anything about the test framework.
+*/
 describe('strykerFailingTests', () => {
   const block = [
     'INFO ProjectReader Found 42 file(s) to be mutated.',
