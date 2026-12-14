@@ -69,6 +69,7 @@ function plan(
     lineRanges: new Map(),
     cachedTimeouts: new Set(),
     limit: 10,
+    retestAll: false,
     ...overrides,
   });
 }
@@ -144,6 +145,100 @@ describe('planRetest: which timed-out mutants are re-tested', () => {
     const picked = plan(report({ 'src/a.ts': [mutant()] }), { limit: 0 });
     expect(picked.keys.size).toBe(0);
     expect(picked.candidates).toBe(1);
+  });
+
+  it('names the candidates past the limit as unexamined (#254)', () => {
+    const picked = plan(
+      report({
+        'src/a.ts': [1, 2, 3, 4, 5].map((line) => mutant({ line })),
+      }),
+      { limit: 2 },
+    );
+    expect(picked.mutate).toEqual(['src/a.ts:1-1', 'src/a.ts:2-2']);
+    expect([...picked.unexamined]).toEqual([
+      'src/a.ts@3:3-3:10\nUpdateOperator: index--',
+      'src/a.ts@4:3-4:10\nUpdateOperator: index--',
+      'src/a.ts@5:3-5:10\nUpdateOperator: index--',
+    ]);
+  });
+
+  it('re-tests a candidate past the limit on a span it already picked', () => {
+    const picked = plan(
+      report({
+        'src/a.ts': [
+          mutant({ line: 3 }),
+          mutant({ line: 3, replacement: 'x' }),
+          mutant({ line: 4 }),
+        ],
+      }),
+      { limit: 1 },
+    );
+    expect(picked.mutate).toEqual(['src/a.ts:3-3']);
+    expect([...picked.keys]).toEqual([
+      KEY_LINE_3,
+      'src/a.ts@3:3-3:10\nUpdateOperator: x',
+    ]);
+    expect([...picked.unexamined]).toEqual([
+      'src/a.ts@4:3-4:10\nUpdateOperator: index--',
+    ]);
+  });
+
+  it('leaves every candidate unexamined when the limit is 0', () => {
+    const picked = plan(report({ 'src/a.ts': [mutant({ line: 3 })] }), {
+      limit: 0,
+    });
+    expect(picked.mutate).toEqual([]);
+    expect([...picked.unexamined]).toEqual([KEY_LINE_3]);
+  });
+
+  it('leaves none unexamined with no limit', () => {
+    const picked = plan(
+      report({ 'src/a.ts': [1, 2, 3].map((line) => mutant({ line })) }),
+      { limit: Infinity },
+    );
+    expect(picked.keys.size).toBe(3);
+    expect(picked.unexamined.size).toBe(0);
+  });
+
+  it('leaves no non-candidate unexamined', () => {
+    const picked = plan(
+      report({ 'src/a.ts': [mutant({ line: 3, killedBy: ['0'] })] }),
+      { limit: 0 },
+    );
+    expect(picked.unexamined.size).toBe(0);
+  });
+
+  it('re-tests every candidate, and a reused Timeout, under retest-all', () => {
+    const picked = plan(
+      report({
+        'src/a.ts': [1, 2, 3].map((line) => mutant({ line })),
+      }),
+      {
+        limit: 1,
+        retestAll: true,
+        cachedTimeouts: new Set(['src/a.ts@3:3-3:10\nUpdateOperator: index--']),
+      },
+    );
+    expect(picked.mutate).toEqual([
+      'src/a.ts:1-1',
+      'src/a.ts:2-2',
+      'src/a.ts:3-3',
+    ]);
+    expect(picked.candidates).toBe(3);
+    expect(picked.unexamined.size).toBe(0);
+  });
+
+  it('still leaves out a hit-limit or attributed Timeout under retest-all', () => {
+    const picked = plan(
+      report({
+        'src/a.ts': [
+          mutant({ line: 1, killedBy: ['0'] }),
+          mutant({ line: 2, statusReason: 'Hit limit reached (1001/1000)' }),
+        ],
+      }),
+      { retestAll: true },
+    );
+    expect(picked.candidates).toBe(0);
   });
 
   it('names a line once when two picked mutants share it', () => {

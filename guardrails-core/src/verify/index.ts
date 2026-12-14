@@ -2090,6 +2090,7 @@ async function runStryker(
             lineRanges,
             cachedTimeouts,
             limit,
+            retestAll: false,
           }),
           limit,
           firstReport: texts.reportText,

@@ -156,6 +156,12 @@ interface RetestScope {
   At most this many are re-tested; `0` re-tests none.
   */
   limit: number;
+  /**
+   * `--retest-all` (#254): no cap, and a Timeout the cache held counts as a
+   * candidate too, so a timeout an older version cached unexamined is
+   * measured.
+   */
+  retestAll: boolean;
 }
 
 export interface RetestPlan {
@@ -171,6 +177,11 @@ export interface RetestPlan {
   How many qualified before the cap.
   */
   candidates: number;
+  /**
+   * The candidates the cap left out, by key (#254): nobody measured them, so
+   * they count as not killed.
+   */
+  unexamined: ReadonlySet<string>;
 }
 
 function isCandidate(each: KeyedMutant, scope: RetestScope): boolean {
@@ -193,23 +204,42 @@ function byFileThenLine(left: KeyedMutant, right: KeyedMutant): number {
 }
 
 /**
+The `--mutate` entry naming a mutant's lines.
+*/
+function mutateEntry(each: KeyedMutant): string {
+  const { start, end } = each.span;
+  return `${each.file}:${String(start)}-${String(end)}`;
+}
+
+/**
  * Which of a finished run's timeouts to re-test: in scope, unattributed, not
- * hit-limit, measured this run — the first `limit` of them by file and line.
+ * hit-limit, measured this run — the first `limit` of them by file and line,
+ * and every other candidate on a span those name, since the re-test measures
+ * it anyway. The rest are `unexamined` (#254).
  */
 export function planRetest(reportJson: string, scope: RetestScope): RetestPlan {
   const inScope = new Set(scope.inScope);
+  const qualifying = scope.retestAll
+    ? { ...scope, cachedTimeouts: new Set<string>() }
+    : scope;
   const candidates = keyedMutants(parseIncrementalCache(reportJson))
-    .filter((each) => inScope.has(each.file) && isCandidate(each, scope))
+    .filter((each) => inScope.has(each.file) && isCandidate(each, qualifying))
     .toSorted(byFileThenLine);
-  const picked = candidates.slice(0, scope.limit);
-  const mutate = picked.map((each) => {
-    const { start, end } = each.span;
-    return `${each.file}:${String(start)}-${String(end)}`;
-  });
+  const limit = scope.retestAll ? candidates.length : scope.limit;
+  const spans = new Set(
+    candidates.slice(0, limit).map((each) => mutateEntry(each)),
+  );
+  const keysWhere = (isPicked: boolean) =>
+    new Set(
+      candidates
+        .filter((each) => spans.has(mutateEntry(each)) === isPicked)
+        .map((each) => each.key),
+    );
   return {
-    keys: new Set(picked.map((each) => each.key)),
-    mutate: [...new Set(mutate)],
+    keys: keysWhere(true),
+    mutate: [...spans],
     candidates: candidates.length,
+    unexamined: keysWhere(false),
   };
 }
 
