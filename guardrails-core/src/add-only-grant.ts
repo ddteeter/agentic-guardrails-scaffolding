@@ -390,7 +390,7 @@ The paths a Codex patch deletes or moves a file onto, resolved.
 */
 function entrylessPaths(request: GrantRequest): ReadonlySet<string> {
   const { input, repoRoot } = request;
-  if (input.toolName !== 'apply_patch') {
+  if (input.isPatch !== true) {
     return new Set<string>();
   }
   return new Set(
@@ -416,7 +416,7 @@ function isOnlyInsertion(request: GrantRequest, absolute: string): boolean {
     return false;
   }
   const original = readFileSync(absolute, 'utf8');
-  const isPatch = input.toolName === 'apply_patch';
+  const isPatch = input.isPatch === true;
   let text: string | undefined = original;
   for (const edit of edits) {
     if (edit.isWholeFile) {
@@ -435,7 +435,7 @@ function isOnlyInsertion(request: GrantRequest, absolute: string): boolean {
 function isPatchRemoving(request: GrantRequest, absolute: string): boolean {
   const { input, repoRoot } = request;
   return (
-    input.toolName === 'apply_patch' &&
+    input.isPatch === true &&
     parseApplyPatchRemovingPaths(input.command ?? '').some(
       (file) => path.resolve(repoRoot, file) === absolute,
     )
