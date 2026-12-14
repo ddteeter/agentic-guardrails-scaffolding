@@ -244,6 +244,7 @@ const entries: DriftEntry[] = [
       'unlisted',
       'unresolved',
       'binaries',
+      'subpaths',
     ],
     probe: knipIssueTypes,
     hint: 'knip renamed/removed an issue type — update MAPPED_ISSUE_TYPES in guardrails-core/src/verify/knip-adapter.ts',
@@ -260,6 +261,7 @@ const entries: DriftEntry[] = [
       'vitest/expect-expect',
       'sonarjs/no-trivial-assertions',
       'sonarjs/assertions-in-tests',
+      'sonarjs/no-empty-parameterized-test-dataset',
       'no-restricted-imports',
       // The behaviour-changing-fix class (BEHAVIOUR_CHANGING_FIX_RULE_NAMES).
       // loose-rules.ts matches on the bare rule name so a namespace alias still
@@ -268,6 +270,8 @@ const entries: DriftEntry[] = [
       'unicorn/no-null',
       '@typescript-eslint/no-unnecessary-condition',
       '@typescript-eslint/no-unnecessary-boolean-literal-compare',
+      '@typescript-eslint/no-unsafe-enum-assignment',
+      'sonarjs/prefer-native-jquery-alternative',
     ],
     probe: eslintRuleIds,
     hint: 'a loose rule id in guardrails-core/src/loose-rules.ts no longer exists in its plugin — reconcile after the tool upgrade',
