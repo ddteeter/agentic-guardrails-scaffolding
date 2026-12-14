@@ -172,6 +172,33 @@ export interface StackContext {
 }
 
 /**
+ * One failing test, or a test file that failed before any of its tests ran
+ * (#338).
+ */
+export interface TestFailure {
+  /**
+  The test file, repo-relative.
+  */
+  file: string;
+  /**
+  The test's titles, outermost first, `›`-joined. Absent for a file failure.
+  */
+  name?: string;
+  /**
+  The first line of what the failure said.
+  */
+  message: string;
+}
+
+/**
+What a test run said: how many test files it ran, and what failed.
+*/
+export interface TestVerdict {
+  files: number;
+  failures: TestFailure[];
+}
+
+/**
 A stack, plus what it takes to run one of its tools.
 */
 interface StackRun extends StackContext {
