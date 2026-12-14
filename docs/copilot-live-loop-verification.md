@@ -242,7 +242,39 @@ What the rows decide:
 The CLI and VS Code rows gate the release that carries `fixer-check`; the
 cloud row gates PR 2b.
 
-**Run (CLI) —** _not yet run._
+**Run (CLI) — 2026-12-13, GitHub Copilot CLI 1.0.125.** The probe was the first
+`preToolUse` entry in both `.github/hooks/guardrails.json` and
+`.claude/settings.json`. The Copilot agents were regenerated with `execute`.
+
+**The CLI ran both configs on every call.** Each call produced a Copilot-shaped
+row (`sessionId`, `toolName`, `toolArgs`) and then a Claude-shaped one
+(`session_id`, `tool_name`, `tool_input`), with Claude tool names.
+
+| Call                     | Copilot `toolName` | Claude `tool_name` | `agentId`       | `agentType`       | `parentAgentId` | `typeof toolArgs`     |
+| ------------------------ | ------------------ | ------------------ | --------------- | ----------------- | --------------- | --------------------- |
+| main read                | `view`             | `Read`             | absent          | absent            | absent          | object (`path`)       |
+| main shell (`echo main`) | `bash`             | `Bash`             | absent          | absent            | absent          | object (`command`, …) |
+| main delegation          | `task`             | `Agent`            | absent          | absent            | absent          | object                |
+| subagent read            | `view`             | `Read`             | present in both | `guardrail-fixer` | present         | object (`path`)       |
+| subagent create          | `bash`             | —                  | present         | `guardrail-fixer` | present         | object (`command`, …) |
+| subagent shell           | `bash`             | —                  | present         | `guardrail-fixer` | present         | object (`command`, …) |
+
+**Result: met.** A CLI subagent's `preToolUse` carries `agentId` and the
+fixer's `agentType`, and the shell tool's `toolName` is `bash`.
+
+Deviations:
+
+- **The subagent created the file with a shell command, not an edit tool.**
+  The capability lock denied it, as it denied `echo sub`, with "Fixer
+  capability-lock: shell and MCP tools are unavailable while a guardrail
+  fixer is active". The edit tool's payload was not seen on the CLI.
+- **No Claude-shaped row followed a denied shell call.** For the subagent's
+  two denied `bash` calls, only the Copilot-shaped row appears. The `.github`
+  hook's denial seems to stop the `.claude` hooks from running.
+- **Two sets of guardrails hooks on every call.** In a repository that wires
+  both configs, as `init` does for both hosts, the Copilot CLI runs the
+  guardrails hooks twice per call, and both copies run the PreToolUse commit
+  gate (#356).
 
 **Run (cloud) —** _not yet run._
 
@@ -288,6 +320,25 @@ Deviations:
   Under an open loop it fails open (#353).
 - **The Copilot extension version was not captured.** No `copilot`
   extension was found under `~/.vscode/extensions`.
+
+**Second VS Code run, same day.** The probe was added to
+`.github/hooks/guardrails.json` as well. It now also logged the first 160
+characters of a string input and the key names of an object input. Only the
+`.github` copy logged anything, in the Copilot format:
+
+- delegation: `task`;
+- subagent read: `view`;
+- subagent create and edit: `apply_patch`, with a string `toolArgs`.
+
+The `apply_patch` string is a patch, for example
+`*** Begin Patch\n*** Add File: /…/probe/scratch.txt\n+scratch\n*** End Patch`.
+So the string `Edit` input of the first run was almost certainly this same
+patch, mapped to Claude's tool name (#353).
+
+Every subagent row again carried `agentId`, `agentType: "guardrail-fixer"` and
+`parentAgentId`.
+
+Which config VS Code uses when a repository has both is not settled.
 
 ---
 
