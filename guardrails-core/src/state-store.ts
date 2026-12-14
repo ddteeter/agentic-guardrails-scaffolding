@@ -57,6 +57,23 @@ export function manifestPointerPath(repoRoot: string, id: string): string {
   return path.relative(repoRoot, manifestFile(stateDirectory(repoRoot), id));
 }
 
+/**
+ * The manifest's path as a pointer prints it, wherever that pointer is read
+ * (#349). Relative to its checkout when read from that checkout; absolute when
+ * read from another one -- a session root committing in a nested worktree --
+ * where the relative form names the session root's own manifest of the same
+ * id, which can be a stale one from an earlier loop.
+ */
+export function printedManifestPath(
+  repoRoot: string,
+  id: string,
+  { isAbsolute }: { isAbsolute: boolean },
+): string {
+  return isAbsolute
+    ? manifestFile(stateDirectory(repoRoot), id)
+    : manifestPointerPath(repoRoot, id);
+}
+
 const AGENT_IDENTITY_SUFFIX = '.identity.json';
 
 /**

@@ -13490,6 +13490,7 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     hook: readonly string[],
     exec: Exec = worktreeExec(),
     toolName = 'Bash',
+    identity: Readonly<Record<string, string>> = REFACTORER,
   ): Promise<string> {
     out.length = 0;
     const [name, ...rest] = hook;
@@ -13498,7 +13499,7 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
       cwd: root,
       tool_name: toolName,
       tool_input: { command },
-      ...REFACTORER,
+      ...identity,
     });
     await runCommand(
       name,
@@ -13657,14 +13658,15 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
   });
 
   /**
-  A verify over the nested worktree that finds one clone pair in src/foo.ts.
+  A verify over the nested worktree that finds `ruleId` on two lines of
+  src/foo.ts: one clone pair by default.
   */
-  function cloneExec(): Exec {
+  function cloneExec(ruleId = 'fallow/code-duplication'): Exec {
     const eslintJson = JSON.stringify([
       {
         filePath: path.join(nested, 'src/foo.ts'),
         messages: [1, 9].map((line) => ({
-          ruleId: 'fallow/code-duplication',
+          ruleId,
           severity: 2,
           message: 'x',
           line,
@@ -13737,6 +13739,149 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     expect(await hookSaid(line, SCOPE_CHECK)).toBe('');
     expect(await hookSaid(line, COMMIT_HOOK)).toBe('');
   });
+
+  /**
+  The reason a commit in the nested worktree is denied with, the gate run with
+  `env` and the payload's cwd `cwd`, as a delegated or in-process run sees it.
+  */
+  async function nestedCommitReason({
+    env,
+    cwd,
+    ruleId = 'no-console',
+    command = 'git commit -m x',
+  }: {
+    env: NodeJS.ProcessEnv;
+    cwd: string;
+    ruleId?: string;
+    command?: string;
+  }): Promise<string> {
+    eslintOnly(nested);
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      dependencies({
+        cwd,
+        env,
+        selfPath: path.join(
+          nested,
+          'node_modules',
+          'guardrails-core',
+          'dist',
+          'cli.mjs',
+        ),
+        exec: cloneExec(ruleId),
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              session_id: 'sid',
+              cwd,
+              tool_name: 'Bash',
+              tool_input: { command },
+            }),
+          ),
+      }),
+    );
+    const printed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { permissionDecisionReason: string };
+    };
+    return printed.hookSpecificOutput.permissionDecisionReason;
+  }
+
+  /**
+  The run the parent checkout's hook delegates to the nested worktree's install.
+  */
+  function delegatedReason(ruleId?: string): Promise<string> {
+    return nestedCommitReason({
+      env: { GUARDRAILS_PRETOOLUSE_TARGET: nested },
+      cwd: nested,
+      ...(ruleId !== undefined && { ruleId }),
+    });
+  }
+
+  /**
+  The fixer that is not the refactorer, as its Claude call names it.
+  */
+  const FIXER = { agent_id: 'fixer', agent_type: 'guardrail-fixer' };
+
+  it('names a delegated commit’s manifest absolutely, and passes the absolute line on (#349)', async () => {
+    const reason = await delegatedReason();
+
+    expect(reason).toContain(
+      `Written to ${nestedManifest('sid-commit')}. Do NOT read it. Spawn ` +
+        'the guardrail-fixer subagent and give it that path to fix',
+    );
+    expect(passedLine(reason)).toBe(nestedLine('sid-commit'));
+  });
+
+  it('names a delegated refactorer block’s manifest absolutely too (#349)', async () => {
+    const reason = await delegatedReason('fallow/code-duplication');
+
+    expect(reason).toContain(
+      `Written to ${nestedManifest('sid-commit')}. Do NOT read it. Spawn ` +
+        'the guardrail-refactorer subagent',
+    );
+    expect(passedLine(reason)).toBe(nestedLine('sid-commit'));
+  });
+
+  it('names the manifest absolutely when the session’s root is the parent, in-process (#349)', async () => {
+    const reason = await nestedCommitReason({
+      env: { CLAUDE_PROJECT_DIR: root },
+      cwd: nested,
+    });
+
+    expect(reason).toContain(`Written to ${nestedManifest('sid-commit')}.`);
+    expect(passedLine(reason)).toBe(nestedLine('sid-commit'));
+  });
+
+  it('keeps the relative path when the session’s root is the target, reached by another name (#349)', async () => {
+    const link = `${root}-link`;
+    symlinkSync(nested, link);
+    try {
+      const reason = await nestedCommitReason({
+        env: { CLAUDE_PROJECT_DIR: link },
+        cwd: nested,
+      });
+
+      expect(reason).toContain(`Written to ${COMMIT_PATH}.`);
+      expect(passedLine(reason)).toBe(LC);
+    } finally {
+      rmSync(link, { force: true });
+    }
+  });
+
+  it('names the manifest absolutely when the session’s cwd is in no checkout (#349)', async () => {
+    const gone = `${root}-gone`;
+
+    const reason = await nestedCommitReason({
+      env: {},
+      cwd: gone,
+      command: `git -C ${nested} commit -m x`,
+    });
+
+    expect(existsSync(gone)).toBe(false);
+    expect(reason).toContain(`Written to ${nestedManifest('sid-commit')}.`);
+  });
+
+  it('never names the parent’s stale manifest of the same id (#349)', async () => {
+    openLoop('sid-commit', root);
+
+    const reason = await delegatedReason();
+
+    expect(
+      reason.replaceAll(nestedManifest('sid-commit'), '<nested manifest>'),
+    ).not.toContain('sid-commit.last.json');
+  });
+
+  it.each(HOOKS)(
+    'lets %s allow the line-level fixer’s absolute line from the parent (#349)',
+    async (_label, hook) => {
+      const line = passedLine(await delegatedReason()) ?? '';
+
+      expect(await hookSaid(line, hook, worktreeExec(), 'Bash', FIXER)).toBe(
+        '',
+      );
+    },
+  );
 
   it('keeps the relative line for a fixer that is not the refactorer', async () => {
     await runCommand(

@@ -96,11 +96,21 @@ you have stopped.
 
 <!-- /hosts -->
 
+A manifest path that starts at `/` names the checkout the manifest is in, as
+the fast tier says: its files are relative to that checkout, so open and edit
+each one by its full path there.
+
 <!-- hosts: claude -->
 
-A manifest path that starts at `/` names the checkout the manifest is in, as
-the fast tier says: its files are relative to that checkout, so open, edit and
-`read` each one by its full path there.
+The main agent's Stop gate names a manifest by its full path too, when the
+main agent edited another worktree and its Stop gate checked it.
+
+<!-- /hosts -->
+
+<!-- hosts: claude codex -->
+
+For a manifest named by its full path, pass `read` the full path too;
+`search` and `list` see only the checkout you run in.
 
 <!-- /hosts -->
 

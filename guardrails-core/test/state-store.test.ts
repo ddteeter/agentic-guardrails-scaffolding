@@ -28,6 +28,7 @@ import {
   leasesFile,
   markAgentIdentityReported,
   manifestPointerPath,
+  printedManifestPath,
   loadCleanTree,
   loadLeases,
   loadLoopAdditions,
@@ -1219,6 +1220,20 @@ describe('manifestPointerPath (#287)', () => {
     writeViolations(directory, 'sid', []);
     expect(existsSync(path.join(root, manifestPointerPath(root, 'sid')))).toBe(
       true,
+    );
+  });
+});
+
+describe('printedManifestPath (#349)', () => {
+  it('is the relative pointer path when the pointer is read from the checkout itself', () => {
+    expect(printedManifestPath(root, 'sid-commit', { isAbsolute: false })).toBe(
+      path.join('.guardrails', 'state', 'sid-commit.last.json'),
+    );
+  });
+
+  it('is the manifest file itself when the pointer is read from elsewhere', () => {
+    expect(printedManifestPath(root, 'sid-commit', { isAbsolute: true })).toBe(
+      path.join(stateDirectory(root), 'sid-commit.last.json'),
     );
   });
 });

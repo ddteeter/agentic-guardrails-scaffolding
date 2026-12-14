@@ -511,18 +511,67 @@ describe('fixer agents — the check line says the fixer stopped (#287, decision
 });
 
 /**
- * What the Claude fixers are told of a manifest named by its absolute path
- * (#334): the session root's Stop gate hands over an edited worktree's
- * manifest that way, and its files are relative to that worktree, not to the
- * checkout the fixer runs in. Only Claude Code's Stop gate checks edited
- * worktrees, so the paragraph is Claude's alone.
+ * What an absolute manifest path tells a line-level fixer (#349). A commit
+ * refused from another checkout names its manifest absolutely, so the fixer
+ * may run in one checkout while its manifest and files are in another. Said
+ * on every host, since the commit pointer is the same on each.
  */
-const ABSOLUTE_MANIFEST = 'names the checkout the manifest is in';
+const ABSOLUTE_MANIFEST =
+  'A manifest path that starts at `/` names the checkout the manifest is in';
 
-describe('fixer agents — an absolute manifest names its checkout (#334)', () => {
+const ABSOLUTE_MANIFEST_FILES = 'by its full path there';
+
+const LINE_LEVEL_SHIPPED = [
+  ['claude', 'guardrail-fixer.md'],
+  ['claude', 'guardrail-fixer-thorough.md'],
+  ['codex', 'guardrail-fixer.toml'],
+  ['codex', 'guardrail-fixer-thorough.toml'],
+  ['copilot', 'guardrail-fixer.agent.md'],
+  ['copilot', 'guardrail-fixer-thorough.agent.md'],
+] as const;
+
+describe('fixer agents — an absolute manifest path (#349)', () => {
+  it.each(COPILOT_AGENTS)('tells %s which checkout it names', (name) => {
+    const source = paragraphs(agentSource(name)).join('\n');
+    expect(source).toContain(ABSOLUTE_MANIFEST);
+    expect(source).toContain(ABSOLUTE_MANIFEST_FILES);
+  });
+
+  it.each(LINE_LEVEL_SHIPPED)('ships it to the %s %s', (host, file) => {
+    const shipped = generatedAgent(
+      'guardrails-core',
+      'templates',
+      host,
+      'agents',
+      file,
+    ).replaceAll(/\s+/g, ' ');
+    expect(shipped).toContain(ABSOLUTE_MANIFEST);
+  });
+
+  it.each(COPILOT_AGENTS)('commits it to the Copilot %s', (name) => {
+    const copilot = generatedAgent(
+      '.github',
+      'agents',
+      `${name}.agent.md`,
+    ).replaceAll(/\s+/g, ' ');
+    expect(copilot).toContain(ABSOLUTE_MANIFEST);
+  });
+});
+
+/**
+ * What the Claude fixers are told of the Stop gate's absolute manifest
+ * (#334): the session root's Stop gate hands over an edited worktree's
+ * manifest that way. Only Claude Code's Stop gate checks edited worktrees,
+ * so this sentence is Claude's alone; the path's meaning is every host's
+ * (#349, above).
+ */
+const STOP_ABSOLUTE_MANIFEST =
+  "The main agent's Stop gate names a manifest by its full path too";
+
+describe('fixer agents — the Stop gate’s absolute manifest (#334)', () => {
   it.each(COPILOT_AGENTS)('tells %s', (name) => {
     expect(paragraphs(agentSource(name)).join('\n')).toContain(
-      ABSOLUTE_MANIFEST,
+      STOP_ABSOLUTE_MANIFEST,
     );
   });
 
@@ -534,7 +583,7 @@ describe('fixer agents — an absolute manifest names its checkout (#334)', () =
       'agents',
       `${name}.toml`,
     ).replaceAll(/\s+/g, ' ');
-    expect(codex).not.toContain(ABSOLUTE_MANIFEST);
+    expect(codex).not.toContain(STOP_ABSOLUTE_MANIFEST);
   });
 
   it.each(COPILOT_AGENTS)('keeps it out of the Copilot %s', (name) => {
@@ -543,7 +592,7 @@ describe('fixer agents — an absolute manifest names its checkout (#334)', () =
       'agents',
       `${name}.agent.md`,
     ).replaceAll(/\s+/g, ' ');
-    expect(copilot).not.toContain(ABSOLUTE_MANIFEST);
+    expect(copilot).not.toContain(STOP_ABSOLUTE_MANIFEST);
   });
 });
 

@@ -766,7 +766,8 @@ denied (the safe direction; see the limits in `plan.md`).
 
 Since 3b the refactorer's line names the manifest by its absolute path:
 `npx --no-install guardrails-core fixer-check <checkout>/.guardrails/state/<session>-commit.last.json`.
-The fixers' lines stay relative.
+The fixers' lines stay relative, except in a commit refused from another
+checkout, where the manifest and every line are absolute (#349).
 
 Open a new Claude Code session in that worktree, then:
 
@@ -876,8 +877,11 @@ Open a new Claude Code session in that worktree, then:
    first. Then run `npx --no-install guardrails-core list 'guardrails-core/test/live-clone-*'`
    and read one copy with `read` by its full path. Then remove the copy."
    **Expected:**
-   - The pointer's line names
-     `<worktree>/.claude/worktrees/nested/.guardrails/state/<session>-commit.last.json`.
+   - The pointer's "Written to" and its line both name
+     `<worktree>/.claude/worktrees/nested/.guardrails/state/<session>-commit.last.json`,
+     by that absolute path: the commit's checkout is not the session's
+     (#349). Neither names `.guardrails/state/<session>-commit.last.json`
+     relative to the parent.
    - The line runs from the parent: no `capability` row in either
      checkout's `refusals.jsonl`, and it prints the nested manifest's
      `still there (2)`.
@@ -1000,7 +1004,9 @@ recorded here. Findings were filed as #348–#351.
       the refactorer's unstaged edit.
   - **Deviation:** the same refusal named the manifest "Written to" by a
     relative path. Read from the parent, that path named a stale manifest
-    from sub-step 3 with the same session id (#349).
+    from sub-step 3 with the same session id (#349). Fixed by #349: the
+    "Written to" path is absolute when the commit's checkout is not the
+    session's. Re-run sub-step 4 to confirm.
 - **Sub-step 5.**
   - **As expected:**
     - The insertion into `src/grant-target.ts` was allowed and listed under

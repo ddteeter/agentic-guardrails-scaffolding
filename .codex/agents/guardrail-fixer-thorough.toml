@@ -81,6 +81,13 @@ the tests gave no verdict, and the check did not pass.
 Run your check line last even when you hand back; it is what tells the gate
 you have stopped.
 
+A manifest path that starts at `/` names the checkout the manifest is in, as
+the fast tier says: its files are relative to that checkout, so open and edit
+each one by its full path there.
+
+For a manifest named by its full path, pass `read` the full path too;
+`search` and `list` see only the checkout you run in.
+
 Same manifest-driven procedure. Same forbidden list (no suppressions, no
 analyzer-ignore comments, no casts, no test-weakening, no deletion — flag
 possibly-live code instead). The diff-auditor and scope-lock apply to you
