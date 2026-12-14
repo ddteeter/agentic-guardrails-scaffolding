@@ -163,6 +163,7 @@ import {
   stateDirectory,
   sweepStale,
 } from './state-store.js';
+import { recordEditedWorktrees } from './session-worktrees.js';
 import {
   type PreflightRun,
   preflightErrorLine,
@@ -599,6 +600,7 @@ function warnAboutSilentSkips(
 
 async function autofixCommand(dependencies: CliDependencies): Promise<number> {
   const { input, repoRoot } = await hookContext(dependencies);
+  recordSessionEdits(dependencies, input);
   // No empty-list guard here: runAutofix filters to TypeScript files and returns
   // before spawning eslint when nothing is left, so a guard would only add a
   // branch whose two sides are indistinguishable through this function's one
@@ -611,6 +613,29 @@ async function autofixCommand(dependencies: CliDependencies): Promise<number> {
     stacks: loadConfig(repoRoot).stacks.configured,
   });
   return 0;
+}
+
+/**
+ * Record the linked worktrees a Claude Code main thread's landed edit sits in,
+ * at the session root, for its Stop gate to check (#334). Called from the
+ * PostToolUse `autofix` hook, which fires only after an edit has landed; a
+ * subagent's edit (`agent_id` present) and a host with no CLAUDE_PROJECT_DIR
+ * record nothing. A Bash-only edit fires no such hook, and is not seen.
+ */
+function recordSessionEdits(
+  dependencies: CliDependencies,
+  input: HookInput,
+): void {
+  const sessionRoot = claudeSessionRoot(dependencies, input, 'claude');
+  if (sessionRoot === undefined) {
+    return;
+  }
+  const from = input.cwd ?? dependencies.cwd;
+  recordEditedWorktrees(
+    sessionRoot,
+    input.sessionId ?? 'default',
+    hookFilePaths(input).map((file) => path.resolve(from, file)),
+  );
 }
 
 /**
@@ -3724,6 +3749,16 @@ async function untrustedInstallCommand(
   if (command === 'gate' && mode === 'stop') {
     const input = parseHookInput(await dependencies.readStdin());
     blockStopOnce(dependencies, input, installRemedy(dependencies));
+    return 0;
+  }
+  if (command === 'autofix') {
+    // Nothing to lint with an ancestor's copy, but the edit is still the
+    // main thread's: a nested worktree with no install is exactly the one
+    // the Stop gate would otherwise miss.
+    recordSessionEdits(
+      dependencies,
+      parseHookInput(await dependencies.readStdin()),
+    );
     return 0;
   }
   if (SILENT_HOOK_COMMANDS.has(command)) {

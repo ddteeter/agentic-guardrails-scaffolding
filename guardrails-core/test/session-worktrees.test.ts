@@ -23,13 +23,8 @@ import {
   saveEditedWorktrees,
   stateDirectory,
 } from '../src/state-store.js';
+import { linkWorktree } from './worktree-fixture.js';
 
-/**
- * The layouts are written by hand, the way git writes them: a linked
- * worktree's `.git` is a file naming its git directory, and that directory's
- * `commondir` names the shared one, relative to itself. The module reads the
- * filesystem only, so no git is spawned here.
- */
 let base: string;
 let main: string;
 
@@ -42,22 +37,6 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
-
-/**
-Write a linked worktree of the repository whose `.git` directory is `gitDirectory`.
-*/
-function linkWorktree(
-  gitDirectory: string,
-  checkout: string,
-  name: string,
-): string {
-  const own = path.join(gitDirectory, 'worktrees', name);
-  mkdirSync(own, { recursive: true });
-  writeFileSync(path.join(own, 'commondir'), '../..\n');
-  mkdirSync(checkout, { recursive: true });
-  writeFileSync(path.join(checkout, '.git'), `gitdir: ${own}\n`);
-  return checkout;
-}
 
 function nestedLane(): string {
   return linkWorktree(

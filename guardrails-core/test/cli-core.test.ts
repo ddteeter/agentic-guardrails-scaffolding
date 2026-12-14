@@ -39,6 +39,7 @@ import {
   baseReferenceCache,
   isAgentIdentityReported,
   leasesFile,
+  loadEditedWorktrees,
   loadLeases,
   loadLoopAdditions,
   loadSession,
@@ -75,6 +76,7 @@ import {
   timeoutFixtureExec,
   writeTimeoutFixture,
 } from './timeout-retest-fixture.js';
+import { linkWorktree } from './worktree-fixture.js';
 
 /**
  * Close the inheritance channel for CLAUDE_PROJECT_DIR, at module scope,
@@ -3911,6 +3913,139 @@ describe('autofix command', () => {
       (call) => call[0]?.includes('eslint') === true,
     );
     expect(eslintCall?.[0]).toBe(path.join(localBin, binName));
+  });
+});
+
+/**
+The worktrees session `sid` is recorded as having edited, kept at `sessionRoot`.
+*/
+function editedWorktreesAt(sessionRoot: string): string[] {
+  return loadEditedWorktrees(stateDirectory(sessionRoot), 'sid');
+}
+
+describe('autofix records the worktrees the main thread edited (#334)', () => {
+  /**
+   * The Stop gate anchors on the session root (#175), so a worktree the main
+   * thread edited itself would go unchecked. `autofix` runs after every
+   * landed Edit or Write, and records it.
+   */
+  let lane: string;
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    lane = linkWorktree(
+      path.join(root, '.git'),
+      path.join(root, '.claude', 'worktrees', 'lane'),
+      'lane',
+    );
+  });
+
+  function editStdin(
+    file: string,
+    extra: Record<string, unknown> = {},
+  ): string {
+    return JSON.stringify({
+      session_id: 'sid',
+      cwd: lane,
+      tool_name: 'Edit',
+      tool_input: { file_path: file },
+      ...extra,
+    });
+  }
+
+  it('records a worktree a root session edited', async () => {
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        env: { CLAUDE_PROJECT_DIR: root },
+        readStdin: () =>
+          Promise.resolve(editStdin(path.join(lane, 'src', 'a.ts'))),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([realpathSync(lane)]);
+  });
+
+  it('reads a relative path from the payload cwd', async () => {
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        env: { CLAUDE_PROJECT_DIR: root },
+        readStdin: () => Promise.resolve(editStdin('src/a.ts')),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([realpathSync(lane)]);
+  });
+
+  it("records nothing for a subagent's edit", async () => {
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        env: { CLAUDE_PROJECT_DIR: root },
+        readStdin: () =>
+          Promise.resolve(
+            editStdin(path.join(lane, 'a.ts'), {
+              agent_id: 'lane',
+              agent_type: 'general-purpose',
+            }),
+          ),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([]);
+  });
+
+  it('records nothing when CLAUDE_PROJECT_DIR is unset', async () => {
+    await runCommand(
+      'autofix',
+      [],
+      dependencies({
+        readStdin: () => Promise.resolve(editStdin(path.join(lane, 'a.ts'))),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([]);
+  });
+
+  it('leaves no record for a Read, which only the PreToolUse hook sees', async () => {
+    await runCommand(
+      'scope-check',
+      [],
+      dependencies({
+        env: { CLAUDE_PROJECT_DIR: root },
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              session_id: 'sid',
+              cwd: lane,
+              tool_name: 'Read',
+              tool_input: { file_path: path.join(lane, 'a.ts') },
+            }),
+          ),
+      }),
+    );
+
+    expect(editedWorktreesAt(root)).toEqual([]);
+  });
+
+  it("records under an ancestor's install, and spawns no eslint there", async () => {
+    // A nested worktree with no install of its own runs the session root's
+    // copy, which is exactly the worktree this record exists for.
+    const { exec, calls } = execRecorder();
+    await runCommand('autofix', [], {
+      ...ancestorInstall(editStdin(path.join(lane, 'a.ts'))),
+      exec,
+      env: { CLAUDE_PROJECT_DIR: root },
+    });
+
+    expect(editedWorktreesAt(root)).toEqual([realpathSync(lane)]);
+    expect(
+      calls.find((call) => call[0]?.includes('eslint') === true),
+    ).toBeUndefined();
   });
 });
 
