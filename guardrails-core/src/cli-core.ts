@@ -51,6 +51,7 @@ import {
 } from './gate.js';
 import {
   cloneReshapedPointer,
+  type GateDecision,
   leaseWaitNote,
   ruleBreakdown,
   structuralHandBackPointer,
@@ -151,6 +152,7 @@ import {
   baseReferenceCache,
   deleteSession,
   isAgentIdentityReported,
+  loadEditedWorktrees,
   loadLeases,
   loadRecurrence,
   loadSession,
@@ -163,6 +165,10 @@ import {
   stateDirectory,
   sweepStale,
 } from './state-store.js';
+import {
+  liveEditedWorktrees,
+  recordEditedWorktrees,
+} from './session-worktrees.js';
 import {
   type PreflightRun,
   preflightErrorLine,
@@ -599,6 +605,7 @@ function warnAboutSilentSkips(
 
 async function autofixCommand(dependencies: CliDependencies): Promise<number> {
   const { input, repoRoot } = await hookContext(dependencies);
+  recordSessionEdits(dependencies, input);
   // No empty-list guard here: runAutofix filters to TypeScript files and returns
   // before spawning eslint when nothing is left, so a guard would only add a
   // branch whose two sides are indistinguishable through this function's one
@@ -611,6 +618,29 @@ async function autofixCommand(dependencies: CliDependencies): Promise<number> {
     stacks: loadConfig(repoRoot).stacks.configured,
   });
   return 0;
+}
+
+/**
+ * Record the linked worktrees a Claude Code main thread's landed edit sits in,
+ * at the session root, for its Stop gate to check (#334). Called from the
+ * PostToolUse `autofix` hook, which fires only after an edit has landed; a
+ * subagent's edit (`agent_id` present) and a host with no CLAUDE_PROJECT_DIR
+ * record nothing. A Bash-only edit fires no such hook, and is not seen.
+ */
+function recordSessionEdits(
+  dependencies: CliDependencies,
+  input: HookInput,
+): void {
+  const sessionRoot = claudeSessionRoot(dependencies, input, 'claude');
+  if (sessionRoot === undefined) {
+    return;
+  }
+  const from = input.cwd ?? dependencies.cwd;
+  recordEditedWorktrees(
+    sessionRoot,
+    input.sessionId ?? 'default',
+    hookFilePaths(input).map((file) => path.resolve(from, file)),
+  );
 }
 
 /**
@@ -631,46 +661,167 @@ async function autofixCommand(dependencies: CliDependencies): Promise<number> {
  * session launched in a home directory) is ignored rather than verified.
  * Tool-scoped rungs never use this: a lane agent's commit gate must check the
  * lane's worktree.
+ *
+ * Anchoring here stopped the Stop gate checking a worktree the main thread
+ * edited ITSELF, too, so the root is where a Stop starts, not all it covers:
+ * the worktrees the `autofix` hook recorded follow it (#334, `stopCheckouts`).
  */
 function sessionCwd(
   dependencies: CliDependencies,
   input: HookInput,
   dialect: Dialect,
 ): string | undefined {
-  const projectDirectory = (dependencies.env ?? process.env).CLAUDE_PROJECT_DIR;
-  const isSessionRoot =
-    dialect === 'claude' &&
-    input.agentId === undefined &&
-    projectDirectory !== undefined &&
-    findGitRoot(projectDirectory) !== undefined;
-  return isSessionRoot ? projectDirectory : input.cwd;
+  return claudeSessionRoot(dependencies, input, dialect) ?? input.cwd;
 }
 
+/**
+ * The repository root of a Claude Code main thread's session, from
+ * CLAUDE_PROJECT_DIR; `undefined` for a subagent, for Codex and Copilot, and
+ * for a CLAUDE_PROJECT_DIR outside any repository. See `sessionCwd`.
+ */
+function claudeSessionRoot(
+  dependencies: CliDependencies,
+  input: HookInput,
+  dialect: Dialect,
+): string | undefined {
+  const projectDirectory = (dependencies.env ?? process.env).CLAUDE_PROJECT_DIR;
+  const isMainThread =
+    dialect === 'claude' &&
+    input.agentId === undefined &&
+    projectDirectory !== undefined;
+  return isMainThread ? findGitRoot(projectDirectory) : undefined;
+}
+
+/**
+What one Stop hook call gates: whose session, and where its root is.
+*/
+interface StopCall {
+  dependencies: CliDependencies;
+  input: HookInput;
+  dialect: Dialect;
+  sessionRoot: string;
+  sessionId: string;
+}
+
+/**
+ * The Stop gate, over every checkout this session answers for: the session
+ * root, then each worktree its main thread edited (#334). One block at a
+ * time: the first checkout that blocks, or waits on a fixer, decides the
+ * turn, and the rest are checked at a later Stop.
+ */
 async function gateStopCommand(
   dependencies: CliDependencies,
   dialect: Dialect,
 ): Promise<number> {
   const input = parseHookInput(await dependencies.readStdin());
-  const repoRoot = await commandRepoRoot(
+  const call: StopCall = {
     dependencies,
-    sessionCwd(dependencies, input, dialect),
+    input,
+    dialect,
+    sessionRoot: await commandRepoRoot(
+      dependencies,
+      sessionCwd(dependencies, input, dialect),
+    ),
+    sessionId: input.sessionId ?? 'default',
+  };
+  for (const checkout of stopCheckouts(call)) {
+    if (await isCheckoutDecided(call, checkout)) {
+      break;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Gate one checkout, and say whether that decided the Stop.
+ *
+ * A worktree that adopted guardrails but has no install of its own cannot be
+ * gated in-process with its own config and bins, so the Stop blocks once
+ * with the install remedy, and on the retry moves on, as an untrusted install
+ * does for the session root.
+ */
+async function isCheckoutDecided(
+  call: StopCall,
+  checkout: string,
+): Promise<boolean> {
+  const isUninstalled =
+    checkout !== call.sessionRoot && ownCli(checkout) === undefined;
+  if (isUninstalled) {
+    blockStopOnce(
+      call.dependencies,
+      call.input,
+      worktreeInstallRemedy(checkout),
+    );
+    return call.input.stopHookActive !== true;
+  }
+  return isStopDecided(await gateCheckout(call, checkout));
+}
+
+/**
+The Stop's remedy for an edited worktree with a config and no install.
+*/
+function worktreeInstallRemedy(checkout: string): string {
+  return (
+    `guardrails: this session edited ${checkout}, which has a ` +
+    `${CONFIG_FILE_NAME} but no guardrails-core installed inside it, so its ` +
+    `Stop gate cannot run. Run \`npm ci\` in ${checkout}, then stop again.`
   );
-  const sessionId = input.sessionId ?? 'default';
-  const config = loadConfig(repoRoot);
+}
+
+/**
+ * The checkouts a Stop gates, in order: the session root, then -- for a
+ * Claude Code main thread only -- each live worktree it edited that adopted
+ * guardrails, sorted. A subagent, Codex and Copilot gate the one checkout
+ * they always did.
+ */
+function stopCheckouts(call: StopCall): string[] {
+  const isMainThread =
+    claudeSessionRoot(call.dependencies, call.input, call.dialect) !==
+    undefined;
+  // A worktree with no config never adopted guardrails: there is nothing of
+  // its own to check it against.
+  const worktrees = isMainThread
+    ? liveEditedWorktrees(call.sessionRoot, call.sessionId).filter((worktree) =>
+        existsSync(path.join(worktree, CONFIG_FILE_NAME)),
+      )
+    : [];
+  return [call.sessionRoot, ...worktrees];
+}
+
+/**
+Does this checkout's decision end the Stop's walk over its checkouts?
+*/
+function isStopDecided(decision: GateDecision): boolean {
+  return decision.block || decision.outcome === 'wait';
+}
+
+/**
+ * Run the Stop gate over one checkout, with that checkout's own config and
+ * bins, and say what it decided. A worktree's manifest is named by its
+ * absolute path, since the pointer is read in the session root; agent
+ * definitions are read from the session root, where the fixer is spawned.
+ */
+async function gateCheckout(
+  call: StopCall,
+  checkout: string,
+): Promise<GateDecision> {
+  const { dependencies, input, dialect } = call;
+  const config = loadConfig(checkout);
   // Quiet, and cached: this runs on every turn, so it must cost at most one
   // host call per branch per TTL and must not add a line to the hook channel.
-  const base = await resolveBase(dependencies, repoRoot, config);
+  const base = await resolveBase(dependencies, checkout, config);
   const { decision, advisories, waitFor, manifestPath } = await runStopGate({
-    repoRoot,
-    sessionId,
+    repoRoot: checkout,
+    sessionId: call.sessionId,
     baseBranch: base.base,
     exec: dependencies.exec,
     config: toGateConfig(config, dialect),
-    resolveBin: binResolver(repoRoot),
+    resolveBin: binResolver(checkout),
     ...verifySettingsOf(config),
     isRetry: input.stopHookActive,
     mutationLock: machineLock(config.mutationLock),
     fixersInFlight: fixersInFlight(input, dialect),
+    isPointerAbsolute: checkout !== call.sessionRoot,
   });
   const told = {
     ...decision,
@@ -679,7 +830,7 @@ async function gateStopCommand(
       // Read only when the turn is blocked: a turn that ends prints nothing.
       advisoryNote(advisories) +
       missingFixerNote({
-        repoRoot,
+        repoRoot: call.sessionRoot,
         // A decision that names no fixer has no agent to be missing: the
         // empty name has no source, so it adds nothing.
         fixerAgent: decision.fixerAgent ?? '',
@@ -701,7 +852,7 @@ async function gateStopCommand(
   if (output) {
     dependencies.stdout(JSON.stringify(output));
   }
-  return 0;
+  return decision;
 }
 
 /**
@@ -2663,9 +2814,12 @@ function isUnallowedCheckLine(input: HookInput, scope: SessionScope): boolean {
 }
 
 /**
- * The worktrees nested in `repoRoot` that hold an open loop of this session
- * whose absolute line is the call's command. git failing lists none, which
- * leaves the line denied.
+ * The worktrees nested in `repoRoot`, or recorded as edited by this session
+ * at `repoRoot` (#334), that hold an open loop of this session whose absolute
+ * line is the call's command. The record admits a sibling worktree, which
+ * git's nested list leaves out; it nominates, and grants nothing, since the
+ * open loop must still match. git failing lists none, which leaves only the
+ * record.
  */
 async function namedWorktrees(
   exec: Exec,
@@ -2674,15 +2828,20 @@ async function namedWorktrees(
   now: number,
 ): Promise<string[]> {
   const nested = await nestedWorktreePaths(exec, repoRoot);
-  return nested
-    .map((relative) => path.resolve(repoRoot, relative))
-    .filter((worktree) =>
-      collectSessionScope(
-        [worktree],
-        input.sessionId,
-        now,
-      ).absoluteCheckLines.includes(input.command ?? ''),
-    );
+  const recorded = loadEditedWorktrees(
+    stateDirectory(repoRoot),
+    input.sessionId ?? 'default',
+  );
+  return [
+    ...nested.map((relative) => path.resolve(repoRoot, relative)),
+    ...recorded,
+  ].filter((worktree) =>
+    collectSessionScope(
+      [worktree],
+      input.sessionId,
+      now,
+    ).absoluteCheckLines.includes(input.command ?? ''),
+  );
 }
 
 /**
@@ -2929,6 +3088,11 @@ function didRefuseAddedSuppressions(context: RefusalContext): boolean {
   return true;
 }
 
+/**
+ * End the session's state: in each live worktree its main thread edited
+ * (#334), then at the session root, whose own deletion takes the record of
+ * those worktrees with it.
+ */
 async function sessionEndCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
@@ -2938,6 +3102,9 @@ async function sessionEndCommand(
     dependencies,
     sessionCwd(dependencies, input, 'claude'),
   );
+  for (const worktree of liveEditedWorktrees(repoRoot, sessionId)) {
+    deleteSession(stateDirectory(worktree), sessionId);
+  }
   deleteSession(stateDirectory(repoRoot), sessionId);
   return 0;
 }
@@ -3564,6 +3731,11 @@ async function terminable(
  * gate abandoned at that deadline is dropped so it cannot contradict the
  * decision already given.
  *
+ * A Stop's deadline is the session root's, and it bounds every checkout the
+ * Stop gates (#334): an edited worktree's own `hookDeadlineSeconds` is not
+ * read, since the host's timeout is the session's and does not grow with
+ * the number of worktrees.
+ *
  * Stdin is read once here so the payload is still in hand on either path.
  */
 async function decidingHook(
@@ -3712,6 +3884,16 @@ async function untrustedInstallCommand(
   if (command === 'gate' && mode === 'stop') {
     const input = parseHookInput(await dependencies.readStdin());
     blockStopOnce(dependencies, input, installRemedy(dependencies));
+    return 0;
+  }
+  if (command === 'autofix') {
+    // Nothing to lint with an ancestor's copy, but the edit is still the
+    // main thread's: a nested worktree with no install is exactly the one
+    // the Stop gate would otherwise miss.
+    recordSessionEdits(
+      dependencies,
+      parseHookInput(await dependencies.readStdin()),
+    );
     return 0;
   }
   if (SILENT_HOOK_COMMANDS.has(command)) {

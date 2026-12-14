@@ -22,6 +22,7 @@ import {
   baseReferenceCache,
   decisionsFile,
   deleteSession,
+  loadEditedWorktrees,
   refusalsFile,
   isAgentIdentityReported,
   leasesFile,
@@ -36,6 +37,7 @@ import {
   loadSession,
   loadStructuralLoop,
   saveCleanTree,
+  saveEditedWorktrees,
   saveLeases,
   saveLoopAdditions,
   savePreflightPass,
@@ -340,6 +342,67 @@ describe('deleteSession', () => {
     deleteSession(directory, 'sid1');
     expect(loadSession(directory, 'sid1')).toEqual(createSession());
     expect(readViolations(directory, 'sid1')).toEqual([]);
+  });
+});
+
+function editedWorktreesPath(): string {
+  return path.join(directory, 'sid1.worktrees.json');
+}
+
+describe('edited worktrees record (#334)', () => {
+  it('round-trips the worktrees a session edited, sorted', () => {
+    saveEditedWorktrees(directory, 'sid1', ['/work/b', '/work/a']);
+    expect(loadEditedWorktrees(directory, 'sid1')).toEqual([
+      '/work/a',
+      '/work/b',
+    ]);
+    expect(loadEditedWorktrees(directory, 'sid2')).toEqual([]);
+  });
+
+  it('creates the state directory when it does not exist yet', () => {
+    rmSync(directory, { recursive: true, force: true });
+    saveEditedWorktrees(directory, 'sid1', ['/work/a']);
+    expect(loadEditedWorktrees(directory, 'sid1')).toEqual(['/work/a']);
+  });
+
+  it.each([
+    ['not JSON', '{'],
+    ['an object', '{"roots":["/work/a"]}'],
+    ['null', 'null'],
+  ])('reads %s as no worktrees', (_name, text) => {
+    writeFileSync(editedWorktreesPath(), text);
+    expect(loadEditedWorktrees(directory, 'sid1')).toEqual([]);
+  });
+
+  it('keeps only the entries that are paths', () => {
+    writeFileSync(editedWorktreesPath(), '["/work/a", 3, null]');
+    expect(loadEditedWorktrees(directory, 'sid1')).toEqual(['/work/a']);
+  });
+
+  it('removes the file when saved empty, and tolerates it missing', () => {
+    saveEditedWorktrees(directory, 'sid1', ['/work/a']);
+    saveEditedWorktrees(directory, 'sid1', []);
+    expect(existsSync(editedWorktreesPath())).toBe(false);
+    expect(() => {
+      saveEditedWorktrees(directory, 'sid1', []);
+    }).not.toThrow();
+  });
+
+  it('goes with the session on deleteSession', () => {
+    saveEditedWorktrees(directory, 'sid1', ['/work/a']);
+    deleteSession(directory, 'sid1');
+    expect(existsSync(editedWorktreesPath())).toBe(false);
+  });
+
+  it('is swept when stale without being reported as a deleted session', () => {
+    const now = 1_000_000_000_000;
+    const dayMs = 86_400_000;
+    saveEditedWorktrees(directory, 'old', ['/work/a']);
+    const stale = path.join(directory, 'old.worktrees.json');
+    const oldTime = new Date(now - 2 * dayMs);
+    utimesSync(stale, oldTime, oldTime);
+    expect(sweepStale(directory, dayMs, now)).toEqual([]);
+    expect(existsSync(stale)).toBe(false);
   });
 });
 

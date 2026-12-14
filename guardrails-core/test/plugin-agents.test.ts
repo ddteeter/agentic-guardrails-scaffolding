@@ -509,3 +509,40 @@ describe('fixer agents — the check line says the fixer stopped (#287, decision
     expect(copilot).not.toContain('tells the gate you have stopped');
   });
 });
+
+/**
+ * What the Claude fixers are told of a manifest named by its absolute path
+ * (#334): the session root's Stop gate hands over an edited worktree's
+ * manifest that way, and its files are relative to that worktree, not to the
+ * checkout the fixer runs in. Only Claude Code's Stop gate checks edited
+ * worktrees, so the paragraph is Claude's alone.
+ */
+const ABSOLUTE_MANIFEST = 'names the checkout the manifest is in';
+
+describe('fixer agents — an absolute manifest names its checkout (#334)', () => {
+  it.each(COPILOT_AGENTS)('tells %s', (name) => {
+    expect(paragraphs(agentSource(name)).join('\n')).toContain(
+      ABSOLUTE_MANIFEST,
+    );
+  });
+
+  it.each(COPILOT_AGENTS)('keeps it out of the Codex %s', (name) => {
+    const codex = generatedAgent(
+      'guardrails-core',
+      'templates',
+      'codex',
+      'agents',
+      `${name}.toml`,
+    ).replaceAll(/\s+/g, ' ');
+    expect(codex).not.toContain(ABSOLUTE_MANIFEST);
+  });
+
+  it.each(COPILOT_AGENTS)('keeps it out of the Copilot %s', (name) => {
+    const copilot = generatedAgent(
+      '.github',
+      'agents',
+      `${name}.agent.md`,
+    ).replaceAll(/\s+/g, ' ');
+    expect(copilot).not.toContain(ABSOLUTE_MANIFEST);
+  });
+});

@@ -161,6 +161,20 @@ orchestrating session spawns `isolation: "worktree"` subagents:
 - **The Stop gate stays home.** `cd` the main agent's shell into a subagent's
   worktree and end the turn. The Stop gate's decision row lands in the session
   root's `.guardrails/state/decisions.jsonl`, not the worktree's.
+- **An edited worktree is gated (#334).** From the main thread, Edit a file in
+  a linked worktree that has its own install (nested or sibling) so that it
+  breaks a rule, then end the turn. The session root's
+  `.guardrails/state/<session>.worktrees.json` names the worktree, the Stop
+  blocks, and its pointer names the worktree's manifest by its absolute path,
+  with an absolute `fixer-check` line. The worktree's own
+  `.guardrails/state/decisions.jsonl` gets the row.
+- **The fixer finishes it (#334).** Spawn the fixer the pointer names and give
+  it that absolute path. It edits the file in the worktree, its check line
+  runs from the session root without a denial, and the next Stop lets the
+  turn end.
+- **A Bash-only edit is a known gap (#334).** Break the worktree's file again,
+  this time with `sed -i` through Bash only, in a fresh session. No record is
+  written and the Stop lets the turn end. This is documented, not a failure.
 - **Idle turns are cheap.** End two turns in a row without editing anything.
   The second Stop logs `"cached": true` and takes well under the first's time.
 - **A running fixer is seen.** Make the Stop gate delegate, then spawn the
