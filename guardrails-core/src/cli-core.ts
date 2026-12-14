@@ -3710,6 +3710,11 @@ async function terminable(
  * gate abandoned at that deadline is dropped so it cannot contradict the
  * decision already given.
  *
+ * A Stop's deadline is the session root's, and it bounds every checkout the
+ * Stop gates (#334): an edited worktree's own `hookDeadlineSeconds` is not
+ * read, since the host's timeout is the session's and does not grow with
+ * the number of worktrees.
+ *
  * Stdin is read once here so the payload is still in hand on either path.
  */
 async function decidingHook(

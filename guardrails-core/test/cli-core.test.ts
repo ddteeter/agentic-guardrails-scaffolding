@@ -7670,6 +7670,33 @@ describe('hook gates finish before the host gives up on them', () => {
     });
   });
 
+  it("bounds a Stop by the session root's deadline, not an edited worktree's (#334)", async () => {
+    const lane = adoptedWorktree(
+      path.join(root, '.claude', 'worktrees', 'lane'),
+    );
+    writeFileSync(
+      path.join(lane, 'guardrails.config.json'),
+      JSON.stringify({ hookDeadlineSeconds: 600 }),
+    );
+    recordEdit(lane);
+    // The root answers; only the worktree's own run hangs.
+    const hangsInLane: Exec = (_command, _args, options) =>
+      realpathSync(options?.cwd ?? root) === lane
+        ? eventually()
+        : Promise.resolve(ok(''));
+
+    await runCommand(
+      'gate',
+      ['--mode=stop'],
+      deadlined(JSON.stringify({ session_id: 'sid', cwd: root }), hangsInLane, {
+        CLAUDE_PROJECT_DIR: root,
+      }),
+    );
+
+    expect(terminated).toBe(1);
+    expect(errors.join('')).toContain('did not finish');
+  });
+
   it('cancels its deadline timer once the gate has finished', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
