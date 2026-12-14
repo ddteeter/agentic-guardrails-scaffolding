@@ -301,6 +301,11 @@ export interface VerifyOptions {
    */
   mutationTimeoutRetestLimit?: number | undefined;
   /**
+   * `--retest-all` (#254): re-test every timed-out mutant this run, past
+   * `mutationTimeoutRetestLimit` and including the ones the cache held.
+   */
+  mutationTimeoutRetestAll?: boolean | undefined;
+  /**
    * How far `--mutate` narrows to the changed lines
    * (`RepoConfig.mutationScope`, #155). Defaults to `DEFAULT_MUTATION_SCOPE`.
    */
@@ -2155,7 +2160,7 @@ async function runStryker(
             lineRanges,
             cachedTimeouts,
             limit,
-            retestAll: false,
+            retestAll: options.mutationTimeoutRetestAll === true,
           }),
           limit,
           firstReport: texts.reportText,

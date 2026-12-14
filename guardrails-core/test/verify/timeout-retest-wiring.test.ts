@@ -127,6 +127,7 @@ function gate(
   calls: StrykerCall[],
   options: {
     retestLimit?: number;
+    retestAll?: boolean;
     cache?: string;
     lockPath?: string;
     /**
@@ -238,6 +239,7 @@ function gate(
     ...(options.retestLimit !== undefined && {
       mutationTimeoutRetestLimit: options.retestLimit,
     }),
+    mutationTimeoutRetestAll: options.retestAll,
     readFile: (filePath) => {
       const text = files.get(filePath);
       return text === undefined
@@ -560,6 +562,40 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
     const second = next.strykerArgs[1] ?? [];
     expect(second[second.indexOf('--mutate') + 1]).toBe('src/foo.ts:3-3');
     expect(violations).toEqual([]);
+  });
+
+  it('re-tests every candidate past the limit under --retest-all (#254)', async () => {
+    const twelve = Array.from({ length: 12 }, (_, index) => ({
+      status: 'Timeout',
+      line: 11 + index,
+    }));
+    const run = gate(
+      [
+        { report: report(KILLED, ...twelve) },
+        { report: report(KILLED, ...twelve) },
+      ],
+      { retestAll: true },
+    );
+    const { violations } = await run.result;
+    expect(run.progress).toContain(
+      'guardrails: re-testing 12 timed-out mutants alone, in one more ' +
+        'stryker run, before counting them killed.',
+    );
+    const second = run.strykerArgs[1] ?? [];
+    expect(second[second.indexOf('--mutate') + 1]?.split(',')).toHaveLength(12);
+    expect(violations).toEqual([]);
+  });
+
+  it('re-tests a Timeout the cache held under --retest-all (#254)', async () => {
+    const run = gate(
+      [
+        { report: report(KILLED, TIMED_OUT) },
+        { report: report(KILLED, TIMED_OUT) },
+      ],
+      { cache: report(TIMED_OUT), retestAll: true },
+    );
+    await run.result;
+    expect(run.strykerArgs).toHaveLength(2);
   });
 
   it('re-tests without the cache when the run left one it cannot read', async () => {
