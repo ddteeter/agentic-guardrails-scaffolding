@@ -1752,6 +1752,12 @@ async function gatePreToolUseCommand(
     // scope every agent commit re-mutated the whole branch -- untracked
     // files included -- until it outgrew the hook deadline.
     changedScope: writeScope(shellCall(input)),
+    isPointerAbsolute: isTargetElsewhere(
+      dependencies,
+      input,
+      repoRoot,
+      dialect,
+    ),
   });
   if (!blocked) {
     allowCommit(dependencies, release, dialect);
@@ -1795,6 +1801,41 @@ async function gatePreToolUseCommand(
   }
   const deny = formatPreToolUseDeny(withReleaseLine(reason, release), dialect);
   dependencies.stdout(JSON.stringify(deny));
+}
+
+/**
+ * Is the checkout this commit lands in another one than the session's (#349)?
+ * Then its pointer names the manifest absolutely: read from the session's
+ * checkout, a path relative to the target names that checkout's own manifest
+ * of the same id, which can be a stale one from an earlier loop.
+ *
+ * A delegated run is always elsewhere: its payload cwd was rewritten to the
+ * target, so the marker is the only trace of where the commit came from. The
+ * session's checkout is the one its Stop gate reads (`sessionCwd`), and only
+ * the pointer's form depends on it, never which repository is gated. Compared
+ * by real path, since one directory can have two names (macOS's `/var` is
+ * `/private/var`).
+ */
+function isTargetElsewhere(
+  dependencies: CliDependencies,
+  input: HookInput,
+  repoRoot: string,
+  dialect: Dialect,
+): boolean {
+  if ((dependencies.env ?? process.env)[PRETOOLUSE_TARGET] !== undefined) {
+    return true;
+  }
+  const session = sessionCwd(dependencies, input, dialect) ?? dependencies.cwd;
+  const sessionRoot = findGitRoot(session) ?? session;
+  return realDirectory(sessionRoot) !== realDirectory(repoRoot);
+}
+
+/**
+ * `directory` by its real path, or as given when it does not exist: a
+ * session's cwd can have been removed while the session runs.
+ */
+function realDirectory(directory: string): string {
+  return existsSync(directory) ? realpathSync(directory) : directory;
 }
 
 /**
