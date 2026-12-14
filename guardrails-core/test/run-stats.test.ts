@@ -1208,8 +1208,11 @@ describe('stryker over its hook budget, in the stats (#317)', () => {
   const rows = [cut('run'), cut('retest'), gate({ rung: 'commit' })];
 
   it('counts the runs the budget stopped, and those stopped at the re-test', () => {
-    const stats = summarizeRuns(rows, { now: NOW, sinceMs: WEEK });
-    expect(stats.rungs.commit?.overBudget).toEqual({ runs: 2, atRetest: 1 });
+    const stats = summarizeRuns([...rows, cut('run')], {
+      now: NOW,
+      sinceMs: WEEK,
+    });
+    expect(stats.rungs.commit?.overBudget).toEqual({ runs: 3, atRetest: 1 });
   });
 
   it('has no count on a rung no budget stopped', () => {

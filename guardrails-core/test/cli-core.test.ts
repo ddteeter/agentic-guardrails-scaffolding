@@ -8013,6 +8013,31 @@ describe('hook gates finish before the host gives up on them', () => {
           }),
         ]);
       });
+
+      it('names the ship from the hook’s own environment', async () => {
+        await runCommand('gate', ['--mode=pretooluse'], {
+          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint, {
+            GUARDRAILS_SHIP_ID: 'ship-9',
+          }),
+          startedAt: Date.now() - 59_000,
+        });
+
+        expect(loggedRows()).toEqual([
+          expect.objectContaining({ outcome: 'abandoned', ship: 'ship-9' }),
+        ]);
+      });
+
+      it('says so on stderr when the row cannot be written', async () => {
+        mkdirSync(runLogPath(path.join(root, 'gate.lock')));
+        await runCommand('gate', ['--mode=pretooluse'], {
+          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+          startedAt: Date.now() - 59_000,
+        });
+
+        expect(errors.join('')).toMatch(
+          /^guardrails: could not write the run log \(.*\n$/mu,
+        );
+      });
     });
 
     it('counts from the start of the process when no start is injected', async () => {

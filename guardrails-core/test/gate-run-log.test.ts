@@ -455,6 +455,17 @@ describe('logAbandonedGate (#317)', () => {
     expect(rows()[0]).not.toHaveProperty('phase');
   });
 
+  it('leaves out a ship id that is set but empty', () => {
+    begin();
+    logAbandonedGate({
+      phase: 'x',
+      environment: { GUARDRAILS_SHIP_ID: '' },
+      warn: ignoreWarning,
+      clock: CLOCK,
+    });
+    expect(rows()[0]).not.toHaveProperty('ship');
+  });
+
   it('writes nothing for a gate that already ended', () => {
     endPendingGate(begin());
     logAbandonedGate({ phase: 'x', environment: {}, warn: ignoreWarning });
