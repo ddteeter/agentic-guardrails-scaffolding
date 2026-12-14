@@ -113,17 +113,31 @@ function gitAnswer(tools: Tools, args: readonly string[]): string {
  */
 const SHOWN_CONFIG = JSON.stringify({ compilerOptions: {} });
 
+/**
+Each analyzer's answer, by command.
+*/
+const TOOL_ANSWERS = new Map<
+  string,
+  (tools: Tools, args: readonly string[]) => string
+>([
+  [
+    'tsc',
+    (tools, args) =>
+      args.includes('--showConfig')
+        ? SHOWN_CONFIG
+        : (tools.tsc ?? []).join('\n'),
+  ],
+  ['eslint', (tools) => eslintReport(tools.eslint ?? [])],
+  ['knip', (tools) => tools.knip ?? ''],
+  ['fallow', (tools) => tools.fallow ?? ''],
+]);
+
 function toolAnswer(
   tools: Tools,
   command: string,
   args: readonly string[],
 ): string {
-  if (command === 'tsc' && args.includes('--showConfig')) return SHOWN_CONFIG;
-  if (command === 'eslint') return eslintReport(tools.eslint ?? []);
-  if (command === 'tsc') return (tools.tsc ?? []).join('\n');
-  if (command === 'knip') return tools.knip ?? '';
-  if (command === 'fallow') return tools.fallow ?? '';
-  return '';
+  return TOOL_ANSWERS.get(command)?.(tools, args) ?? '';
 }
 
 function fakeExec(tools: Tools = {}): { exec: Exec; calls: Call[] } {

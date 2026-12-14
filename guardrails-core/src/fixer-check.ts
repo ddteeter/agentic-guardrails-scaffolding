@@ -82,7 +82,6 @@ type FixerCheckSettings = Omit<
 interface FixerCheckInput {
   exec: Exec;
   repoRoot: string;
-  // fallow-ignore-next-line code-duplication
   baseBranch: string;
   /**
   The rung that wrote the manifest; the run is held to the same one.

@@ -15,6 +15,7 @@ import type { GateConfig } from './gate-decision.js';
 import type { Dialect } from './hook-io.js';
 import { makeIsLoose } from './loose-rules.js';
 import { parseJsonText } from './json-file.js';
+import { fromList, parseEntryList, type ParsedEntry } from './parse-list.js';
 import type { StackConfig, WholeProjectTrigger } from './packs/pack.js';
 import {
   STACK_PACK_IDS,
@@ -585,43 +586,6 @@ function isNonBlankString(value: unknown): value is string {
 }
 
 /**
- * One parsed entry: the value, or a human-readable reason it was rejected.
- */
-type ParsedEntry<T> = { value: T } | { malformed: string };
-
-/**
- * Walk a config array, splitting entries into the ones that validated and the
- * reasons the rest did not.
- *
- * Shared by both sanction forms. The two used to carry a copy each of this
- * loop, which the `dupes` analyzer reported as 17 duplicated lines the moment
- * the second one was written — the duplication was introduced and removed in
- * the same change, which is the analyzer working exactly as intended.
- *
- * Positions are 1-based, because the message is read by a human counting
- * entries in a JSON array.
- */
-function parseEntryList<T>(
-  value: unknown,
-  parseEntry: (entry: unknown, position: number) => ParsedEntry<T>,
-): { values: T[]; malformed: string[] } {
-  if (!Array.isArray(value)) {
-    return { values: [], malformed: [] };
-  }
-  const values: T[] = [];
-  const malformed: string[] = [];
-  for (const [index, entry] of value.entries()) {
-    const parsed = parseEntry(entry, index + 1);
-    if ('malformed' in parsed) {
-      malformed.push(parsed.malformed);
-    } else {
-      values.push(parsed.value);
-    }
-  }
-  return { values, malformed };
-}
-
-/**
  * Parse one `sanctionedFiles` entry. A `count` is REJECTED rather than ignored:
  * removing the count churn is the whole reason this grant exists (#39), and
  * silently dropping one would leave an adopter believing they had bounded a
@@ -1032,21 +996,17 @@ function pickShip(value: unknown): ShipConfig {
   const entries: unknown[] = Array.isArray(section.preflight)
     ? section.preflight
     : [];
-  const preflight: string[] = [];
-  const warnings: string[] = [];
-  for (const [index, entry] of entries.entries()) {
+  const { values, malformed } = parseEntryList(entries, (entry, position) => {
     const command = pickCommand(entry);
-    if (command === undefined) {
-      warnings.push(
-        `ship.preflight entry ${String(index + 1)} is not a command; ignored`,
-      );
-    } else {
-      preflight.push(command.trim());
-    }
-  }
+    return command === undefined
+      ? {
+          malformed: `ship.preflight entry ${String(position)} is not a command; ignored`,
+        }
+      : { value: command.trim() };
+  });
   return {
-    preflight,
-    warnings,
+    preflight: values,
+    warnings: malformed,
     labelGatedChecks: pickNames(section.labelGatedChecks),
   };
 }
@@ -1154,30 +1114,28 @@ const TYPESCRIPT_DEFAULT_APPLIES = 'the TypeScript default applies';
  * configures nothing — the implicit TypeScript stack applies — and says so.
  */
 function pickStacks(value: unknown): StacksConfig {
-  if (value === undefined) {
-    return { configured: undefined, warnings: [] };
-  }
-  if (!Array.isArray(value)) {
-    return {
-      configured: undefined,
-      warnings: [`stacks is not a list; ${TYPESCRIPT_DEFAULT_APPLIES}`],
-    };
-  }
-  const { values, malformed } = parseEntryList(value, parseStackEntry);
-  if (values.length === 0) {
-    return {
-      configured: undefined,
-      warnings: [
-        ...malformed,
-        `stacks holds no usable entry; ${TYPESCRIPT_DEFAULT_APPLIES}`,
-      ],
-    };
-  }
-  return {
-    configured: values.map(({ stack }) => stack),
-    // Dropped entries first, then what was dropped from inside a kept one.
-    warnings: [...malformed, ...values.flatMap(({ warnings }) => warnings)],
-  };
+  const { value: configured, warnings } = fromList(
+    value,
+    `stacks is not a list; ${TYPESCRIPT_DEFAULT_APPLIES}`,
+    (list) => {
+      const { values, malformed } = parseEntryList(list, parseStackEntry);
+      if (values.length === 0) {
+        return {
+          value: undefined,
+          warnings: [
+            ...malformed,
+            `stacks holds no usable entry; ${TYPESCRIPT_DEFAULT_APPLIES}`,
+          ],
+        };
+      }
+      return {
+        value: values.map(({ stack }) => stack),
+        // Dropped entries first, then what was dropped from inside a kept one.
+        warnings: [...malformed, ...values.flatMap((each) => each.warnings)],
+      };
+    },
+  );
+  return { configured, warnings };
 }
 
 /**
