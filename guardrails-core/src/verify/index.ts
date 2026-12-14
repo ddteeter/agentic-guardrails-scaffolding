@@ -155,7 +155,9 @@ import {
   markUnexamined,
   planRetest,
   rescore,
+  settledTimeouts,
   timeoutKeys,
+  withoutUnsettledTimeouts,
 } from './timeout-retest.js';
 import { createImportersOf, type TracingLimits } from './importing-tests.js';
 
@@ -1888,6 +1890,101 @@ function isStoppedByBudget(run: LockedRun): boolean {
 }
 
 /**
+ * Where a stryker run lists the timeouts its cache held as it started
+ * (#317). Written before every launch and removed after one that ended on
+ * its own, so a marker found at the start of a run says the last one was
+ * stopped part-way, and which of its cache's timeouts were settled before it.
+ */
+const UNSETTLED_TIMEOUTS_PATH = path.join(
+  'reports',
+  'mutation',
+  'guardrails-unsettled.json',
+);
+
+/**
+The files a stryker launch reads and writes around itself.
+*/
+interface LaunchFileSeams {
+  readFile: (filePath: string) => Promise<string>;
+  writeFile: (filePath: string, contents: string) => Promise<void>;
+  removeFile: (filePath: string) => Promise<void>;
+  repoRoot: string;
+}
+
+/**
+ * Drop from the incremental cache every timeout a stopped run left in it
+ * unsettled (#317): one the marker does not list. Nothing to do without a
+ * marker: the last run ended on its own.
+ */
+async function scrubUnsettledTimeouts(seams: LaunchFileSeams): Promise<void> {
+  const marker = await readOrEmpty(
+    seams,
+    path.join(seams.repoRoot, UNSETTLED_TIMEOUTS_PATH),
+  );
+  if (marker === '') {
+    return;
+  }
+  const cachePath = path.join(seams.repoRoot, STRYKER_INCREMENTAL_PATH);
+  const scrubbed = withoutUnsettledTimeouts(
+    await readOrEmpty(seams, cachePath),
+    settledTimeouts(marker),
+  );
+  await bestEffort(() => seams.writeFile(cachePath, scrubbed));
+}
+
+/**
+ * Run a write the gate keeps for its own bookkeeping, and carry on if it
+ * fails: a marker or a scrub that cannot be written costs the next run a
+ * re-measurement at worst, and must never fail the gate on its own.
+ */
+async function bestEffort(write: () => Promise<void>): Promise<void> {
+  try {
+    await write();
+  } catch {
+    // Deliberately empty: see above.
+  }
+}
+
+/**
+ * `launch`, with the unsettled-timeouts marker around it (#317): written
+ * with the cache's timeouts before stryker starts, removed once it has
+ * ended on its own. A run stopped by a signal or its budget keeps it, for
+ * the next run to scrub.
+ */
+function settlingLaunch(
+  launch: StrykerLaunch,
+  seams: LaunchFileSeams,
+): StrykerLaunch {
+  const markerPath = path.join(seams.repoRoot, UNSETTLED_TIMEOUTS_PATH);
+  return async (mutate, extra) => {
+    const held = timeoutKeys(
+      await readOrEmpty(
+        seams,
+        path.join(seams.repoRoot, STRYKER_INCREMENTAL_PATH),
+      ),
+    );
+    await bestEffort(() =>
+      seams.writeFile(markerPath, JSON.stringify({ timeouts: [...held] })),
+    );
+    const run = await launch(mutate, extra);
+    if (isSettled(run)) {
+      await seams.removeFile(markerPath);
+    }
+    return run;
+  };
+}
+
+/**
+Did a launch leave its cache settled: it ran to its own end, or never ran?
+*/
+function isSettled(run: LockedRun): boolean {
+  return (
+    run.kind !== 'ran' ||
+    (run.result.signal === undefined && run.result.timedOut !== true)
+  );
+}
+
+/**
 What `retestTimeouts` works with.
 */
 interface RetestContext {
@@ -2187,6 +2284,8 @@ async function runStryker(
   await removeFile(path.join(repoRoot, reportPath));
   const seed = options.mutationCacheSeed;
   const warn = options.progress ?? writeStderrLine;
+  const fileSeams = { readFile, writeFile, removeFile, repoRoot };
+  await scrubUnsettledTimeouts(fileSeams);
   // The project's own `!` exclusions applied, so a cached file this run will
   // not mutate cannot survive — see `applyMutateNegations`.
   const cacheFiles = applyMutateNegations(inScope, negations, repoRoot);
@@ -2265,7 +2364,10 @@ async function runStryker(
       strykerConfig,
     });
   }
-  const launch = strykerLauncher(options, resolveBin, { rung, warn });
+  const launch = settlingLaunch(
+    strykerLauncher(options, resolveBin, { rung, warn }),
+    fileSeams,
+  );
   const locked = await launch(mutate, []);
   const texts = await readRunTexts({ readFile, repoRoot });
   // Stopped before it wrote a report: no verdict to read (#317). A run that

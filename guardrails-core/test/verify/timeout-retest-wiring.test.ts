@@ -28,6 +28,7 @@ import { OVER_BUDGET_MARKER } from '../../src/verify/lock-violations.js';
 import type { MutationRunRecord } from '../../src/verify/mutation-run.js';
 import {
   RETESTED_REASON,
+  timeoutKeys,
   unexaminedReason,
 } from '../../src/verify/timeout-retest.js';
 import {
@@ -45,6 +46,12 @@ const SIDECAR = path.join(
 );
 const STRYKER_CONFIG = '{"testRunner":"vitest"}';
 const SUMMARY = path.join(ROOT, 'reports', 'guardrails-run.json');
+const UNSETTLED = path.join(
+  ROOT,
+  'reports',
+  'mutation',
+  'guardrails-unsettled.json',
+);
 
 function sidecar(): string {
   const fingerprint = computeFingerprint({
@@ -147,6 +154,10 @@ function gate(
     When the gate's stryker run must stop by, epoch milliseconds (#317).
     */
     budgetEnd?: number;
+    /**
+    The unsettled-timeouts marker a killed run left behind (#317).
+    */
+    unsettled?: string;
   } = {},
 ) {
   const files = new Map<string, string>([
@@ -167,8 +178,12 @@ function gate(
       '{"version":"10.0.0"}',
     );
   }
+  if (options.unsettled !== undefined) {
+    files.set(UNSETTLED, options.unsettled);
+  }
   const strykerArguments: string[][] = [];
   const cacheAtCall: (string | undefined)[] = [];
+  const unsettledAtCall: (string | undefined)[] = [];
   const budgets: (number | undefined)[] = [];
   const stryker = (
     args: string[],
@@ -176,6 +191,7 @@ function gate(
   ): Promise<ExecResult> => {
     strykerArguments.push(args);
     cacheAtCall.push(files.get(CACHE));
+    unsettledAtCall.push(files.get(UNSETTLED));
     budgets.push(timeoutMs);
     const call = calls[strykerArguments.length - 1] ?? {};
     if (call.takesMs !== undefined) {
@@ -293,6 +309,7 @@ function gate(
     strykerArgs: strykerArguments,
     budgets,
     cacheAtCall,
+    unsettledAtCall,
     progress,
     records,
     files,
@@ -928,6 +945,81 @@ describe('a hook budget stops stryker, and defers what it cut (#317)', () => {
     await run.result;
     expect(run.budgets).toEqual([undefined]);
     expect(run.records[0]?.stryker).not.toHaveProperty('budgetMs');
+  });
+});
+
+describe('a killed run’s timeouts are not reused (#317)', () => {
+  /**
+  The key of the fixture's timed-out mutant, as the cache keys it.
+  */
+  const TIMEOUT_KEY = [...timeoutKeys(report(TIMED_OUT))][0] ?? '';
+
+  it('marks the timeouts the cache held as stryker started, while it runs', async () => {
+    const run = gate([{ report: report(KILLED) }], {
+      cache: report(KILLED, TIMED_OUT),
+      retestLimit: 0,
+    });
+    await run.result;
+    expect(run.unsettledAtCall).toEqual([
+      JSON.stringify({ timeouts: [TIMEOUT_KEY] }),
+    ]);
+  });
+
+  it('leaves no marker after a run that finished', async () => {
+    const run = gate([
+      { report: report(KILLED, TIMED_OUT) },
+      { report: report(KILLED, TIMED_OUT) },
+    ]);
+    await run.result;
+    expect(run.unsettledAtCall).toHaveLength(2);
+    expect(run.files.has(UNSETTLED)).toBe(false);
+  });
+
+  it.each<[string, StrykerCall]>([
+    ['stopped by a signal', { signal: 'SIGINT', cache: report(TIMED_OUT) }],
+    ['stopped by its budget', { timedOut: true, cache: report(TIMED_OUT) }],
+  ])('leaves the marker behind for a run %s', async (_label, call) => {
+    const run = gate([call], { cache: report(KILLED) });
+    await run.result;
+    expect(run.files.get(UNSETTLED)).toBe(JSON.stringify({ timeouts: [] }));
+  });
+
+  it('leaves no marker when the lock kept stryker from running', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-retest-'));
+    try {
+      const run = gate([{ report: report(KILLED) }], {
+        lockPath: path.join(directory, 'gate.lock'),
+        busyFromProbe: 1,
+      });
+      await run.result;
+      expect(run.strykerArgs).toEqual([]);
+      expect(run.files.has(UNSETTLED)).toBe(false);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('starts the next run without the killed run’s timeouts, so it measures them', async () => {
+    const run = gate([{ report: report(KILLED, TIMED_OUT) }], {
+      cache: report(KILLED, TIMED_OUT),
+      unsettled: JSON.stringify({ timeouts: [] }),
+      retestLimit: 0,
+    });
+    await run.result;
+    expect(mutantsAt(run.cacheAtCall[0])).toEqual([['Killed', '7']]);
+  });
+
+  it('keeps a timeout the marker settled', async () => {
+    const run = gate([{ report: report(KILLED, TIMED_OUT) }], {
+      cache: report(KILLED, TIMED_OUT),
+      unsettled: JSON.stringify({ timeouts: [TIMEOUT_KEY] }),
+      retestLimit: 0,
+    });
+    await run.result;
+    expect(mutantsAt(run.cacheAtCall[0])).toEqual([
+      ['Killed', '7'],
+      ['Timeout', '3'],
+    ]);
   });
 });
 
