@@ -88,6 +88,14 @@ you have stopped.
 
 <!-- /hosts -->
 
+<!-- hosts: claude -->
+
+A manifest path that starts at `/` names the checkout the manifest is in, as
+the fast tier says: its files are relative to that checkout, so open, edit and
+`read` each one by its full path there.
+
+<!-- /hosts -->
+
 Same manifest-driven procedure. Same forbidden list (no suppressions, no
 analyzer-ignore comments, no casts, no test-weakening, no deletion — flag
 possibly-live code instead). The diff-auditor and scope-lock apply to you

@@ -226,6 +226,57 @@ describe('runStopGate: a pointer counts, and a fixer is handed, what blocks', ()
   });
 });
 
+/**
+The absolute path of session `sid`'s Stop manifest in `root`.
+*/
+function absoluteManifest(): string {
+  return path.join(root, '.guardrails', 'state', 'sid.last.json');
+}
+
+describe('runStopGate names its manifest by its absolute path on request (#334)', () => {
+  /**
+   * The session root's Stop gate also checks a worktree its main thread
+   * edited. The pointer is read in the session root, so a path relative to
+   * the worktree would name the wrong file.
+   */
+  it('names the absolute manifest, and an absolute fixer-check line', async () => {
+    const result = await runStopGate({
+      ...stopOver(eslintErrorAndWarnings),
+      isPointerAbsolute: true,
+    });
+
+    expect(result.manifestPath).toBe(absoluteManifest());
+    expect(result.decision.message).toContain(
+      `written to ${absoluteManifest()}`,
+    );
+    expect(result.decision.message).toContain(
+      `\`${String(fixerCheckLine(absoluteManifest()))}\``,
+    );
+  });
+
+  it('names it absolutely while it waits on a fixer, too', async () => {
+    const result = await runStopGate({
+      ...stopOver(eslintErrorAndWarnings),
+      isPointerAbsolute: true,
+      fixersInFlight: { listed: ['guardrail-fixer'] },
+    });
+
+    expect(result.manifestPath).toBe(absoluteManifest());
+  });
+
+  it('names it relative to the checkout without the option', async () => {
+    const relative = path.join('.guardrails', 'state', 'sid.last.json');
+
+    const result = await runStopGate(stopOver(eslintErrorAndWarnings));
+
+    expect(result.manifestPath).toBe(relative);
+    expect(result.decision.message).toContain(`written to ${relative}`);
+    expect(result.decision.message).toContain(
+      `\`${String(fixerCheckLine(relative))}\``,
+    );
+  });
+});
+
 describe('runStopGate', () => {
   /**
    * #83: the caller, not `decideGate`, writes the decision log — the engine is

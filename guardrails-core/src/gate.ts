@@ -234,6 +234,13 @@ export interface StopGateOptions extends ForwardedVerifyOptions {
    * Codex and Copilot, where Stop never stands down.
    */
   fixersInFlight?: FixersInFlight | undefined;
+  /**
+   * Name the manifest, and its fixer-check line, by absolute path (#334).
+   * Set when the session root's Stop gate checks a worktree its main thread
+   * edited: the pointer is read from the session root, where a path relative
+   * to the worktree names the wrong file. `false` by default.
+   */
+  isPointerAbsolute?: boolean | undefined;
 }
 
 export interface FixersInFlight {
@@ -1156,8 +1163,19 @@ function waitResult(
     auditFindings: [],
     advisories: [],
     waitFor: undefined,
-    manifestPath: manifestPointerPath(repoRoot, sessionId),
+    manifestPath: stopManifestPath(options),
   };
+}
+
+/**
+ * The manifest's path as this Stop's pointer prints it: relative to its
+ * checkout, or absolute under `isPointerAbsolute`.
+ */
+function stopManifestPath(options: StopGateOptions): string {
+  const { repoRoot, sessionId } = options;
+  return options.isPointerAbsolute === true
+    ? manifestFile(stateDirectory(repoRoot), sessionId)
+    : manifestPointerPath(repoRoot, sessionId);
 }
 
 /**
@@ -1233,7 +1251,7 @@ async function stopGate(
   const snapshotPath = snapshotFile(directory, sessionId);
   const isHadSnapshot = existsSync(snapshotPath);
   const baseline = readSnapshot(snapshotPath);
-  const manifestPath = manifestPointerPath(repoRoot, sessionId);
+  const manifestPath = stopManifestPath(options);
 
   const diff = await workingDiff(options);
   if (diff.unreadable !== undefined) {

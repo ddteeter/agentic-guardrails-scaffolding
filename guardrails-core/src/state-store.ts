@@ -238,6 +238,51 @@ export function listLoopAdditions(
     .map((id) => ({ id, read: loadLoopAdditions(directory, id) }));
 }
 
+/**
+ * The linked worktrees a Claude Code main thread edited this session (#334),
+ * kept at the session root as `<sessionId>.worktrees.json`: a sorted array of
+ * absolute worktree roots. The Stop gate checks each of them beside the
+ * session root. Not a session, so a sweep removes a stale one without
+ * reporting it.
+ */
+const EDITED_WORKTREES_SUFFIX = '.worktrees.json';
+
+function editedWorktreesFile(directory: string, sessionId: string): string {
+  return path.join(directory, `${sessionId}${EDITED_WORKTREES_SUFFIX}`);
+}
+
+/**
+The worktrees session `sessionId` edited; missing or malformed reads as none.
+*/
+export function loadEditedWorktrees(
+  directory: string,
+  sessionId: string,
+): string[] {
+  const raw = readJson(editedWorktreesFile(directory, sessionId));
+  return Array.isArray(raw)
+    ? raw.filter((entry) => typeof entry === 'string')
+    : [];
+}
+
+/**
+Write the record, sorted; an empty list removes the file.
+*/
+export function saveEditedWorktrees(
+  directory: string,
+  sessionId: string,
+  worktrees: readonly string[],
+): void {
+  const file = editedWorktreesFile(directory, sessionId);
+  if (worktrees.length === 0) {
+    rmSync(file, { force: true });
+    return;
+  }
+  writeJson(
+    file,
+    worktrees.toSorted((left, right) => left.localeCompare(right)),
+  );
+}
+
 const CLEAN_TREE_FILE = 'clean-tree.json';
 
 /**
@@ -583,6 +628,7 @@ export function deleteSession(directory: string, sessionId: string): void {
   rmSync(sessionFile(directory, sessionId), { force: true });
   rmSync(manifestFile(directory, sessionId), { force: true });
   rmSync(agentIdentityFile(directory, sessionId), { force: true });
+  rmSync(editedWorktreesFile(directory, sessionId), { force: true });
 }
 
 export function loadRecurrence(directory: string): RecurrenceCounts {
@@ -734,6 +780,7 @@ const NOT_A_SESSION: readonly string[] = [
   CLONE_RECORD_SUFFIX,
   STRUCTURAL_LOOP_SUFFIX,
   LOOP_ADDITIONS_SUFFIX,
+  EDITED_WORKTREES_SUFFIX,
 ];
 
 /**

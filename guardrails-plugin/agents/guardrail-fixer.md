@@ -83,6 +83,17 @@ those specific violations pass re-verification — nothing more.
 
    <!-- /hosts -->
 
+   <!-- hosts: claude -->
+
+   A manifest path that starts at `/` names the checkout the manifest is in,
+   which can be a worktree other than the one you run in: the main agent
+   edited it, and its Stop gate checked it. The manifest's files are relative
+   to that checkout. Open and edit each one by its full path there, and pass
+   `read` the full path too; `search` and `list` see only the checkout you
+   run in.
+
+   <!-- /hosts -->
+
    The check is optional. If your runtime gave you no shell tool, or the call
    is denied or does not finish, carry on without it.
    It never runs mutation testing and does not replace the gate's re-verify,
