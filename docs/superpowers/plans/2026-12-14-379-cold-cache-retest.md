@@ -343,3 +343,12 @@ follow-up issue for the time bound.
 - **Step 7.** The crushing-mutants copies in `guardrails-core/guidance/` and
   `docs/guardrails/` are generated from the plugin's `SKILL.md` by
   `npm run build`. Only the `SKILL.md` was edited by hand.
+- **Push gate, first ship.** Six survivors.
+  - `recordOf`'s `planned` was optional, but its one caller always passes
+    it, so it is now required. That removes the two survivors on that
+    branch.
+  - Two new wiring tests pin the cold line's one-mutant wording ("it", no
+    "all") and the `>` against the limit: timeouts that exactly fill the
+    limit get the usual line.
+  - The "no re-test" record test also pins that a row without reuse
+    information has no `fromCache` key.

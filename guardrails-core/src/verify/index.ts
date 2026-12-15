@@ -1691,7 +1691,7 @@ function recordOf(
     /**
     How much the cache supplied, and so whether the limit applied (#379).
     */
-    planned?: Pick<RetestContext, 'cap' | 'reuse'>;
+    planned: Pick<RetestContext, 'cap' | 'reuse'>;
   },
 ): MutationRunRecord {
   const { planned } = context;
@@ -1702,11 +1702,8 @@ function recordOf(
       timing: locked.timing,
       didRun: locked.kind === 'ran',
       ...context.texts,
-      retest: context.retest && {
-        ...context.retest,
-        ...(planned !== undefined && { retestCap: planned.cap }),
-      },
-      fromCache: planned?.reuse.fromCache,
+      retest: context.retest && { ...context.retest, retestCap: planned.cap },
+      fromCache: planned.reuse.fromCache,
       budget: context.budget,
     }),
     concurrency: context.concurrency,

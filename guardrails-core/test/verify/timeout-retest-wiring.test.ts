@@ -1005,6 +1005,37 @@ describe('a cold run re-tests every timeout (#379)', () => {
     ]);
   });
 
+  it('says "it" when the one timeout past the limit is re-tested', async () => {
+    const run = gate(
+      [
+        { report: report(KILLED, TIMED_OUT) },
+        { report: report(KILLED, TIMED_OUT) },
+      ],
+      { retestLimit: 0 },
+    );
+    await run.result;
+    expect(run.progress).toContain(
+      'guardrails: re-testing 1 timed-out mutant alone, in one more stryker ' +
+        'run, before counting it killed: this run reused 0 of 2 verdicts ' +
+        'from the cache, so mutationTimeouts.retestLimit (0) does not apply.',
+    );
+  });
+
+  it('keeps the usual line when the timeouts exactly fill the limit', async () => {
+    const run = gate(
+      [
+        { report: report(KILLED, TIMED_OUT) },
+        { report: report(KILLED, TIMED_OUT) },
+      ],
+      { retestLimit: 1 },
+    );
+    await run.result;
+    expect(run.progress).toContain(
+      'guardrails: re-testing 1 timed-out mutant alone, in one more stryker ' +
+        'run, before counting it killed.',
+    );
+  });
+
   it('keeps the usual line when every timeout fits under the limit', async () => {
     const run = gate([
       { report: report(KILLED, TIMED_OUT) },

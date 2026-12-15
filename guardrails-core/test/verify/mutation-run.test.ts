@@ -371,5 +371,6 @@ describe('mutationRunRecord', () => {
     expect(record.stryker).not.toHaveProperty('retested');
     expect(record.stryker).not.toHaveProperty('rescored');
     expect(record.stryker).not.toHaveProperty('unexamined');
+    expect(record.stryker).not.toHaveProperty('fromCache');
   });
 });
