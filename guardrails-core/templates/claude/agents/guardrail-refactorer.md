@@ -151,6 +151,8 @@ The same hook that confines the fixers confines you. **Never**:
 
 - Add a suppression: `eslint-disable`, `@ts-ignore`, `@ts-expect-error`,
   `@ts-nocheck`, or similar.
+- Configure an ESLint rule in a block comment (`eslint <rule>: "off"`, a
+  `"warn"`, or looser options). It changes the rule for the whole file.
 - Silence an analyzer at the site: a `// fallow-ignore-next-line` comment, a
   `// Stryker disable` directive, or any other "skip this one" marker.
 - Cast to escape a type error: `as any`, `as unknown as`, `<any>`.

@@ -415,6 +415,30 @@ describe('proposeSanctions', () => {
       'type system',
     );
   });
+
+  it('says an inline ESLint rule config costs the whole file (#367)', () => {
+    const inlineConfig = '/* eslint no-console: "off" */';
+
+    expect(
+      proposeSanctions(
+        auditSource('src/a.ts', inlineConfig),
+        context({ readSource: () => inlineConfig }),
+      ).proposals[0]?.cost,
+    ).toContain('whole file');
+  });
+
+  it('derives the exact key for an inline ESLint rule config (#367)', () => {
+    const inlineConfig = '/* eslint no-console: "off" */';
+    const proposal = firstProposal(
+      auditSource('src/a.ts', inlineConfig),
+      context({ readSource: () => inlineConfig }),
+    );
+
+    expect(proposal?.entry).toEqual({
+      key: `src/a.ts|eslint-inline-config|${inlineConfig}`,
+      reason: '',
+    });
+  });
 });
 
 describe('proposeSanctions: what is already granted (#299)', () => {

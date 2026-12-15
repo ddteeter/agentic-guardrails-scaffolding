@@ -13,8 +13,8 @@
  *
  * This is a single **cross-language** auditor, not a per-language one: because
  * it scans raw added diff lines for textual escape signatures, one signature
- * table covers both stacks — `eslint-disable`/`@ts-*`/`as any`/`.skip`/
- * `fallow-ignore` (TS) and
+ * table covers both stacks — `eslint-disable`/ESLint inline rule config/
+ * `@ts-*`/`as any`/`.skip`/`fallow-ignore` (TS) and
  * `@SuppressWarnings`/`@Disabled`/casts (Java). New stacks add signatures here;
  * they never need a separate auditor.
  *
@@ -40,6 +40,7 @@ import { unquoteGitPath } from './git-path.js';
 
 export type AuditKind =
   | 'eslint-disable' // TS: eslint-disable[-next-line]
+  | 'eslint-inline-config' // TS/JS: a block comment led by the eslint label
   | 'ts-suppress' // TS: @ts-ignore / @ts-expect-error / @ts-nocheck
   | 'cast-any' // TS: as any / as unknown as / <any>
   | 'suppress-warnings' // Java: @SuppressWarnings
@@ -72,8 +73,11 @@ export interface AuditFinding {
  * when they appear in the *code* portion of a line: the same token inside a
  * string literal (a test fixture asserting on diff text) or a comment
  * (a doc-comment describing the pattern) is a mention, not a suppression.
+ *
+ * `block-directive` signatures are directives a tool reads only from a block
+ * comment, so the same token leading a `//` comment is prose, not a directive.
  */
-type SignatureClass = 'directive' | 'code';
+type SignatureClass = 'directive' | 'block-directive' | 'code';
 
 interface Signature {
   kind: AuditKind;
@@ -86,6 +90,27 @@ const SIGNATURES: readonly Signature[] = [
     kind: 'eslint-disable',
     class: 'directive',
     pattern: /^eslint-disable(?:-next-line|-line)?\b/,
+  },
+  // ESLint's inline rule config (#367): a BLOCK comment whose content leads
+  // with the `eslint` label sets rules' severity and options for the WHOLE
+  // file, wherever it sits -- off, warn, or options looser than the config's.
+  // The pattern mirrors ESLint's own label match (lowercase letters, then
+  // whitespace or the end), so the `-disable`, `-enable` and `-env` labels
+  // fail at the hyphen and `eslintrc` at the `r`. Every rule-config comment is
+  // flagged, not only one that weakens a rule: whether options loosen a rule
+  // depends on the resolved config, which a diff line cannot show.
+  //
+  // `block-directive` because ESLint ignores this label in a line comment
+  // (only `eslint-disable-line` and `-next-line` work there), and prose line
+  // comments that start with the word are common.
+  //
+  // Known under-match: a block comment that opens on one line and puts the
+  // label on the next is not seen. The single-line lexer reads that second
+  // line as code; the cross-line lexer is the fix.
+  {
+    kind: 'eslint-inline-config',
+    class: 'block-directive',
+    pattern: /^eslint(?:\s|$)/,
   },
   {
     kind: 'ts-suppress',
@@ -346,6 +371,9 @@ interface LineLex {
    * directive must start a *single* comment's content, not just appear
    * somewhere across the line's comments. */
   commentContents: readonly string[];
+  /** The subset of `commentContents` that came from block comments, in the
+   * same order: what a `block-directive` signature is tested against. */
+  blockCommentContents: readonly string[];
   /** The line with all string-literal and comment spans removed (the
    * remaining code characters are concatenated; position is not preserved). */
   code: string;
@@ -392,6 +420,7 @@ Lex one line into every comment's content (leading or trailing) and code-only te
 function lexLine(text: string): LineLex {
   let code = '';
   const commentContents: string[] = [];
+  const blockCommentContents: string[] = [];
   let index = 0;
   const length = text.length;
 
@@ -413,6 +442,7 @@ function lexLine(text: string): LineLex {
       // `foo(); /* eslint-disable */` is a real ESLint directive just as much
       // as a leading one.
       commentContents.push(block.content);
+      blockCommentContents.push(block.content);
       index = block.end;
       continue;
     }
@@ -424,7 +454,7 @@ function lexLine(text: string): LineLex {
     index += 1;
   }
 
-  return { commentContents, code };
+  return { commentContents, blockCommentContents, code };
 }
 
 /**
@@ -622,17 +652,19 @@ function skipRegexFlags(text: string, start: number): number {
 // Stryker restore all
 
 function matchSignature(text: string): AuditKind | undefined {
-  const { commentContents, code } = lexLine(text);
-  for (const signature of SIGNATURES) {
-    if (signature.class === 'directive') {
-      if (commentContents.some((content) => signature.pattern.test(content))) {
-        return signature.kind;
-      }
-    } else if (signature.pattern.test(code)) {
-      return signature.kind;
-    }
-  }
-  return undefined;
+  const lex = lexLine(text);
+  // What each class of signature is tested against: every comment's content,
+  // only the block comments' content, or the code-only text.
+  const subjects: Readonly<Record<SignatureClass, readonly string[]>> = {
+    directive: lex.commentContents,
+    'block-directive': lex.blockCommentContents,
+    code: [lex.code],
+  };
+  return SIGNATURES.find((signature) =>
+    subjects[signature.class].some((subject) =>
+      signature.pattern.test(subject),
+    ),
+  )?.kind;
 }
 
 /**

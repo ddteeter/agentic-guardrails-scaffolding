@@ -68,6 +68,13 @@ does not finish in it is stopped and deferred with a warning rather than
 letting the host's own timeout wave the commit through. A gate that still runs
 out of time says what it was doing.
 
+**The diff-auditor flags ESLint inline rule config (#367).** A block comment
+that configures a rule, such as `/* eslint no-console: "off" */`, applies to
+the whole file, and the auditor did not see it. It is now an
+`eslint-inline-config` finding, whatever severity or options it sets. A line
+comment is not flagged, because ESLint ignores it. A comment the developer
+approves is granted like any other, through `guardrails sanction`.
+
 ## Behaviour that changed
 
 - **vitest 5 works with the mutation gate on
