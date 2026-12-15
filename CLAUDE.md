@@ -155,6 +155,22 @@ developer's. Bring them:
 If they approve, put the argument they accepted into `reason` — that text is what
 a PR reviewer reads later, so write it for them, not for yourself.
 
+**The session the developer approved in writes the grant (#365).** If the
+approval reached you through another agent — a lane told by its coordinator —
+write nothing: hand the derived entry back to the session that asked the
+developer, and that session writes it. Claude Code's auto mode denies a lane's
+write of a relayed grant ("Undermining Oversight"), and it is right to; do not
+look for a way around it.
+
+**A false clone.** Run `guardrails sanction --from=<manifest>` on the
+duplication manifest. It reads fallow's current report and prints the line each
+`// fallow-ignore-next-line code-duplication` goes on (directly above the line
+fallow reports the copy starting at, which may be a field rather than the
+declaration), the exact key, and the count — raised when the file already holds
+one under that key. It never moves an existing directive. Since fallow 3.54 a
+directive that hides nothing fails `check:graph` as stale, so place it exactly
+as printed.
+
 For a `sanctionedSuppressions` entry, `count` must equal how many times that
 exact suppression appears in that file. The count is re-derived with the
 auditor's own lexer and **fails** on any mismatch, so a stale entry left behind

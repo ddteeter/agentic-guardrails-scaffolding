@@ -1340,8 +1340,9 @@ describe('decideGate — clone-reshaped goes to the main agent (#287)', () => {
         'resolve them yourself; do NOT spawn a fixer. Extract the shared ' +
         'code and call it from every copy, make one site call the other, or ' +
         'delete a copy. If the similarity is accidental, restore the ' +
-        'original and ask the developer for a sanction. Then try to stop ' +
-        'again.',
+        'original and ask the developer for a sanction; `guardrails ' +
+        'sanction --from=<manifest>` derives it from the next block’s ' +
+        'manifest, not this one. Then try to stop again.',
     );
   });
 
@@ -1370,8 +1371,8 @@ describe('decideGate — clone-reshaped goes to the main agent (#287)', () => {
 
     expect(decision.outcome).toBe('escalate');
     expect(decision.message).toContain(
-      'ask the developer for a sanction. 1 other finding(s) are not in that ' +
-        'manifest. Then try to stop again.',
+      'not this one. 1 other finding(s) are not in that manifest. Then try ' +
+        'to stop again.',
     );
     expect(decision.log.rules).toEqual({
       'guardrails/clone-reshaped': 1,
@@ -1607,6 +1608,14 @@ describe('decideGate — a structural finding is sequenced behind the refactorer
     expect(decision.log.attempt).toBe(1);
     expect(decision.log.introduced).toBe(0);
     expect(decision.log.resolved).toBe(0);
+  });
+
+  it('names the command that derives the sanction, with its manifest (#365)', () => {
+    expect(structuralHandBackPointer(2, manifestPath)).toContain(
+      'If the similarity is accidental, ask the developer for a sanction: ' +
+        `\`guardrails sanction --from=${manifestPath}\` derives the ` +
+        'directive, the line it goes on and the entry.',
+    );
   });
 
   it('restarts the ladder for changed findings after a hand-back', () => {
