@@ -14228,6 +14228,15 @@ describe('a fixer runs the absolute check line of a sibling worktree (#334, #364
     ).toBe(true);
   });
 
+  it('denies the line that names no manifest at all', async () => {
+    expect(
+      isLockDenial(
+        await fixerRuns('npx --no-install guardrails-core fixer-check'),
+      ),
+    ).toBe(true);
+    expect(isOneCapabilityRow()).toBe(true);
+  });
+
   it('denies the line with anything appended', async () => {
     expect(isLockDenial(await fixerRuns(`${siblingLine()} && echo hi`))).toBe(
       true,
