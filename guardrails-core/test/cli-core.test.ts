@@ -55,7 +55,11 @@ import {
   writeViolations,
 } from '../src/state-store.js';
 import { type FixerLease, withHeartbeat } from '../src/state.js';
-import type { Violation } from '../src/violation.js';
+import {
+  CLONE_RESHAPED_RULE,
+  DUPLICATION_RULE,
+  type Violation,
+} from '../src/violation.js';
 import { checksum as scaffoldChecksum } from '../src/scaffold/manifest.js';
 import {
   CHANGED_FILES,
@@ -4282,8 +4286,9 @@ const RESHAPED_POINTER =
   'still there. Read that manifest and resolve them yourself; do NOT spawn ' +
   'a fixer. Extract the shared code and call it from every copy, make one ' +
   'site call the other, or delete a copy. If the similarity is accidental, ' +
-  'restore the original and ask the developer for a sanction. 1 other ' +
-  'finding(s) are held back and will be reported on the next commit ' +
+  'restore the original and ask the developer for a sanction; `guardrails ' +
+  'sanction --from=<manifest>` derives it from the next block’s manifest, ' +
+  'not this one. 1 other finding(s) are held back and will be reported on the next commit ' +
   'attempt. Then commit again.';
 
 describe('a commit block holding clone-reshaped goes to the main agent (#287)', () => {
@@ -4311,7 +4316,7 @@ describe('a commit block holding clone-reshaped goes to the main agent (#287)', 
     );
 
     expect(errors.join('')).toContain(
-      'ask the developer for a sanction. Then commit again.\n',
+      'manifest, not this one. Then commit again.\n',
     );
     expect(errors.join('')).not.toContain('other finding(s)');
   });
@@ -5140,6 +5145,34 @@ function writeSuppressedSource(): Exec {
   return () => Promise.resolve(ok(diff));
 }
 
+function cloneSite(file: string, line: number, ruleId = DUPLICATION_RULE) {
+  return {
+    ruleId,
+    file,
+    line,
+    message: 'Duplicated code',
+    severity: 'error',
+    fixable: false,
+    tool: 'dupes',
+  };
+}
+
+function fallowAnswering(stdout: string): {
+  exec: Exec;
+  calls: { command: string; args: string[]; cwd: string | undefined }[];
+} {
+  const calls: {
+    command: string;
+    args: string[];
+    cwd: string | undefined;
+  }[] = [];
+  const exec: Exec = (command, args, execOptions) => {
+    calls.push({ command, args, cwd: execOptions?.cwd });
+    return Promise.resolve(ok(stdout));
+  };
+  return { exec, calls };
+}
+
 describe('runCommand — sanction (derive a grant, install nothing)', () => {
   it('derives the exact key from the working diff', async () => {
     // The argv and cwd are asserted, not just the output: a `git` invoked with
@@ -5163,6 +5196,8 @@ describe('runCommand — sanction (derive a grant, install nothing)', () => {
     expect(printed).toContain(DERIVED_KEY);
     expect(printed).toContain('sanctionedSuppressions');
     expect(printed).toContain('NOTHING HAS BEEN WRITTEN');
+    // The working diff names no clone, so nothing about clones is printed.
+    expect(printed).not.toContain('clone');
     expect(calls).toEqual([{ args: ['diff', 'HEAD'], cwd: root }]);
   });
 
@@ -5325,6 +5360,144 @@ describe('runCommand — sanction (derive a grant, install nothing)', () => {
       ),
     ).toBe(0);
     expect(errors.join('')).toContain('no suppression');
+  });
+
+  describe('from a clone manifest (#365)', () => {
+    const FIELDS = ['  alpha?: string;', '  beta?: number;', '}'];
+    const DIRECTIVE = '// fallow-ignore-next-line code-duplication';
+
+    function writeClones(): void {
+      writeFileSync(
+        path.join(root, 'a.ts'),
+        ['export interface A {', ...FIELDS, ''].join('\n'),
+      );
+      writeFileSync(
+        path.join(root, 'b.ts'),
+        ['export interface B {', ...FIELDS, ''].join('\n'),
+      );
+      writeFileSync(
+        path.join(root, 'clones.json'),
+        JSON.stringify([cloneSite('a.ts', 2), cloneSite('b.ts', 2)]),
+      );
+    }
+
+    const DUPES_REPORT = JSON.stringify({
+      clone_groups: [
+        {
+          instances: [
+            { file: 'a.ts', start_line: 2, end_line: 4 },
+            { file: 'b.ts', start_line: 2, end_line: 4 },
+          ],
+          line_count: 3,
+        },
+      ],
+    });
+
+    it('derives the directive, its line and the entry from fallow', async () => {
+      writeClones();
+      const { exec, calls } = fallowAnswering(DUPES_REPORT);
+
+      expect(
+        await runCommand(
+          'sanction',
+          ['--from=clones.json'],
+          dependencies({ exec }),
+        ),
+      ).toBe(0);
+      const printed = errors.join('');
+      expect(printed).toContain(
+        '    suggested: annotate a.ts:2, leave b.ts:2 bare.\n' +
+          '      put this on its own line directly above a.ts:2 ' +
+          '(`alpha?: string;`):\n' +
+          `          ${DIRECTIVE}\n`,
+      );
+      expect(printed).toContain(`"key": "a.ts|analyzer-ignore|${DIRECTIVE}"`);
+      expect(printed).toContain('NOTHING HAS BEEN WRITTEN');
+      // The same config-agnostic call `runDupes` makes, from the repo root.
+      expect(calls).toEqual([
+        {
+          command: expect.stringMatching(/fallow$/),
+          args: ['dupes', '--format', 'json', '--quiet'],
+          cwd: root,
+        },
+      ]);
+    });
+
+    it('writes neither the config nor the source', async () => {
+      writeClones();
+      const configPath = path.join(root, 'guardrails.config.json');
+      writeFileSync(configPath, JSON.stringify({ baseBranch: 'main' }));
+      const before = readFileSync(path.join(root, 'a.ts'), 'utf8');
+
+      await runCommand(
+        'sanction',
+        ['--from=clones.json'],
+        dependencies({ exec: fallowAnswering(DUPES_REPORT).exec }),
+      );
+
+      expect(readFileSync(configPath, 'utf8')).toBe(
+        JSON.stringify({ baseBranch: 'main' }),
+      );
+      expect(readFileSync(path.join(root, 'a.ts'), 'utf8')).toBe(before);
+    });
+
+    it('fails, deriving nothing, when fallow gives no clone report', async () => {
+      writeClones();
+
+      expect(
+        await runCommand(
+          'sanction',
+          ['--from=clones.json'],
+          dependencies({ exec: fallowAnswering('not json').exec }),
+        ),
+      ).toBe(1);
+      const printed = errors.join('');
+      expect(printed).toContain(
+        "guardrails: could not read fallow's clone report; nothing derived.",
+      );
+      expect(printed).not.toContain('NOTHING HAS BEEN WRITTEN');
+    });
+
+    it('lists a site fallow no longer reports there', async () => {
+      writeClones();
+      writeFileSync(
+        path.join(root, 'clones.json'),
+        JSON.stringify([cloneSite('a.ts', 7)]),
+      );
+
+      expect(
+        await runCommand(
+          'sanction',
+          ['--from=clones.json'],
+          dependencies({ exec: fallowAnswering(DUPES_REPORT).exec }),
+        ),
+      ).toBe(0);
+      expect(errors.join('')).toContain(
+        'guardrails: a.ts:7 is no longer where fallow reports a clone.',
+      );
+    });
+
+    it('redirects a reshaped-only manifest without running fallow', async () => {
+      writeClones();
+      writeFileSync(
+        path.join(root, 'clones.json'),
+        JSON.stringify([cloneSite('a.ts', 2, CLONE_RESHAPED_RULE)]),
+      );
+
+      expect(
+        await runCommand(
+          'sanction',
+          ['--from=clones.json'],
+          dependencies({
+            exec: () => Promise.reject(new Error('must not shell out')),
+          }),
+        ),
+      ).toBe(0);
+      const printed = errors.join('');
+      expect(printed).toContain('1 clone-reshaped finding(s)');
+      expect(printed).toContain('Nothing to derive.');
+      expect(printed).not.toContain('no longer where');
+    });
   });
 });
 
@@ -5906,7 +6079,9 @@ const HAND_BACK =
   'and resolve them yourself; do NOT spawn a fixer. Extract the shared code ' +
   'and call it from every copy, make one site call the other, or delete a ' +
   'copy. If the similarity is accidental, ask the developer for a ' +
-  `sanction.${HELD_BACK} Then commit again.`;
+  `sanction: \`guardrails sanction --from=${SID_COMMIT}\` derives the ` +
+  `directive, the line it goes on and the entry.${HELD_BACK} Then commit ` +
+  'again.';
 
 describe('a denied commit sequenced behind the refactorer (#287)', () => {
   it('names the refactorer, says how many wait, and passes on the fixer-check line', async () => {

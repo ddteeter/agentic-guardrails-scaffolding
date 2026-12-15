@@ -342,7 +342,9 @@ the exact key from the auditor's own lexer, the real `count`, a ready-to-paste
 that shape the repo already holds. It writes nothing — there is no `--apply`,
 deliberately. The entry it prints is what you take to the developer, and the
 precedent count is the number that should start that conversation rather than
-end it.
+end it. If the developer's approval reached you through another agent, write
+nothing: hand the derived entry back to the session that asked them. That
+session writes it.
 
 The counted entry is always the proposal. Where the file's path or header
 **reads as** generated, an `ALSO CONSIDER` block offers the whole-file

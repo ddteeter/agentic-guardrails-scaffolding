@@ -77,6 +77,14 @@ the whole file, and the auditor did not see it. It is now an
 comment is not flagged, because ESLint ignores it. A comment the developer
 approves is granted like any other, through `guardrails sanction`.
 
+**`sanction` derives a false clone's grant (#365).** Run on a duplication
+manifest, `guardrails sanction --from=<manifest>` used to say no suppression
+needed a grant. It now reads fallow's current clone report and prints, for each
+group, the line each `// fallow-ignore-next-line code-duplication` goes on, the
+exact key and the count, with every other placement. It still writes nothing. A
+grant the developer approved is written by the session they approved in, not
+by an agent the approval was relayed to.
+
 ## Behaviour that changed
 
 - **vitest 5 works with the mutation gate on
@@ -145,6 +153,33 @@ does not apply.` The commit and stop rungs keep the limit however cold the
   the limit and including the ones reused from the cache. A push run with it
   does not reuse a remembered pass. `--mode=commit`, `--mode=stop` and
   `--mode=pretooluse` refuse it with exit 2.
+- **`guardrails sanction --from=<manifest>` reads duplication findings
+  (#365).**
+  - For a manifest that holds a `fallow/code-duplication` finding, it runs
+    `fallow dupes --format json --quiet` from the repository root, the call
+    the `dupes` analyzer makes. It matches the manifest's sites to the groups
+    fallow reports starting there.
+  - For each group it prints the directive line, the line it goes directly
+    above, the `sanctionedSuppressions` entry, and how that changes an
+    existing entry's count. It also prints any other clone the directive would
+    hide, and every placement that leaves one copy bare. The suggested one
+    annotates the first copies fallow lists.
+  - It does not offer a line directly under another suppression, since a
+    directive inserted between the two breaks the other one.
+  - A manifest site that no group starts at any more is listed, with "Re-run
+    the gate and derive from its new manifest". A `guardrails/clone-reshaped`
+    finding gets a line saying to restore the copy and derive from the next
+    block's manifest.
+  - If fallow's output is no clone report, it exits 1 and derives nothing.
+- **The duplication pointers name `guardrails sanction` (#365).** The
+  hand-back pointer ends "ask the developer for a sanction: `guardrails
+sanction --from=<manifest>` derives the directive, the line it goes on and
+  the entry." The clone-reshaped pointer says to derive from the next block's
+  manifest.
+- **The sanction ask covers a relayed approval (#365).** `guardrails
+sanction`'s closing text, and the gate contract `init` writes, now say that
+  an agent the developer's approval reached through another agent writes
+  nothing, and hands the entry back to the session that asked.
 - **New command: `npx --no-install guardrails-core fixer-check <manifest>`.**
   The argument is the manifest path as a pointer prints it: either
   `.guardrails/state/<id>.last.json`, resolved against the git root, or,

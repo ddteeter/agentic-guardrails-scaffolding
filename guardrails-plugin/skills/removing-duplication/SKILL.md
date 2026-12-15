@@ -69,7 +69,28 @@ fix.
 When the similarity is accidental, restore the original code first: undo any
 reshaping, so the finding the developer sees is the real one. Then ask the
 developer for a sanction, as the project's `CLAUDE.md` describes.
-`guardrails sanction` prints the exact entry to bring them. Tell them why the
-copies should not change together and what stops being checked once the
-exemption is granted. Add neither the `fallow-ignore` comment nor the
-`guardrails.config.json` entry until the developer approves it.
+
+Run `guardrails sanction --from=<manifest>` on the duplication manifest the
+block named. It reads fallow's current report and prints, for each clone group:
+
+- the line each `// fallow-ignore-next-line code-duplication` goes on. That is
+  directly above the line fallow reports the copy starting at, which can be a
+  field inside an interface rather than its declaration. One line off, the
+  directive hides nothing and fallow reports it stale;
+- the exact `sanctionedSuppressions` entry, with its count. A second directive
+  in a file that already holds one raises that entry's count; keep the first
+  directive where it is;
+- which other clone the directive would also hide, if any;
+- the other ways to place it. A group of three or more copies needs a
+  directive on all but one.
+
+It writes nothing. Bring the developer the suggested placement and its
+alternatives, why the copies should not change together, and what stops being
+checked once the exemption is granted. If they approve, the session they
+approved in adds the directive and the entry, both exactly as printed. If the
+developer's approval reached you through another agent, write nothing: hand
+the derived entry back to the session that asked them. That session writes it.
+
+If the manifest holds only `guardrails/clone-reshaped` findings, restore the
+original copy first. The next block names a duplication manifest, and that is
+the one to derive from.

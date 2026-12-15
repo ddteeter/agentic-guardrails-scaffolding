@@ -114,6 +114,7 @@ import {
 import { parseDepcruiseJson } from './depcruise-adapter.js';
 import { parseEslintJson } from './eslint-adapter.js';
 import {
+  FALLOW_DUPES_ARGS,
   parseFallowCloneGroups,
   parseFallowDupesJson,
   parseFallowHealthJson,
@@ -703,12 +704,7 @@ async function runDupes(
   resolveBin: (tool: string) => string,
   files: string[],
 ): Promise<Violation[]> {
-  const result = await execFallow(options, resolveBin, [
-    'dupes',
-    '--format',
-    'json',
-    '--quiet',
-  ]);
+  const result = await execFallow(options, resolveBin, [...FALLOW_DUPES_ARGS]);
   const groups = parseFallowCloneGroups(result.stdout);
   if (groups !== undefined) options.onCloneReport?.(groups);
   return parseFallowDupesJson(result.stdout, files);
