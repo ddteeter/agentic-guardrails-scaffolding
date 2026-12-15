@@ -361,10 +361,7 @@ function toLockCommandHolder(
 Field by field, so the result is a `Holder` because every field was
 checked -- not because a cast said so -- and unknown fields are dropped.
 */
-function toHolder(value: unknown): Holder | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
+function toHolder(value: Record<string, unknown>): Holder | undefined {
   const { repo, rung, pid, startedAt, phase, tested, total, reused, survived } =
     value;
   const { mutatingSince } = value;
