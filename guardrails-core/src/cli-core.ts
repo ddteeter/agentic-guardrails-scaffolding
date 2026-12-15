@@ -93,7 +93,11 @@ import {
   FIXER_LAUNCHER,
   fixerCheckNote,
 } from './fixer-check-line.js';
-import { isFixerReadLine, parseFixerCommand } from './fixer-command.js';
+import {
+  type FixerCommand,
+  isFixerReadLine,
+  parseFixerCommand,
+} from './fixer-command.js';
 import { runFixerCheck } from './fixer-check.js';
 import {
   type FixerReadRequest,
@@ -170,7 +174,6 @@ import {
   checkoutOfManifest,
   deleteSession,
   isAgentIdentityReported,
-  loadEditedWorktrees,
   loadLeases,
   loadRecurrence,
   loadSession,
@@ -3000,12 +3003,13 @@ async function callScope(
   now: number,
 ): Promise<{ roots: string[]; scope: SessionScope }> {
   const scope = collectSessionScope(roots, input.sessionId, now);
-  if (!isUnallowedCheckLine(input, scope)) {
+  const line = unallowedCheckLine(input, scope);
+  if (line === undefined) {
     return { roots: [...roots], scope };
   }
   const widened = [
     ...roots,
-    ...(await namedWorktrees(exec, input, roots[0], now)),
+    ...(await namedWorktrees(exec, input, roots[0], now, line.arguments)),
   ];
   return {
     roots: widened,
@@ -3014,39 +3018,42 @@ async function callScope(
 }
 
 /**
-Is this a shell call running a fixer-check line `scope` does not allow?
+The fixer-check line this shell call runs, when `scope` does not allow it.
 */
-function isUnallowedCheckLine(input: HookInput, scope: SessionScope): boolean {
-  return (
-    SHELL_TOOLS.test(input.toolName ?? '') &&
-    parseFixerCommand(input.command ?? '')?.command === FIXER_CHECK_COMMAND &&
+function unallowedCheckLine(
+  input: HookInput,
+  scope: SessionScope,
+): FixerCommand | undefined {
+  const line = parseFixerCommand(input.command ?? '');
+  return SHELL_TOOLS.test(input.toolName ?? '') &&
+    line?.command === FIXER_CHECK_COMMAND &&
     !isCheckLineCall(input, scope)
-  );
+    ? line
+    : undefined;
 }
 
 /**
- * The worktrees nested in `repoRoot`, recorded as edited by this session at
- * `repoRoot` (#334), or named by the line itself (#364), that hold an open
- * loop of this session whose absolute line is the call's command. The record
- * and the line admit a sibling worktree, which git's nested list leaves out;
- * each only nominates, and grants nothing, since the open loop must still
- * match. git failing lists none, which leaves the record and the line.
+ * The worktrees nested in `repoRoot`, or named by the line itself (#364),
+ * that hold an open loop of this session whose absolute line is the call's
+ * command. The line admits a sibling worktree, which git's nested list leaves
+ * out; each only nominates, and grants nothing, since the open loop must
+ * still match. git failing lists none, which leaves the line.
+ *
+ * The worktrees this session's main thread edited (#334) are not asked: each
+ * is a linked worktree of this repository, so whenever one's open loop
+ * matches the command, the line names that same worktree.
  */
 async function namedWorktrees(
   exec: Exec,
   input: HookInput,
   repoRoot: string,
   now: number,
+  lineArguments: readonly string[],
 ): Promise<string[]> {
   const nested = await nestedWorktreePaths(exec, repoRoot);
-  const recorded = loadEditedWorktrees(
-    stateDirectory(repoRoot),
-    input.sessionId ?? 'default',
-  );
   return [
     ...nested.map((relative) => path.resolve(repoRoot, relative)),
-    ...recorded,
-    ...lineWorktree(input.command ?? '', repoRoot),
+    ...lineWorktree(lineArguments, repoRoot),
   ].filter((worktree) =>
     collectSessionScope(
       [worktree],
@@ -3057,21 +3064,24 @@ async function namedWorktrees(
 }
 
 /**
- * The checkout holding the manifest the fixer-check line `command` names
- * (#364), when it is a linked worktree of `repoRoot`'s repository: a lane is
- * a subagent, so its fixer runs from the session's checkout while the lane
- * works in a sibling worktree that neither git's nested list nor the
- * main-thread record names. Spelled as the line spells it, not resolved to
- * its real path: the open-loop filter compares lines built from this root,
- * so a symlinked spelling must survive to match.
+ * The checkout holding the manifest a fixer-check line names as its first
+ * argument (#364), when it is a linked worktree of `repoRoot`'s repository: a
+ * lane is a subagent, so its fixer runs from the session's checkout while the
+ * lane works in a sibling worktree that git's nested list does not name.
+ * Spelled as the line spells it, not resolved to its real path: the
+ * open-loop filter compares lines built from this root, so a symlinked
+ * spelling must survive to match.
  */
-function lineWorktree(command: string, repoRoot: string): string[] {
-  const [manifest] = parseFixerCommand(command)?.arguments ?? [];
+function lineWorktree(
+  [manifest]: readonly string[],
+  repoRoot: string,
+): string[] {
   const checkout =
     manifest === undefined ? undefined : checkoutOfManifest(manifest);
-  return checkout !== undefined && isLinkedWorktreeOf(checkout, repoRoot)
-    ? [checkout]
-    : [];
+  return [checkout].filter(
+    (candidate): candidate is string =>
+      candidate !== undefined && isLinkedWorktreeOf(candidate, repoRoot),
+  );
 }
 
 /**
