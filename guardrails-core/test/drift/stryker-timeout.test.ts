@@ -456,6 +456,44 @@ describeUnlessMutating(here)(
         rescored: 0,
       });
     }, 600_000);
+
+    // #379: a cold push re-tests past any limit, 0 included, and the next
+    // push, over the cache real stryker wrote, counts its verdicts as reused:
+    // the keys the gate counts by match the ones stryker writes.
+    it('re-tests on a cold push at a limit of 0, and counts the next push warm (#379)', async () => {
+      const directory = await buildFixture({
+        'src/spin.ts': SPIN_SOURCE,
+        'src/settle.ts': SETTLE_SOURCE,
+        'settle.test.ts': SETTLE_TEST,
+        'stryker.conf.json': strykerConfigWith({ mutate: ['src/settle.ts'] }),
+      });
+      await settleBranch(directory);
+
+      const lines: string[] = [];
+      const cold = await pushGate(directory, {
+        mutationTimeoutRetestLimit: 0,
+        progress: (line) => {
+          lines.push(line);
+        },
+      });
+      expect(cold.violations).toEqual([]);
+      expect(lines.join('\n')).toMatch(
+        /re-testing 1 timed-out mutant alone, in one more stryker run, before counting it killed: this run reused 0 of \d+ verdicts from the cache, so mutationTimeouts\.retestLimit \(0\) does not apply\./,
+      );
+      expect(cold.mutationRun?.stryker).toMatchObject({
+        fromCache: 0,
+        retestCap: 'cold',
+        retested: 1,
+        unexamined: 0,
+      });
+
+      const warm = await pushGate(directory, {
+        mutationTimeoutRetestLimit: 0,
+      });
+      expect(warm.violations).toEqual([]);
+      expect(warm.mutationRun?.stryker.cache.local).toBe('kept');
+      expect(warm.mutationRun?.stryker.fromCache).toBeGreaterThan(0);
+    }, 600_000);
   },
 );
 

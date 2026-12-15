@@ -131,6 +131,14 @@ interface StrykerPart {
   */
   overBudget?: 'run' | 'retest' | undefined;
   /**
+  Tested mutants whose verdict the cache held as stryker started (#379).
+  */
+  fromCache?: number | undefined;
+  /**
+  Whether `mutationTimeouts.retestLimit` applied, and why not (#379).
+  */
+  retestCap?: 'limit' | 'cold' | 'all' | undefined;
+  /**
   Whether stryker's JSON report could be read for the counts.
   */
   report: 'read' | 'missing';
@@ -447,6 +455,7 @@ const STRYKER_COUNTS = [
   'retested',
   'rescored',
   'unexamined',
+  'fromCache',
   'retestMutatingMs',
   'retestBudgetMs',
   'retestTimedOut',
@@ -456,6 +465,15 @@ const STRYKER_COUNTS = [
 /**
 What a hook budget cut, when the value is one of the two parts it can cut.
 */
+const RETEST_CAPS = ['limit', 'cold', 'all'] as const;
+
+/**
+Why a re-test was capped or not (#379), when the value is one of the three.
+*/
+function retestCapOf(value: unknown): (typeof RETEST_CAPS)[number] | undefined {
+  return RETEST_CAPS.find((cap) => cap === value);
+}
+
 function overBudgetOf(value: unknown): 'run' | 'retest' | undefined {
   return value === 'run' || value === 'retest' ? value : undefined;
 }
@@ -480,6 +498,7 @@ function strykerOf(value: unknown): StrykerPart | undefined {
     dryRunCounts: dryRunCountsOf(value.dryRunCounts),
     mutantRuns: mutantRunsOf(value.mutantRuns),
     overBudget: overBudgetOf(value.overBudget),
+    retestCap: retestCapOf(value.retestCap),
     report,
   };
 }

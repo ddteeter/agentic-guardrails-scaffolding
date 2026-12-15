@@ -904,6 +904,7 @@ describe('Swift is opt-in by file, and inert everywhere else', () => {
       'disabled-test',
       'dupes-ignore',
       'eslint-disable',
+      'eslint-inline-config',
       'fatal-stub',
       'force-cast',
       'force-try',

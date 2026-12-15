@@ -18,6 +18,7 @@ import type { DryRunCounts, MutantRuns } from '../mutant-work.js';
 import type { LockTiming } from '../mutation-lock.js';
 import type { CacheOutcome } from './prepare-cache.js';
 import { statusCounts } from './stryker-adapter.js';
+import type { RetestCap } from './timeout-retest.js';
 
 /**
 The lock part of a run-log row.
@@ -54,6 +55,14 @@ interface StrykerRecord {
   Timed-out mutants the re-test cap left unexamined, and not killed (#254).
   */
   unexamined?: number;
+  /**
+  Whether `mutationTimeouts.retestLimit` applied, and why not (#379).
+  */
+  retestCap?: RetestCap;
+  /**
+  Tested mutants whose verdict the cache held as stryker started (#379).
+  */
+  fromCache?: number;
   /**
   What the re-test measured, alone (#236): see `RetestCounts`.
   */
@@ -138,6 +147,11 @@ export interface MutationRunInputs {
   */
   retest?: RetestCounts | undefined;
   /**
+  Tested mutants whose verdict the cache held as stryker started (#379);
+  recorded only for a run that left a report.
+  */
+  fromCache?: number | undefined;
+  /**
   The hook budget the run had, when it had one (#317).
   */
   budget?: BudgetRecord | undefined;
@@ -153,6 +167,10 @@ export interface RetestCounts extends RetestMeasurement {
   The timeouts the cap left out, reported rather than killed (#254).
   */
   unexamined: number;
+  /**
+  Whether the cap applied, and why not when it did not (#379).
+  */
+  retestCap?: RetestCap;
 }
 
 /**
@@ -264,6 +282,8 @@ export function mutationRunRecord(
       survivors: counts.Survived ?? 0,
       noCoverage: counts.NoCoverage ?? 0,
     }),
+    ...(counts !== undefined &&
+      inputs.fromCache !== undefined && { fromCache: inputs.fromCache }),
     ...inputs.retest,
     ...inputs.budget,
     report: counts === undefined ? 'missing' : 'read',

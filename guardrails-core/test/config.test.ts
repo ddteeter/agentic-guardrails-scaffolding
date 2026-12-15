@@ -581,6 +581,16 @@ describe('sanctionedFiles', () => {
     expect(result.malformed).toEqual([]);
   });
 
+  it('parses a path grant of the inline ESLint rule-config kind (#367)', () => {
+    const inlineConfig = { ...generated, kind: 'eslint-inline-config' };
+    const result = parseSanctionsJson(
+      JSON.stringify({ sanctionedFiles: [inlineConfig] }),
+    );
+
+    expect(result.files).toEqual([inlineConfig]);
+    expect(result.malformed).toEqual([]);
+  });
+
   it('is empty when the field is absent', () => {
     // Every existing config predates this field; its absence must be normal,
     // not a parse failure.

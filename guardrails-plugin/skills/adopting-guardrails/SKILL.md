@@ -163,6 +163,14 @@ maintaining lint rules for somebody else's repository. That's this step's job:
 - **`eslint.config.js`**, if the repo has none — the flat config, matching the
   repo's actual code (React vs. Node, CJS vs. ESM), not a copy of this repo's
   house rules.
+
+  Consider `linterOptions: { noInlineConfig: true }` in it. ESLint then
+  ignores every rule-config comment (`/* eslint <rule>: "off" */`) with a
+  warning, which locks out the one comment that weakens a rule for a whole
+  file. It also ignores every `eslint-disable`, sanctioned ones included, so
+  leave it out of a repo that needs those. The diff-auditor flags both forms
+  either way; the option is a second lock, not a substitute.
+
 - **Dependency-cruiser rules beyond `no-circular`** — layer boundaries specific
   to this repo's module graph (e.g. `src/` can't import `test/`, `core/` can't
   import `adapters/`).

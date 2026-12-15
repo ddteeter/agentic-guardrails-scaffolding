@@ -105,7 +105,8 @@ dependency, **review both**:
   analyzer produced it — and it costs a more expensive model on every
   occurrence, so answer it about the _obvious_ fix, not an imaginable bad one.
 - **`guardrails-core/src/audit.ts`** — the diff-auditor suppression signatures
-  (`eslint-disable`, `@ts-*`, `@SuppressWarnings`, `.skip`, …). Confirm the tool
+  (`eslint-disable`, ESLint inline rule config, `@ts-*`, `@SuppressWarnings`,
+  `.skip`, …). Confirm the tool
   hasn't changed the syntax of a suppression the auditor watches for.
 
 Stale entries fail silently (a loose rule routed to the wrong tier, or a

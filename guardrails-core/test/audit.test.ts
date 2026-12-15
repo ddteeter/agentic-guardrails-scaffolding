@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { auditDiff } from '../src/audit.js';
+import { auditDiff, auditKinds } from '../src/audit.js';
 
 /**
 Build a minimal unified diff for one file with the given body lines.
@@ -700,5 +700,58 @@ describe('auditDiff mutation-hardening', () => {
       ),
     );
     expect(findings[0]?.line).toBe(1);
+  });
+});
+
+/**
+The kind the auditor gives one added line of a `.ts` file, if any.
+*/
+function kindOf(line: string): string | undefined {
+  return auditDiff(diff('a.ts', `+${line}`))[0]?.kind;
+}
+
+describe('auditDiff — ESLint inline rule config (#367)', () => {
+  // A block comment led by the `eslint` label configures rules for the WHOLE
+  // file, wherever it sits: the same weakening as eslint-disable, only wider.
+  // Each form below was checked against ESLint 10's own parser.
+  it.each([
+    '/* eslint no-console: "off" */',
+    '/*eslint no-console:"off"*/',
+    '/* eslint no-console: 0 */',
+    '/* eslint no-console: "warn" */',
+    '/* eslint no-console: off */',
+    '/* eslint no-console: ["off"] */',
+    '/* eslint no-console: "off", no-debugger: "off" */',
+    '/* eslint no-console: 0 no-debugger: 0 */',
+    '/* eslint no-console: "off" -- legacy file */',
+    'debugger; /* eslint no-debugger: "off" */',
+    '/* eslint',
+    '/* eslint complexity: ["error", 50] */',
+  ])('flags %s', (line) => {
+    expect(kindOf(line)).toBe('eslint-inline-config');
+  });
+
+  it.each([
+    // ESLint reads only eslint-disable-line / -next-line from a line comment.
+    '// eslint no-console: off',
+    '/** eslint no-console: "off" */',
+    '/* ESLint no-console: "off" */',
+    '/* eslintrc no-console: "off" */',
+    '/* eslint-env node */',
+    '/* eslint-enable */',
+    '/* global foo */',
+    '/* exported f */',
+    '/* see the eslint config */',
+    `const fixture = '/* eslint no-console: "off" */';`,
+  ])('does not flag %s', (line) => {
+    expect(kindOf(line)).toBeUndefined();
+  });
+
+  it('still reads a block eslint-disable as eslint-disable', () => {
+    expect(kindOf('/* eslint-disable no-console */')).toBe('eslint-disable');
+  });
+
+  it('knows the kind, so a sanction can name it', () => {
+    expect(auditKinds()).toContain('eslint-inline-config');
   });
 });

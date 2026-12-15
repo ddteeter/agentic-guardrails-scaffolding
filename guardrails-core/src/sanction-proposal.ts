@@ -135,6 +135,8 @@ someone stating what granting it costs.
 const COST: Readonly<Record<AuditKind, string>> = {
   'eslint-disable':
     'the ESLint rule(s) this line names stop being enforced here, for every future edit to the line',
+  'eslint-inline-config':
+    'the ESLint rule(s) this comment configures run at the severity and options it sets for the whole file, above the comment as well as below it, for every future edit to the file',
   'ts-suppress':
     'the type system stops reporting the error below this line — including a DIFFERENT error that appears there later',
   'cast-any':

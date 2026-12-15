@@ -585,28 +585,42 @@ killing:
   says so.
 
 The re-test is one extra stryker run, dry run included, whatever the number of
-timeouts. `mutationTimeouts.retestLimit` caps how many it re-tests (default
-10), together with any other candidate on a line it already re-tests. The rest
-are **not** kills (#254): each is reported as `stryker/timeout-unexamined` at
-its line, and the progress line names how many were re-tested and how many
-were left. The finding blocks at the push and ci rungs and is a warning at
-commit and stop. The gate also drops those timeouts from the incremental
-cache, so the next run measures them again rather than reusing a kill nobody
-checked; repeated pushes re-test them, `retestLimit` at a time. `0` re-tests
-none and reports every one:
+timeouts. On a warm run, `mutationTimeouts.retestLimit` caps how many it
+re-tests (default 10), together with any other candidate on a line it already
+re-tests. The rest are **not** kills (#254): each is reported as
+`stryker/timeout-unexamined` at its line, and the progress line names how many
+were re-tested and how many were left. The finding blocks at the push and ci
+rungs and is a warning at commit and stop. The gate also drops those timeouts
+from the incremental cache, so the next run measures them again rather than
+reusing a kill nobody checked; repeated pushes re-test them, `retestLimit` at
+a time. `0` re-tests none and reports every one:
 
 ```json
 { "mutationTimeouts": { "retestLimit": 0 } }
 ```
 
+A **cold** run is one that reused fewer verdicts from the cache than it
+measured: of the mutants in scope that a test decides (killed, survived or
+timed out), fewer than half had a verdict in the cache when stryker started.
+That is what a missing cache, a dependency bump, a rebase or a test edit
+leaves. A cold push, ci or verify run re-tests every timeout, and the limit
+does not apply, `0` included (#379): its timeouts come from a run that
+measured most of the branch, usually under load, and a re-test now is cheaper
+than a second push. Its progress line says how much of the run the cache
+supplied. The commit and stop rungs keep the limit however cold the run, since
+they run under a hook deadline.
+
 For one run that checks everything, a release run say, pass `--retest-all` to
-`guardrails gate --mode=push`, `--mode=ci` or `verify`. It lifts the cap, and
-it re-tests timeouts reused from the cache too, which flushes any that a
-version before #254 cached without examining them. A push run with it does not
-reuse a remembered pass. The commit and stop rungs refuse the flag.
+`guardrails gate --mode=push`, `--mode=ci` or `verify`. It lifts the cap on a
+warm run too, and it re-tests timeouts reused from the cache, which a cold run
+does not: that flushes any that a version before #254 cached without examining
+them. A push run with it does not reuse a remembered pass. The commit and stop
+rungs refuse the flag.
 
 The run log records `retested`, `rescored` and `unexamined` for each run that
-re-tested or left timeouts unexamined.
+re-tested or left timeouts unexamined, and `retestCap` with them: `limit`,
+`cold` or `all`. `fromCache` is how many of the run's tested mutants the cache
+supplied.
 The re-test runs at concurrency 1, so its own timing is what its mutants cost
 one after another: the row also records `retestMutatingMs`, `retestBudgetMs`
 (the timeout budget stryker gave the mutants that timed out again, added up)

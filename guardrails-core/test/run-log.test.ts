@@ -546,6 +546,27 @@ describe('a stryker run over its hook budget (#317)', () => {
   });
 });
 
+describe('a run’s cache reuse and re-test cap (#379)', () => {
+  const COLD = {
+    ...GATE,
+    stryker: { ...GATE.stryker, fromCache: 92, retestCap: 'cold' },
+  };
+
+  it.each(['limit', 'cold', 'all'])('round-trips a cap of %s', (cap) => {
+    const row = { ...COLD, stryker: { ...COLD.stryker, retestCap: cap } };
+    expect(parseRuns(JSON.stringify(row))).toEqual([row]);
+  });
+
+  it('drops a reuse count or a cap that is malformed, and keeps the rest', () => {
+    const row = {
+      ...COLD,
+      stryker: { ...COLD.stryker, fromCache: '92', retestCap: 'warm' },
+    };
+    const [parsed] = parseRuns(JSON.stringify(row));
+    expect(parsed?.kind === 'gate' && parsed.stryker).toEqual(GATE.stryker);
+  });
+});
+
 describe('an abandoned gate’s row (#317)', () => {
   const ABANDONED = {
     v: 1,
