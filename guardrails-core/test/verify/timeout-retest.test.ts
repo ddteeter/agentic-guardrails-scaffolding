@@ -3,11 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { parseIncrementalCache } from '../../src/verify/incremental-cache.js';
 import {
   RETESTED_REASON,
+  cacheReuse,
   dropMutants,
   isUnexaminedReason,
   markUnexamined,
+  mutantKeys,
   planRetest,
   rescore,
+  retestCap,
   settledTimeouts,
   timeoutKeys,
   unexaminedReason,
@@ -370,6 +373,147 @@ describe('timeoutKeys', () => {
 
   it('is empty for no cache', () => {
     expect(timeoutKeys('').size).toBe(0);
+  });
+});
+
+describe('mutantKeys (#379)', () => {
+  it('keys every mutant in a cache, whatever its status', () => {
+    const keys = mutantKeys(
+      report({
+        'src/a.ts': [
+          mutant({ line: 3 }),
+          mutant({ line: 5, status: 'Killed' }),
+        ],
+      }),
+    );
+    expect([...keys]).toEqual([
+      KEY_LINE_3,
+      'src/a.ts@5:3-5:10\nUpdateOperator: index--',
+    ]);
+  });
+
+  it('is empty for no cache', () => {
+    expect(mutantKeys('').size).toBe(0);
+  });
+});
+
+/**
+The keys of a cache holding `mutants` in `src/a.ts`.
+*/
+function cacheOf(...mutants: Record<string, unknown>[]): Set<string> {
+  return mutantKeys(report({ 'src/a.ts': mutants }));
+}
+
+describe('cacheReuse: how much of a run the cache supplied (#379)', () => {
+  const SCOPE = {
+    inScope: ['src/a.ts'],
+    lineRanges: new Map<string, { start: number; end: number }[]>(),
+  };
+
+  it('counts a tested mutant whose key the cache held', () => {
+    const reuse = cacheReuse(
+      report({
+        'src/a.ts': [
+          mutant({ line: 3, status: 'Killed', killedBy: ['0'] }),
+          mutant({ line: 4, status: 'Survived' }),
+          mutant({ line: 5 }),
+        ],
+      }),
+      SCOPE,
+      cacheOf(mutant({ line: 3, status: 'Killed' })),
+    );
+    expect(reuse).toEqual({ fromCache: 1, tested: 3 });
+  });
+
+  it('does not count one whose lines moved', () => {
+    const reuse = cacheReuse(
+      report({ 'src/a.ts': [mutant({ line: 4, status: 'Killed' })] }),
+      SCOPE,
+      cacheOf(mutant({ line: 3, status: 'Killed' })),
+    );
+    expect(reuse).toEqual({ fromCache: 0, tested: 1 });
+  });
+
+  it('counts neither NoCoverage nor Ignored, cached or not', () => {
+    const reuse = cacheReuse(
+      report({
+        'src/a.ts': [
+          mutant({ line: 3, status: 'NoCoverage' }),
+          mutant({ line: 4, status: 'Ignored' }),
+          mutant({ line: 5, status: 'Killed' }),
+        ],
+      }),
+      SCOPE,
+      cacheOf(
+        mutant({ line: 3, status: 'NoCoverage' }),
+        mutant({ line: 4, status: 'Ignored' }),
+      ),
+    );
+    expect(reuse).toEqual({ fromCache: 0, tested: 1 });
+  });
+
+  it('leaves out a file outside the scope and a mutant outside the ranges', () => {
+    const cached = mutantKeys(
+      report({
+        'src/a.ts': [mutant({ line: 3, status: 'Killed' })],
+        'src/b.ts': [mutant({ line: 3, status: 'Killed' })],
+      }),
+    );
+    const reuse = cacheReuse(
+      report({
+        'src/a.ts': [
+          mutant({ line: 3, status: 'Killed' }),
+          mutant({ line: 9, status: 'Killed' }),
+        ],
+        'src/b.ts': [mutant({ line: 3, status: 'Killed' })],
+      }),
+      { ...SCOPE, lineRanges: new Map([['src/a.ts', [{ start: 9, end: 9 }]]]) },
+      cached,
+    );
+    expect(reuse).toEqual({ fromCache: 0, tested: 1 });
+  });
+
+  it('is nothing for a report it cannot read', () => {
+    expect(cacheReuse('{"files":', SCOPE, new Set())).toEqual({
+      fromCache: 0,
+      tested: 0,
+    });
+  });
+});
+
+describe('retestCap: whether the limit applies (#379)', () => {
+  const COLD = { fromCache: 4, tested: 9 };
+  const HALF = { fromCache: 4, tested: 8 };
+
+  it.each([
+    ['all under --retest-all, cold', true, 'push', COLD, 'all'],
+    ['all under --retest-all, at commit', true, 'commit', HALF, 'all'],
+    ['cold at push', false, 'push', COLD, 'cold'],
+    ['cold at ci', false, 'ci', COLD, 'cold'],
+    ['the limit at push at exactly half', false, 'push', HALF, 'limit'],
+    [
+      'the limit at commit, however cold',
+      false,
+      'commit',
+      { fromCache: 0, tested: 9 },
+      'limit',
+    ],
+    [
+      'the limit at stop, however cold',
+      false,
+      'stop',
+      { fromCache: 0, tested: 9 },
+      'limit',
+    ],
+    [
+      'the limit with nothing tested',
+      false,
+      'push',
+      { fromCache: 0, tested: 0 },
+      'limit',
+    ],
+  ] as const)('is %s', (_label, retestAll, rung, reuse, cap) => {
+    expect(retestCap({ retestAll, rung, reuse })).toBe(cap);
   });
 });
 
