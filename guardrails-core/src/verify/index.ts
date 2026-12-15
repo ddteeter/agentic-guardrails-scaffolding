@@ -150,12 +150,17 @@ import {
   type CacheOutcome,
 } from './prepare-cache.js';
 import {
+  type CacheReuse,
+  type RetestCap,
   type RetestPlan,
   type Rescored,
+  cacheReuse,
   dropMutants,
   markUnexamined,
+  mutantKeys,
   planRetest,
   rescore,
+  retestCap,
   settledTimeouts,
   timeoutKeys,
   withoutUnsettledTimeouts,
@@ -311,7 +316,8 @@ export interface VerifyOptions {
   /**
    * How many timed-out mutants a stryker run re-tests alone before counting
    * them killed (`RepoConfig.mutationTimeouts.retestLimit`, #202); `0`
-   * re-tests none. Defaults to 10. See `timeout-retest.ts`.
+   * re-tests none. Defaults to 10. A cold push or ci run is not limited
+   * (#379): see `retestCap` in `timeout-retest.ts`.
    */
   mutationTimeoutRetestLimit?: number | undefined;
   /**
@@ -1678,8 +1684,13 @@ function recordOf(
     texts: RunTexts;
     retest: RetestCounts | undefined;
     budget: BudgetRecord | undefined;
+    /**
+    How much the cache supplied, and so whether the limit applied (#379).
+    */
+    planned: Pick<RetestContext, 'cap' | 'reuse'>;
   },
 ): MutationRunRecord {
+  const { planned } = context;
   return {
     ...mutationRunRecord({
       files: context.files,
@@ -1687,7 +1698,8 @@ function recordOf(
       timing: locked.timing,
       didRun: locked.kind === 'ran',
       ...context.texts,
-      retest: context.retest,
+      retest: context.retest && { ...context.retest, retestCap: planned.cap },
+      fromCache: planned.reuse.fromCache,
       budget: context.budget,
     }),
     concurrency: context.concurrency,
@@ -1991,6 +2003,14 @@ interface RetestContext {
   */
   limit: number;
   /**
+  Whether that limit applied, and why not when it did not (#379).
+  */
+  cap: RetestCap;
+  /**
+  How much of the first run the cache supplied, which decides `cap`.
+  */
+  reuse: CacheReuse;
+  /**
   The first run's report text.
   */
   firstReport: string;
@@ -2033,10 +2053,15 @@ function notCountedKilled(unexamined: number): string {
 }
 
 /**
-What the first progress line of a re-test says it is about to do.
-*/
-function retestAnnouncement(plan: RetestPlan, limit: number): string {
+ * What the first progress line of a re-test says it is about to do. A cold
+ * run that re-tests more than the limit says why the limit does not apply.
+ */
+function retestAnnouncement(context: RetestContext): string {
+  const { plan, limit } = context;
   const count = plan.keys.size;
+  if (context.cap === 'cold' && plan.candidates > limit) {
+    return coldAnnouncement(count, context);
+  }
   if (plan.unexamined.size === 0) {
     return (
       `guardrails: re-testing ${timedOutMutants(count)} alone, in one more ` +
@@ -2047,6 +2072,20 @@ function retestAnnouncement(plan: RetestPlan, limit: number): string {
     `guardrails: re-testing ${String(count)} of ${timedOutMutants(plan.candidates)} ` +
     `alone, in one more stryker run (at most ${String(limit)}: ` +
     `mutationTimeouts.retestLimit); ${notCountedKilled(plan.unexamined.size)}`
+  );
+}
+
+/**
+What a cold run's re-test past the limit says it is about to do (#379).
+*/
+function coldAnnouncement(count: number, context: RetestContext): string {
+  const { fromCache, tested } = context.reuse;
+  return (
+    `guardrails: re-testing ${count === 1 ? '' : 'all '}` +
+    `${timedOutMutants(count)} alone, in one more stryker run, before ` +
+    `counting ${count === 1 ? 'it' : 'them'} killed: this run reused ` +
+    `${String(fromCache)} of ${String(tested)} verdicts from the cache, so ` +
+    `mutationTimeouts.retestLimit (${String(context.limit)}) does not apply.`
   );
 }
 
@@ -2162,7 +2201,7 @@ async function retestTimeouts(
   if (isBudgetSpent(context.budgetEnd)) {
     return cutRetest(context, {});
   }
-  warn(retestAnnouncement(plan, context.limit));
+  warn(retestAnnouncement(context));
   setGatePhase(`re-testing ${timedOutMutants(count)}`);
   await context.removeFile(reportPath);
   // The re-test's summary is its own or nothing: the first run's would time
@@ -2342,12 +2381,11 @@ async function runStryker(
     ',',
   );
   // What the cache holds as stryker starts: a Timeout in it is reused, not
-  // measured, and is not re-tested (#202).
-  const cachedTimeouts = timeoutKeys(
-    await readOrEmpty(
-      { readFile, repoRoot },
-      path.join(repoRoot, STRYKER_INCREMENTAL_PATH),
-    ),
+  // measured, and is not re-tested (#202); how much of the run it supplies
+  // decides whether the run is cold (#379).
+  const cacheBefore = await readOrEmpty(
+    { readFile, repoRoot },
+    path.join(repoRoot, STRYKER_INCREMENTAL_PATH),
   );
   // The plugin's summary is this run's or nothing: a stale one would time the
   // run before it.
@@ -2374,16 +2412,15 @@ async function runStryker(
   // wrote one as time ran out is judged on it.
   const isRunCut =
     isStoppedByBudget(locked) && !isStrykerReportJson(texts.reportText);
-  const limit = options.mutationTimeoutRetestLimit ?? 10;
+  const planned = retestPlanOf(texts.reportText, {
+    inScope,
+    lineRanges,
+    cacheBefore,
+    options,
+    rung,
+  });
   const retest = await retestIfRan(locked, {
-    plan: planRetest(texts.reportText, {
-      inScope,
-      lineRanges,
-      cachedTimeouts,
-      limit,
-      retestAll: options.mutationTimeoutRetestAll === true,
-    }),
-    limit,
+    ...planned,
     firstReport: texts.reportText,
     readFile,
     writeFile,
@@ -2402,6 +2439,7 @@ async function runStryker(
       texts,
       retest: retest?.counts,
       budget: budgetRecord(startingBudget, isRunCut, cut),
+      planned,
     }),
   );
   if (isRunCut) {
@@ -2424,6 +2462,35 @@ async function runStryker(
     rung,
   });
   return [...verdict, ...overBudgetViolations(cut)];
+}
+
+/**
+ * Which of a finished run's timeouts to re-test, and whether
+ * `mutationTimeouts.retestLimit` capped them: not on a cold push, ci or verify
+ * run (#379), nor under `--retest-all` (#254).
+ */
+function retestPlanOf(
+  reportText: string,
+  run: {
+    inScope: string[];
+    lineRanges: ReadonlyMap<string, readonly LineRange[]>;
+    cacheBefore: string;
+    options: AnalyzerOptions;
+    rung: Rung;
+  },
+): Pick<RetestContext, 'plan' | 'limit' | 'cap' | 'reuse'> {
+  const limit = run.options.mutationTimeoutRetestLimit ?? 10;
+  const isRetestAll = run.options.mutationTimeoutRetestAll === true;
+  const reuse = cacheReuse(reportText, run, mutantKeys(run.cacheBefore));
+  const cap = retestCap({ retestAll: isRetestAll, rung: run.rung, reuse });
+  const plan = planRetest(reportText, {
+    inScope: run.inScope,
+    lineRanges: run.lineRanges,
+    cachedTimeouts: timeoutKeys(run.cacheBefore),
+    limit: cap === 'cold' ? Infinity : limit,
+    retestAll: isRetestAll,
+  });
+  return { plan, limit, cap, reuse };
 }
 
 /**

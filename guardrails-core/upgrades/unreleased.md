@@ -60,7 +60,9 @@ a confined fixer's edit whose file it cannot read.
 **A timeout past `retestLimit` is no longer a kill (#254).** The gate
 re-tests at most `mutationTimeouts.retestLimit` timed-out mutants alone per
 run. Every other one used to count as killed without being checked; now each
-is a `stryker/timeout-unexamined` finding at its line.
+is a `stryker/timeout-unexamined` finding at its line. A push, ci or verify
+run that reused fewer verdicts from the cache than it measured re-tests every
+timeout, so the finding arises only on a warm run (#379).
 
 **A commit's stryker run fits inside its hook (#317).** At the PreToolUse
 commit rung, stryker gets what is left of the hook deadline, and a run that
@@ -118,9 +120,9 @@ by an agent the approval was relayed to.
 - **New rule id: `stryker/timeout-unexamined` (#254).** A timed-out mutant
   that qualified for the re-test but fell past `mutationTimeouts.retestLimit`
   is reported at its line, with the limit and the replacement in the message.
-  - It is an **error at the push and ci rungs**, and `verify`, so a push or ci
-    run with more timeouts than `retestLimit` now blocks. At commit and stop
-    it is a warning.
+  - It is an **error at the push and ci rungs**, and `verify`, so a warm push
+    or ci run with more timeouts than `retestLimit` now blocks. At commit and
+    stop it is a warning.
   - It is loose, so it goes to the thorough fixer, and its guidance is
     `crushing-mutants`. The way out is a test that kills the mutant, or a
     measurement: re-run the push rung, raise the limit, or `--retest-all`.
@@ -129,9 +131,23 @@ by an agent the approval was relayed to.
     more of them.
   - The run log's stryker part gains `unexamined`.
 - **Breaking for `retestLimit: 0`.** It used to turn the re-test off and keep
-  every timeout a kill. It now re-tests none and reports every unattributed
-  timeout the run measured as `stryker/timeout-unexamined`, which blocks at
-  push and ci.
+  every timeout a kill. On a warm run it now re-tests none and reports every
+  unattributed timeout the run measured as `stryker/timeout-unexamined`, which
+  blocks at push and ci. On a cold push, ci or verify run the limit does not
+  apply, `0` included: every timeout is re-tested.
+- **A cold run re-tests every timeout (#379).** A push, ci or verify run is
+  cold when, of the mutants in scope that a test decides (`Killed`,
+  `Survived`, `Timeout`), fewer than half had a verdict in the incremental
+  cache as stryker started: no cache, a dependency bump, a rebase or a test
+  edit. Such a run re-tests every unattributed timeout it measured alone, and
+  `retestLimit` does not apply. When that is more than the limit, the
+  progress line says `re-testing all N timed-out mutants alone … this run
+reused X of Y verdicts from the cache, so mutationTimeouts.retestLimit (L)
+does not apply.` The commit and stop rungs keep the limit however cold the
+  run. Unlike `--retest-all`, a cold run does not re-test a timeout the cache
+  held. The run log's stryker part gains `fromCache` (the tested mutants the
+  cache supplied, on every run that left a report) and `retestCap` (`limit`,
+  `cold` or `all`, beside `retested`).
 - **New flag: `--retest-all` (#254)**, on `guardrails gate --mode=push`,
   `--mode=ci` and `verify`. It re-tests every timed-out mutant this run, past
   the limit and including the ones reused from the cache. A push run with it
@@ -630,8 +646,9 @@ re-test)`, and `--json` carries it as `overBudget: {runs, atRetest}`.
   `retestLimit` as kills without examining them, and the cache would go on
   reusing them; this run re-tests every one.
 - If `guardrails.config.json` sets `mutationTimeouts.retestLimit` to `0`,
-  decide whether to keep it: it now reports every unattributed timeout at
-  push and ci rather than counting it killed.
+  decide whether to keep it: on a warm run it now reports every unattributed
+  timeout at push and ci rather than counting it killed, and on a cold one it
+  re-tests them all.
 - Start a fresh session afterwards: hooks and agents load at session start.
 - If your fixers need an MCP tool, ask the developer to add it to
   `fixerTools` with a reason, then re-run `init --apply` so the fixer files

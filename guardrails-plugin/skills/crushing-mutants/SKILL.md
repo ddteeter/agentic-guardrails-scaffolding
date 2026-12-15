@@ -75,12 +75,17 @@ timeouts stay kills and the progress line says so.
 
 ## `stryker/timeout-unexamined`: a timeout nobody measured
 
-At most `mutationTimeouts.retestLimit` (default 10) timeouts are re-tested per
-run. Every other one that would have been is **not** a kill: it is reported as
-`stryker/timeout-unexamined` at the mutant's line, and its message names the
-limit. Nobody has measured whether that mutant hangs or the machine was slow,
-so it counts as not killed until someone does. It blocks at the push and ci
-rungs; at commit and stop it is a warning.
+On a warm run, at most `mutationTimeouts.retestLimit` (default 10) timeouts
+are re-tested. Every other one that would have been is **not** a kill: it is
+reported as `stryker/timeout-unexamined` at the mutant's line, and its message
+names the limit. Nobody has measured whether that mutant hangs or the machine
+was slow, so it counts as not killed until someone does. It blocks at the push
+and ci rungs; at commit and stop it is a warning.
+
+A cold push, ci or verify run (one that reused fewer verdicts from the cache
+than it measured, as after a rebase, a dependency bump or a test edit)
+re-tests every timeout, and the limit does not apply. So at push this finding
+comes from a warm run, where the limit bounds the cost of a re-test.
 
 There are two honest ways out:
 
@@ -90,7 +95,8 @@ There are two honest ways out:
 - **Measure it.** Re-run the push rung: the gate keeps no unexamined timeout in
   its cache, so each run measures them again and re-tests up to the limit more.
   Or raise `mutationTimeouts.retestLimit`, or run
-  `guardrails gate --mode=push --retest-all` once, which re-tests every one.
+  `guardrails gate --mode=push --retest-all` once, which re-tests every one,
+  the cache's own timeouts included.
 
 Never harden a loop just because it timed out, and never reshape code until
 stryker stops timing out on it: the finding goes away and nothing about the
