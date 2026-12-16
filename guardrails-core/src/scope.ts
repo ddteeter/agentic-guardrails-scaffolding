@@ -363,8 +363,9 @@ export interface SessionScope {
   /**
   The line for each open manifest of EVERY checkout, naming it by its
   absolute path (decision 11), which means the same from any cwd. What a
-  refactorer's pointer prints, and how it runs its check from the parent
-  checkout while its manifest lives in a nested worktree.
+  pointer read from another checkout prints (#334, #349), and how a fixer
+  runs its check from the session's checkout while its manifest lives in a
+  nested or sibling worktree (#364).
   */
   readonly absoluteCheckLines: readonly string[];
   /**

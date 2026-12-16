@@ -93,7 +93,11 @@ import {
   FIXER_LAUNCHER,
   fixerCheckNote,
 } from './fixer-check-line.js';
-import { isFixerReadLine, parseFixerCommand } from './fixer-command.js';
+import {
+  type FixerCommand,
+  isFixerReadLine,
+  parseFixerCommand,
+} from './fixer-command.js';
 import { runFixerCheck } from './fixer-check.js';
 import {
   type FixerReadRequest,
@@ -167,9 +171,9 @@ import {
 import {
   appendRefusal,
   baseReferenceCache,
+  checkoutOfManifest,
   deleteSession,
   isAgentIdentityReported,
-  loadEditedWorktrees,
   loadLeases,
   loadRecurrence,
   loadSession,
@@ -183,6 +187,7 @@ import {
   sweepStale,
 } from './state-store.js';
 import {
+  isLinkedWorktreeOf,
   liveEditedWorktrees,
   recordEditedWorktrees,
 } from './session-worktrees.js';
@@ -2958,16 +2963,18 @@ function isCheckLineCall(input: HookInput, scope: SessionScope): boolean {
 }
 
 /**
-The session's scope for one hook call across `roots`, widened by the nested
-worktree whose manifest a fixer-check line names absolutely (decision 11).
+The session's scope for one hook call across `roots`, widened by the
+worktree whose manifest a fixer-check line names absolutely (decision 11,
+#364).
 
-A refactorer whose cwd is the parent checkout runs the absolute line for a
-manifest in a worktree nested inside it, and the parent holds no loop of its
-own, so that worktree has to join for the line to be allowed and for the
-call to mark its leases reported. Only a fixer-check line the scope does not
-already allow asks git which worktrees nest here, so no other call pays for
-the spawn, and only the worktree the line names joins, so no other lane's
-loop is touched. Shared by both hooks that see a Claude `Bash` call.
+A fixer whose cwd is the session's checkout runs the absolute line for a
+manifest in a worktree nested inside it or beside it, and that checkout
+holds no loop of its own, so the worktree has to join for the line to be
+allowed and for the call to mark its leases reported. Only a fixer-check
+line the scope does not already allow asks git which worktrees nest here,
+so no other call pays for the spawn, and only the worktree the line names
+joins, so no other lane's loop is touched. Shared by both hooks that see a
+Claude `Bash` call.
 */
 async function callScope(
   exec: Exec,
@@ -2976,12 +2983,13 @@ async function callScope(
   now: number,
 ): Promise<{ roots: string[]; scope: SessionScope }> {
   const scope = collectSessionScope(roots, input.sessionId, now);
-  if (!isUnallowedCheckLine(input, scope)) {
+  const line = unallowedCheckLine(input, scope);
+  if (line === undefined) {
     return { roots: [...roots], scope };
   }
   const widened = [
     ...roots,
-    ...(await namedWorktrees(exec, input, roots[0], now)),
+    ...(await namedWorktrees(exec, input, roots[0], now, line.arguments)),
   ];
   return {
     roots: widened,
@@ -2990,44 +2998,69 @@ async function callScope(
 }
 
 /**
-Is this a shell call running a fixer-check line `scope` does not allow?
+The fixer-check line this shell call runs, when `scope` does not allow it.
 */
-function isUnallowedCheckLine(input: HookInput, scope: SessionScope): boolean {
-  return (
-    SHELL_TOOLS.test(input.toolName ?? '') &&
-    parseFixerCommand(input.command ?? '')?.command === FIXER_CHECK_COMMAND &&
+function unallowedCheckLine(
+  input: HookInput,
+  scope: SessionScope,
+): FixerCommand | undefined {
+  const line = parseFixerCommand(input.command ?? '');
+  return SHELL_TOOLS.test(input.toolName ?? '') &&
+    line?.command === FIXER_CHECK_COMMAND &&
     !isCheckLineCall(input, scope)
-  );
+    ? line
+    : undefined;
 }
 
 /**
-The worktrees nested in `repoRoot`, or recorded as edited by this session
-at `repoRoot` (#334), that hold an open loop of this session whose absolute
-line is the call's command. The record admits a sibling worktree, which
-git's nested list leaves out; it nominates, and grants nothing, since the
-open loop must still match. git failing lists none, which leaves only the
-record.
+The worktrees nested in `repoRoot`, or named by the line itself (#364),
+that hold an open loop of this session whose absolute line is the call's
+command. The line admits a sibling worktree, which git's nested list leaves
+out; each only nominates, and grants nothing, since the open loop must
+still match. git failing lists none, which leaves the line.
+
+The worktrees this session's main thread edited (#334) are not asked: each
+is a linked worktree of this repository, so whenever one's open loop
+matches the command, the line names that same worktree.
 */
 async function namedWorktrees(
   exec: Exec,
   input: HookInput,
   repoRoot: string,
   now: number,
+  lineArguments: readonly string[],
 ): Promise<string[]> {
   const nested = await nestedWorktreePaths(exec, repoRoot);
-  const recorded = loadEditedWorktrees(
-    stateDirectory(repoRoot),
-    input.sessionId ?? 'default',
-  );
   return [
     ...nested.map((relative) => path.resolve(repoRoot, relative)),
-    ...recorded,
+    ...lineWorktree(lineArguments, repoRoot),
   ].filter((worktree) =>
     collectSessionScope(
       [worktree],
       input.sessionId,
       now,
     ).absoluteCheckLines.includes(input.command ?? ''),
+  );
+}
+
+/**
+The checkout holding the manifest a fixer-check line names as its first
+argument (#364), when it is a linked worktree of `repoRoot`'s repository: a
+lane is a subagent, so its fixer runs from the session's checkout while the
+lane works in a sibling worktree that git's nested list does not name.
+Spelled as the line spells it, not resolved to its real path: the
+open-loop filter compares lines built from this root, so a symlinked
+spelling must survive to match.
+*/
+function lineWorktree(
+  [manifest]: readonly string[],
+  repoRoot: string,
+): string[] {
+  const checkout =
+    manifest === undefined ? undefined : checkoutOfManifest(manifest);
+  return [checkout].filter(
+    (candidate): candidate is string =>
+      candidate !== undefined && isLinkedWorktreeOf(candidate, repoRoot),
   );
 }
 

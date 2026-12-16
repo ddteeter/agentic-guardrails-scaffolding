@@ -54,7 +54,11 @@ import {
   stateDirectory,
   writeViolations,
 } from '../src/state-store.js';
-import { type FixerLease, withHeartbeat } from '../src/state.js';
+import {
+  type FixerLease,
+  isWaitHonoured,
+  withHeartbeat,
+} from '../src/state.js';
 import {
   CLONE_RESHAPED_RULE,
   DUPLICATION_RULE,
@@ -14036,30 +14040,100 @@ async function fixerRuns(command: string): Promise<string> {
   return out.join('');
 }
 
-describe('a fixer runs the absolute check line of a recorded sibling worktree (#334)', () => {
+/**
+Open loop `id` of session `sid` in `checkout`.
+*/
+function openSessionLoop(checkout: string, id = 'sid'): void {
+  const state = stateDirectory(checkout);
+  writeViolations(state, id, [violation('src/a.ts')]);
+  writeFileSync(path.join(state, `${id}.pre-fix.json`), '[]');
+}
+
+/**
+A lease of loop `sid` in `checkout`, its fixer seen working just now.
+*/
+function seenLease(checkout: string): void {
+  saveLeases(stateDirectory(checkout), [
+    {
+      owner: 'stop:sid',
+      manifestPath: path.join(stateDirectory(checkout), 'sid.last.json'),
+      fixerAgent: 'guardrail-fixer',
+      files: ['src/a.ts'],
+      grantedAt: Date.now(),
+      deferrals: 0,
+      lastSeenAt: Date.now(),
+    },
+  ]);
+}
+
+const SCOPE_CHECK_HOOK = ['scope-check'];
+const COMMIT_GATE_HOOK = ['gate', '--mode=pretooluse'];
+
+/**
+The two hooks that see a Claude `Bash` call, as `it.each` rows.
+*/
+const BASH_HOOKS = [
+  ['scope-check', SCOPE_CHECK_HOOK],
+  ['the commit gate’s hook', COMMIT_GATE_HOOK],
+] as const;
+
+/**
+What hook `hook` prints for a `toolName` call by `identity` of session `sid`, its cwd `root`.
+*/
+async function hookFromRoot(
+  hook: readonly string[],
+  identity: Readonly<Record<string, string>>,
+  toolName: string,
+  toolInput: Record<string, unknown>,
+): Promise<string> {
+  out.length = 0;
+  const [name, ...rest] = hook;
+  const stdin = JSON.stringify({
+    session_id: 'sid',
+    cwd: root,
+    tool_name: toolName,
+    tool_input: toolInput,
+    ...identity,
+  });
+  await runCommand(
+    name,
+    rest,
+    dependencies({ readStdin: () => Promise.resolve(stdin) }),
+  );
+  return out.join('');
+}
+
+/**
+Is the session root's refusal log exactly one capability row?
+*/
+function isOneCapabilityRow(): boolean {
+  const kinds = readRefusals(stateDirectory(root)).map((row) => row.kind);
+  return kinds.length === 1 && kinds[0] === 'capability';
+}
+
+describe('a fixer runs the absolute check line of a sibling worktree (#334, #364)', () => {
   /**
-  The session root's Stop gate hands over an edited worktree's manifest by
-  its absolute path. For a nested worktree git's own list already admits
-  its line; a sibling sits outside the checkout, so the session's record
-  nominates it, and its open loop must still match.
+  A pointer hands over a sibling worktree's manifest by its absolute path,
+  and the fixer runs the line from the session's checkout. git's nested
+  list never names a sibling, and only a main thread's edits are recorded,
+  so the line nominates the worktree it names (#364): a linked worktree of
+  this repository, whose open loop of this session must still match.
   */
   let sibling: string;
 
   beforeEach(() => {
     mkdirSync(path.join(root, '.git'));
     sibling = adoptedWorktree(`${root}-sibling`);
-    const state = stateDirectory(sibling);
-    writeViolations(state, 'sid', [violation('src/a.ts')]);
-    writeFileSync(path.join(state, 'sid.pre-fix.json'), '[]');
+    openSessionLoop(sibling);
   });
 
   afterEach(() => {
     rmSync(sibling, { recursive: true, force: true });
   });
 
-  function siblingLine(): string {
+  function siblingLine(checkout = sibling, id = 'sid'): string {
     return String(
-      fixerCheckLine(path.join(stateDirectory(sibling), 'sid.last.json')),
+      fixerCheckLine(path.join(stateDirectory(checkout), `${id}.last.json`)),
     );
   }
 
@@ -14069,14 +14143,235 @@ describe('a fixer runs the absolute check line of a recorded sibling worktree (#
     expect(await fixerRuns(siblingLine())).toBe('');
   });
 
-  it('denies it, and records a capability refusal, when it is not', async () => {
-    const output = await fixerRuns(siblingLine());
+  it.each(BASH_HOOKS)(
+    'lets %s allow the line when the sibling is not recorded (#364)',
+    async (_label, hook) => {
+      expect(
+        await hookFromRoot(hook, FIXER_IDENTITY, 'Bash', {
+          command: siblingLine(),
+        }),
+      ).toBe('');
+      expect(readRefusals(stateDirectory(root))).toEqual([]);
+    },
+  );
 
-    expect(isLockDenial(output)).toBe(true);
-    expect(readRefusals(stateDirectory(root)).map((row) => row.kind)).toEqual([
-      'capability',
-    ]);
+  it('marks the sibling’s lease reported when the line runs (#364)', async () => {
+    seenLease(sibling);
+
+    expect(await fixerRuns(siblingLine())).toBe('');
+
+    const [lease] = loadLeases(stateDirectory(sibling));
+    expect(lease?.isReported).toBe(true);
+    expect(lease !== undefined && isWaitHonoured(lease, Date.now())).toBe(
+      false,
+    );
   });
+
+  it('allows the line as printed when it reaches the sibling through a symlink (#364)', async () => {
+    const link = `${root}-sibling-link`;
+    symlinkSync(sibling, link);
+    try {
+      expect(await fixerRuns(siblingLine(link))).toBe('');
+    } finally {
+      rmSync(link, { force: true });
+    }
+  });
+
+  it('marks only the sibling the line names, when two share the session (#364)', async () => {
+    const other = adoptedWorktree(`${root}-sibling-2`);
+    try {
+      openSessionLoop(other);
+      seenLease(sibling);
+      seenLease(other);
+
+      expect(await fixerRuns(siblingLine())).toBe('');
+
+      expect(loadLeases(stateDirectory(sibling))[0]?.isReported).toBe(true);
+      expect(loadLeases(stateDirectory(other))[0]?.isReported).toBeUndefined();
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it('denies the line for another session’s manifest in the sibling', async () => {
+    openSessionLoop(sibling, 'other');
+
+    expect(isLockDenial(await fixerRuns(siblingLine(sibling, 'other')))).toBe(
+      true,
+    );
+    expect(isOneCapabilityRow()).toBe(true);
+  });
+
+  it('denies the line once the sibling’s loop has closed', async () => {
+    rmSync(path.join(stateDirectory(sibling), 'sid.pre-fix.json'));
+
+    expect(isLockDenial(await fixerRuns(siblingLine()))).toBe(true);
+    expect(isOneCapabilityRow()).toBe(true);
+  });
+
+  it('denies the line for a checkout of another repository', async () => {
+    const other = `${root}-other`;
+    mkdirSync(path.join(other, '.git'), { recursive: true });
+    try {
+      openSessionLoop(other);
+
+      expect(isLockDenial(await fixerRuns(siblingLine(other)))).toBe(true);
+      expect(isOneCapabilityRow()).toBe(true);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it('denies the relative line, which names no manifest from the root', async () => {
+    expect(
+      isLockDenial(
+        await fixerRuns(
+          'npx --no-install guardrails-core fixer-check .guardrails/state/sid.last.json',
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('denies the line that names no manifest at all', async () => {
+    expect(
+      isLockDenial(
+        await fixerRuns('npx --no-install guardrails-core fixer-check'),
+      ),
+    ).toBe(true);
+    expect(isOneCapabilityRow()).toBe(true);
+  });
+
+  it('denies the line with anything appended', async () => {
+    expect(isLockDenial(await fixerRuns(`${siblingLine()} && echo hi`))).toBe(
+      true,
+    );
+  });
+});
+
+describe('a lane’s fixer checks and reports from a sibling worktree (#364)', () => {
+  /**
+  The issue, end to end. A lane is a subagent, so its calls and its fixer's
+  carry the session's cwd, the main checkout, while it commits into a
+  sibling worktree. The commit pointer names the sibling's manifest
+  absolutely (#349); the fixer's line must be allowed from the main
+  checkout, and mark the lease reported, or the lane's next commit is
+  refused with "still working" for the idle window.
+  */
+  let sibling: string;
+
+  const LANE = { agent_id: 'lane', agent_type: 'general-purpose' };
+
+  beforeEach(() => {
+    mkdirSync(path.join(root, '.git'));
+    sibling = adoptedWorktree(`${root}-sibling`);
+    eslintOnly(sibling);
+  });
+
+  afterEach(() => {
+    rmSync(sibling, { recursive: true, force: true });
+  });
+
+  /**
+  A verify over the sibling that finds `ruleId` on two lines of src/foo.ts.
+  */
+  function siblingExec(ruleId: string): Exec {
+    const eslintJson = JSON.stringify([
+      {
+        filePath: path.join(sibling, 'src/foo.ts'),
+        messages: [1, 9].map((line) => ({
+          ruleId,
+          severity: 2,
+          message: 'x',
+          line,
+        })),
+      },
+    ]);
+    return (command, args) => {
+      const line = [command, ...args].join(' ');
+      if (line.includes('--name-only'))
+        return Promise.resolve(ok('src/foo.ts'));
+      if (line.includes('eslint')) return Promise.resolve(ok(eslintJson));
+      return Promise.resolve(ok(''));
+    };
+  }
+
+  /**
+  The reason the lane's commit into the sibling is denied with. The main
+  checkout's hook hands a write in another checkout to that checkout's
+  install (#123), so this is the run it delegates to: the sibling's
+  install, the payload cwd rewritten to the sibling, and the marker set.
+  */
+  async function laneCommitReason(ruleId: string): Promise<string> {
+    out.length = 0;
+    await runCommand(
+      'gate',
+      ['--mode=pretooluse'],
+      dependencies({
+        cwd: sibling,
+        env: { GUARDRAILS_PRETOOLUSE_TARGET: sibling },
+        selfPath: path.join(
+          sibling,
+          'node_modules',
+          'guardrails-core',
+          'dist',
+          'cli.mjs',
+        ),
+        exec: siblingExec(ruleId),
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              session_id: 'sid',
+              cwd: sibling,
+              tool_name: 'Bash',
+              tool_input: { command: 'git commit -m x' },
+              ...LANE,
+            }),
+          ),
+      }),
+    );
+    const parsed = JSON.parse(out.join('')) as {
+      hookSpecificOutput: { permissionDecisionReason: string };
+    };
+    return parsed.hookSpecificOutput.permissionDecisionReason;
+  }
+
+  it.each([
+    ['guardrail-fixer', 'no-console', FIXER_IDENTITY],
+    ['guardrail-refactorer', 'fallow/code-duplication', REFACTORER],
+  ] as const)(
+    'lets the %s run its line from the main checkout, report, and free the next commit',
+    async (fixerAgent, ruleId, identity) => {
+      const reason = await laneCommitReason(ruleId);
+      const manifest = path.join(
+        stateDirectory(sibling),
+        'sid-commit.last.json',
+      );
+      expect(reason).toContain(
+        `Written to ${manifest}. Do NOT read it. Spawn the ${fixerAgent}`,
+      );
+      const line = passedLine(reason) ?? '';
+      expect(line).toBe(fixerCheckLine(manifest));
+
+      // The fixer edits in the sibling (its heartbeat), then runs its line.
+      expect(
+        await hookFromRoot(SCOPE_CHECK_HOOK, identity, 'Edit', {
+          file_path: path.join(sibling, 'src/foo.ts'),
+          old_string: 'a',
+          new_string: 'b',
+        }),
+      ).toBe('');
+      for (const hook of [SCOPE_CHECK_HOOK, COMMIT_GATE_HOOK]) {
+        expect(
+          await hookFromRoot(hook, identity, 'Bash', { command: line }),
+        ).toBe('');
+      }
+      expect(loadLeases(stateDirectory(sibling))[0]?.isReported).toBe(true);
+
+      expect(await laneCommitReason(ruleId)).not.toContain(
+        'is still working on it',
+      );
+    },
+  );
 });
 
 describe('a refactorer runs its check line from the parent checkout (#287, decision 11)', () => {
@@ -14106,9 +14401,7 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
   Open session loop `id` in checkout `checkout` (the nested worktree's default).
   */
   function openLoop(id: string, checkout = nested): void {
-    const state = stateDirectory(checkout);
-    writeViolations(state, id, [violation('src/a.ts')]);
-    writeFileSync(path.join(state, `${id}.pre-fix.json`), '[]');
+    openSessionLoop(checkout, id);
   }
 
   /**

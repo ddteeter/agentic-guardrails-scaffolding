@@ -15,6 +15,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  isLinkedWorktreeOf,
   liveEditedWorktrees,
   recordEditedWorktrees,
 } from '../src/session-worktrees.js';
@@ -258,5 +259,61 @@ describe('liveEditedWorktrees (#334)', () => {
   it('is empty, and writes nothing, when nothing was recorded', () => {
     expect(liveEditedWorktrees(main, 'sid')).toEqual([]);
     expect(existsSync(stateDirectory(main))).toBe(false);
+  });
+});
+
+describe('isLinkedWorktreeOf (#364)', () => {
+  it('admits a sibling and a nested linked worktree of the root', () => {
+    expect(isLinkedWorktreeOf(siblingLane(), main)).toBe(true);
+    expect(isLinkedWorktreeOf(nestedLane(), main)).toBe(true);
+  });
+
+  it('admits a sibling when the root is itself a linked worktree', () => {
+    const sibling = siblingLane();
+
+    expect(isLinkedWorktreeOf(sibling, nestedLane())).toBe(true);
+  });
+
+  it('refuses the root itself, under any name', () => {
+    const lane = siblingLane();
+    const link = path.join(base, 'lane-link');
+    symlinkSync(lane, link);
+
+    expect(isLinkedWorktreeOf(lane, lane)).toBe(false);
+    expect(isLinkedWorktreeOf(link, lane)).toBe(false);
+    expect(isLinkedWorktreeOf(main, main)).toBe(false);
+  });
+
+  it('refuses a checkout of another repository, and its worktree', () => {
+    const other = path.join(base, 'other');
+    mkdirSync(path.join(other, '.git'), { recursive: true });
+    const foreign = linkWorktree(
+      path.join(other, '.git'),
+      path.join(base, 'other-lane'),
+      'lane',
+    );
+
+    expect(isLinkedWorktreeOf(other, main)).toBe(false);
+    expect(isLinkedWorktreeOf(foreign, main)).toBe(false);
+  });
+
+  it('refuses a submodule, a missing gitdir and a missing path', () => {
+    const dangling = path.join(base, 'dangling');
+    mkdirSync(dangling);
+    writeFileSync(path.join(dangling, '.git'), 'gitdir: elsewhere\n');
+
+    expect(isLinkedWorktreeOf(unsharedCheckout(), main)).toBe(false);
+    expect(isLinkedWorktreeOf(dangling, main)).toBe(false);
+    expect(isLinkedWorktreeOf(path.join(base, 'gone'), main)).toBe(false);
+  });
+
+  it('refuses everything when the root shares no git directory', () => {
+    const lane = siblingLane();
+
+    expect(isLinkedWorktreeOf(lane, path.join(base, 'no-repo'))).toBe(false);
+    // Neither side shares a directory: two unknowns are not a match.
+    expect(
+      isLinkedWorktreeOf(unsharedCheckout(), path.join(base, 'no-repo')),
+    ).toBe(false);
   });
 });

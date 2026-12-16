@@ -27,6 +27,7 @@ import {
   isAgentIdentityReported,
   leasesFile,
   markAgentIdentityReported,
+  checkoutOfManifest,
   manifestPointerPath,
   printedManifestPath,
   loadCleanTree,
@@ -1235,5 +1236,41 @@ describe('printedManifestPath (#349)', () => {
     expect(printedManifestPath(root, 'sid-commit', { isAbsolute: true })).toBe(
       path.join(stateDirectory(root), 'sid-commit.last.json'),
     );
+  });
+});
+
+describe('checkoutOfManifest (#364)', () => {
+  it('is the checkout whose state directory holds the manifest', () => {
+    expect(
+      checkoutOfManifest(
+        path.join(stateDirectory(root), 'sid-commit.last.json'),
+      ),
+    ).toBe(root);
+  });
+
+  it('names no checkout for a relative path', () => {
+    expect(
+      checkoutOfManifest(path.join('.guardrails', 'state', 'sid.last.json')),
+    ).toBeUndefined();
+  });
+
+  it('names no checkout for a manifest outside a state directory', () => {
+    expect(checkoutOfManifest('/x/y.last.json')).toBeUndefined();
+    expect(
+      checkoutOfManifest(
+        path.join(root, '.guardrails', 'other', 'sid.last.json'),
+      ),
+    ).toBeUndefined();
+    expect(
+      checkoutOfManifest(
+        path.join(root, 'elsewhere', 'state', 'sid.last.json'),
+      ),
+    ).toBeUndefined();
+  });
+
+  it('names no checkout for a file that is not a manifest', () => {
+    expect(
+      checkoutOfManifest(path.join(stateDirectory(root), 'sid.json')),
+    ).toBeUndefined();
   });
 });

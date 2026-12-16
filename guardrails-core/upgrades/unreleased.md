@@ -527,6 +527,16 @@ files)`. A failing test, or a test file that failed to load, is listed
   session's own checkout, and the git hook's pointer, keep the relative
   path. The fixer prompts say a path starting at `/` names the checkout
   the manifest is in, and that its files are opened by full path there.
+- **A fixer's absolute `fixer-check` line for a sibling worktree is
+  allowed (#364).** A lane is a subagent, so the fixer it spawns runs from
+  the session's checkout while the lane commits into a linked worktree
+  beside it. That line was denied: the lock admitted only a nested worktree
+  or one the main thread had edited. The fixer's check never ran, its lease
+  was never marked reported, and the lane's next commit was refused with
+  "… is still working on it" for up to 5 minutes. The line is now allowed
+  when the manifest it names sits in a linked worktree of the same
+  repository and is an open loop of the same session. Any other line, and a
+  line for another repository or another session, is still denied.
 - **`fixer-check` covers what the loop added.** The files the open record
   lists join the files it judges, and once the loop has added any, knip and
   dependency-cruiser run too, at the repository's own modes.
