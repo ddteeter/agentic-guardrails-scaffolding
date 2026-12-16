@@ -48,6 +48,22 @@ export function manifestFile(directory: string, sessionId: string): string {
 }
 
 /**
+ * The checkout whose state directory holds the manifest at the ABSOLUTE path
+ * `manifestPath`, or `undefined` when the path is relative or is not a
+ * manifest in a state directory (#364). The inverse of
+ * `manifestFile(stateDirectory(root), id)`, so it names exactly one checkout.
+ */
+export function checkoutOfManifest(manifestPath: string): string | undefined {
+  const directory = path.dirname(manifestPath);
+  const checkout = path.dirname(path.dirname(directory));
+  const isManifest =
+    path.isAbsolute(manifestPath) &&
+    manifestPath.endsWith('.last.json') &&
+    stateDirectory(checkout) === directory;
+  return isManifest ? checkout : undefined;
+}
+
+/**
  * The manifest's path as a pointer prints it: relative to the checkout whose
  * state directory holds it. The scope-check hook builds the one shell line a
  * fixer may run from this same function (#287), so the line a pointer hands

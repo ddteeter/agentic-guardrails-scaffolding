@@ -1958,6 +1958,16 @@ core/src/audit.ts`) surfaced that it was a context-free text scan: it flagged
   check misses it, and an unrecognised type with an `agentId` is not confined
   at all, so its `ls` ran. 2a's decision 9 normaliser has to land before the
   fixer-check release and before PR 3 adds the refactorer to the set.
+- **Fixed (2026-12-14): #364, a lane's fixer line was denied from the session
+  checkout.** A lane is a subagent, so its fixer runs from the session's
+  checkout while the lane commits into a sibling worktree. The lock's
+  widening admitted only nested worktrees and the main thread's #334
+  record, so the absolute `fixer-check` line was denied, the lease was never
+  marked reported, and the lane's next commit got "still working" for 5
+  minutes. Five lanes hit it. The test that pinned the denial was itself the
+  reproduction. The line now nominates its own checkout when that is a
+  linked worktree of the same repository. Plan:
+  `docs/superpowers/plans/2026-12-14-364-fixer-check-capability-lock.md`.
 
 ## Roadmap: analyzer opt-in (pack composition, not all-or-nothing) — shipped
 
