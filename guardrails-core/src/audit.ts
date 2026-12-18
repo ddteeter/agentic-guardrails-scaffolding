@@ -104,9 +104,7 @@ const SIGNATURES: readonly Signature[] = [
   // (only `eslint-disable-line` and `-next-line` work there), and prose line
   // comments that start with the word are common.
   //
-  // Known under-match: a block comment that opens on one line and puts the
-  // label on the next is not seen. The single-line lexer reads that second
-  // line as code; the cross-line lexer is the fix.
+  // The hunk reader carries an open comment to the next line (#380).
   {
     kind: 'eslint-inline-config',
     class: 'block-directive',
@@ -207,7 +205,7 @@ const SIGNATURES: readonly Signature[] = [
     kind: 'skipped-test',
     class: 'code',
     pattern:
-      /\b(?:it|test|describe|context|suite)(?:\.(?:serial|parallel|concurrent|sequential|failing))?\.(?:skip|only)\b/,
+      /\b(?:it|test|describe|context|suite)(?:\.(?:serial|parallel|concurrent|sequential|failing|fails|shuffle))*\.(?:skip|only)\b/,
   },
   // HALF 3 -- vitest/jest's conditional and placeholder modifiers (issue
   // #192): `skipIf(cond)`, `runIf(cond)`, and the placeholder that registers a
@@ -327,22 +325,7 @@ function isAuditableSourceFile(file: string): boolean {
 /**
 Result of lexing a single source line into comment vs. code spans.
 
-Limitation (accepted): this is a single-line lexer only. It does not track
-`/* *\/`-style block comments that span multiple diff lines — a continuation
-line of a multi-line block/JSDoc comment carries no comment marker, so it is
-lexed as bare code. This cuts BOTH ways relative to a full lexer:
-  - Directive-class signatures (`eslint-disable`, `@ts-*`) require a
-    comment-content-leading token within a single comment on the same line,
-    so a directive hidden in a multi-line comment body is missed —
-    an UNDER-match (false negative).
-  - Code-class signatures (the Java suppression annotations, unchecked
-    casts, and test-skip calls) are matched against the code span, so a
-    continuation line that merely MENTIONS such a token in prose (e.g.
-    idiomatic Javadoc, the Phase-D Java target) is misclassified as code —
-    an OVER-match (false positive) that blocks a turn on legitimate
-    documentation. This comment must therefore avoid literal code-class
-    token examples itself (see `scanTemplateLiteral` below). A full parser
-    that tracks open-comment state across lines is the real fix (roadmapped).
+A hunk carries open block comments between lines.
 
 Regex literals ARE lexed (skipped, like strings), despite the task brief's
 simplification note that assumed no code signature appears only inside a
@@ -365,6 +348,7 @@ suppression hidden inside an interpolation is caught, while mention tokens
 in the surrounding template-string prose are not.
 */
 interface LineLex {
+  isBlockOpen: boolean;
   /** Trimmed content of every `//` (at most one, since it consumes the rest of
   the line) and single-line `/* *\/` comment on the line, in source order —
   leading or trailing, regardless of what precedes it. Each entry is tested
@@ -419,6 +403,7 @@ function scanBlockComment(text: string, index: number): BlockComment {
 Lex one line into every comment's content (leading or trailing) and code-only text.
 */
 function lexLine(text: string): LineLex {
+  let isBlockOpen = false;
   let code = '';
   const commentContents: string[] = [];
   const blockCommentContents: string[] = [];
@@ -439,6 +424,7 @@ function lexLine(text: string): LineLex {
     }
     if (text.startsWith('/*', index)) {
       const block = scanBlockComment(text, index);
+      isBlockOpen = !text.includes('*/', index + 2);
       // Captured regardless of what precedes it on the line — a trailing
       // `foo(); /* eslint-disable */` is a real ESLint directive just as much
       // as a leading one.
@@ -455,7 +441,7 @@ function lexLine(text: string): LineLex {
     index += 1;
   }
 
-  return { commentContents, blockCommentContents, code };
+  return { commentContents, blockCommentContents, code, isBlockOpen };
 }
 
 /**
@@ -503,13 +489,6 @@ quotes) and is excluded from the returned `code` — a mention hidden in the
 literal text of a template string still resolves as a mention, while a
 real cast or suppression hidden inside an interpolation is now visible to
 `matchSignature`.
-
-(Deliberately not spelling out a live `${...}` + signature example inline
-here: a continuation line of a multi-line `/** *\/` comment like this one is
-NOT recognized as a comment by the single-line lexer above — see the
-class doc's multi-line-block-comment limitation — so a literal example
-would self-flag as a `code`-class finding on every future edit to this
-doc comment. Dogfooding this fix against its own diff caught exactly that.)
 */
 function scanTemplateLiteral(
   text: string,
@@ -649,8 +628,7 @@ function skipRegexFlags(text: string, start: number): number {
 
 // Stryker restore all
 
-function matchSignature(text: string): AuditKind | undefined {
-  const lex = lexLine(text);
+function matchSignature(lex: LineLex): AuditKind | undefined {
   // What each class of signature is tested against: every comment's content,
   // only the block comments' content, or the code-only text.
   const subjects: Readonly<Record<SignatureClass, readonly string[]>> = {
@@ -707,9 +685,31 @@ interface LineAuditor {
 }
 
 /**
-The JavaScript, TypeScript and Java reader: each line stands alone.
+Only a test declaration's options object can select or skip a test.
 */
-const SOURCE_LINES: LineAuditor = { line: matchSignature };
+const TEST_OPTIONS =
+  /\b(?:it|test|describe|suite)(?:\.(?:concurrent|sequential|fails|shuffle))*\s*\([^(){}]*,\s*\{([^{}]*)$/u;
+const SELECTED = /(?:^|,)\s*(?:skip|only)\s*:\s*true\b/u;
+
+function sourceLines(above: readonly string[] | undefined): LineAuditor {
+  let blockPrefix = '';
+  let isInOptions = false;
+  function line(text: string): AuditKind | undefined {
+    const lex = lexLine(blockPrefix + text);
+    // A directive must be the first non-whitespace text of the whole
+    // comment. Preserve that distinction without accumulating its body.
+    const continued = lex.blockCommentContents.at(-1) ? '/* ... ' : '/*';
+    blockPrefix = lex.isBlockOpen ? continued : '';
+    const [head] = lex.code.split('}', 1);
+    const fields = isInOptions ? head : TEST_OPTIONS.exec(head ?? '')?.[1];
+    isInOptions = fields !== undefined && head === lex.code;
+    return SELECTED.test(fields ?? '') ? 'skipped-test' : matchSignature(lex);
+  }
+  if (above !== undefined) {
+    for (const text of above) line(text);
+  }
+  return { line };
+}
 
 /**
 The reader for a hunk of `file` that starts at `firstLine`. The file
@@ -722,8 +722,7 @@ function hunkAuditor(
   firstLine: number,
   options: AuditOptions,
 ): LineAuditor | undefined {
-  // Asked for only by a reader that needs it, so a TypeScript hunk never
-  // costs a file read.
+  // Asked for only by a reader that needs it, to recover state before the first line.
   const above = (): string[] | undefined =>
     options
       .readSource?.(file)
@@ -755,7 +754,7 @@ function hunkAuditor(
       debugTargets: options.debugTargets,
     });
   }
-  return isAuditableSourceFile(file) ? SOURCE_LINES : undefined;
+  return isAuditableSourceFile(file) ? sourceLines(above()) : undefined;
 }
 
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;

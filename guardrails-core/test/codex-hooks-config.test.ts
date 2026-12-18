@@ -42,6 +42,8 @@ describe('Codex hooks config', () => {
       'SessionEnd',
       'SessionStart',
       'Stop',
+      'SubagentStart',
+      'SubagentStop',
     ]);
     expect(commands('PostToolUse')[0]?.command).toContain('autofix');
     expect(commands('Stop')[0]?.command).toContain(
@@ -64,8 +66,12 @@ describe('Codex hooks config', () => {
     expect(commands('SessionStart')[0]?.command).toBe(
       cliCommand('session-start'),
     );
-    expect(commands('SessionEnd')[0]?.command).toBe(cliCommand('session-end'));
-    expect(commands('PostToolUse')[0]?.command).toBe(cliCommand('autofix'));
+    expect(commands('SessionEnd')[0]?.command).toBe(
+      cliCommand('session-end --dialect=codex'),
+    );
+    expect(commands('PostToolUse')[0]?.command).toBe(
+      cliCommand('autofix --dialect=codex'),
+    );
     expect(commands('Stop')[0]?.command).toBe(
       cliCommand('gate --mode=stop --dialect=codex'),
     );
@@ -83,6 +89,19 @@ describe('Codex hooks config', () => {
       expect.stringContaining('scope-check --dialect=codex'),
     );
   });
+
+  it.each(['PreToolUse', 'Stop'])(
+    'blocks on a failed %s enforcement hook',
+    (event) => {
+      expect(commands(event)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ onFailure: 'block' }),
+        ]),
+      );
+      for (const hook of commands(event))
+        expect(hook).toHaveProperty('onFailure', 'block');
+    },
+  );
 
   it('keeps SessionEnd within Codex fixed timeout ceiling', () => {
     expect(commands('SessionEnd')[0]?.timeout).toBe(3);

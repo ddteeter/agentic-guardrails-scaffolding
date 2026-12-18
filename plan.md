@@ -433,6 +433,56 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **Codex absolute fixer checks on macOS, 2026-12-17 (#361).** The live
+  refactorer passed a manifest under `/var`. Node loaded the same checkout's
+  CLI under `/private/var`. Each process delegated to itself. A third probe
+  confirmed the recursion, and the process group was stopped. Compare the
+  physical paths for CLI ownership while preserving the exact hook trust path.
+  The host emitted PostToolUse even for the stopped command, so that event
+  alone does not prove a completed check.
+
+- **Nested worktrees and test discovery, 2026-12-17.** During the 0.24.0
+  release, Stryker copied 1,665 test files from `.claude/worktrees/`. They
+  exhausted the 800-file budget before discovery reached this checkout's
+  own tests. The dry run failed in the TypeScript pack. The corpus reader
+  now skips that directory, and the dogfood and starter Stryker configs
+  keep it out of the sandbox.
+
+- **Codex live runner, 2026-12-17 (#361, #362).** A macOS `launchctl
+submit` job restarted the worktree test on exit. It created 212 detached
+  worktrees including the initial self checks, exhausted disk space and
+  started 99 worktree sessions, 61 of which reported a usage limit. The
+  concurrent ship of #279 failed with ENOSPC. Both jobs were removed.
+  The runner now reserves each attempt once, checks space and removes the
+  copied dependencies. See the one-shot launcher guidance in
+  `docs/live-loop-verification.md`.
+  - The worktree trial recorded a clean root Stop and no sibling decision
+    after a real patch in the sibling. That differs from missing trust.
+  - In a trusted packed consumer, both observer faults fired and the two
+    marker commands still ran under the shipped PreToolUse failure policy
+    (exit 1 and timeout, codex-cli 0.178.0). Both sessions recorded
+    SessionEnd and cleanup. Re-test failure handling before claiming parity.
+
+- **Codex can strand a commit in a separate consumer repo (2026-12-16,
+  codex-cli 0.178.0, main at 71f0ea5).** From a trusted session here, run
+  the tarball smoke fixture through its first TS2322. On a machine with a
+  global hooks directory, the installer preserves it as designed. The smoke
+  test assumes a clean Git config and stops there. In this fixture the
+  machine's pre-commit chains to `.git/hooks/pre-commit`, so linking that
+  file to the generated hook ran both the secret scan and the type check.
+  The planted error blocked.
+
+  A commit command targeting the fixture produced an absolute manifest
+  pointer. The fixer could not read it outside this checkout. After the
+  fixer returned, the main agent corrected and staged the fixture. Both
+  `verify` and the permitted `fixer-check` line passed, yet the capability
+  lock denied the main agent's retry in the fixture, even after the check.
+  The session checkout had an identity marker and the fixture did not.
+  Unlike #364 these are **independent repositories**. Keep the fixer's
+  read boundary. Test handing such a finding straight to the main agent
+  without opening an unusable lease, alongside #362 and #322. Here #322
+  also reproduced with 19 peer findings, cleared by `npm ci`.
+
 - **The refactorer may add outside its manifest (#287 PR 3b, 2026-12-11).**
   While a session's only open loop is one manifest of duplication
   findings, `guardrail-refactorer` may create up to 3 source or test files

@@ -237,6 +237,9 @@ function importsOf(
 ): ImportsOf {
   const options = projectOptions(ts, root);
   return (fromFile, text) => {
+    // Keep the edge to a data file, but never invent outgoing edges from
+    // prose or JSON strings. Unknown loader extensions can still contain code.
+    if (/\.(?:md|json|txt)$/i.test(fromFile)) return [];
     const containing = path.join(root, fromFile);
     const compilerOptions = options(containing);
     return ts

@@ -1500,6 +1500,44 @@ function blockedOptions() {
 }
 
 describe('runCommitGate: delegation for the laborious classes', () => {
+  it('hands every independent checkout finding back without holding any for a fixer', async () => {
+    const result = await runCommitGate({
+      ...blockedOptions(),
+      isIndependentCheckout: true,
+    });
+    expect(result.direct).toMatchObject({
+      kind: 'independent',
+      count: result.violations.length,
+      waiting: 0,
+    });
+    expect(result.delegation).toBeUndefined();
+    expect(leases()).toEqual([]);
+  });
+
+  it('keeps the standalone peer conflict pointer without an npm lockfile', async () => {
+    const tree = JSON.stringify({
+      dependencies: {
+        host: {
+          path: path.join(root, 'node_modules/host'),
+          version: '1.0.0',
+          invalid: '^2.0.0',
+        },
+      },
+    });
+    const result = await runCommitGate({
+      repoRoot: root,
+      baseBranch: 'main',
+      config,
+      analyzers: { 'npm-peers': 'required' },
+      exec: makeExec((line) => ok(line.includes('npm ls') ? tree : '')),
+    });
+    expect(result.violations.map((entry) => entry.ruleId)).toEqual([
+      'guardrails/peer-range-violation',
+    ]);
+    expect(result.direct).toBeUndefined();
+    expect(result.delegation?.fixerAgent).toBeDefined();
+  });
+
   it('writes the violations to a manifest the fixer can be pointed at', async () => {
     const result = await runCommitGate(blockedOptions());
 

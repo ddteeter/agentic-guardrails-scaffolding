@@ -1,5 +1,5 @@
 /**
-The linked worktrees a Claude Code main thread edited this session (#334).
+The linked worktrees a Claude Code or Codex main thread edited this session (#334).
 
 #175 anchored the Stop gate on the session root, so a coordinator that only
 `cd`'d into a lane worktree no longer gated the lane. That also stopped it

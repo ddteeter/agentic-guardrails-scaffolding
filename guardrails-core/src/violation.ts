@@ -79,6 +79,10 @@ export interface Violation extends StackStamp {
   index docs are all per-surface and cooperative; this is neither.
   */
   guidance?: string;
+  /**
+  An npm lockfile makes a clean reinstall possible in this checkout.
+  */
+  hasNpmLock?: true;
 }
 
 /**
@@ -242,4 +246,29 @@ export function recurrenceKey(violation: Violation): string {
   return violation.package === undefined
     ? violation.ruleId
     : `${violation.package}:${violation.ruleId}`;
+}
+
+export const PEER_RANGE_RULE = 'guardrails/peer-range-violation';
+export const INSTALL_REMEDY =
+  'Check the installed dependencies against the lockfile. For a stale npm install, run `npm ci` in the affected checkout. If the peer conflict persists, resolve the incompatible versions.';
+
+export const UNCHECKED_TYPESCRIPT_RULE = 'guardrails/tsc-unchecked';
+
+/**
+An install or project configuration change is outside the fixer's scope.
+Resolve it before asking a fixer to work on the remaining diagnostics.
+*/
+export function setupRemedy(
+  violations: readonly Violation[],
+  hasSession = true,
+): string | undefined {
+  const peer = violations.find((entry) => entry.ruleId === PEER_RANGE_RULE);
+  if (peer?.hasNpmLock) return INSTALL_REMEDY;
+  // Without an npm lockfile there is no clean-install step. Keep the
+  // ordinary version-range diagnostic in standalone Git hooks. A confined
+  // agent still needs the main session to edit the dependency declarations.
+  if (peer && hasSession)
+    return 'Check installed dependencies against package.json and resolve incompatible versions.';
+  return violations.find((entry) => entry.ruleId === UNCHECKED_TYPESCRIPT_RULE)
+    ?.message;
 }

@@ -673,6 +673,26 @@ function traced(
 }
 
 describe('createImportTracer — fails closed', () => {
+  it.each(['md', 'MD', 'json', 'txt'])(
+    'treats .%s data as a leaf even when it quotes an import',
+    (extension) => {
+      const trace = createImportTracer(root, [], () => ts);
+      expect(
+        trace?.('docs/notes.' + extension, 'import "missing-package";'),
+      ).toEqual([]);
+    },
+  );
+
+  it.each(['mts', 'js', 'vue', 'mdx'])(
+    'still refuses an unresolved import in .%s',
+    (extension) => {
+      const trace = createImportTracer(root, [], () => ts);
+      expect(
+        trace?.('src/code.' + extension, 'import "missing-package";'),
+      ).toHaveProperty('untraced');
+    },
+  );
+
   it('answers the in-repo files an import names, as the resolver does', () => {
     expect(
       traced(

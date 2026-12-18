@@ -116,7 +116,7 @@ async function runFixture(
     const outcomes: Golden = {};
     // In order, never at once: the four share one mutation lock.
     for (const argv of PARITY_COMMANDS) {
-      const root = materialise(fixture);
+      const root = materialise(fixture, argv.includes('--mode=push'));
       try {
         outcomes[commandKey(argv)] = await runParityCommand(root, argv);
       } finally {

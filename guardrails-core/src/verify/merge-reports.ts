@@ -62,6 +62,7 @@ Merges reports one at a time into a single numbering.
 class ReportMerge {
   private readonly files = new Map<string, Fields>();
   private readonly testFiles = new Map<string, MergedTestFile>();
+  private readonly onSourceConflict: SourceConflict;
   private nextTestId = 0;
   private nextMutantId = 0;
   /**
@@ -70,7 +71,9 @@ class ReportMerge {
   */
   isRefused = false;
 
-  constructor(private readonly onSourceConflict: SourceConflict) {}
+  constructor(onSourceConflict: SourceConflict) {
+    this.onSourceConflict = onSourceConflict;
+  }
 
   /**
   This report's test id → its id in the merge.

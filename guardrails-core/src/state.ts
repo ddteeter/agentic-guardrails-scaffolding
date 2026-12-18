@@ -349,6 +349,10 @@ comes from.
 */
 export interface FixerLease {
   /**
+  Host-reported identities. An end event can only settle its own start.
+  */
+  activeAgents?: readonly string[];
+  /**
   Who granted it — `<rung>:<manifest id>`. Exactly one gate refreshes or
   releases a given lease; every other firing is a foreign observer, and the
   owner is what tells the two apart. Keying on the RUNG and manifest rather
@@ -487,6 +491,7 @@ export function isFixerLease(value: unknown): value is FixerLease {
     typeof value.manifestPath === 'string' &&
     typeof value.fixerAgent === 'string' &&
     isStringArray(value.files) &&
+    (value.activeAgents === undefined || isStringArray(value.activeAgents)) &&
     typeof value.grantedAt === 'number' &&
     typeof value.deferrals === 'number' &&
     isAbsentOr(value.lastSeenAt, 'number') &&
@@ -657,6 +662,29 @@ export function withoutLease(
   return leases.filter((lease) => lease.owner !== owner);
 }
 
+export function fixerEvent(
+  lease: FixerLease,
+  session: string,
+  role: string,
+  id: string,
+  isStart: boolean,
+): FixerLease {
+  if (!isOwnedBy(lease, session) || lease.fixerAgent !== role) return lease;
+  const active = new Set(lease.activeAgents);
+  if (isStart) {
+    active.add(id);
+    return {
+      ...lease,
+      activeAgents: [...active],
+      lastSeenAt: Date.now(),
+      isReported: false,
+    };
+  }
+  return active.delete(id)
+    ? { ...lease, activeAgents: [...active], isReported: active.size === 0 }
+    : lease;
+}
+
 /**
 Mark every lease `sessionId` owns as having a fixer seen working at `now`.
 
@@ -699,7 +727,9 @@ export function withReport(
   sessionId: string,
 ): FixerLease[] {
   return leases.map((lease) =>
-    isOwnedBy(lease, sessionId) ? { ...lease, isReported: true } : lease,
+    isOwnedBy(lease, sessionId) && !lease.activeAgents?.length
+      ? { ...lease, isReported: true }
+      : lease,
   );
 }
 

@@ -99,3 +99,25 @@ export async function isPushGatedByHook(
       .some((line) => PUSH_GATE.test(withoutComment(line)))
   );
 }
+
+/**
+Reject a tree that could pass on edits absent from the commit being pushed.
+*/
+export async function pushTreeProblem(
+  exec: Exec,
+  cwd: string,
+): Promise<string | undefined> {
+  const result = await exec(
+    'git',
+    ['status', '--porcelain', '--untracked-files=all'],
+    { cwd },
+  );
+  if (result.signal !== undefined || result.code !== 0)
+    return 'could not tell whether the working tree matches HEAD. Check git status and retry the push.';
+  const count = result.stdout.split('\n').filter(Boolean).length;
+  return count === 0
+    ? undefined
+    : 'The working tree has ' +
+        String(count) +
+        ' uncommitted or untracked path(s). Review git status and commit or set aside changes before pushing HEAD.';
+}

@@ -9,10 +9,9 @@ spelling, or stops honouring one, would leave every other test green. Each
 row here says what ESLint does with one source and what the auditor
 reports for it, and both halves are checked against the real tools.
 
-Two rows are deliberate disagreements, pinned so that neither can change
-unnoticed: a severity-only comment that weakens nothing but is flagged (every
-rule-config comment is), and a comment whose label sits on the line after
-the opener, which ESLint honours and the single-line lexer cannot see.
+The severity-only row deliberately flags a rule configuration even when
+it preserves both errors. The multiline row checks that a label on the
+line after the opener is detected just as ESLint recognizes it.
 */
 
 import { Linter } from 'eslint';
@@ -111,10 +110,14 @@ const ROWS: readonly Row[] = [
     isWeakened: false,
     isFlagged: true,
   },
-  // Under-match, known: the label is on a line the lexer reads as code.
   {
     comment: '/*\n  eslint no-debugger: "off" */',
     isWeakened: true,
+    isFlagged: true,
+  },
+  {
+    comment: '/* A note about\n eslint no-debugger: "off" */',
+    isWeakened: false,
     isFlagged: false,
   },
   {

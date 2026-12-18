@@ -56,6 +56,28 @@
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"import('guardrails-core/cli')\" guardrails fixer-start",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"import('guardrails-core/cli')\" guardrails fixer-end",
+            "timeout": 3
+          }
+        ]
+      }
     ]
   }
 }

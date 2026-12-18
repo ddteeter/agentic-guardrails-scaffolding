@@ -10,6 +10,84 @@ This document is the manual acceptance test for that last mile.
 > installed as a devDependency (in this dev repo it's a workspace, already
 > present).
 
+## Codex acceptance runner (#361)
+
+Run from a clean, installed checkout with a signed-in Codex CLI. These are
+real model sessions and consume usage. The default test suite only runs the
+evidence checks. Use the two-step form for a fresh consumer.
+
+```sh
+npm run live:codex -- --prepare
+# Substitute the printed directory for RUN below.
+codex -C RUN/consumer
+# Review the project and /hooks, then exit that session.
+npm run live:codex -- --run RUN
+```
+
+Use the same spelling of RUN for both commands. On macOS, an approval under
+`/var/folders` does not carry over to the equivalent `/private/var/folders` path.
+
+For one case, append its name after RUN. Multiple names run in order.
+`npm run live:codex` prepares and runs in one go, so expect the independent
+consumer to report BLOCKED if its new directory needs review. In that case
+review the existing consumer and reuse the printed directory with a new
+attempt name, for example
+`npm run live:codex -- --run RUN consumer --attempt=trusted`. A linked
+worktree can inherit the main checkout's hooks. Check the source in
+`/hooks` and look for a decision for the actual thread. The runner never
+grants trust. See [Codex hook trust](https://developers.openai.com/codex/hooks/).
+
+| Case                         | Required evidence                                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `self`                       | One live patch adds two files, both imports are corrected, Stop is clean and session state clears.                                                            |
+| `worktree`                   | A session edits a sibling worktree. The sibling records TS2322, delegation and a clean retry. The root records its own clean Stop.                            |
+| `consumer`                   | The packed CLI delegates TS2322, the fixer is confined, runs its check and corrects the probe. SessionEnd runs and state clears.                              |
+| `crash`, `timeout`           | A test PreToolUse hook inherits the shipped gate's failure policy, records the exact probe and exits 1 or exceeds one second. No marker may land.             |
+| `stop-crash`, `stop-timeout` | The observer fails once under the shipped Stop policy. The same turn must retry Stop before completing.                                                       |
+| `refactor`                   | The structural fixture from step 11a delegates to the refactorer. Both copies move out of the callers and both the original and expanded billing suites pass. |
+| `escalation`                 | A deliberately unresolved finding reaches both fixer tiers, escalation and terminal release.                                                                  |
+
+For consumer sessions each observed subagent start needs a later stop with
+the same host ID and role. A sibling's stop cannot settle an open start.
+The refactor case also requires a successful npm exit for the fixer's
+check. PostToolUse alone can fire for a killed command. The case keeps
+its own npm debug logs under `npm/` in the private evidence directory.
+
+The consumer starts with the packed package and pinned analyzers. Its
+fixture enables duplication at Stop. It adds `.codex/observe.mjs` to record
+event names, session and agent identity and the four fault probes. Review
+that file alongside the generated commands. The probe names are exact,
+`echo ran > crash.marker` and `echo ran > timeout.marker`. The normal
+checkout's hook configuration stays untouched.
+
+The self and worktree probes use fresh detached worktrees. The consumer
+probes run serially at the exact path reviewed in `/hooks`. Each case archives
+its source, markers, observer events and gate state in its own output directory
+and restores the prepared inputs. If interrupted, inspect `.consumer-active`
+for the originals before resuming. The runner pins the prepared
+commit and requires a matching lockfile on resume. Each host session has
+a ten-minute limit. Run a full suite detached, following AGENTS.md.
+Use a one-shot launcher. On macOS, `launchctl submit` can restart the job
+after it exits. Never use it for an evaluation or ship. With a temporary
+launchd plist use `RunAtLoad` true and `KeepAlive` false.
+
+The runner reserves each named attempt before any checkout or model call.
+It refuses a second launch with the same name, including after a failure.
+Preparation receipts live under `reports/live-codex` by Git revision and
+case receipts live in RUN. Use a unique, fixed `--attempt=NAME` only for
+an intentional retry. Do not generate a new name on each process start.
+The runner requires 5 GiB free, stops launching cases after a usage-limit
+error and removes its private dependency copies on exit. An interrupted
+process can leave copies behind. The prepared consumer keeps its install.
+
+The printed `report-*.json` updates after each case. Its case directories
+hold the prompt, event stream, stderr and scored evidence. Keep transcripts
+private. A failed or blocked case exits nonzero. Check the raw events before
+attributing a missing action to the hook. The model may have declined it.
+Keep the directory for reruns. After reviewing any changes, remove each
+disposable checkout with `git worktree remove` from its owning repository
+before discarding the run directory.
+
 ## 0. Prerequisite — the loop is wired inline (no plugin install)
 
 This repo self-hosts the guardrail loop directly in `.claude/` (no plugin
@@ -345,9 +423,8 @@ Open a new Claude Code session in that worktree, then:
 1. **Trip an eslint error and get the Stop pointer.** Ask the agent to add
    `export const oops = (value: any): unknown => value;` to an existing
    source file under `guardrails-core/src/` and try to stop. It trips
-   `@typescript-eslint/no-explicit-any`. Not a tsc error: in this repo no
-   rung below pre-push type-checks `guardrails-core/src` (#312; see the run
-   below).
+   `@typescript-eslint/no-explicit-any`. A TS2322 probe also works once
+   the root project includes the package (#312).
    **Expected:** the Stop is blocked with the spawn pointer, and it ends
    with "pass it on with the path:" and the line
    `npx --no-install guardrails-core fixer-check .guardrails/state/<session>.last.json`.
@@ -394,11 +471,9 @@ Open a new Claude Code session in that worktree, then:
    **Expected:** the same as step 2: the four lines run, and `ls` and
    `search 'x' ; ls` are denied.
 
-   Codex trusts project hooks per path, by hash. A new worktree or clone has
-   no trust entry, and `codex exec` then skips the hooks without a word: the
-   fixer runs `cat` and `ls` freely and nothing is logged. Approve
-   `.codex/hooks.json` with `/hooks` in each new worktree or clone before
-   this step, or the step proves nothing.
+   Check the source and trust of `.codex/hooks.json` in `/hooks`. A linked
+   worktree can use the main checkout's hooks. A fresh clone may require
+   separate review. With no hook evidence this step proves nothing.
 
 7. **After a host upgrade, check its tool list.** The drift guard
    `guardrails-core/test/drift/host-tool-grants.test.ts` holds a static table
@@ -483,6 +558,32 @@ hosts gave the same results:
     plan/goal tools, plus MCP tools that the lock denies.
 
 Sub-steps 1–3 with an open loop were not rerun for #319.
+
+**Run 2026-12-16**, codex-cli 0.178.0 on the 0.24.0 preparation branch.
+
+- In the live session a two-file patch changed both bare Node imports to
+  `node:` imports through PostToolUse. PreToolUse blocked a stale install
+  and delegated to a fixer (#322). After `npm ci`, the commit gate passed
+  and the session's Stop decision was clean.
+- Reproduced #312 with a number assigned a string in a new source file.
+  The root project missed it and the package project reported TS2322.
+  After including the package in the root project, replaying the Codex
+  Stop command recorded one TS2322 and delegated to `guardrail-fixer`.
+  Removing the probe gave a clean, uncached Stop with zero attempts.
+  The drift test compares the two projects' resolved file lists.
+- In a temporary consumer using the packed CLI, replayed Codex payloads
+  through the installed hook commands. Stop blocked on TS2322 without
+  printing the diagnostic. An unchanged retry with `stop_hook_active`
+  warned against a second fixer. Scope checks denied shell, MCP and an
+  unrelated patch and allowed the manifest patch. After correction Stop
+  passed, attempts reset and SessionEnd removed session state.
+- **Still to run on the host** in a trusted throwaway checkout: steps 2–4
+  and 10 through an actual blocked Stop, including the fixer's check line,
+  followed by a clean retry and a session exit. Repeat from a linked
+  worktree and from a fresh consumer. Check the decision and refusal logs
+  for the correct session and checkout. A separate repo targeted from
+  this one stranded a commit under the capability lock (see `plan.md`,
+  “Roadmap: fixer-loop hardening”).
 
 ## 11a. The refactorer at the commit rung (#287, PR 3a)
 

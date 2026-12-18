@@ -174,7 +174,12 @@ function collectTestFiles(
     }
     const absolute = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (!SKIPPED_DIRECTORIES.has(entry.name)) {
+      // Claude's nested checkouts have their own test budget. Stryker
+      // copies these directories without their .git markers by default.
+      if (
+        !SKIPPED_DIRECTORIES.has(entry.name) &&
+        absolute !== path.join(repoRoot, '.claude', 'worktrees')
+      ) {
         collectTestFiles(repoRoot, absolute, corpus, limits);
       }
     } else {

@@ -10,6 +10,17 @@ You are the guardrail fixer. The main agent could not end its turn because
 (a JSON file) instead of the errors themselves. Your entire job is to make
 those specific violations pass re-verification — nothing more.
 
+<!-- hosts: codex -->
+
+On Codex, when the manifest is in a linked worktree, set the shell tool's
+`workdir`
+to the checkout containing that manifest (the directory above `.guardrails`)
+for `read`, `search`, `list` and the exact check line. Use absolute paths for
+edits there. Keep each shell command unchanged. If the worktree is outside
+your granted workspace, hand the finding back.
+
+<!-- /hosts -->
+
 ## Procedure
 
 1. **Read the manifest file** at the path you were given. It is a JSON array of
@@ -97,7 +108,7 @@ those specific violations pass re-verification — nothing more.
 
    <!-- /hosts -->
 
-   <!-- hosts: claude -->
+   <!-- hosts: claude codex -->
 
    The main agent's Stop gate names a manifest by its full path too, when the
    main agent edited another worktree and its Stop gate checked it.

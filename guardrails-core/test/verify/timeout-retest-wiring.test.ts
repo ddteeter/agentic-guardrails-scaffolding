@@ -198,43 +198,15 @@ function gitResult(args: readonly string[], isWarm: boolean): ExecResult {
   };
 }
 
-function gate(
-  calls: StrykerCall[],
-  options: {
-    retestLimit?: number;
-    retestAll?: boolean;
-    cache?: string;
-    /**
-    Seed a cache that supplies most of the run's verdicts, and add its
-    kills to every report, so the run is warm and the limit applies (#379).
-    */
-    warm?: boolean;
-    /**
-    The rung, when not push; `lockPath` makes it stop.
-    */
-    profile?: 'push' | 'ci';
-    lockPath?: string;
-    /**
-    The 1-based lock probe from which another gate holds the lock.
-    */
-    busyFromProbe?: number;
-    /**
-    When the gate's stryker run must stop by, epoch milliseconds (#317).
-    */
-    budgetEnd?: number;
-    /**
-    The unsettled-timeouts marker a killed run left behind (#317).
-    */
-    unsettled?: string;
-  } = {},
-) {
+function seedGateFiles(
+  isWarm: boolean,
+  cache: string | undefined,
+  unsettled: string | undefined,
+): Map<string, string> {
   const files = new Map<string, string>([
     [path.join(ROOT, 'stryker.conf.json'), STRYKER_CONFIG],
   ]);
-  const isWarm = options.warm === true;
-  const seededCache = isWarm
-    ? withWarm(options.cache ?? report())
-    : options.cache;
+  const seededCache = isWarm ? withWarm(cache ?? report()) : cache;
   if (seededCache !== undefined) {
     // A cache the gate keeps: its sidecar matches this checkout.
     files.set(CACHE, seededCache);
@@ -250,9 +222,44 @@ function gate(
       '{"version":"10.0.0"}',
     );
   }
-  if (options.unsettled !== undefined) {
-    files.set(UNSETTLED, options.unsettled);
+  if (unsettled !== undefined) {
+    files.set(UNSETTLED, unsettled);
   }
+  return files;
+}
+
+function gate(
+  calls: StrykerCall[],
+  options: {
+    retestLimit?: number;
+    retestAll?: boolean;
+    cache?: string;
+    /**
+    Seed a cache that supplies most of the run's verdicts, and add its
+    kills to every report, so the run is warm and the limit applies (#379).
+    */
+    warm?: boolean;
+    /**
+    The rung, when not push; `lockPath` makes it stop.
+    */
+    profile?: 'commit' | 'push' | 'ci';
+    lockPath?: string;
+    /**
+    The 1-based lock probe from which another gate holds the lock.
+    */
+    busyFromProbe?: number;
+    /**
+    When the gate's stryker run must stop by, epoch milliseconds (#317).
+    */
+    budgetEnd?: number;
+    /**
+    The unsettled-timeouts marker a killed run left behind (#317).
+    */
+    unsettled?: string;
+  } = {},
+) {
+  const isWarm = options.warm === true;
+  const files = seedGateFiles(isWarm, options.cache, options.unsettled);
   const strykerArguments: string[][] = [];
   const cacheAtCall: (string | undefined)[] = [];
   const unsettledAtCall: (string | undefined)[] = [];
@@ -320,7 +327,7 @@ function gate(
     ...(options.lockPath === undefined
       ? { profile: options.profile ?? 'push' }
       : {
-          profile: 'stop' as const,
+          profile: options.profile ?? ('stop' as const),
           analyzerRungs: { stryker: 'stop' as const },
           mutationLock: {
             path: options.lockPath,
@@ -662,7 +669,7 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
     ]);
   });
 
-  it('still reports the unexamined when the re-test does not finish', async () => {
+  it('reports a failed re-test alongside timeouts past the cap (#391)', async () => {
     const run = gate(
       [
         { report: report(KILLED, { status: 'Timeout', line: 2 }, TIMED_OUT) },
@@ -674,9 +681,16 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
     expect(violations).toEqual([
       expect.objectContaining({
         ruleId: 'stryker/timeout-unexamined',
+        line: 2,
+        message: expect.stringContaining('re-test produced no usable report'),
+      }),
+      expect.objectContaining({
+        ruleId: 'stryker/timeout-unexamined',
         line: 3,
+        message: expect.stringContaining(unexaminedReason(1)),
       }),
     ]);
+    expect(run.records[0]?.stryker).toMatchObject({ unexamined: 2 });
     expect(mutantsAt(run.files.get(CACHE))).toEqual([['Killed', '7']]);
   });
 
@@ -758,8 +772,49 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
     );
   });
 
-  it('keeps the timeouts as kills, and says so, when the re-test writes no report', async () => {
-    const run = gate([{ report: report(KILLED, TIMED_OUT) }, { code: 1 }]);
+  it.each(['push', 'ci'] as const)(
+    'blocks at %s when a re-test crashes (#391)',
+    async (profile) => {
+      const run = gate(
+        [
+          {
+            report: report(KILLED, TIMED_OUT, {
+              status: 'Survived',
+              line: 8,
+              testsCompleted: 1,
+            }),
+          },
+          { code: 1 },
+        ],
+        { profile },
+      );
+      const { violations } = await run.result;
+      expect(violations).toEqual([
+        expect.objectContaining({
+          ruleId: 'stryker/timeout-unexamined',
+          severity: 'error',
+          line: 3,
+          message: expect.stringContaining('re-test produced no usable report'),
+        }),
+        expect.objectContaining({ ruleId: 'stryker/survived', line: 8 }),
+      ]);
+      expect(run.progress).toContain(
+        'guardrails: the re-test of 1 timed-out mutant did not finish ' +
+          '(stryker exited 1 with no report). 1 is not counted as killed: reported as stryker/timeout-unexamined.',
+      );
+      expect(run.records[0]?.stryker).toMatchObject({
+        retested: 1,
+        rescored: 0,
+        unexamined: 1,
+      });
+      expect(timeoutKeys(run.files.get(CACHE) ?? '').size).toBe(0);
+    },
+  );
+
+  it('keeps the first verdict at commit when the re-test writes no report', async () => {
+    const run = gate([{ report: report(KILLED, TIMED_OUT) }, { code: 1 }], {
+      profile: 'commit',
+    });
     const { violations } = await run.result;
     expect(violations).toEqual([]);
     expect(run.progress).toContain(
@@ -767,6 +822,25 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
         '(stryker exited 1 with no report), so it stays counted as killed.',
     );
     expect(run.files.get(REPORT)).toBe(report(KILLED, TIMED_OUT));
+  });
+
+  it('distinguishes a push lock timeout from a failed re-test (#391)', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-retest-'));
+    try {
+      const run = gate([{ report: report(TIMED_OUT) }, { code: 75 }], {
+        profile: 'push',
+        busyFromProbe: 3,
+        lockPath: path.join(directory, 'gate.lock'),
+      });
+      const { violations } = await run.result;
+      expect(violations).toEqual([]);
+      expect(run.progress).toContainEqual(
+        expect.stringContaining('the mutation lock was busy'),
+      );
+      expect(run.records[0]?.stryker).toMatchObject({ unexamined: 0 });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('keeps the timeouts as kills, and says so, when another gate holds the lock by the re-test', async () => {
@@ -835,11 +909,11 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
     );
   });
 
-  it('says "they stay" when a re-test of two leaves no report', async () => {
-    const run = gate([
-      { report: report(KILLED, ...TWO_TIMED_OUT) },
-      { code: 1 },
-    ]);
+  it('says "they stay" at commit when a re-test of two leaves no report', async () => {
+    const run = gate(
+      [{ report: report(KILLED, ...TWO_TIMED_OUT) }, { code: 1 }],
+      { profile: 'commit' },
+    );
     await run.result;
     expect(run.progress).toContain(
       'guardrails: the re-test of 2 timed-out mutants did not finish ' +
@@ -852,10 +926,10 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
   });
 
   it('says stryker could not be started when the re-test cannot spawn it', async () => {
-    const run = gate([
-      { report: report(KILLED, TIMED_OUT) },
-      { spawnFailed: true, code: 1 },
-    ]);
+    const run = gate(
+      [{ report: report(KILLED, TIMED_OUT) }, { spawnFailed: true, code: 1 }],
+      { profile: 'commit' },
+    );
     await run.result;
     expect(run.progress).toContain(
       'guardrails: the re-test of 1 timed-out mutant did not finish ' +
@@ -864,10 +938,10 @@ describe('a timed-out mutant is re-tested once, alone (#202)', () => {
   });
 
   it('names the signal that stopped the re-test', async () => {
-    const run = gate([
-      { report: report(KILLED, TIMED_OUT) },
-      { signal: 'SIGTERM', code: 0 },
-    ]);
+    const run = gate(
+      [{ report: report(KILLED, TIMED_OUT) }, { signal: 'SIGTERM', code: 0 }],
+      { profile: 'commit' },
+    );
     await run.result;
     expect(run.progress).toContain(
       'guardrails: the re-test of 1 timed-out mutant did not finish ' +

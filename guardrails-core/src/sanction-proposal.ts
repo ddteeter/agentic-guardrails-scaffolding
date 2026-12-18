@@ -65,6 +65,7 @@ interface WholeFileAlternative {
   question: string;
 }
 
+// fallow-ignore-next-line code-duplication
 export interface SanctionProposal {
   file: string;
   /**
