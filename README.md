@@ -113,9 +113,11 @@ The push gate (serialized machine-wide by the scaffolded pre-push hook) and CI
 can take most of an hour. Agents should not watch them: run
 `guardrails ship` — push, find or open the PR, wait for its checks, write
 `.guardrails/state/ship-status.json` — with `run_in_background: true`, end the
-turn, and be woken once when it exits. On Codex and Copilot CLI, which as
-observed do not wake the agent on exit, start it detached (`nohup … &`), finish
-the task, and let whoever started the agent read the status file. The
+turn, and be woken once when it exits. On Codex with a connected local app
+server, use [codex-run](./docs/adoption.md#codex-completion-notifications)
+to request a turn in the originating thread. For standalone Codex and
+Copilot CLI, arrange a coordinator or an authorized completion trigger
+before detaching the job. The
 PreToolUse hook denies the foreground versions on all three hosts (`gh pr
 checks --watch`, `gh run watch`, `kill -0`/`pgrep` wait loops, long `sleep`s)
 with a message for that host; `"denyForegroundWaits": false` turns that off.
