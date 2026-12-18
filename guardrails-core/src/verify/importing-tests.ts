@@ -1,19 +1,19 @@
 /**
- * Which tests import a changed test-support file, directly or through other
- * modules (#197) — so the mutation cache can drop only the verdicts those
- * tests vouch for, rather than every verdict it holds.
- *
- * Every uncertainty answers `Untraced`, which the cache reads as "refuse
- * everything": a module that cannot be read or traced, an import nothing
- * resolves (`createImportTracer`), a changed support file that no longer
- * exists, or a graph past the module cap. A short answer here would keep a
- * verdict nothing re-checked; a refusal costs only a cold run. The refusal
- * says which of those it was, and where (#265): a cold run whose reason
- * names only the helper leaves nothing to fix.
- *
- * The tests asked about come from the cache's own `testFiles`, so no
- * directory is walked and no test-file naming is assumed.
- */
+Which tests import a changed test-support file, directly or through other
+modules (#197) — so the mutation cache can drop only the verdicts those
+tests vouch for, rather than every verdict it holds.
+
+Every uncertainty answers `Untraced`, which the cache reads as "refuse
+everything": a module that cannot be read or traced, an import nothing
+resolves (`createImportTracer`), a changed support file that no longer
+exists, or a graph past the module cap. A short answer here would keep a
+verdict nothing re-checked; a refusal costs only a cold run. The refusal
+says which of those it was, and where (#265): a cold run whose reason
+names only the helper leaves nothing to fix.
+
+The tests asked about come from the cache's own `testFiles`, so no
+directory is walked and no test-file naming is assumed.
+*/
 
 import {
   createImportTracer,
@@ -37,19 +37,19 @@ export interface ImportGraphSource {
 export type { Untraced } from '../import-graph.js';
 
 /**
- * How far, and past what, a test-support change is traced: at most
- * `maxModules` modules (`mutationCache.maxTracedModules`, #197), passing over
- * the `runtimeModules` the runtime provides (`mutationCache.runtimeModules`,
- * #265).
- */
+How far, and past what, a test-support change is traced: at most
+`maxModules` modules (`mutationCache.maxTracedModules`, #197), passing over
+the `runtimeModules` the runtime provides (`mutationCache.runtimeModules`,
+#265).
+*/
 export interface TracingLimits {
   maxModules: number;
   runtimeModules: readonly string[];
 }
 
 /**
- * Each support file mapped to the tests that reach it.
- */
+Each support file mapped to the tests that reach it.
+*/
 export type Importers = ReadonlyMap<string, ReadonlySet<string>>;
 
 /**
@@ -62,26 +62,26 @@ export function isUntraced(
 }
 
 /**
- * The cache's question, as a seam: `supportFiles` against `testFiles`, both
- * repo-relative.
- */
+The cache's question, as a seam: `supportFiles` against `testFiles`, both
+repo-relative.
+*/
 export type ImportersOf = (
   supportFiles: readonly string[],
   testFiles: readonly string[],
 ) => Promise<Importers | Untraced>;
 
 /**
- * Raised inside the walk to end it with `Untraced`, its message the reason;
- * never escapes `importersOf`.
- */
+Raised inside the walk to end it with `Untraced`, its message the reason;
+never escapes `importersOf`.
+*/
 class Untraceable extends Error {}
 
 /**
- * The imports of one module, each module read and traced once however many
- * tests reach it, with the cap counted over distinct modules: `undefined` for
- * a module that cannot be read, and `Untraceable` thrown for one that cannot
- * be traced or one past the cap.
- */
+The imports of one module, each module read and traced once however many
+tests reach it, with the cap counted over distinct modules: `undefined` for
+a module that cannot be read, and `Untraceable` thrown for one that cannot
+be traced or one past the cap.
+*/
 function memoisedImports(
   source: ImportGraphSource,
 ): (file: string) => Promise<readonly string[] | undefined> {
@@ -119,9 +119,9 @@ async function traceOne(
 }
 
 /**
- * Every module `test` reaches, itself included; `undefined` when the test
- * cannot be read, which runs nothing.
- */
+Every module `test` reaches, itself included; `undefined` when the test
+cannot be read, which runs nothing.
+*/
 async function reachableFrom(
   test: string,
   importsOf: (file: string) => Promise<readonly string[] | undefined>,
@@ -151,9 +151,9 @@ async function reachableFrom(
 }
 
 /**
- * The tests among `testFiles` that reach each of `supportFiles`, or why that
- * cannot be told for certain.
- */
+The tests among `testFiles` that reach each of `supportFiles`, or why that
+cannot be told for certain.
+*/
 export async function importersOf(
   source: ImportGraphSource,
   supportFiles: readonly string[],
@@ -189,11 +189,11 @@ export async function importersOf(
 }
 
 /**
- * `importersOf` over the repo at `repoRoot`, traced by its own TypeScript —
- * loaded only on the first question, since most runs change no support file.
- * No TypeScript answers `Untraced`. `runtimeModules` are passed to the
- * tracer (`createImportTracer`).
- */
+`importersOf` over the repo at `repoRoot`, traced by its own TypeScript —
+loaded only on the first question, since most runs change no support file.
+No TypeScript answers `Untraced`. `runtimeModules` are passed to the
+tracer (`createImportTracer`).
+*/
 export function createImportersOf(
   repoRoot: string,
   limits: TracingLimits,

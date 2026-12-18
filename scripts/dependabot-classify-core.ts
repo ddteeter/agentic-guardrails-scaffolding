@@ -1,41 +1,41 @@
 /**
- * Whether a Dependabot PR may merge itself. The `classify` job of
- * `.github/workflows/dependabot-pr.yml` runs `scripts/dependabot-classify.ts`
- * (which only calls `main` here) from main, with Node's own type stripping
- * and no `npm ci`: no package code runs in that job. So this imports Node's
- * built-ins only, and parses what it reads with the narrow checks below.
- * Ported from dialed.run's `scripts/dependabot-classify.ts`.
- *
- * A PR merges itself only when all of these hold, and is held for a person
- * on any failure to read:
- *
- * 1. Every update fetch-metadata names is an npm minor at 1.0 or above, or
- *    a patch anywhere but 0.0.x (semver calls anything else breaking).
- * 2. Every version the PR adds or moves in `package-lock.json`, named or
- *    not, comes from the npm registry and was published at least
- *    `COOLDOWN_DAYS` ago, by an npm account that published an earlier
- *    version of the same package. The lockfiles are read at the base and
- *    head commits as data; the registry's own record is what decides.
- * 3. The PR is not the `analyzers` group and moves no analyzer: these are
- *    the tools guardrails-core hardcodes rule ids and suppression syntax
- *    from, so a person reviews `loose-rules.ts` and `audit.ts` against
- *    every bump of them (CLAUDE.md, "Upgrading leveraged tools").
- *
- * GitHub Actions bumps are held too: anything but npm is.
- */
+Whether a Dependabot PR may merge itself. The `classify` job of
+`.github/workflows/dependabot-pr.yml` runs `scripts/dependabot-classify.ts`
+(which only calls `main` here) from main, with Node's own type stripping
+and no `npm ci`: no package code runs in that job. So this imports Node's
+built-ins only, and parses what it reads with the narrow checks below.
+Ported from dialed.run's `scripts/dependabot-classify.ts`.
+
+A PR merges itself only when all of these hold, and is held for a person
+on any failure to read:
+
+1. Every update fetch-metadata names is an npm minor at 1.0 or above, or
+   a patch anywhere but 0.0.x (semver calls anything else breaking).
+2. Every version the PR adds or moves in `package-lock.json`, named or
+   not, comes from the npm registry and was published at least
+   `COOLDOWN_DAYS` ago, by an npm account that published an earlier
+   version of the same package. The lockfiles are read at the base and
+   head commits as data; the registry's own record is what decides.
+3. The PR is not the `analyzers` group and moves no analyzer: these are
+   the tools guardrails-core hardcodes rule ids and suppression syntax
+   from, so a person reviews `loose-rules.ts` and `audit.ts` against
+   every bump of them (CLAUDE.md, "Upgrading leveraged tools").
+
+GitHub Actions bumps are held too: anything but npm is.
+*/
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import process from 'node:process';
 
 /**
- * `.github/dependabot.yml`'s `default-days`; a test holds the two equal.
- */
+`.github/dependabot.yml`'s `default-days`; a test holds the two equal.
+*/
 export const COOLDOWN_DAYS = 7;
 
 /**
- * `.github/dependabot.yml`'s `analyzers` group patterns; a test holds the
- * two equal. A trailing `*` matches any rest of the name, as there.
- */
+`.github/dependabot.yml`'s `analyzers` group patterns; a test holds the
+two equal. A trailing `*` matches any rest of the name, as there.
+*/
 export const ANALYZER_PATTERNS: readonly string[] = [
   'eslint',
   '@eslint/js',
@@ -63,8 +63,8 @@ export interface Update {
 }
 
 /**
- * One package version the PR installs that the base did not.
- */
+One package version the PR installs that the base did not.
+*/
 export interface Moved {
   readonly name: string;
   readonly version: string;
@@ -72,8 +72,8 @@ export interface Moved {
 }
 
 /**
- * What the registry says of one package: publish times and publishers.
- */
+What the registry says of one package: publish times and publishers.
+*/
 export interface Packument {
   readonly time: Readonly<Record<string, string>>;
   readonly publishers: Readonly<Record<string, string>>;
@@ -95,9 +95,9 @@ function stringField(value: unknown, key: string): string | undefined {
 }
 
 /**
- * fetch-metadata's `updated-dependencies-json`, or `undefined` if not that
- * shape.
- */
+fetch-metadata's `updated-dependencies-json`, or `undefined` if not that
+shape.
+*/
 export function parseUpdates(json: string): Update[] | undefined {
   const value: unknown = JSON.parse(json);
   if (!Array.isArray(value) || value.length === 0) return undefined;
@@ -119,8 +119,8 @@ export function parseUpdates(json: string): Update[] | undefined {
 }
 
 /**
- * Rule 1: why an update may not merge itself, or `undefined` if it may.
- */
+Rule 1: why an update may not merge itself, or `undefined` if it may.
+*/
 export function semverReason(update: Update): string | undefined {
   const { dependencyName, updateType, newVersion } = update;
   const isMinor =
@@ -134,8 +134,8 @@ export function semverReason(update: Update): string | undefined {
 }
 
 /**
- * Whether a package name matches one of `ANALYZER_PATTERNS`.
- */
+Whether a package name matches one of `ANALYZER_PATTERNS`.
+*/
 export function isAnalyzer(name: string): boolean {
   return ANALYZER_PATTERNS.some((pattern) =>
     pattern.endsWith('*')
@@ -145,8 +145,8 @@ export function isAnalyzer(name: string): boolean {
 }
 
 /**
- * Rule 3: the `analyzers` group, and each analyzer among `names` once.
- */
+Rule 3: the `analyzers` group, and each analyzer among `names` once.
+*/
 export function analyzerReasons(
   group: string,
   names: readonly string[],
@@ -202,10 +202,10 @@ function lockPackages(json: string): Map<string, Moved> | undefined {
 }
 
 /**
- * Every package version the head lockfile installs that the base does not
- * install at the same path, once per name and version. `undefined` when
- * either file is not a lockfile.
- */
+Every package version the head lockfile installs that the base does not
+install at the same path, once per name and version. `undefined` when
+either file is not a lockfile.
+*/
 export function movedVersions(
   baseLock: string,
   headLock: string,
@@ -228,23 +228,24 @@ export function movedVersions(
 }
 
 /**
- * Who published a version: the npm account's name, and for a trusted
- * publisher (every one is named "GitHub Actions") also the OIDC
- * configuration it published through, so a new repository or workflow
- * reads as a new publisher. The registry has written the same id with and
- * without an `oidc:` prefix, so that is dropped.
- */
+Who published a version: the npm account's name, and for a trusted
+publisher (every one is named "GitHub Actions") also the OIDC
+configuration it published through, so a new repository or workflow
+reads as a new publisher. The registry has written the same id with and
+without an `oidc:` prefix, so that is dropped.
+*/
 function publisherOf(npmUser: unknown): string | undefined {
   if (!isRecord(npmUser)) return undefined;
   const name = stringField(npmUser, 'name');
   const config = stringField(npmUser.trustedPublisher, 'oidcConfigId');
-  if (name === undefined || config === undefined) return name;
-  return `${name} (${config.replace(/^oidc:/u, '')})`;
+  return name === undefined || config === undefined
+    ? name
+    : `${name} (${config.replace(/^oidc:/u, '')})`;
 }
 
 /**
- * The registry's full document for a package, reduced to what rule 2 reads.
- */
+The registry's full document for a package, reduced to what rule 2 reads.
+*/
 export function parsePackument(json: string): Packument | undefined {
   const value: unknown = JSON.parse(json);
   if (!isRecord(value) || !isRecord(value.time) || !isRecord(value.versions)) {
@@ -265,17 +266,17 @@ export function parsePackument(json: string): Packument | undefined {
 }
 
 /**
- * The URL a registry entry must resolve to.
- */
+The URL a registry entry must resolve to.
+*/
 function registryTarball(entry: Moved): string {
   const base = entry.name.slice(entry.name.lastIndexOf('/') + 1);
   return `${REGISTRY}${entry.name}/-/${base}-${entry.version}.tgz`;
 }
 
 /**
- * Rule 2 for one moved version: why it is held, or `undefined`. A string
- * `packument` says why the registry could not be read.
- */
+Rule 2 for one moved version: why it is held, or `undefined`. A string
+`packument` says why the registry could not be read.
+*/
 export function versionReason(
   entry: Moved,
   packument: Packument | string,
@@ -306,22 +307,22 @@ export function versionReason(
 export interface Inputs {
   readonly ecosystem: string;
   /**
-   * fetch-metadata's `dependency-group`: empty when the PR has none.
-   */
+  fetch-metadata's `dependency-group`: empty when the PR has none.
+  */
   readonly group: string;
   readonly updatesJson: string;
   readonly baseLock: string;
   readonly headLock: string;
   /**
-   * The registry document for a package name, or why it could not be read.
-   */
+  The registry document for a package name, or why it could not be read.
+  */
   readonly packument: (name: string) => Promise<Packument | string>;
   readonly now: number;
 }
 
 /**
- * The whole decision. Anything unreadable holds the PR.
- */
+The whole decision. Anything unreadable holds the PR.
+*/
 export async function decide(inputs: Inputs): Promise<Decision> {
   if (inputs.ecosystem !== 'npm_and_yarn') {
     return { merge: false, reasons: [`ecosystem ${inputs.ecosystem}`] };
@@ -355,8 +356,8 @@ export async function decide(inputs: Inputs): Promise<Decision> {
 }
 
 /**
- * Everything `main` reaches outside itself, so a test can stand in for it.
- */
+Everything `main` reaches outside itself, so a test can stand in for it.
+*/
 export interface Io {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly fetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -416,8 +417,8 @@ function required(io: Io, name: string): string {
 }
 
 /**
- * `package-lock.json` at a commit, as data, through the contents API.
- */
+`package-lock.json` at a commit, as data, through the contents API.
+*/
 function lockAt(io: Io, sha: string): Promise<string> {
   return readText(
     io,
@@ -431,10 +432,10 @@ function lockAt(io: Io, sha: string): Promise<string> {
 }
 
 /**
- * Classifies the PR the environment names, and writes `held` and `merge`
- * to `GITHUB_OUTPUT`: `merge` last, under a held list whose delimiter no
- * reason can guess, so no text a reason carries can set it.
- */
+Classifies the PR the environment names, and writes `held` and `merge`
+to `GITHUB_OUTPUT`: `merge` last, under a held list whose delimiter no
+reason can guess, so no text a reason carries can set it.
+*/
 export async function main(io: Io): Promise<void> {
   let decision: Decision;
   try {

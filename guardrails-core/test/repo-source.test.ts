@@ -1,10 +1,10 @@
 /**
- * Reading a repo-relative file as text (#118).
- *
- * Absent and unreadable are one answer -- `undefined` -- because every caller
- * is a hint or a count, and a throw from here escaped the commit gate and hid
- * the violation it was about to report.
- */
+Reading a repo-relative file as text (#118).
+
+Absent and unreadable are one answer -- `undefined` -- because every caller
+is a hint or a count, and a throw from here escaped the commit gate and hid
+the violation it was about to report.
+*/
 
 import {
   symlinkSync,

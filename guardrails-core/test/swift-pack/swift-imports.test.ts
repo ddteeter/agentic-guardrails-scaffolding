@@ -1,7 +1,7 @@
 /**
- * `swift-imports` (GR-08): reading the imports of a Swift file, reading the
- * import rules file, and holding one to the other.
- */
+`swift-imports` (GR-08): reading the imports of a Swift file, reading the
+import rules file, and holding one to the other.
+*/
 
 import { describe, expect, it } from 'vitest';
 

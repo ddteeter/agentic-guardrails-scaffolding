@@ -1,16 +1,16 @@
 /**
- * What a branch did to a Swift stack's config that a reviewer should see
- * (the Swift pack design, Owner decisions 10 and 21), for `sanctions-check` to print the
- * way it prints a new grant: an import count that went down (a rule or a
- * name was removed from the import rules), any change to what mutation
- * testing covers (`mutate`, `mutateExclude`, the runner's `operators`),
- * and any change to another setting of the stack. The diff auditor flags a
- * line added inside `stacks` and cannot see one deleted; both versions of
- * the config are in hand here.
- *
- * Printed, never failed on: merging the pull request is the approval. A
- * repository with no Swift stack prints nothing.
- */
+What a branch did to a Swift stack's config that a reviewer should see
+(the Swift pack design, Owner decisions 10 and 21), for `sanctions-check` to print the
+way it prints a new grant: an import count that went down (a rule or a
+name was removed from the import rules), any change to what mutation
+testing covers (`mutate`, `mutateExclude`, the runner's `operators`),
+and any change to another setting of the stack. The diff auditor flags a
+line added inside `stacks` and cannot see one deleted; both versions of
+the config are in hand here.
+
+Printed, never failed on: merging the pull request is the approval. A
+repository with no Swift stack prints nothing.
+*/
 
 import type { ImportCounts, StackConfig } from '../packs/pack.js';
 
@@ -59,11 +59,9 @@ function loweredCounts(pair: Pair): string[] {
   return COUNTED.flatMap((what) => {
     const before = pair.base?.importCounts?.[what] ?? 0;
     const after = pair.head?.importCounts?.[what];
+    const shown = after === undefined ? NOT_SET : String(after);
     return (after ?? 0) < before
-      ? [
-          `  - ${pair.root}: importCounts.${what} ${String(before)} → ` +
-            (after === undefined ? NOT_SET : String(after)),
-        ]
+      ? `  - ${pair.root}: importCounts.${what} ${String(before)} → ${shown}`
       : [];
   });
 }
@@ -96,18 +94,18 @@ function changesIn<Stack>(
   return keys.flatMap(([key, read]) => {
     const was = shown(read(base));
     const is = shown(read(head));
-    return was === is ? [] : [`  - ${root}: ${key} ${was} → ${is}`];
+    return was === is ? [] : `  - ${root}: ${key} ${was} → ${is}`;
   });
 }
 
 /**
- * Every other setting of a stack, and how it is read. Each can loosen a
- * check (`exclude`, `debugTargets`, an emptied `requiredSettings`, an
- * approval in `allowlist` or `allowPluginsIn`, a glob in `dupesExclude`,
- * a time limit no mutant's build can meet), and a deleted one adds no line for the diff auditor to
- * see: a `tools` pin taken out turns its tool off, a glob taken out of
- * `packages` narrows what ci covers, an `app` taken out builds no app.
- */
+Every other setting of a stack, and how it is read. Each can loosen a
+check (`exclude`, `debugTargets`, an emptied `requiredSettings`, an
+approval in `allowlist` or `allowPluginsIn`, a glob in `dupesExclude`,
+a time limit no mutant's build can meet), and a deleted one adds no line for the diff auditor to
+see: a `tools` pin taken out turns its tool off, a glob taken out of
+`packages` narrows what ci covers, an `app` taken out builds no app.
+*/
 const SETTINGS: readonly SettingReader<StackConfig>[] = [
   ...(
     [
@@ -139,21 +137,20 @@ What says a stack is there at all.
 const PRESENCE: typeof SCOPE = [['pack', (stack) => stack?.pack]];
 
 /**
- * A stack on both sides is compared setting by setting. One that is gone,
- * or new, is one line: nothing gates its files as Swift any more, or
- * everything it sets is new.
- */
+A stack on both sides is compared setting by setting. One that is gone,
+or new, is one line: nothing gates its files as Swift any more, or
+everything it sets is new.
+*/
 function settingChanges({ root, base, head }: Pair): string[] {
-  if (base === undefined || head === undefined) {
-    return changesIn(PRESENCE, root, base, head);
-  }
-  return changesIn(SETTINGS, root, base, head);
+  return base === undefined || head === undefined
+    ? changesIn(PRESENCE, root, base, head)
+    : changesIn(SETTINGS, root, base, head);
 }
 
 /**
- * The lines to print, each under its heading; none when no count went
- * down and no setting of a Swift stack changed.
- */
+The lines to print, each under its heading; none when no count went
+down and no setting of a Swift stack changed.
+*/
 export function stackChangeReport(
   base: readonly StackConfig[],
   head: readonly StackConfig[],

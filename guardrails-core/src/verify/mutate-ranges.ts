@@ -1,40 +1,40 @@
 /**
- * Line-range mutation (#155): mutate the lines a change touched, not every
- * line of every file it touched.
- *
- * Measured in a consumer, one branch that lightly edited 42 files had a push
- * gate 1h40m into stryker with an ETA near ten hours, nearly all of it spent
- * on mutants on lines the branch never touched. Stryker accepts
- * `--mutate file:a-b`, several per file, so the hunks of the branch's diff
- * are what this hands it.
- *
- * Three pieces, each pure apart from `changedLineRanges`:
- *
- * 1. `parseDiffHunks` reads `git diff --unified=0` into per-file ranges.
- * 2. `planFileRanges` pads them, merges them, and decides whether ranges are
- *    worth it for that file at all (`mutationScope.wholeFileAbove`).
- * 3. `isLocationInRanges` is the same inclusion rule stryker's instrumenter
- *    applies, so the verdict can drop what stryker folds back from its cache
- *    but did not test this run (drift test 0.3).
- *
- * Every unknown widens: a file with no hunks, an unreadable file or a
- * failed `git diff` all mutate the whole file, which is exactly what
- * the gate did before this module existed. Ranges never REMOVE a file from
- * the run, so the pre-push lock probe, which asks `strykerScope` whether
- * anything will be mutated, cannot disagree with the run about it.
- *
- * Stryker mutates a node only when the node lies wholly inside a range, so
- * padding alone left a mutant spanning the change — a `BlockStatement`
- * emptying the function a one-line edit sits in — untested at the gate. With
- * `mutationScope.enclosing` (#196, `enclosing-spans.ts`) each hunk is widened
- * to the function or top-level statement around it, and each ranged file
- * takes in the declarations of the exports the diff's removed lines named.
- *
- * KNOWN GAP: a node larger than the enclosing function (a class body), an
- * edit changing a verdict in another function or file, and an orphaned
- * export in a file with no hunks are still not tested at the gate. CI's
- * whole-scope mutation run is the backstop for those.
- */
+Line-range mutation (#155): mutate the lines a change touched, not every
+line of every file it touched.
+
+Measured in a consumer, one branch that lightly edited 42 files had a push
+gate 1h40m into stryker with an ETA near ten hours, nearly all of it spent
+on mutants on lines the branch never touched. Stryker accepts
+`--mutate file:a-b`, several per file, so the hunks of the branch's diff
+are what this hands it.
+
+Three pieces, each pure apart from `changedLineRanges`:
+
+1. `parseDiffHunks` reads `git diff --unified=0` into per-file ranges.
+2. `planFileRanges` pads them, merges them, and decides whether ranges are
+   worth it for that file at all (`mutationScope.wholeFileAbove`).
+3. `isLocationInRanges` is the same inclusion rule stryker's instrumenter
+   applies, so the verdict can drop what stryker folds back from its cache
+   but did not test this run (drift test 0.3).
+
+Every unknown widens: a file with no hunks, an unreadable file or a
+failed `git diff` all mutate the whole file, which is exactly what
+the gate did before this module existed. Ranges never REMOVE a file from
+the run, so the pre-push lock probe, which asks `strykerScope` whether
+anything will be mutated, cannot disagree with the run about it.
+
+Stryker mutates a node only when the node lies wholly inside a range, so
+padding alone left a mutant spanning the change — a `BlockStatement`
+emptying the function a one-line edit sits in — untested at the gate. With
+`mutationScope.enclosing` (#196, `enclosing-spans.ts`) each hunk is widened
+to the function or top-level statement around it, and each ranged file
+takes in the declarations of the exports the diff's removed lines named.
+
+KNOWN GAP: a node larger than the enclosing function (a class body), an
+edit changing a verdict in another function or file, and an orphaned
+export in a file with no hunks are still not tested at the gate. CI's
+whole-scope mutation run is the backstop for those.
+*/
 
 import path from 'node:path';
 
@@ -72,10 +72,10 @@ export interface MutationScopeSettings {
 }
 
 /**
- * Wide on purpose. Five lines of padding takes in most statements that cross
- * a hunk edge, and above 40% of a file the ranges save too little to be worth
- * the mutants on their edges that they miss.
- */
+Wide on purpose. Five lines of padding takes in most statements that cross
+a hunk edge, and above 40% of a file the ranges save too little to be worth
+the mutants on their edges that they miss.
+*/
 export const DEFAULT_MUTATION_SCOPE: MutationScopeSettings = {
   lines: true,
   padding: 5,
@@ -101,42 +101,40 @@ function hunkCount(text: string | undefined): number {
 }
 
 /**
- * The new-side lines of one hunk. A pure deletion (`+c,0`) has none, so it
- * becomes the line before the cut (`c`) and the one after it: the code that
- * read whatever was deleted.
- */
+The new-side lines of one hunk. A pure deletion (`+c,0`) has none, so it
+becomes the line before the cut (`c`) and the one after it: the code that
+read whatever was deleted.
+*/
 function hunkRange(start: number, count: number): LineRange {
-  if (count === 0) {
-    return { start: Math.max(start, 1), end: start + 1 };
-  }
-  return { start, end: start + count - 1 };
+  return count === 0
+    ? { start: Math.max(start, 1), end: start + 1 }
+    : { start, end: start + count - 1 };
 }
 
 /**
- * The repo-relative path on a `+++` line, or `undefined` for a deleted
- * file. A name git quoted (`"b/src/\303\251.ts"`) is read back, so it
- * matches the changed-file list, which reads it back the same way.
- *
- * git ends the name with a tab when it holds a space, so a patch tool can tell
- * where it stops.
- */
+The repo-relative path on a `+++` line, or `undefined` for a deleted
+file. A name git quoted (`"b/src/\303\251.ts"`) is read back, so it
+matches the changed-file list, which reads it back the same way.
+
+git ends the name with a tab when it holds a space, so a patch tool can tell
+where it stops.
+*/
 function destinationPath(line: string): string | undefined {
   const field = line.slice(NEW_FILE_HEADER.length);
   const name = unquoteGitPath(
     field.endsWith('\t') ? field.slice(0, -1) : field,
   );
-  if (!name.startsWith(DESTINATION_PREFIX)) {
-    return undefined;
-  }
-  return name.slice(DESTINATION_PREFIX.length);
+  return name.startsWith(DESTINATION_PREFIX)
+    ? name.slice(DESTINATION_PREFIX.length)
+    : undefined;
 }
 
 /**
- * The file a header line leaves the walk in. A `+++` line names it, unless
- * the `---` line before it says the file is new since the base. A `diff` line
- * starts a section that may have no `+++` at all (a binary or mode-only
- * change), so it forgets the last one.
- */
+The file a header line leaves the walk in. A `+++` line names it, unless
+the `---` line before it says the file is new since the base. A `diff` line
+starts a section that may have no `+++` at all (a binary or mode-only
+change), so it forgets the last one.
+*/
 function fileAfterHeader(
   line: string,
   previous: string | undefined,
@@ -168,10 +166,10 @@ interface DiffVisitor {
 }
 
 /**
- * Walks `git diff --unified=0` output. A hunk's body is skipped by its
- * header's counts, so a removed `-- x` or an added `++ b/y` line of code,
- * which reads as `--- x` and `+++ b/y`, is never taken for a header.
- */
+Walks `git diff --unified=0` output. A hunk's body is skipped by its
+header's counts, so a removed `-- x` or an added `++ b/y` line of code,
+which reads as `--- x` and `+++ b/y`, is never taken for a header.
+*/
 function walkDiff(diff: string, visitor: DiffVisitor): void {
   let file: string | undefined;
   let previous: string | undefined;
@@ -210,12 +208,12 @@ function visitHunk(
 }
 
 /**
- * Per-file changed line ranges, from `git diff --unified=0` output.
- *
- * Files added since the base are left out, and so are deleted files, binary
- * files and quoted paths: a file with no entry is mutated whole. Hunks are
- * returned as git printed them; `planFileRanges` pads and merges them.
- */
+Per-file changed line ranges, from `git diff --unified=0` output.
+
+Files added since the base are left out, and so are deleted files, binary
+files and quoted paths: a file with no entry is mutated whole. Hunks are
+returned as git printed them; `planFileRanges` pads and merges them.
+*/
 export function parseDiffHunks(diff: string): Map<string, LineRange[]> {
   const ranges = new Map<string, LineRange[]>();
   walkDiff(diff, {
@@ -229,11 +227,11 @@ export function parseDiffHunks(diff: string): Map<string, LineRange[]> {
 const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
 
 /**
- * Every identifier-shaped token on a removed line of `diff`, deleted files
- * included. A deliberate superset — words in strings and comments count — of
- * the names a change stopped using, so `orphanedExportSpans` can find the
- * exports whose callers it removed.
- */
+Every identifier-shaped token on a removed line of `diff`, deleted files
+included. A deliberate superset — words in strings and comments count — of
+the names a change stopped using, so `orphanedExportSpans` can find the
+exports whose callers it removed.
+*/
 export function removedIdentifiers(diff: string): Set<string> {
   const names = new Set<string>();
   walkDiff(diff, {
@@ -247,9 +245,9 @@ export function removedIdentifiers(diff: string): Set<string> {
 }
 
 /**
- * How many lines `text` has, the way an editor numbers them: a trailing
- * newline ends the last line rather than starting another.
- */
+How many lines `text` has, the way an editor numbers them: a trailing
+newline ends the last line rather than starting another.
+*/
 export function countLines(text: string): number {
   if (text === '') {
     return 0;
@@ -288,15 +286,15 @@ function clampAndMerge(
 }
 
 /**
- * The ranges to mutate in one file, or `undefined` to mutate it whole: each
- * hunk padded by `settings.padding`, joined by `spans` (the code around the
- * hunks, `enclosingSpans`), which are taken unpadded.
- *
- * Whole when ranges are off, when there are no hunks to go on, when the
- * file's length is unknown, and when the padded ranges cover more than
- * `wholeFileAbove` of it: a small file with one edit gains nothing from a
- * range and still loses the mutants across its edges.
- */
+The ranges to mutate in one file, or `undefined` to mutate it whole: each
+hunk padded by `settings.padding`, joined by `spans` (the code around the
+hunks, `enclosingSpans`), which are taken unpadded.
+
+Whole when ranges are off, when there are no hunks to go on, when the
+file's length is unknown, and when the padded ranges cover more than
+`wholeFileAbove` of it: a small file with one edit gains nothing from a
+range and still loses the mutants across its edges.
+*/
 export function planFileRanges(
   ranges: readonly LineRange[],
   lineCount: number,
@@ -321,9 +319,9 @@ export function planFileRanges(
 }
 
 /**
- * The ranged files of a run, each with its planned ranges. A file of `files`
- * missing from the result is mutated whole.
- */
+The ranged files of a run, each with its planned ranges. A file of `files`
+missing from the result is mutated whole.
+*/
 export function planMutateRanges(
   files: readonly string[],
   hunks: ReadonlyMap<string, readonly LineRange[]>,
@@ -347,30 +345,29 @@ export function planMutateRanges(
 }
 
 /**
- * The `--mutate` entries for `files`: `file:a-b` for each planned range, or
- * the bare file. Every file yields at least one entry.
- */
+The `--mutate` entries for `files`: `file:a-b` for each planned range, or
+the bare file. Every file yields at least one entry.
+*/
 export function mutateEntries(
   files: readonly string[],
   plan: ReadonlyMap<string, readonly LineRange[]>,
 ): string[] {
   return files.flatMap((file) => {
     const ranges = plan.get(file);
-    if (ranges === undefined) {
-      return [file];
-    }
-    return ranges.map((range) => `${file}:${range.start}-${range.end}`);
+    return ranges === undefined
+      ? file
+      : ranges.map((range) => `${file}:${range.start}-${range.end}`);
   });
 }
 
 /**
- * Does a mutant's span lie wholly inside one of `ranges`?
- *
- * Stryker's own rule (`locationIncluded` in its babel transformer), with a
- * line-only range meaning column 0 to the end of the line, as stryker's CLI
- * reads it. A mutant that only overlaps a range was not tested this run, so a
- * verdict for it in the report is one stryker folded back from its cache.
- */
+Does a mutant's span lie wholly inside one of `ranges`?
+
+Stryker's own rule (`locationIncluded` in its babel transformer), with a
+line-only range meaning column 0 to the end of the line, as stryker's CLI
+reads it. A mutant that only overlaps a range was not tested this run, so a
+verdict for it in the report is one stryker folded back from its cache.
+*/
 export function isLocationInRanges(
   location: LineRange,
   ranges: readonly LineRange[],
@@ -405,20 +402,20 @@ const PARSEABLE_DIFF = [
 ];
 
 /**
- * A diff that did not answer. A spawn failure needs no clause of its own:
- * `spawnExec` reports one with exit code 1.
- */
+A diff that did not answer. A spawn failure needs no clause of its own:
+`spawnExec` reports one with exit code 1.
+*/
 function didDiffFail(result: ExecResult): boolean {
   return result.signal !== undefined || result.code !== 0;
 }
 
 /**
- * The `git diff --unified=0` of every tracked file, the same diff the
- * changed-file list comes from: the working tree against the base branch (or
- * its `origin/` form), or the index alone for a staged run. Empty when the
- * diff fails or the base does not resolve: the changed-file list reports
- * those failures already, and this must not report them twice.
- */
+The `git diff --unified=0` of every tracked file, the same diff the
+changed-file list comes from: the working tree against the base branch (or
+its `origin/` form), or the index alone for a staged run. Empty when the
+diff fails or the base does not resolve: the changed-file list reports
+those failures already, and this must not report them twice.
+*/
 async function changedDiff(
   exec: Exec,
   repoRoot: string,
@@ -439,12 +436,12 @@ async function changedDiff(
 }
 
 /**
- * The changed line ranges of every tracked file, from `changedDiff`.
- *
- * Untracked files are not in a diff, so they have no entry and are mutated
- * whole, as new files should be. A diff that fails, or a base that does not
- * resolve, answers no ranges at all: every file whole.
- */
+The changed line ranges of every tracked file, from `changedDiff`.
+
+Untracked files are not in a diff, so they have no entry and are mutated
+whole, as new files should be. A diff that fails, or a base that does not
+resolve, answers no ranges at all: every file whole.
+*/
 export async function changedLineRanges(
   exec: Exec,
   repoRoot: string,
@@ -469,9 +466,9 @@ async function textOf(sources: RunRangeSources, file: string): Promise<string> {
 }
 
 /**
- * Where `planRunRanges` reads from. `loadTypescript` defaults to the repo's
- * own `typescript`; `warn` defaults to saying nothing.
- */
+Where `planRunRanges` reads from. `loadTypescript` defaults to the repo's
+own `typescript`; `warn` defaults to saying nothing.
+*/
 interface RunRangeSources {
   exec: Exec;
   repoRoot: string;
@@ -481,10 +478,10 @@ interface RunRangeSources {
 }
 
 /**
- * The parser `settings.enclosing` asks for, or `undefined` when it is off or
- * the repo has no `typescript`. Only the second is worth a warning, and only
- * when some file has ranges it would have widened.
- */
+The parser `settings.enclosing` asks for, or `undefined` when it is off or
+the repo has no `typescript`. Only the second is worth a warning, and only
+when some file has ranges it would have widened.
+*/
 function enclosingParser(
   sources: RunRangeSources,
   settings: MutationScopeSettings,
@@ -505,16 +502,16 @@ function enclosingParser(
 }
 
 /**
- * The line ranges one stryker run mutates: the diff's hunks, planned file by
- * file with `planFileRanges`. Off when `settings.lines` is, without asking
- * git. A file that cannot be read has no length and is mutated whole.
- *
- * With `settings.enclosing`, each hunk is widened to the code around it
- * (`enclosingSpans`) and each ranged file takes in the declarations of the
- * exports the diff's removed lines named (`orphanedExportSpans`). Neither
- * ever adds a file: an export in a file outside `files`, or in one with no
- * hunks, is not followed.
- */
+The line ranges one stryker run mutates: the diff's hunks, planned file by
+file with `planFileRanges`. Off when `settings.lines` is, without asking
+git. A file that cannot be read has no length and is mutated whole.
+
+With `settings.enclosing`, each hunk is widened to the code around it
+(`enclosingSpans`) and each ranged file takes in the declarations of the
+exports the diff's removed lines named (`orphanedExportSpans`). Neither
+ever adds a file: an export in a file outside `files`, or in one with no
+hunks, is not followed.
+*/
 export async function planRunRanges(
   sources: RunRangeSources,
   scope: DiffScope,
@@ -528,7 +525,7 @@ export async function planRunRanges(
   const hunks = parseDiffHunks(diff);
   const ranged = files.flatMap((file) => {
     const fileHunks = hunks.get(file);
-    return fileHunks === undefined ? [] : [{ file, fileHunks }];
+    return fileHunks === undefined ? [] : { file, fileHunks };
   });
   const texts = new Map(
     await Promise.all(

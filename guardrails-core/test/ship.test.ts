@@ -11,7 +11,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest';
 
 import type { Exec, ExecResult } from '../src/exec.js';
 import { isRecord } from '../src/is-record.js';
@@ -61,9 +69,9 @@ const cloneQuestions = (calls: Call[]) =>
   calls.filter((call) => call.line === 'git rev-parse --git-common-dir');
 
 /**
- * A git + gh whose every answer is `answers[<command line prefix>]`, else a
- * success with no output. Records every call.
- */
+A git + gh whose every answer is `answers[<command line prefix>]`, else a
+success with no output. Records every call.
+*/
 function fakeExec(answers: Record<string, ExecResult | ExecResult[]>): {
   exec: Exec;
   calls: Call[];
@@ -685,10 +693,10 @@ function newPr(): Record<string, ExecResult | ExecResult[]> {
 }
 
 /**
- * What ship opens a new pull request with, given `over` and a body file
- * holding `body` (none when `body` is undefined). The commit log answers
- * `subject`, and the branch is `branch`.
- */
+What ship opens a new pull request with, given `over` and a body file
+holding `body` (none when `body` is undefined). The commit log answers
+`subject`, and the branch is `branch`.
+*/
 async function openedWith(
   over: Partial<ShipOptions>,
   {
@@ -2537,15 +2545,15 @@ function logFile(): string {
 }
 
 /**
-A push gate's row in the run log, `seconds` long, carrying ship id `ship`.
+A push gate's row in the run log, `seconds` long, carrying ship id `ship-42`.
 */
-function gateRowOf(ship: string, seconds: number): string {
+function gateRowOf(seconds: number): string {
   return JSON.stringify({
     v: 1,
     kind: 'gate',
     rung: 'push',
     repo: 'r',
-    ship,
+    ship: 'ship-42',
     startedAt: '2026-11-19T10:00:00.000Z',
     finishedAt: new Date(
       Date.parse('2026-11-19T10:00:00.000Z') + seconds * 1000,
@@ -2599,7 +2607,7 @@ describe('ship: its row in the run log (#176)', () => {
       ...HAPPY,
       'git rev-parse --git-common-dir': ok('/dev/app-clone/.git\n'),
     });
-    const exec = gateLogging(base, gateRowOf('ship-42', 30));
+    const exec = gateLogging(base, gateRowOf(30));
     const status = await ship(
       options(exec, {
         shipId: 'ship-42',
@@ -2635,9 +2643,9 @@ describe('ship: its row in the run log (#176)', () => {
     // The log is machine-wide and never trimmed: a ship must not pay for
     // reading every row it holds. Any row with its id written before it
     // started cannot be its gate's.
-    writeFileSync(logFile(), `${gateRowOf('ship-42', 99)}\n`);
+    writeFileSync(logFile(), `${gateRowOf(99)}\n`);
     const { exec: base } = fakeExec(HAPPY);
-    const exec = gateLogging(base, gateRowOf('ship-42', 30));
+    const exec = gateLogging(base, gateRowOf(30));
     await ship(
       options(exec, {
         shipId: 'ship-42',
@@ -2809,10 +2817,12 @@ describe('ship: its row in the run log (#176)', () => {
     // root included, which a read-only directory does not stop.
     mkdirSync(path.join(root, 'gate.lock.runs.jsonl'));
     const written: string[] = [];
-    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((text) => {
-      written.push(String(text));
-      return true;
-    });
+    const spy: MockInstance<typeof process.stderr.write> = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation((text) => {
+        written.push(String(text));
+        return true;
+      });
     try {
       const { exec } = fakeExec(HAPPY);
       await ship(options(exec, { lockPath: path.join(root, 'gate.lock') }));
@@ -2841,9 +2851,9 @@ const FAILED_BUILD = ok(
 );
 
 /**
- * `origin/<base>` is in HEAD before the push, and no longer in it after CI. A
- * fresh list each time: fakeExec uses the answers up.
- */
+`origin/<base>` is in HEAD before the push, and no longer in it after CI. A
+fresh list each time: fakeExec uses the answers up.
+*/
 function baseMoved(): ExecResult[] {
   return [ok(''), failed('', 1)];
 }
@@ -3164,9 +3174,9 @@ describe('ship: what to do about ci-red (#198)', () => {
 });
 
 /**
- * A `gh pr checks` listing: `Protected paths` failed in its own workflow,
- * plus whatever other rows a test adds.
- */
+A `gh pr checks` listing: `Protected paths` failed in its own workflow,
+plus whatever other rows a test adds.
+*/
 function protectedPathsFailed(...rows: unknown[]): ExecResult {
   return ok(
     JSON.stringify([
@@ -3361,10 +3371,10 @@ describe('ship: a red check that is a human gate (#264)', () => {
 });
 
 /**
- * A branch pushed as `abc123`, PR 42, whose CI run 7 failed and passes on its
- * second attempt: the listing before the re-run, the one that sees the new
- * attempt, and the one the watch reads.
- */
+A branch pushed as `abc123`, PR 42, whose CI run 7 failed and passes on its
+second attempt: the listing before the re-run, the one that sees the new
+attempt, and the one the watch reads.
+*/
 function rerunAnswers(
   over: Record<string, ExecResult | ExecResult[]> = {},
 ): Record<string, ExecResult | ExecResult[]> {
@@ -3736,8 +3746,10 @@ const PREFLIGHT_COMMANDS = ['npm run build', 'npm test'];
 
 function withPreflight(
   exec: Exec,
-  commands: readonly string[] = PREFLIGHT_COMMANDS,
-  over: Partial<ShipOptions> = {},
+  {
+    commands = PREFLIGHT_COMMANDS,
+    ...over
+  }: Partial<ShipOptions> & { commands?: readonly string[] } = {},
 ): ShipOptions {
   return options(exec, {
     preflight: { commands, warnings: [] },
@@ -3800,7 +3812,9 @@ describe('ship: preflight commands (#243)', () => {
       }
       return base(command, args, execOptions);
     };
-    await ship(withPreflight(exec, ['npm test'], { shipId: 'ship-9' }));
+    await ship(
+      withPreflight(exec, { commands: ['npm test'], shipId: 'ship-9' }),
+    );
     expect(seen).toHaveLength(1);
     expect(seen[0]?.env?.GUARDRAILS_SHIP_ID).toBe('ship-9');
     expect(seen[0]?.input).toBe('');
@@ -3896,7 +3910,7 @@ describe('ship: preflight commands (#243)', () => {
     const baseline = fakeExec(HAPPY);
     await ship(options(baseline.exec));
     const empty = fakeExec(HAPPY);
-    await ship(withPreflight(empty.exec, []));
+    await ship(withPreflight(empty.exec, { commands: [] }));
     expect(preflightCalls(empty.calls)).toEqual([]);
     expect(empty.calls).toEqual(baseline.calls);
   });
@@ -3946,7 +3960,7 @@ describe('ship: preflight commands (#243)', () => {
 
   it('never runs preflight for --rerun-failed', async () => {
     const { exec, calls } = fakeExec(HAPPY);
-    await ship(withPreflight(exec, PREFLIGHT_COMMANDS, { rerunFailed: true }));
+    await ship(withPreflight(exec, { rerunFailed: true }));
     expect(preflightCalls(calls)).toEqual([]);
   });
 });
@@ -3967,7 +3981,7 @@ describe('ship: the preflight pass record (#243)', () => {
 
   it('leaves the record as it was when a command fails', async () => {
     const first = fakeExec({ ...HAPPY, ...FINGERPRINTED });
-    await ship(withPreflight(first.exec, ['npm test']));
+    await ship(withPreflight(first.exec, { commands: ['npm test'] }));
     const before = readFileSync(preflightRecord(), 'utf8');
 
     const second = fakeExec({

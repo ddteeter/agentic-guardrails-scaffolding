@@ -1050,9 +1050,9 @@ const BODY = [
 ];
 
 /**
- * A file whose function `name` holds `body` from line 4, with `preamble`
- * lines after the first import and `extra` lines after the function.
- */
+A file whose function `name` holds `body` from line 4, with `preamble`
+lines after the first import and `extra` lines after the function.
+*/
 function file(
   name: string,
   body: string[],

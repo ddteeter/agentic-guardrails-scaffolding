@@ -1,20 +1,20 @@
 /**
- * Live guard for the structural fixer's eval fixtures (#287, step 18).
- *
- * The eval scores what the refactorer does with each fixture's clone, and that
- * score means something only if the fixture still produces the block it was
- * written for. Two things can quietly stop that. A fallow upgrade can stop
- * seeing a fixture's clone, and the eval then scores a session that was never
- * blocked. A routing change can stop sequencing the clone first, and the eval
- * then scores a fixer it did not mean to. So each fixture runs through REAL
- * fallow, tsc and eslint, and the first commit-gate block of a session is held
- * to the manifest the eval expects: the clone's sites and nothing else, the
- * refactorer named, the loop open, and the other findings counted as held.
- *
- * No goldens: the parity suite owns verdict text. This asserts only the facts
- * the eval reads. It stands down inside this repository's own mutation run,
- * as the parity suite does, for the same reason.
- */
+Live guard for the structural fixer's eval fixtures (#287, step 18).
+
+The eval scores what the refactorer does with each fixture's clone, and that
+score means something only if the fixture still produces the block it was
+written for. Two things can quietly stop that. A fallow upgrade can stop
+seeing a fixture's clone, and the eval then scores a session that was never
+blocked. A routing change can stop sequencing the clone first, and the eval
+then scores a fixer it did not mean to. So each fixture runs through REAL
+fallow, tsc and eslint, and the first commit-gate block of a session is held
+to the manifest the eval expects: the clone's sites and nothing else, the
+refactorer named, the loop open, and the other findings counted as held.
+
+No goldens: the parity suite owns verdict text. This asserts only the facts
+the eval reads. It stands down inside this repository's own mutation run,
+as the parity suite does, for the same reason.
+*/
 
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,9 +51,9 @@ const SESSION = 'eval';
 const MANIFEST = `${SESSION}-commit.last.json`;
 
 /**
- * What each fixture's first block must be: the clone's sites, which are the
- * manifest's files, and how many other findings wait behind it.
- */
+What each fixture's first block must be: the clone's sites, which are the
+manifest's files, and how many other findings wait behind it.
+*/
 const EXPECTED: Record<string, { sites: string[]; waiting: number }> = {
   '1-new-module': { sites: ['src/invoices.ts', 'src/orders.ts'], waiting: 0 },
   '2-existing-home': { sites: ['src/cart.ts', 'src/receipt.ts'], waiting: 0 },

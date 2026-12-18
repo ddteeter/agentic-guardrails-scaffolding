@@ -5,13 +5,13 @@ import { auditDiff, auditKinds } from '../src/audit.js';
 /**
 Build a minimal unified diff for one file with the given body lines.
 */
-function diff(file: string, hunk: string, startLine = 1): string {
+function diff(file: string, hunk: string): string {
   const added = hunk.split('\n').length;
   return [
     `diff --git a/${file} b/${file}`,
     `--- a/${file}`,
     `+++ b/${file}`,
-    `@@ -${startLine},0 +${startLine},${added} @@`,
+    `@@ -1,0 +1,${added} @@`,
     hunk,
   ].join('\n');
 }
@@ -572,13 +572,14 @@ describe('auditDiff — mention-awareness', () => {
 });
 
 /**
-A diff with a hand-written hunk header, for line-accounting assertions.
+A diff of `a.ts` with a hand-written hunk header, for line-accounting
+assertions.
 */
-function diffWithHeader(file: string, header: string, body: string): string {
+function diffWithHeader(header: string, body: string): string {
   return [
-    `diff --git a/${file} b/${file}`,
-    `--- a/${file}`,
-    `+++ b/${file}`,
+    'diff --git a/a.ts b/a.ts',
+    '--- a/a.ts',
+    '+++ b/a.ts',
     header,
     body,
   ].join('\n');
@@ -620,13 +621,11 @@ describe('auditDiff mutation-hardening', () => {
     // Kills the four HUNK_HEADER regex mutants: making either `,count` group
     // required, or narrowing `\d+` to a single digit, stops the header matching
     // and the reported line number drifts.
-    const omitted = auditDiff(
-      diffWithHeader('a.ts', '@@ -1 +7 @@', '+// @ts-ignore'),
-    );
+    const omitted = auditDiff(diffWithHeader('@@ -1 +7 @@', '+// @ts-ignore'));
     expect(omitted[0]?.line).toBe(7);
 
     const multiDigit = auditDiff(
-      diffWithHeader('a.ts', '@@ -1,12 +7,12 @@', '+// @ts-ignore'),
+      diffWithHeader('@@ -1,12 +7,12 @@', '+// @ts-ignore'),
     );
     expect(multiDigit[0]?.line).toBe(7);
   });
@@ -671,7 +670,6 @@ describe('auditDiff mutation-hardening', () => {
     // `!raw.startsWith('-')` -> `endsWith('-')` mutant (context lines).
     const findings = auditDiff(
       diffWithHeader(
-        'a.ts',
         '@@ -1,0 +1,4 @@',
         ['+// @ts-ignore', ' const untouched = 1;', '+// @ts-nocheck'].join(
           '\n',
@@ -687,7 +685,6 @@ describe('auditDiff mutation-hardening', () => {
     // test fixture containing diff text) and reset the line counter to it.
     const findings = auditDiff(
       diffWithHeader(
-        'a.ts',
         '@@ -1,0 +1,2 @@',
         [" const quoted = '@@ -1,0 +9,1 @@';", '+// @ts-ignore'].join('\n'),
       ),
@@ -698,7 +695,6 @@ describe('auditDiff mutation-hardening', () => {
   it('does not let removed lines advance the line counter', () => {
     const findings = auditDiff(
       diffWithHeader(
-        'a.ts',
         '@@ -1,2 +1,2 @@',
         ['-const gone = 1;', '+// @ts-ignore'].join('\n'),
       ),

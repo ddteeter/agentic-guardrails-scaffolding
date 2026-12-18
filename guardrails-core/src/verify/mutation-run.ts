@@ -1,13 +1,13 @@
 /**
- * What one stryker run in a gate amounts to, for the run log (#176): its lock
- * timing, its cache outcome, its phase times from the progress plugin's
- * summary, and its mutant counts from stryker's JSON report.
- *
- * Pure: `runStryker` reads the summary and the report and hands their text
- * over. Every source may be missing -- an unlocked run has no timing, a run
- * without the built plugin no summary, a crash no report -- and the record
- * then says only what it knows.
- */
+What one stryker run in a gate amounts to, for the run log (#176): its lock
+timing, its cache outcome, its phase times from the progress plugin's
+summary, and its mutant counts from stryker's JSON report.
+
+Pure: `runStryker` reads the summary and the report and hands their text
+over. Every source may be missing -- an unlocked run has no timing, a run
+without the built plugin no summary, a crash no report -- and the record
+then says only what it knows.
+*/
 import {
   parseRunSummary,
   type RunSummary,
@@ -94,9 +94,9 @@ interface StrykerRecord {
 }
 
 /**
- * The part of a budgeted stryker run its budget cut (#317): the run itself,
- * stopped or never started, or only the timeout re-test after it.
- */
+The part of a budgeted stryker run its budget cut (#317): the run itself,
+stopped or never started, or only the timeout re-test after it.
+*/
 type OverBudget = 'run' | 'retest';
 
 /**
@@ -147,9 +147,9 @@ export interface MutationRunInputs {
   */
   retest?: RetestCounts | undefined;
   /**
-   * Tested mutants whose verdict the cache held as stryker started (#379);
-   * recorded only for a run that left a report.
-   */
+  Tested mutants whose verdict the cache held as stryker started (#379);
+  recorded only for a run that left a report.
+  */
   fromCache?: number | undefined;
   /**
   The hook budget the run had, when it had one (#317).
@@ -174,12 +174,12 @@ export interface RetestCounts extends RetestMeasurement {
 }
 
 /**
- * What the re-test's own run summary says (#236). It runs at concurrency 1,
- * so its mutating time is what its mutants cost, one after another, and
- * against the budget stryker gave the ones that timed out again it shows
- * what a timeout costs beyond its budget: the worker restart. Each is absent
- * when the summary does not say.
- */
+What the re-test's own run summary says (#236). It runs at concurrency 1,
+so its mutating time is what its mutants cost, one after another, and
+against the budget stryker gave the ones that timed out again it shows
+what a timeout costs beyond its budget: the worker restart. Each is absent
+when the summary does not say.
+*/
 export interface RetestMeasurement {
   /**
   The re-test's mutating time.
@@ -212,11 +212,11 @@ export function retestMeasurement(summaryText: string): RetestMeasurement {
 }
 
 /**
- * The lock part. A run that held the lock splits its time at the moment
- * stryker started, which the plugin's summary records; without a summary the
- * split is unknown and all of it counts as held, as if the lock was free. A
- * run that never got the lock only queued.
- */
+The lock part. A run that held the lock splits its time at the moment
+stryker started, which the plugin's summary records; without a summary the
+split is unknown and all of it counts as held, as if the lock was free. A
+run that never got the lock only queued.
+*/
 function lockRecord(
   timing: LockTiming,
   didRun: boolean,

@@ -1,36 +1,36 @@
 /**
- * Deriving a sanction entry, WITHOUT installing it (#75).
- *
- * `sanctionedSuppressions` is the one thing a blocked agent routinely needs and
- * the one thing the fixer subagent cannot touch: `guardrails.config.json` is
- * outside the violations manifest, so the scope-lock forbids it. That leaves
- * the main agent — the only thing that can grant itself an exemption, which is
- * why CLAUDE.md tells it to ask a human first.
- *
- * Two things went wrong in the adoption this module answers:
- *
- * 1. **No derivation path.** The key is `file|kind|text`, where `text` must
- *    match the auditor's own lexer output exactly, so a hand-written key is a
- *    guess until `sanctions-check` says otherwise. One recorded session
- *    reverse-engineered `audit.d.ts` out of `dist/` to work the format out, and
- *    then wrote 57 direct edits of the policy file from the main thread with
- *    ad-hoc heredocs.
- * 2. **No structural ask.** Whether the human is consulted was left entirely to
- *    the agent's judgment, which holds for a novel grant and slips on the ninth
- *    identical one: two grants went in with no ask, both disclosed, both of the
- *    "this is just bookkeeping" shape.
- *
- * So this derives and PRINTS. It never writes the config — there is no
- * `--apply`, deliberately: an install path is exactly the self-grant the whole
- * hatch exists to prevent. What it removes is the guessing, and what it adds is
- * the sentence the agent is supposed to bring to the developer — the key, the
- * cost, the mechanism, and how many grants of this shape the repo already
- * holds.
- *
- * Keys come from `findingKey` over findings the auditor itself produced, so an
- * entry derived here is correct by construction rather than correct if the
- * agent guessed the lexer right.
- */
+Deriving a sanction entry, WITHOUT installing it (#75).
+
+`sanctionedSuppressions` is the one thing a blocked agent routinely needs and
+the one thing the fixer subagent cannot touch: `guardrails.config.json` is
+outside the violations manifest, so the scope-lock forbids it. That leaves
+the main agent — the only thing that can grant itself an exemption, which is
+why CLAUDE.md tells it to ask a human first.
+
+Two things went wrong in the adoption this module answers:
+
+1. **No derivation path.** The key is `file|kind|text`, where `text` must
+   match the auditor's own lexer output exactly, so a hand-written key is a
+   guess until `sanctions-check` says otherwise. One recorded session
+   reverse-engineered `audit.d.ts` out of `dist/` to work the format out, and
+   then wrote 57 direct edits of the policy file from the main thread with
+   ad-hoc heredocs.
+2. **No structural ask.** Whether the human is consulted was left entirely to
+   the agent's judgment, which holds for a novel grant and slips on the ninth
+   identical one: two grants went in with no ask, both disclosed, both of the
+   "this is just bookkeeping" shape.
+
+So this derives and PRINTS. It never writes the config — there is no
+`--apply`, deliberately: an install path is exactly the self-grant the whole
+hatch exists to prevent. What it removes is the guessing, and what it adds is
+the sentence the agent is supposed to bring to the developer — the key, the
+cost, the mechanism, and how many grants of this shape the repo already
+holds.
+
+Keys come from `findingKey` over findings the auditor itself produced, so an
+entry derived here is correct by construction rather than correct if the
+agent guessed the lexer right.
+*/
 
 import {
   type AuditFinding,
@@ -42,21 +42,21 @@ import type { SanctionedFile, SanctionedSuppression } from './config.js';
 import { ADDED_SUPPRESSION_RULE, type Violation } from './violation.js';
 
 /**
- * The whole-file grant, OFFERED rather than chosen.
- *
- * "Is this file generated?" is inferred from its path and header, and that
- * inference is a guess. It earns its place by surfacing an option a reader
- * might not consider — the recorded miss put a `cast-any` in a genuinely
- * generated file under the counted mechanism with `"count": 50`, which
- * `sanctions-check` would then police forever against a number with no reason
- * to stay at 50.
- *
- * But it must never CHOOSE. `sanctionedFiles` is the broader grant, and a
- * heuristic that led with it would hand a reader the un-counted exemption
- * pre-justified in authoritative language on a wrong guess — the precise
- * failure this command exists to prevent. So the counted entry stays the
- * proposal, and this rides beside it as a question the reader answers.
- */
+The whole-file grant, OFFERED rather than chosen.
+
+"Is this file generated?" is inferred from its path and header, and that
+inference is a guess. It earns its place by surfacing an option a reader
+might not consider — the recorded miss put a `cast-any` in a genuinely
+generated file under the counted mechanism with `"count": 50`, which
+`sanctions-check` would then police forever against a number with no reason
+to stay at 50.
+
+But it must never CHOOSE. `sanctionedFiles` is the broader grant, and a
+heuristic that led with it would hand a reader the un-counted exemption
+pre-justified in authoritative language on a wrong guess — the precise
+failure this command exists to prevent. So the counted entry stays the
+proposal, and this rides beside it as a question the reader answers.
+*/
 interface WholeFileAlternative {
   entry: SanctionedFile;
   /**
@@ -103,10 +103,10 @@ export interface SanctionProposal {
 }
 
 /**
- * What `proposeSanctions` derives: the suppressions that still need a grant,
- * and how many in scope a grant already covers. A covered one is not proposed,
- * since listing it reads as a second ask (#299).
- */
+What `proposeSanctions` derives: the suppressions that still need a grant,
+and how many in scope a grant already covers. A covered one is not proposed,
+since listing it reads as a second ask (#299).
+*/
 export interface SanctionDerivation {
   proposals: SanctionProposal[];
   /**
@@ -128,10 +128,10 @@ export interface SanctionProposalContext {
 }
 
 /**
- * What an adopter actually loses per suppression kind. Typed as a total record
- * over `AuditKind` so a new signature cannot be added to the auditor without
- * someone stating what granting it costs.
- */
+What an adopter actually loses per suppression kind. Typed as a total record
+over `AuditKind` so a new signature cannot be added to the auditor without
+someone stating what granting it costs.
+*/
 export const COST: Readonly<Record<AuditKind, string>> = {
   'eslint-disable':
     'the ESLint rule(s) this line names stop being enforced here, for every future edit to the line',
@@ -199,17 +199,17 @@ export const COST: Readonly<Record<AuditKind, string>> = {
 };
 
 /**
- * Directories a generator owns, and the filename infixes one stamps on its
- * output (`routeTree.gen.ts`, `schema.generated.ts`).
- *
- * Deliberately narrow, and deliberately spelled as plain substring tests rather
- * than one path regex: `sanctionedFiles` is the broader grant and CLAUDE.md
- * restricts it to generated code, so over-matching here would hand out the
- * un-counted exemption for a file a person wrote. A regex also multiplies the
- * extension alternatives (`[cm]?[jt]sx?`) into a dozen mutants no realistic
- * fixture distinguishes; the infix test covers every one of those spellings
- * with a single case.
- */
+Directories a generator owns, and the filename infixes one stamps on its
+output (`routeTree.gen.ts`, `schema.generated.ts`).
+
+Deliberately narrow, and deliberately spelled as plain substring tests rather
+than one path regex: `sanctionedFiles` is the broader grant and CLAUDE.md
+restricts it to generated code, so over-matching here would hand out the
+un-counted exemption for a file a person wrote. A regex also multiplies the
+extension alternatives (`[cm]?[jt]sx?`) into a dozen mutants no realistic
+fixture distinguishes; the infix test covers every one of those spellings
+with a single case.
+*/
 const GENERATED_DIRECTORIES: readonly string[] = ['__generated__', 'generated'];
 const GENERATED_INFIXES: readonly string[] = ['.gen.', '.generated.'];
 
@@ -222,10 +222,10 @@ function isGeneratedPath(file: string): boolean {
 }
 
 /**
- * Markers generators write at the top of their output, matched case-insensitively
- * as substrings. Checked over the first few lines ONLY — a mention of
- * "auto-generated" deep in a hand-written file is prose, not provenance.
- */
+Markers generators write at the top of their output, matched case-insensitively
+as substrings. Checked over the first few lines ONLY — a mention of
+"auto-generated" deep in a hand-written file is prose, not provenance.
+*/
 const GENERATED_MARKERS: readonly string[] = [
   '@generated',
   'do not edit',
@@ -251,10 +251,10 @@ function isGeneratedSource(file: string, source: string): boolean {
 }
 
 /**
- * Above this, one suppression repeated in one hand-written file is a pattern
- * rather than an exception — the shape #75 describes as "the point where a
- * pattern being sanctioned nine times says something about the architecture".
- */
+Above this, one suppression repeated in one hand-written file is a pattern
+rather than an exception — the shape #75 describes as "the point where a
+pattern being sanctioned nine times says something about the architecture".
+*/
 const PATTERN_COUNT = 5;
 
 /**
@@ -267,10 +267,10 @@ function occurrencesOf(key: string, file: string, source: string): number {
 }
 
 /**
- * Grants of this kind the config already holds, keyed and whole-file alike.
- * The key's own entry is left out: a proposal that raises it is not adding to
- * the precedent it reports.
- */
+Grants of this kind the config already holds, keyed and whole-file alike.
+The key's own entry is left out: a proposal that raises it is not adding to
+the precedent it reports.
+*/
 function precedentFor(
   key: string,
   kind: AuditKind,
@@ -289,40 +289,34 @@ function countedEntry(key: string, count: number): SanctionedSuppression {
 }
 
 function mechanismNoteFor(count: number): string {
-  if (count > PATTERN_COUNT) {
-    return (
-      `counted and re-derived against the source every run. NOTE: this key ` +
-      `needs a count of ${count}. One suppression repeated ${count} times in ` +
-      `one hand-written file is a pattern, not an exception — fix the ` +
-      `repetition, or establish that a generator wrote it (sanctionedFiles is ` +
-      `for generated code only).`
-    );
-  }
-  return 'counted and re-derived against the source every run.';
+  return count > PATTERN_COUNT
+    ? `counted and re-derived against the source every run. NOTE: this key ` +
+        `needs a count of ${count}. One suppression repeated ${count} times in ` +
+        `one hand-written file is a pattern, not an exception — fix the ` +
+        `repetition, or establish that a generator wrote it (sanctionedFiles is ` +
+        `for generated code only).`
+    : 'counted and re-derived against the source every run.';
 }
 
 /**
- * The sentence that marks a raise: the key is already granted, for fewer
- * occurrences than the file holds. It tells the reader to edit the existing
- * entry, since a second one beside it would over-grant the key.
- */
+The sentence that marks a raise: the key is already granted, for fewer
+occurrences than the file holds. It tells the reader to edit the existing
+entry, since a second one beside it would over-grant the key.
+*/
 function raiseNote(count: number, budget: number): string {
-  if (budget === 0) {
-    return '';
-  }
-  return (
-    ` This raises an existing grant, which covers ${budget} of the ${count} ` +
-    `occurrence(s). Raise its count from ${budget} to ${count} rather than ` +
-    `adding a second entry.`
-  );
+  return budget === 0
+    ? ''
+    : ` This raises an existing grant, which covers ${budget} of the ${count} ` +
+        `occurrence(s). Raise its count from ${budget} to ${count} rather than ` +
+        `adding a second entry.`;
 }
 
 /**
- * The offer's wording, addressed to the reader rather than asserted about the
- * file. "reads as generated" is the honest register for a path-and-header
- * guess; the sentence that follows tells the reader what to do when the guess
- * is wrong, which is to use the entry above and ignore this.
- */
+The offer's wording, addressed to the reader rather than asserted about the
+file. "reads as generated" is the honest register for a path-and-header
+guess; the sentence that follows tells the reader what to do when the guess
+is wrong, which is to use the entry above and ignore this.
+*/
 function wholeFileQuestion(file: string, kind: AuditKind): string {
   return (
     `${file} reads as generated (by its path or its header) — is it? ` +
@@ -336,9 +330,9 @@ function wholeFileQuestion(file: string, kind: AuditKind): string {
 }
 
 /**
- * The occurrences of `key` the config already grants: every keyed entry's
- * count (1 when absent), summed, as the gate spends them.
- */
+The occurrences of `key` the config already grants: every keyed entry's
+count (1 when absent), summed, as the gate spends them.
+*/
 function grantedBudget(
   key: string,
   sanctions: readonly SanctionedSuppression[],
@@ -371,10 +365,10 @@ interface GrantTerms {
 }
 
 /**
- * The counted entry for `key`, its mechanism (with the raise sentence when the
- * config already grants some of it) and its precedent. Shared with
- * `clone-sanction.ts`, whose keys come from a directive not yet written.
- */
+The counted entry for `key`, its mechanism (with the raise sentence when the
+config already grants some of it) and its precedent. Shared with
+`clone-sanction.ts`, whose keys come from a directive not yet written.
+*/
 export function grantTerms(
   key: string,
   count: number,
@@ -391,10 +385,10 @@ export function grantTerms(
 }
 
 /**
- * The proposal for one key, or `undefined` when the config already covers it:
- * a whole-file grant for its path and kind, or keyed grants with budget for
- * every occurrence in the file.
- */
+The proposal for one key, or `undefined` when the config already covers it:
+a whole-file grant for its path and kind, or keyed grants with budget for
+every occurrence in the file.
+*/
 function toProposal(
   finding: AuditFinding,
   key: string,
@@ -429,11 +423,11 @@ function toProposal(
 }
 
 /**
- * One proposal per distinct suppression key, in the order the findings arrive.
- * Several occurrences of one key collapse into one entry carrying the real
- * count, which is what the policy file wants and what `sanctions-check`
- * re-derives. A key the config already covers is counted, not proposed.
- */
+One proposal per distinct suppression key, in the order the findings arrive.
+Several occurrences of one key collapse into one entry carrying the real
+count, which is what the policy file wants and what `sanctions-check`
+re-derives. A key the config already covers is counted, not proposed.
+*/
 export function proposeSanctions(
   findings: readonly AuditFinding[],
   context: SanctionProposalContext,
@@ -458,19 +452,19 @@ export function proposeSanctions(
 }
 
 /**
- * Recover the auditor's own findings for the added-suppression violations in a
- * manifest.
- *
- * Resolved by re-auditing the named file and matching on LINE, rather than by
- * parsing the violation's human-readable message for the suppression text. The
- * message is prose written for an agent to read; deriving a key from it would
- * reintroduce exactly the guess this command exists to remove, and would break
- * silently the day that sentence is reworded.
- *
- * A violation with no line, or whose line no longer carries a suppression, is
- * dropped: there is nothing to derive, and a guess presented as a derivation is
- * worse than no answer.
- */
+Recover the auditor's own findings for the added-suppression violations in a
+manifest.
+
+Resolved by re-auditing the named file and matching on LINE, rather than by
+parsing the violation's human-readable message for the suppression text. The
+message is prose written for an agent to read; deriving a key from it would
+reintroduce exactly the guess this command exists to remove, and would break
+silently the day that sentence is reworded.
+
+A violation with no line, or whose line no longer carries a suppression, is
+dropped: there is nothing to derive, and a guess presented as a derivation is
+worse than no answer.
+*/
 export function findingsFromManifest(
   violations: readonly Violation[],
   readSource: (file: string) => string | undefined,
@@ -509,13 +503,13 @@ const NOTHING_TO_GRANT =
   'guardrails: no suppression in scope needs a grant. Nothing to derive.';
 
 /**
- * The closing instruction, and the reason this command stops short of writing.
- *
- * CLAUDE.md already says to ask; #75's finding is that the instruction holds
- * for a novel grant and slips on the ninth identical one. A terse pointer that
- * names the next action is the mechanism the rest of the loop runs on, so the
- * ask is stated HERE, at the moment the entry is in the agent's hands.
- */
+The closing instruction, and the reason this command stops short of writing.
+
+CLAUDE.md already says to ask; #75's finding is that the instruction holds
+for a novel grant and slips on the ninth identical one. A terse pointer that
+names the next action is the mechanism the rest of the loop runs on, so the
+ask is stated HERE, at the moment the entry is in the agent's hands.
+*/
 const ASK_FIRST: readonly string[] = [
   'NOTHING HAS BEEN WRITTEN. guardrails.config.json is not yours to edit.',
   'Ask the developer — interactively, not in a note buried in a summary — and',
@@ -541,10 +535,10 @@ export function entryLines(
 }
 
 /**
- * The offer, printed BELOW the counted entry and behind a question. A reader
- * skimming this hits the proposal first and reaches the broader grant only by
- * answering "does a generator write this file?" themselves.
- */
+The offer, printed BELOW the counted entry and behind a question. A reader
+skimming this hits the proposal first and reaches the broader grant only by
+answering "does a generator write this file?" themselves.
+*/
 function alternativeLines(alternative: WholeFileAlternative): string[] {
   return [
     `    ALSO CONSIDER — sanctionedFiles, only if you can establish this:`,
@@ -579,9 +573,9 @@ function grantedLines(granted: number): string[] {
 }
 
 /**
- * The suppression half of a report, with no closing: the header and each
- * proposal, or only the granted line when nothing needs a grant.
- */
+The suppression half of a report, with no closing: the header and each
+proposal, or only the granted line when nothing needs a grant.
+*/
 export function suppressionBody({
   proposals,
   granted,
@@ -598,9 +592,9 @@ export function suppressionBody({
 }
 
 /**
- * How a report ends: the ask when it proposes anything, and otherwise the
- * one line saying there is nothing to derive.
- */
+How a report ends: the ask when it proposes anything, and otherwise the
+one line saying there is nothing to derive.
+*/
 export function closingLines(hasProposals: boolean): readonly string[] {
   return hasProposals ? ASK_FIRST : [NOTHING_TO_GRANT];
 }

@@ -1,8 +1,8 @@
 /**
- * The Swift mutation runner's request (GR-15): the one file a caller hands
- * it. Every problem is named and none is thrown, because the caller is
- * another process and the file is JSON off disk.
- */
+The Swift mutation runner's request (GR-15): the one file a caller hands
+it. Every problem is named and none is thrown, because the caller is
+another process and the file is JSON off disk.
+*/
 
 import { describe, expect, it } from 'vitest';
 

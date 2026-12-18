@@ -61,11 +61,11 @@ type CommentFrame = Extract<SwiftLexFrame, { kind: 'comment' }>;
 type RegexFrame = Extract<SwiftLexFrame, { kind: 'regex' }>;
 
 /**
- * The opener of a multi-line extended regex literal: `#/`, with any number
- * of hashes, and nothing but whitespace after it on its line. (Measured
- * with Swift 6.3.3; with anything else after it the literal is single-line
- * and ends with the line.)
- */
+The opener of a multi-line extended regex literal: `#/`, with any number
+of hashes, and nothing but whitespace after it on its line. (Measured
+with Swift 6.3.3; with anything else after it the literal is single-line
+and ends with the line.)
+*/
 function multilineRegexOpenerPattern(): RegExp {
   return /(#+)\/\s*$/y;
 }
@@ -105,16 +105,16 @@ function lexBlockComment(cursor: Cursor, frame: CommentFrame): void {
 }
 
 /**
- * The cursor is in the body of a multi-line regex: everything up to and
- * including its closing delimiter, or the rest of the line, is one regex
- * token. Nothing in the body is code, a comment or a string, so a `"""` or a
- * `(` there opens nothing.
- *
- * The body ends at the first `/` followed by the opener's hashes, wherever
- * on a line that is. Swift requires the delimiter to start its line and
- * reports any other as an error, but ends the literal there all the same
- * (measured), so reading on from it hides nothing.
- */
+The cursor is in the body of a multi-line regex: everything up to and
+including its closing delimiter, or the rest of the line, is one regex
+token. Nothing in the body is code, a comment or a string, so a `"""` or a
+`(` there opens nothing.
+
+The body ends at the first `/` followed by the opener's hashes, wherever
+on a line that is. Swift requires the delimiter to start its line and
+reports any other as an error, but ends the literal there all the same
+(measured), so reading on from it hides nothing.
+*/
 function lexRegexBody(cursor: Cursor, frame: RegexFrame): void {
   const closer = `/${'#'.repeat(frame.hashes)}`;
   const at = cursor.text.indexOf(closer, cursor.index);
@@ -237,8 +237,10 @@ leave them out.
 export function lexSwiftLine(
   text: string,
   state: SwiftLexState,
-  line = 1,
-  previous?: SwiftToken,
+  {
+    line = 1,
+    previous,
+  }: { line?: number; previous?: SwiftToken | undefined } = {},
 ): SwiftLineLex {
   const cursor: Cursor = {
     text,

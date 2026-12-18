@@ -218,17 +218,17 @@ describe('parseUpgradeNotes: what it refuses', () => {
     ],
     [
       'a top-level line ended by a line separator',
-      '---\nversion: 1 x\n---\n',
+      '---\nversion: 1\u{2028}x\n---\n',
       'line 1: not understood',
     ],
     [
       'an item start ended by a line separator',
-      '---\nversion: 1\nsupersedes:\n  - search: a x\n    because: b\n---\n',
+      '---\nversion: 1\nsupersedes:\n  - search: a\u{2028}x\n    because: b\n---\n',
       'line 3: not understood',
     ],
     [
       'a field ended by a line separator',
-      '---\nversion: 1\nsupersedes:\n  - search: a\n    because: b x\n---\n',
+      '---\nversion: 1\nsupersedes:\n  - search: a\n    because: b\u{2028}x\n---\n',
       'line 4: not understood',
     ],
     [

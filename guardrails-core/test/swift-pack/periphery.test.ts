@@ -1,8 +1,8 @@
 /**
- * Periphery (GR-08): its adapter, held to `periphery scan --format json`
- * as recorded from the real tool (the package placed at `/repo/ios`), and
- * its runner.
- */
+Periphery (GR-08): its adapter, held to `periphery scan --format json`
+as recorded from the real tool (the package placed at `/repo/ios`), and
+its runner.
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -243,7 +243,7 @@ async function scan(
       throw new Error('periphery removes no file');
     },
   };
-  const analyzer = swiftAnalyzers(seams).find(
+  const analyzer = swiftAnalyzers({ seams: seams }).find(
     ({ tool }) => tool === 'periphery',
   );
   if (analyzer === undefined) {
@@ -277,7 +277,7 @@ const NO_DISK: SwiftSeams = {
 
 describe('the periphery analyzer', () => {
   it('is a pinned whole-project analyzer at the commit rung', () => {
-    const found = swiftAnalyzers(NO_DISK).find(
+    const found = swiftAnalyzers({ seams: NO_DISK }).find(
       ({ tool }) => tool === 'periphery',
     );
     expect([found?.provider, found?.minRung, found?.scope]).toStrictEqual([

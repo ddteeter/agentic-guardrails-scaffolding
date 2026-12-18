@@ -12,6 +12,7 @@ import {
   expect,
   it,
   type Mock,
+  type MockInstance,
   vi,
 } from 'vitest';
 
@@ -355,14 +356,14 @@ describe('terminateChildren', () => {
 });
 
 /**
- * Spawn `sh` as a process group whose grandchild writes its pid to `pidFile`
- * and then runs forever -- the shape of `lockf … stryker`, without needing a
- * locker on the machine.
- *
- * The grandchild handles SIGINT, as stryker does: a job `sh` starts with `&`
- * otherwise inherits SIGINT ignored (POSIX, for a non-interactive shell),
- * which `lockf` -- it execs its command -- does not do to stryker.
- */
+Spawn `sh` as a process group whose grandchild writes its pid to `pidFile`
+and then runs forever -- the shape of `lockf … stryker`, without needing a
+locker on the machine.
+
+The grandchild handles SIGINT, as stryker does: a job `sh` starts with `&`
+otherwise inherits SIGINT ignored (POSIX, for a non-interactive shell),
+which `lockf` -- it execs its command -- does not do to stryker.
+*/
 function groupWithGrandchild(pidFile: string) {
   return spawnExec(
     'sh',
@@ -437,7 +438,7 @@ describe('processGroup decides whether a child leads its own group', () => {
 
 describe('terminateChildren picks the right way to stop each child', () => {
   it('addresses a process group only for a child that leads one', async () => {
-    const kill = vi.spyOn(process, 'kill');
+    const kill: MockInstance<typeof process.kill> = vi.spyOn(process, 'kill');
     try {
       const plain = spawnExec(node, ['-e', forever]);
       terminateChildren();
@@ -531,10 +532,10 @@ describe('termination handlers are installed only while a group is live', () => 
 });
 
 /**
- * A group child that counts the SIGINTs it gets and survives them, printing
- * the running count -- a stryker that will not stop, or one told to stop
- * twice.
- */
+A group child that counts the SIGINTs it gets and survives them, printing
+the running count -- a stryker that will not stop, or one told to stop
+twice.
+*/
 const countsInterrupts =
   'let heard = 0; process.on("SIGINT", () => { heard += 1; process.stdout.write(String(heard)); }); require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)';
 
@@ -736,16 +737,16 @@ describe('timeoutMs stops a child that runs too long', () => {
 });
 
 /**
- * Run `terminateChildren` straight after spawning a binary that does not
- * exist, before Node has reported the failure -- in a node of its OWN SESSION,
- * and report whether that node survived.
- *
- * Measured 2026-11-01 (Node 24, macOS): `child.kill()` in that window sends
- * SIGTERM to the caller's whole process group, grouped child or not. A gate
- * abandoned at its deadline while an analyzer spawn is failing would kill
- * itself and the hook that ran it. Isolated because a regression here kills
- * whatever process group runs the test -- the test runner, or a push hook.
- */
+Run `terminateChildren` straight after spawning a binary that does not
+exist, before Node has reported the failure -- in a node of its OWN SESSION,
+and report whether that node survived.
+
+Measured 2026-11-01 (Node 24, macOS): `child.kill()` in that window sends
+SIGTERM to the caller's whole process group, grouped child or not. A gate
+abandoned at its deadline while an analyzer spawn is failing would kill
+itself and the hook that ran it. Isolated because a regression here kills
+whatever process group runs the test -- the test runner, or a push hook.
+*/
 function survivesTerminatingAnUnstartedSpawn(isGroup: boolean): string {
   const exec = path.join(import.meta.dirname, '..', 'src', 'exec.ts');
   const script = [
@@ -770,8 +771,8 @@ function survivesTerminatingAnUnstartedSpawn(isGroup: boolean): string {
 }
 
 /**
- * A child whose spawn has not yet reported: no pid, 'error' still to come.
- */
+A child whose spawn has not yet reported: no pid, 'error' still to come.
+*/
 function unstartedChild(stopChild: Mock) {
   // Streams, not bare emitters: a stream IS an emitter with the `.on` the
   // spawn wrapper listens with, and a child's stdout and stderr are streams.
@@ -796,11 +797,11 @@ describe('terminateChildren skips a child that has no pid yet', () => {
   it.each([false, true])(
     'neither kills the child nor signals a group (processGroup: %s)',
     async (isGroup) => {
-      const kill = vi.fn(() => true);
-      const child = unstartedChild(kill);
+      const stopChild: Mock = vi.fn(() => true);
+      const child = unstartedChild(stopChild);
       vi.resetModules();
       vi.doMock('node:child_process', () => ({ spawn: () => child }));
-      const groupKill = vi
+      const groupKill: MockInstance<typeof process.kill> = vi
         .spyOn(process, 'kill')
         .mockImplementation(() => true);
       const fresh = await import('../src/exec.js');
@@ -811,7 +812,7 @@ describe('terminateChildren skips a child that has no pid yet', () => {
 
       // Counted as live, but there is nothing running to stop.
       expect(fresh.terminateChildren()).toBe(1);
-      expect(kill).not.toHaveBeenCalled();
+      expect(stopChild).not.toHaveBeenCalled();
       expect(groupKill).not.toHaveBeenCalled();
 
       child.emit('error', new Error('spawn ENOENT'));
@@ -824,10 +825,10 @@ describe('terminateChildren skips a child that has no pid yet', () => {
 });
 
 /**
- * A freshly imported exec.ts whose `spawn` hands out a started group child
- * (pid 4242) first and a recording stand-in for the reaper after it, with
- * `process.kill` replaced by `didKill`.
- */
+A freshly imported exec.ts whose `spawn` hands out a started group child
+(pid 4242) first and a recording stand-in for the reaper after it, with
+`process.kill` replaced by `didKill`.
+*/
 async function stopOneGroup(didKill: () => true) {
   const child = Object.assign(new PassThrough(), {
     pid: 4242,
@@ -839,7 +840,9 @@ async function stopOneGroup(didKill: () => true) {
   const spawn = vi.fn().mockReturnValueOnce(child).mockReturnValue(reaper);
   vi.resetModules();
   vi.doMock('node:child_process', () => ({ spawn }));
-  const kill = vi.spyOn(process, 'kill').mockImplementation(didKill);
+  const kill: MockInstance<typeof process.kill> = vi
+    .spyOn(process, 'kill')
+    .mockImplementation(didKill);
   try {
     const fresh = await import('../src/exec.js');
     const pending = fresh.spawnExec('wrapped', [], {

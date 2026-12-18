@@ -1,27 +1,27 @@
 /**
- * `swift-dupes`: the Swift duplication analyzer, on jscpd.
- *
- * jscpd is an npm package that reads text, so this is the one Swift
- * analyzer that needs no Xcode and is not held to a stack's `tools` pin.
- * It is held to `JSCPD_VERSION`, guardrails-core's own: the diff auditor's
- * rules for jscpd (which spellings of its marker suppress, which files it
- * reads its config from) were measured against that version.
- *
- * Every Swift file of the stack is named on the command line. A file that
- * is named is scanned whatever `.ignore`, `.gitignore` or
- * `.git/info/exclude` says, where a directory would be walked through
- * them; and the whole stack is scanned because a clone needs both of its
- * sides, while the adapter reports only the groups the change touches.
- *
- * The flags are what the tool was measured to need. `--mode weak` drops
- * comments first (a few comment lines hide a copy in the default mode).
- * `--similarity` parses each file and finds a copy whose names were
- * changed, and one the token pass was blinded to by a `/*` in a multi-line
- * string. `-a` reports canonical absolute paths: without it a file comes
- * back as its bare name. No `--exit-code`: the report is the verdict. No
- * `--config`: the tool finds the repository's own, which the diff auditor
- * holds.
- */
+`swift-dupes`: the Swift duplication analyzer, on jscpd.
+
+jscpd is an npm package that reads text, so this is the one Swift
+analyzer that needs no Xcode and is not held to a stack's `tools` pin.
+It is held to `JSCPD_VERSION`, guardrails-core's own: the diff auditor's
+rules for jscpd (which spellings of its marker suppress, which files it
+reads its config from) were measured against that version.
+
+Every Swift file of the stack is named on the command line. A file that
+is named is scanned whatever `.ignore`, `.gitignore` or
+`.git/info/exclude` says, where a directory would be walked through
+them; and the whole stack is scanned because a clone needs both of its
+sides, while the adapter reports only the groups the change touches.
+
+The flags are what the tool was measured to need. `--mode weak` drops
+comments first (a few comment lines hide a copy in the default mode).
+`--similarity` parses each file and finds a copy whose names were
+changed, and one the token pass was blinded to by a `/*` in a multi-line
+string. `-a` reports canonical absolute paths: without it a file comes
+back as its bare name. No `--exit-code`: the report is the verdict. No
+`--config`: the tool finds the repository's own, which the diff auditor
+holds.
+*/
 
 import path from 'node:path';
 
@@ -55,12 +55,12 @@ const SCAN_FLAGS = [
 ] as const;
 
 /**
- * Every file git tracks or would track: the files a change can touch.
- * Build products and dependency checkouts are ignored files and are not
- * among them. Asked from the repository root, as every other git command
- * here is: inside a hook git is told where its directory is, and then
- * takes the working directory for the top of the work tree.
- */
+Every file git tracks or would track: the files a change can touch.
+Build products and dependency checkouts are ignored files and are not
+among them. Asked from the repository root, as every other git command
+here is: inside a hook git is told where its directory is, and then
+takes the working directory for the top of the work tree.
+*/
 const LIST_FILES = [
   'ls-files',
   '-z',
@@ -81,10 +81,10 @@ function swiftFilesUnder(root: string): string {
 }
 
 /**
- * A package manifest, plain or for one compiler (`Package@swift-6.0.swift`).
- * Two manifests are near copies of each other by nature, and jscpd reports
- * them as a clone.
- */
+A package manifest, plain or for one compiler (`Package@swift-6.0.swift`).
+Two manifests are near copies of each other by nature, and jscpd reports
+them as a clone.
+*/
 const MANIFEST = /^Package(?:@swift-[\d.]+)?\.swift$/;
 
 /**
@@ -113,10 +113,10 @@ export interface DupesRun {
 }
 
 /**
- * The violation for a jscpd that is not at guardrails-core's pin, or
- * `undefined` when it is. Filed against `package.json`, which is where the
- * version is declared.
- */
+The violation for a jscpd that is not at guardrails-core's pin, or
+`undefined` when it is. Filed against `package.json`, which is where the
+version is declared.
+*/
 export function jscpdPinMismatch(
   installed: string | undefined,
 ): Violation | undefined {
@@ -157,20 +157,20 @@ function isScanned(run: DupesRun, file: string): boolean {
 }
 
 /**
- * The Swift files of the stack that are scanned, repo-relative: what git
- * listed (each ended by a NUL), once each (a file in a merge conflict is
- * listed for every side), less what `isScanned` leaves out.
- */
+The Swift files of the stack that are scanned, repo-relative: what git
+listed (each ended by a NUL), once each (a file in a merge conflict is
+listed for every side), less what `isScanned` leaves out.
+*/
 function scannedFiles(run: DupesRun, listing: string): string[] {
   const listed = new Set(listing.split('\0').filter((file) => file !== ''));
   return [...listed].filter((file) => isScanned(run, file));
 }
 
 /**
- * Scan the stack and report the clone groups the change touches. A scan
- * that was killed, or left no report that reads as one, is a failed run
- * whatever it exited with; one that left a report is judged by it.
- */
+Scan the stack and report the clone groups the change touches. A scan
+that was killed, or left no report that reads as one, is a failed run
+whatever it exited with; one that left a report is judged by it.
+*/
 export async function swiftDupesOver(run: DupesRun): Promise<Violation[]> {
   const listing = await run.exec(
     'git',

@@ -1,21 +1,21 @@
 /**
- * Live guard for the clone evidence check (#287): real fallow, real git.
- *
- * Every other test of `clone-check.ts` hands it a fake git and hand-written
- * groups. This one proves the pieces still fit when the tools are real: that
- * fallow's spans are what the record stores, that `git hash-object -w` and
- * `git diff -U0` between two blobs give the hunks the rule reads, and that a
- * reshape which really does make fallow stop matching is caught while an
- * honest extraction passes. It is the third failure mode CLAUDE.md names --
- * an analyzer that still runs and reports, wrongly -- applied to the check
- * that reads fallow's output.
- *
- * The reshape is asserted to defeat fallow before the check is judged, so a
- * fallow that still matched it fails here loudly instead of passing for the
- * wrong reason. Built in a temp directory at run time, like
- * `dupes-runner.test.ts`, and for the same reason: a clone checked in here
- * would be found by this repository's own `fallow dupes`.
- */
+Live guard for the clone evidence check (#287): real fallow, real git.
+
+Every other test of `clone-check.ts` hands it a fake git and hand-written
+groups. This one proves the pieces still fit when the tools are real: that
+fallow's spans are what the record stores, that `git hash-object -w` and
+`git diff -U0` between two blobs give the hunks the rule reads, and that a
+reshape which really does make fallow stop matching is caught while an
+honest extraction passes. It is the third failure mode CLAUDE.md names --
+an analyzer that still runs and reports, wrongly -- applied to the check
+that reads fallow's output.
+
+The reshape is asserted to defeat fallow before the check is judged, so a
+fallow that still matched it fails here loudly instead of passing for the
+wrong reason. Built in a temp directory at run time, like
+`dupes-runner.test.ts`, and for the same reason: a clone checked in here
+would be found by this repository's own `fallow dupes`.
+*/
 
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -44,9 +44,9 @@ const SESSION = 'src/session.ts';
 const REQUEST = 'src/request.ts';
 
 /**
- * Inherited GIT_* variables are stripped: under a git hook they point at the
- * REAL repository, and this test's git calls would write blobs into it.
- */
+Inherited GIT_* variables are stripped: under a git hook they point at the
+REAL repository, and this test's git calls would write blobs into it.
+*/
 function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
@@ -77,10 +77,10 @@ function guardSource(parameter: string): string {
 }
 
 /**
- * The request copy with its destructuring hoisted above the expiry check:
- * the same lines, the same length, nothing shared -- and no run of tokens
- * long enough for fallow's seeded `minTokens: 50` to match.
- */
+The request copy with its destructuring hoisted above the expiry check:
+the same lines, the same length, nothing shared -- and no run of tokens
+long enough for fallow's seeded `minTokens: 50` to match.
+*/
 const HOISTED_REQUEST = `export function requireUserId(request: {
   userId?: string;
   expiresAt?: number;
@@ -115,9 +115,9 @@ async function git(root: string, ...args: string[]): Promise<string> {
 }
 
 /**
- * A fixture on a CRLF checkout: `core.autocrlf=true`, and every source file
- * written to disk with CRLF line endings, as git would check it out there.
- */
+A fixture on a CRLF checkout: `core.autocrlf=true`, and every source file
+written to disk with CRLF line endings, as git would check it out there.
+*/
 interface LineEndings {
   isCrlf: boolean;
 }

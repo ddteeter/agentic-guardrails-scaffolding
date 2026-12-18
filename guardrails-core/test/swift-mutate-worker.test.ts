@@ -1,8 +1,8 @@
 /**
- * One worker of the Swift mutation runner (GR-15): sync, baseline, then
- * each mutant written, built, tested and taken back out. The toolchain is
- * a script of results here; the live suite runs the same loop for real.
- */
+One worker of the Swift mutation runner (GR-15): sync, baseline, then
+each mutant written, built, tested and taken back out. The toolchain is
+a script of results here; the live suite runs the same loop for real.
+*/
 
 import { describe, expect, it } from 'vitest';
 

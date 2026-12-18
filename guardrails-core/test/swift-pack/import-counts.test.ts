@@ -1,9 +1,9 @@
 /**
- * The held counts of a Swift stack's import rules (the Swift pack design,
- * Owner decisions 10 and 21): how many rules the file has, and how many names. The diff
- * auditor reads added lines, so a deleted rule, layer member or module is
- * invisible to it; a count that no longer matches is not.
- */
+The held counts of a Swift stack's import rules (the Swift pack design,
+Owner decisions 10 and 21): how many rules the file has, and how many names. The diff
+auditor reads added lines, so a deleted rule, layer member or module is
+invisible to it; a count that no longer matches is not.
+*/
 
 import { describe, expect, it } from 'vitest';
 

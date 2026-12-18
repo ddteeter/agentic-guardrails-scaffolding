@@ -1,24 +1,24 @@
 /**
- * Drift guard for the complexity MEASUREMENT, not for its rule ids.
- *
- * `registry.test.ts` proves the three `fallow/high-*-complexity` ids still
- * exist upstream and are still free. This one proves what an id check cannot:
- * that real `fallow health --complexity` still flags an over-threshold
- * function, still exits 1 when it does, and still prints the JSON shape
- * `parseFallowHealthJson` reads — `findings[].exceeded` and the thresholds in
- * `summary`. Every other test of this analyzer feeds the adapter a hand-written
- * report, so a fallow upgrade that renamed a field would leave the suite green
- * and the gate reading every tree as clean. That is the third failure mode
- * CLAUDE.md names.
- *
- * No fallow config is written: the fixture runs on fallow's own default
- * thresholds (cyclomatic 20, cognitive 15), which is what an adopter who
- * never tuned them gets.
- *
- * Built in a temp directory at run time, like `dupes-runner.test.ts`: an
- * over-threshold function checked into this repository would be found by the
- * repo's own `fallow health`, and by eslint's sonarjs rules besides.
- */
+Drift guard for the complexity MEASUREMENT, not for its rule ids.
+
+`registry.test.ts` proves the three `fallow/high-*-complexity` ids still
+exist upstream and are still free. This one proves what an id check cannot:
+that real `fallow health --complexity` still flags an over-threshold
+function, still exits 1 when it does, and still prints the JSON shape
+`parseFallowHealthJson` reads — `findings[].exceeded` and the thresholds in
+`summary`. Every other test of this analyzer feeds the adapter a hand-written
+report, so a fallow upgrade that renamed a field would leave the suite green
+and the gate reading every tree as clean. That is the third failure mode
+CLAUDE.md names.
+
+No fallow config is written: the fixture runs on fallow's own default
+thresholds (cyclomatic 20, cognitive 15), which is what an adopter who
+never tuned them gets.
+
+Built in a temp directory at run time, like `dupes-runner.test.ts`: an
+over-threshold function checked into this repository would be found by the
+repo's own `fallow health`, and by eslint's sonarjs rules besides.
+*/
 
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -36,10 +36,10 @@ const repoRoot = path.resolve(here, '../../..');
 const fallowBin = path.join(repoRoot, 'node_modules', '.bin', 'fallow');
 
 /**
- * Nested loops and branches, well past cognitive 15 (nesting is what
- * cognitive complexity charges for), so the guard fails on a real regression
- * rather than on a threshold it sits next to.
- */
+Nested loops and branches, well past cognitive 15 (nesting is what
+cognitive complexity charges for), so the guard fails on a real regression
+rather than on a threshold it sits next to.
+*/
 const TANGLED_SOURCE = `export function tangled(rows: number[][], limit: number): number {
   let total = 0;
   for (const row of rows) {

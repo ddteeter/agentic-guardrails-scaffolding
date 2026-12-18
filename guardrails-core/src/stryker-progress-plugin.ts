@@ -1,23 +1,23 @@
 /**
- * A stryker reporter that writes the mutation lock's holder file (spec:
- * docs/superpowers/specs/2026-11-01-mutation-lock-design.md, "Progress and the
- * queue are visible").
- *
- * Loaded with `--appendPlugins <this file>` on a locked run only. It runs
- * inside stryker, and stryker only starts once the lock is held, so what it
- * writes belongs to the holder by construction -- no separate writer is
- * needed to say who holds the lock.
- *
- * It must never fail a run: every fs error is swallowed, and with its env
- * vars unset it does nothing at all. It imports nothing from
- * `@stryker-mutator/api` at runtime -- a plugin is the plain object stryker's
- * `declareClassPlugin` would return -- so it loads in any consumer that has
- * stryker, whatever else it has installed.
- *
- * It also keeps a SECOND stop signal from reaching stryker
- * (`absorbRepeatStopSignals`): stryker saves a partial incremental report on
- * the first, and exits without one on the second.
- */
+A stryker reporter that writes the mutation lock's holder file (spec:
+docs/superpowers/specs/2026-11-01-mutation-lock-design.md, "Progress and the
+queue are visible").
+
+Loaded with `--appendPlugins <this file>` on a locked run only. It runs
+inside stryker, and stryker only starts once the lock is held, so what it
+writes belongs to the holder by construction -- no separate writer is
+needed to say who holds the lock.
+
+It must never fail a run: every fs error is swallowed, and with its env
+vars unset it does nothing at all. It imports nothing from
+`@stryker-mutator/api` at runtime -- a plugin is the plain object stryker's
+`declareClassPlugin` would return -- so it loads in any consumer that has
+stryker, whatever else it has installed.
+
+It also keeps a SECOND stop signal from reaching stryker
+(`absorbRepeatStopSignals`): stryker saves a partial incremental report on
+the first, and exits without one on the second.
+*/
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -39,9 +39,9 @@ interface PlanReadyEvent {
 }
 
 /**
- * The slice of stryker's `MutantResult` this reporter reads. The timeout
- * meter reads more of it, defensively.
- */
+The slice of stryker's `MutantResult` this reporter reads. The timeout
+meter reads more of it, defensively.
+*/
 interface TestedMutant {
   status: string;
 }
@@ -99,26 +99,26 @@ function ignoreRepeatStop(): void {
 }
 
 /**
- * After the first stop signal, keep every later one from reaching stryker.
- *
- * Stryker 10 saves a partial incremental report when a run is stopped
- * (stryker-js#5986), but a second signal while it shuts down forces an exit
- * without one (#6257). Measured (plan.md, 2026-11-07): stopping a gate by
- * signalling its whole process tree delivers exactly that -- stryker's own
- * SIGTERM and the gate's forward, 7ms apart -- and a run stopped 1h40m in
- * left `reports/` empty. Nothing outside stryker can tell the two apart.
- *
- * On the first stop signal every stop listener is replaced with one that does
- * nothing, so repeats neither reach stryker nor fall to the default kill.
- * Node hands that first signal to a copy of the listener list, so stryker's
- * own handler still runs for it, saves, and exits.
- *
- * The do-nothing listener goes in BEFORE the others come out. A signal left
- * with no listener at all is handed back to its default action, and a repeat
- * that landed in that gap would kill stryker before it saved (#358). A run that hangs instead
- * is the gate's to end: it SIGKILLs the group after
- * `mutationLock.stopGraceSeconds`. Returns the function that undoes it.
- */
+After the first stop signal, keep every later one from reaching stryker.
+
+Stryker 10 saves a partial incremental report when a run is stopped
+(stryker-js#5986), but a second signal while it shuts down forces an exit
+without one (#6257). Measured (plan.md, 2026-11-07): stopping a gate by
+signalling its whole process tree delivers exactly that -- stryker's own
+SIGTERM and the gate's forward, 7ms apart -- and a run stopped 1h40m in
+left `reports/` empty. Nothing outside stryker can tell the two apart.
+
+On the first stop signal every stop listener is replaced with one that does
+nothing, so repeats neither reach stryker nor fall to the default kill.
+Node hands that first signal to a copy of the listener list, so stryker's
+own handler still runs for it, saves, and exits.
+
+The do-nothing listener goes in BEFORE the others come out. A signal left
+with no listener at all is handed back to its default action, and a repeat
+that landed in that gap would kill stryker before it saved (#358). A run that hangs instead
+is the gate's to end: it SIGKILLs the group after
+`mutationLock.stopGraceSeconds`. Returns the function that undoes it.
+*/
 export function absorbRepeatStopSignals(target: SignalTarget): () => void {
   const firstStop = (): void => {
     for (const signal of STOP_SIGNALS) {
@@ -142,10 +142,10 @@ export function absorbRepeatStopSignals(target: SignalTarget): () => void {
 }
 
 /**
- * Everything the reporter touches outside itself, so tests can drive it with
- * a fake clock and writer. `write` must be atomic; `schedule` and `onExit`
- * return the function that undoes them.
- */
+Everything the reporter touches outside itself, so tests can drive it with
+a fake clock and writer. `write` must be atomic; `schedule` and `onExit`
+return the function that undoes them.
+*/
 export interface ProgressIo {
   environment: Readonly<Record<string, string | undefined>>;
   now: () => number;
@@ -163,9 +163,9 @@ At most one write per this many ms. The latest state is always flushed.
 const WRITE_INTERVAL_MS = 5000;
 
 /**
- * Write `content` to `filePath` through a temp file and a rename, so a waiter
- * reading the holder file never sees half of it.
- */
+Write `content` to `filePath` through a temp file and a rename, so a waiter
+reading the holder file never sees half of it.
+*/
 export function writeAtomically(filePath: string, content: string): void {
   // The run summary goes in `reports/`, which stryker's own reporter only
   // creates at the end of the run (#176).
@@ -260,9 +260,9 @@ function targetFrom(io: ProgressIo, options: unknown): Target | undefined {
 }
 
 /**
- * The reporter itself, with its outside world injected. Stryker constructs
- * `GuardrailsProgressReporter`, which is this with the real one.
- */
+The reporter itself, with its outside world injected. Stryker constructs
+`GuardrailsProgressReporter`, which is this with the real one.
+*/
 export class ProgressReporter {
   readonly #io: ProgressIo;
   readonly #target: Target | undefined;
@@ -274,9 +274,9 @@ export class ProgressReporter {
   #done = false;
 
   /**
-   * `options` is stryker's resolved options, read only for the timeout
-   * settings the run summary records (#236).
-   */
+  `options` is stryker's resolved options, read only for the timeout
+  settings the run summary records (#236).
+  */
   constructor(io: ProgressIo, options?: unknown) {
     this.#io = io;
     const target = targetFrom(io, options);
@@ -310,9 +310,9 @@ export class ProgressReporter {
   }
 
   /**
-   * One event: the meters are fed, then the holder changes, both at the
-   * same moment.
-   */
+  One event: the meters are fed, then the holder changes, both at the
+  same moment.
+  */
   #record(
     feed: (meter: Meter, now: number) => void,
     change: (holder: Holder, now: number) => void,
@@ -354,11 +354,11 @@ export class ProgressReporter {
   }
 
   /**
-   * The run summary the gate reads after the run (#176): when the lock was
-   * taken, the dry run ended and mutation ended, and the plan's counts.
-   * Written at the plan and at the report, never throttled: two writes a run.
-   * The report's also says what the timeouts cost (#236).
-   */
+  The run summary the gate reads after the run (#176): when the lock was
+  taken, the dry run ended and mutation ended, and the plan's counts.
+  Written at the plan and at the report, never throttled: two writes a run.
+  The report's also says what the timeouts cost (#236).
+  */
   #writeSummary(reportReadyAt?: number): void {
     const target = this.#target;
     if (target?.summaryFile === undefined) {
@@ -384,9 +384,9 @@ export class ProgressReporter {
   }
 
   /**
-   * The dry run's net time and overhead, which every mutant's timeout adds,
-   * and how many tests it ran (#200).
-   */
+  The dry run's net time and overhead, which every mutant's timeout adds,
+  and how many tests it ran (#200).
+  */
   onDryRunCompleted(event: unknown): void {
     this.#measure((meter) => {
       meter.dryRunCompleted(event);
@@ -435,10 +435,10 @@ export class ProgressReporter {
 }
 
 /**
- * The class stryker constructs, injecting its resolved options (the token
- * `commonTokens.options` names, written out so nothing from stryker is
- * imported).
- */
+The class stryker constructs, injecting its resolved options (the token
+`commonTokens.options` names, written out so nothing from stryker is
+imported).
+*/
 export class GuardrailsProgressReporter extends ProgressReporter {
   static readonly inject = ['options'] as const;
 

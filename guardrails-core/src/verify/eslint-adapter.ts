@@ -1,10 +1,10 @@
 /**
- * ESLint adapter: maps `eslint --format json` output into `Violation[]`.
- *
- * A message is `fixable` (belongs to the silent PostToolUse autofix class)
- * when ESLint attached a `fix` to it. Parse errors (null ruleId) map to a
- * stable synthetic rule id so they still tally deterministically.
- */
+ESLint adapter: maps `eslint --format json` output into `Violation[]`.
+
+A message is `fixable` (belongs to the silent PostToolUse autofix class)
+when ESLint attached a `fix` to it. Parse errors (null ruleId) map to a
+stable synthetic rule id so they still tally deterministically.
+*/
 
 import path from 'node:path';
 

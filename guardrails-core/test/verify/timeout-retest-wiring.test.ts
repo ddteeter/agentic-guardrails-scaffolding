@@ -1,13 +1,13 @@
 /**
- * #202 through `runVerify`: a timed-out mutant no test is named as killing is
- * re-tested once, alone, in a second stryker run, and the gate scores what
- * that run found. The selection and merge rules are tested in
- * `timeout-retest.test.ts`; this pins the wiring — the second run's
- * arguments, the cache it reads, and the verdict that comes out.
- *
- * Stryker is faked: each call "writes" the next report in `reports` to the
- * report path and the incremental cache, the way stryker writes both.
- */
+#202 through `runVerify`: a timed-out mutant no test is named as killing is
+re-tested once, alone, in a second stryker run, and the gate scores what
+that run found. The selection and merge rules are tested in
+`timeout-retest.test.ts`; this pins the wiring — the second run's
+arguments, the cache it reads, and the verdict that comes out.
+
+Stryker is faked: each call "writes" the next report in `reports` to the
+report path and the incremental cache, the way stryker writes both.
+*/
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -157,9 +157,9 @@ function strykerResult(call: StrykerCall): ExecResult {
 }
 
 /**
- * A second changed file whose kills a warm cache holds (#379): five of them,
- * so the cache supplies most of a warm run's verdicts and the limit applies.
- */
+A second changed file whose kills a warm cache holds (#379): five of them,
+so the cache supplies most of a warm run's verdicts and the limit applies.
+*/
 const WARM_FILE = 'src/warm.ts';
 
 const WARM_FILE_ENTRY = {
@@ -171,9 +171,9 @@ const WARM_FILE_ENTRY = {
 };
 
 /**
- * A report or cache's text with the warm file's kills added, or the text as
- * it was when it is not a report.
- */
+A report or cache's text with the warm file's kills added, or the text as
+it was when it is not a report.
+*/
 function withWarm(text: string): string {
   const { parsed } = parseJsonText(text);
   if (!isRecord(parsed) || !isRecord(parsed.files)) {
@@ -186,9 +186,9 @@ function withWarm(text: string): string {
 }
 
 /**
- * What every command but stryker and the lock answers: git's changed files,
- * the warm file among them for a warm run.
- */
+What every command but stryker and the lock answers: git's changed files,
+the warm file among them for a warm run.
+*/
 function gitResult(args: readonly string[], isWarm: boolean): ExecResult {
   const changed = isWarm ? `src/foo.ts\n${WARM_FILE}\n` : 'src/foo.ts\n';
   return {
@@ -205,9 +205,9 @@ function gate(
     retestAll?: boolean;
     cache?: string;
     /**
-     * Seed a cache that supplies most of the run's verdicts, and add its
-     * kills to every report, so the run is warm and the limit applies (#379).
-     */
+    Seed a cache that supplies most of the run's verdicts, and add its
+    kills to every report, so the run is warm and the limit applies (#379).
+    */
     warm?: boolean;
     /**
     The rung, when not push; `lockPath` makes it stop.
@@ -396,9 +396,9 @@ function gate(
   };
 }
 
-function mutantsAt(cacheText: string | undefined): unknown[] {
+function mutantsAt(cacheText = ''): unknown[] {
   return (
-    parseIncrementalCache(cacheText ?? '')
+    parseIncrementalCache(cacheText)
       ?.files.get('src/foo.ts')
       ?.mutants.map((each) => [each.status, each.raw.id]) ?? []
   );
@@ -1303,10 +1303,10 @@ const GATE_CONFIG: GateConfig = {
 };
 
 /**
- * `mutationTimeoutRetestLimit` reaches the re-test through both gates: a
- * limit of 0 leaves the fixture's timeout un-re-tested, one stryker run; the
- * default re-tests it, two. The CLI's half is in `cli-core.test.ts`.
- */
+`mutationTimeoutRetestLimit` reaches the re-test through both gates: a
+limit of 0 leaves the fixture's timeout un-re-tested, one stryker run; the
+default re-tests it, two. The CLI's half is in `cli-core.test.ts`.
+*/
 describe.each<[string, number | undefined, number]>([
   ['re-tested by default', undefined, 2],
   ['not re-tested at a limit of 0', 0, 1],
@@ -1379,10 +1379,10 @@ const ONLY_STRYKER = {
 } as const;
 
 /**
- * A timeout past the limit is a finding at every rung, but it blocks only
- * where the rung measures it again (#254): push and ci. At commit and stop it
- * asks for a measurement those rungs do not take, so it is advisory there.
- */
+A timeout past the limit is a finding at every rung, but it blocks only
+where the rung measures it again (#254): push and ci. At commit and stop it
+asks for a measurement those rungs do not take, so it is advisory there.
+*/
 describe('a timeout past the limit, by rung (#254)', () => {
   let root: string;
 

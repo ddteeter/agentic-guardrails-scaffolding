@@ -46,7 +46,7 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
-  unicorn.configs['flat/recommended'],
+  unicorn.configs.recommended,
   sonarjs.configs.recommended,
 
   // TypeScript parser options
@@ -89,6 +89,14 @@ export default tseslint.config(
             src: true,
             str: true,
           },
+          // unicorn 80 added `repo` -> `repository` to the default
+          // replacements. "repo" is this codebase's domain term (repoRoot,
+          // RepoFacts, repo-relative paths) in ~230 places, including exported
+          // names and file names, and it is as unambiguous here as `env` or
+          // `params`. Disabled as a replacement rather than allow-listed:
+          // `allowList` matches each camelCase word case-sensitively, so it
+          // would need `repo` and `Repo` both.
+          replacements: { repo: false },
         },
       ],
 

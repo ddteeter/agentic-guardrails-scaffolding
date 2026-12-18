@@ -1,8 +1,8 @@
 /**
- * `planRunRanges` against a real repository: a one-line change to a 300-line
- * file mutates only the lines around it (#155's done-criterion), whatever the
- * user's git config does to diff output.
- */
+`planRunRanges` against a real repository: a one-line change to a 300-line
+file mutates only the lines around it (#155's done-criterion), whatever the
+user's git config does to diff output.
+*/
 import {
   mkdirSync,
   mkdtempSync,
@@ -30,9 +30,9 @@ import {
 let root: string;
 
 /**
- * Inherited GIT_* variables are stripped: under a git hook they point at the
- * REAL repository, and this test's git calls would read (or write) it.
- */
+Inherited GIT_* variables are stripped: under a git hook they point at the
+REAL repository, and this test's git calls would read (or write) it.
+*/
 function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
@@ -119,9 +119,9 @@ describe('planRunRanges over a real repository', () => {
 });
 
 /**
- * `lib.ts`: 300 constants, a `widened` function at lines 100–110 and the
- * `callee` export at lines 200–202, which only `caller.ts` calls.
- */
+`lib.ts`: 300 constants, a `widened` function at lines 100–110 and the
+`callee` export at lines 200–202, which only `caller.ts` calls.
+*/
 function writeLibrary(): void {
   const lines = Array.from(
     { length: 300 },

@@ -1,18 +1,18 @@
 /**
- * `withoutInertStrings` decides which of a command's separators can start a
- * command: one inside a quoted string that is only DATA cannot. It is not a
- * shell parser, and its one hard rule is the direction it may be wrong in --
- * text that stays is a spurious gate run, text that goes could be a commit
- * nobody checked.
- *
- * So it does not look for the strings that are scripts; it looks for the
- * commands whose strings can only be data, and empties nothing anywhere else.
- * Its first version did the opposite, and seven shapes got past it: a script
- * piped to a shell, `-c` in the middle of a flag group, a script in two
- * adjacent quoted pieces, a script held in a variable, programs other than a
- * shell that run their argument, a shell with other quoting rules, and a
- * heredoc whose delimiter is not a word.
- */
+`withoutInertStrings` decides which of a command's separators can start a
+command: one inside a quoted string that is only DATA cannot. It is not a
+shell parser, and its one hard rule is the direction it may be wrong in --
+text that stays is a spurious gate run, text that goes could be a commit
+nobody checked.
+
+So it does not look for the strings that are scripts; it looks for the
+commands whose strings can only be data, and empties nothing anywhere else.
+Its first version did the opposite, and seven shapes got past it: a script
+piped to a shell, `-c` in the middle of a flag group, a script in two
+adjacent quoted pieces, a script held in a variable, programs other than a
+shell that run their argument, a shell with other quoting rules, and a
+heredoc whose delimiter is not a word.
+*/
 import { describe, expect, it } from 'vitest';
 
 import { withoutInertStrings } from '../src/shell-command.js';

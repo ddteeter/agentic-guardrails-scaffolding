@@ -1,12 +1,12 @@
 /**
- * The Swift rows of the diff auditor (GR-04).
- *
- * Every row is held to the same matrix: the escape is a finding where it is
- * code (or, for a directive, where it is in a comment), a finding inside a
- * string interpolation, whose contents are code, and NOT a finding in a
- * line comment, a nested block comment, a doc comment, a string, a
- * multi-line string, a raw string or a backtick identifier.
- */
+The Swift rows of the diff auditor (GR-04).
+
+Every row is held to the same matrix: the escape is a finding where it is
+code (or, for a directive, where it is in a comment), a finding inside a
+string interpolation, whose contents are code, and NOT a finding in a
+line comment, a nested block comment, a doc comment, a string, a
+multi-line string, a raw string or a backtick identifier.
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -40,9 +40,9 @@ function escaped(sample: string): string {
 }
 
 /**
- * A code-class row: the kind, a line of Swift that is the escape, and the
- * file it is audited in when the row is limited to some files.
- */
+A code-class row: the kind, a line of Swift that is the escape, and the
+file it is audited in when the row is limited to some files.
+*/
 type CodeRow = readonly [kind: string, sample: string, file?: string];
 
 const CODE_ROWS: readonly CodeRow[] = [

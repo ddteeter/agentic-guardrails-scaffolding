@@ -1,15 +1,15 @@
 /**
- * A Swift package's manifest, as `swift package dump-package` prints it
- * (GR-08), reduced to what the manifest-reading analyzers judge: the
- * package's dependencies with their requirements, and each target's type,
- * declared dependencies, plugin usages and Swift settings.
- *
- * `dump-package` evaluates `Package.swift` and resolves nothing, so reading
- * it needs the toolchain and no network. Its JSON spells Swift enums as
- * single-key objects whose value is the payload: `{ "exact": ["1.0.0"] }`,
- * `{ "product": ["Name", "package", null, null] }`,
- * `{ "treatAllWarnings": { "_0": "error" } }`.
- */
+A Swift package's manifest, as `swift package dump-package` prints it
+(GR-08), reduced to what the manifest-reading analyzers judge: the
+package's dependencies with their requirements, and each target's type,
+declared dependencies, plugin usages and Swift settings.
+
+`dump-package` evaluates `Package.swift` and resolves nothing, so reading
+it needs the toolchain and no network. Its JSON spells Swift enums as
+single-key objects whose value is the payload: `{ "exact": ["1.0.0"] }`,
+`{ "product": ["Name", "package", null, null] }`,
+`{ "treatAllWarnings": { "_0": "error" } }`.
+*/
 
 import path from 'node:path';
 
@@ -17,10 +17,10 @@ import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
 
 /**
- * How a remote dependency is required. `text` is the version, the range
- * (`1.0.0 ..< 2.0.0`), the branch or the revision; `unknown` is a
- * requirement this reader does not know, which nothing may treat as exact.
- */
+How a remote dependency is required. `text` is the version, the range
+(`1.0.0 ..< 2.0.0`), the branch or the revision; `unknown` is a
+requirement this reader does not know, which nothing may treat as exact.
+*/
 interface Requirement {
   kind: 'exact' | 'range' | 'branch' | 'revision' | 'unknown';
   text: string;
@@ -58,13 +58,13 @@ export interface ManifestTarget {
   */
   plugins: string[];
   /**
-   * Its Swift settings, each as `name` or `name(value, value)`:
-   * `swiftLanguageMode(6)`, `strictMemorySafety`,
-   * `treatWarning(DeprecatedDeclaration, warning)`,
-   * `unsafeFlags(-suppress-warnings)`. And the `unsafeFlags` of its C, C++
-   * and linker settings, each under its tool's name:
-   * `linker.unsafeFlags(-Xlinker -undefined)`.
-   */
+  Its Swift settings, each as `name` or `name(value, value)`:
+  `swiftLanguageMode(6)`, `strictMemorySafety`,
+  `treatWarning(DeprecatedDeclaration, warning)`,
+  `unsafeFlags(-suppress-warnings)`. And the `unsafeFlags` of its C, C++
+  and linker settings, each under its tool's name:
+  `linker.unsafeFlags(-Xlinker -undefined)`.
+  */
   settings: string[];
   /**
   Its directory relative to the package, when the manifest sets one.
@@ -73,9 +73,9 @@ export interface ManifestTarget {
 }
 
 /**
- * Where a target's sources are, relative to its package: where the
- * manifest says, else SwiftPM's default for its type.
- */
+Where a target's sources are, relative to its package: where the
+manifest says, else SwiftPM's default for its type.
+*/
 export function sourcesOf(target: ManifestTarget): string {
   return (
     target.path ??
@@ -98,10 +98,10 @@ export interface PackageManifest {
   */
   toolsMajor: number | undefined;
   /**
-   * The language modes the package declares for all its targets
-   * (`swiftLanguageModes: [.v5]`), each by its major version, `NaN` for one
-   * that cannot be read. Absent when the manifest declares none.
-   */
+  The language modes the package declares for all its targets
+  (`swiftLanguageModes: [.v5]`), each by its major version, `NaN` for one
+  that cannot be read. Absent when the manifest declares none.
+  */
   languageModes?: number[];
   remote: RemoteDependency[];
   local: LocalDependency[];
@@ -110,9 +110,9 @@ export interface PackageManifest {
 }
 
 /**
- * The payload of a Swift enum case spelt as a single-key object: the list
- * under `name`, and an empty list when `value` is not that case.
- */
+The payload of a Swift enum case spelt as a single-key object: the list
+under `name`, and an empty list when `value` is not that case.
+*/
 function payloadOf(value: unknown, name: string): unknown[] {
   const payload = isRecord(value) ? value[name] : undefined;
   return Array.isArray(payload) ? payload : [];
@@ -149,12 +149,12 @@ function urlOf(location: unknown): string {
 }
 
 /**
- * A dependency fetched from somewhere else: from source control, or from a
- * package registry (`.package(id: "scope.name", …)`), which `dump-package`
- * writes as the same shape under `registry`, with no location. Left out,
- * a registry dependency was required by no rule: any range, and on no
- * allowlist.
- */
+A dependency fetched from somewhere else: from source control, or from a
+package registry (`.package(id: "scope.name", …)`), which `dump-package`
+writes as the same shape under `registry`, with no location. Left out,
+a registry dependency was required by no rule: any range, and on no
+allowlist.
+*/
 function remoteOf(dependency: unknown): RemoteDependency | undefined {
   const [entry] = [
     ...payloadOf(dependency, 'sourceControl'),
@@ -194,10 +194,10 @@ function dependencyNameOf(dependency: unknown): string | undefined {
 }
 
 /**
- * A setting's kind as `name` or `name(value, value)`. A value that is a list
- * (`unsafeFlags`) is its strings joined by spaces; a value that is neither
- * a string nor a list of them is left out.
- */
+A setting's kind as `name` or `name(value, value)`. A value that is a list
+(`unsafeFlags`) is its strings joined by spaces; a value that is neither
+a string nor a list of them is left out.
+*/
 function kindOf(kind: unknown): { name: string; text: string } | undefined {
   const [first] = Object.entries(isRecord(kind) ? kind : {});
   if (first === undefined) {
@@ -208,7 +208,7 @@ function kindOf(kind: unknown): { name: string; text: string } | undefined {
     (value: unknown) => {
       const words: unknown[] = Array.isArray(value) ? value : [value];
       const text = words.filter((word) => typeof word === 'string').join(' ');
-      return text === '' ? [] : [text];
+      return text === '' ? [] : text;
     },
   );
   return {
@@ -218,12 +218,12 @@ function kindOf(kind: unknown): { name: string; text: string } | undefined {
 }
 
 /**
- * One setting of a target. Swift's own is its kind as it stands. Of another
- * tool's (`c`, `cxx`, `linker`: `dump-package`'s names) only `unsafeFlags`
- * is kept, under the tool's name (`linker.unsafeFlags(-Xlinker …)`): flags
- * handed to the linker or the C compiler are read by no gate either, and
- * the rest of those tools' settings are not Swift's to judge.
- */
+One setting of a target. Swift's own is its kind as it stands. Of another
+tool's (`c`, `cxx`, `linker`: `dump-package`'s names) only `unsafeFlags`
+is kept, under the tool's name (`linker.unsafeFlags(-Xlinker …)`): flags
+handed to the linker or the C compiler are read by no gate either, and
+the rest of those tools' settings are not Swift's to judge.
+*/
 function settingOf(setting: unknown): string | undefined {
   // `kindOf` reads a kind that is no record as none.
   if (!isRecord(setting)) {
@@ -295,17 +295,18 @@ function toolsMajorOf(toolsVersion: unknown): number | undefined {
 }
 
 /**
- * The package's own language modes, which `dump-package` writes as
- * `swiftLanguageVersions`, a list of strings (`["5"]`, `["4.2", "6"]`), and
- * as `null` when the manifest declares none.
- */
+The package's own language modes, which `dump-package` writes as
+`swiftLanguageVersions`, a list of strings (`["5"]`, `["4.2", "6"]`), and
+as `null` when the manifest declares none.
+*/
 function languageModesOf(versions: unknown): number[] | undefined {
-  if (!Array.isArray(versions) || versions.length === 0) {
-    return undefined;
-  }
-  return versions.map((version: unknown) =>
-    typeof version === 'string' ? Number(version.split('.', 1).join('')) : NaN,
-  );
+  return !Array.isArray(versions) || versions.length === 0
+    ? undefined
+    : versions.map((version: unknown) =>
+        typeof version === 'string'
+          ? Number(version.split('.', 1).join(''))
+          : NaN,
+      );
 }
 
 /**

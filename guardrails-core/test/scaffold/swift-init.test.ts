@@ -1,8 +1,8 @@
 /**
- * What `guardrails init` does for a repository that holds Swift (GR-11):
- * the SwiftLint seed under each Swift root, the `stacks` block of a freshly
- * seeded config, and the note the plan carries.
- */
+What `guardrails init` does for a repository that holds Swift (GR-11):
+the SwiftLint seed under each Swift root, the `stacks` block of a freshly
+seeded config, and the note the plan carries.
+*/
 
 import { describe, expect, it } from 'vitest';
 

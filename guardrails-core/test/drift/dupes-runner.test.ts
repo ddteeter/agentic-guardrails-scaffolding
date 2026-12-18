@@ -1,33 +1,33 @@
 /**
- * Drift guard for the clone DETECTOR, not for its rule id.
- *
- * `registry.test.ts` proves `fallow/code-duplication` still exists upstream and
- * is still a free rule. This one proves what an id check cannot: that fallow,
- * driven by the config `guardrails init` actually seeds, still FINDS a
- * cross-file clone and still reports it in the JSON shape the adapter reads.
- *
- * That is the third failure mode CLAUDE.md names — an analyzer that still runs,
- * still exits 0, and still reports, wrongly. Every other test of this analyzer
- * feeds the adapter a hand-written report, so a fallow upgrade that changed its
- * tokenizer, renamed `clone_groups`, or quietly stopped matching across files
- * would leave the whole suite green and the gate blind. It is not hypothetical
- * for this class of tool: issue #40 documents jscpd 5 silently turning
- * `--mode strict` into a no-op on TypeScript by swapping its lexer.
- *
- * The fixture is the SEEDED config, deliberately. Pinning the detector against
- * `FALLOW_SEED` means an upgrade that makes those exact values stop finding an
- * obvious clone — a raised default `minTokens`, a renamed `semantic` mode —
- * fails here rather than in an adopter's repo.
- *
- * Written to a temp directory at run time rather than checked in, like the
- * stryker guards: a clone fixture inside this repository would be found by the
- * repo's own `fallow dupes` run, and by knip, eslint and tsc besides.
- *
- * Both halves of the scoping assertion matter. The positive case proves the
- * detector works; the negative case proves the diff filter is what suppressed
- * the finding — and it is checked against the SAME stdout, so a fallow that
- * found nothing at all cannot satisfy it vacuously.
- */
+Drift guard for the clone DETECTOR, not for its rule id.
+
+`registry.test.ts` proves `fallow/code-duplication` still exists upstream and
+is still a free rule. This one proves what an id check cannot: that fallow,
+driven by the config `guardrails init` actually seeds, still FINDS a
+cross-file clone and still reports it in the JSON shape the adapter reads.
+
+That is the third failure mode CLAUDE.md names — an analyzer that still runs,
+still exits 0, and still reports, wrongly. Every other test of this analyzer
+feeds the adapter a hand-written report, so a fallow upgrade that changed its
+tokenizer, renamed `clone_groups`, or quietly stopped matching across files
+would leave the whole suite green and the gate blind. It is not hypothetical
+for this class of tool: issue #40 documents jscpd 5 silently turning
+`--mode strict` into a no-op on TypeScript by swapping its lexer.
+
+The fixture is the SEEDED config, deliberately. Pinning the detector against
+`FALLOW_SEED` means an upgrade that makes those exact values stop finding an
+obvious clone — a raised default `minTokens`, a renamed `semantic` mode —
+fails here rather than in an adopter's repo.
+
+Written to a temp directory at run time rather than checked in, like the
+stryker guards: a clone fixture inside this repository would be found by the
+repo's own `fallow dupes` run, and by knip, eslint and tsc besides.
+
+Both halves of the scoping assertion matter. The positive case proves the
+detector works; the negative case proves the diff filter is what suppressed
+the finding — and it is checked against the SAME stdout, so a fallow that
+found nothing at all cannot satisfy it vacuously.
+*/
 
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -46,13 +46,13 @@ const repoRoot = path.resolve(here, '../../..');
 const fallowBin = path.join(repoRoot, 'node_modules', '.bin', 'fallow');
 
 /**
- * The clone, in two files, with the parameter renamed between them. Renaming is
- * the point: it is what an agent does when it copies a helper into a second
- * module, and it is exactly what `sonarjs/no-identical-functions` would miss
- * even if ESLint could see across files. Comfortably over the seed's
- * `minTokens: 50` and `minLines: 5`, so the guard fails on a real regression
- * rather than on a threshold it sits next to.
- */
+The clone, in two files, with the parameter renamed between them. Renaming is
+the point: it is what an agent does when it copies a helper into a second
+module, and it is exactly what `sonarjs/no-identical-functions` would miss
+even if ESLint could see across files. Comfortably over the seed's
+`minTokens: 50` and `minLines: 5`, so the guard fails on a real regression
+rather than on a threshold it sits next to.
+*/
 function guardSource(parameter: string): string {
   return `export function requireUserId(${parameter}: {
   userId?: string;

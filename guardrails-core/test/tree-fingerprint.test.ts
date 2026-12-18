@@ -17,26 +17,26 @@ import { packageVersion } from '../src/package-root.js';
 import { treeFingerprint, workingTreeId } from '../src/tree-fingerprint.js';
 
 /**
- * A trap for any git call that INHERITS this worker's environment.
- *
- * `treeFingerprint` runs `git add -A`, and a stryker mutant that drops the
- * call's options object leaves git with no `cwd` and no `env`: it then runs
- * from the stryker sandbox, which sits INSIDE this repository, discovers the
- * real `.git`, and stages the whole working tree into the real index. That
- * happened while this module was being written. With `GIT_DIR` pointing
- * nowhere, such a call fails instead, which also kills the mutant. Every
- * legitimate call strips `GIT_*` (the code under test and `git()` below both
- * do), so the trap never reaches them.
- */
+A trap for any git call that INHERITS this worker's environment.
+
+`treeFingerprint` runs `git add -A`, and a stryker mutant that drops the
+call's options object leaves git with no `cwd` and no `env`: it then runs
+from the stryker sandbox, which sits INSIDE this repository, discovers the
+real `.git`, and stages the whole working tree into the real index. That
+happened while this module was being written. With `GIT_DIR` pointing
+nowhere, such a call fails instead, which also kills the mutant. Every
+legitimate call strips `GIT_*` (the code under test and `git()` below both
+do), so the trap never reaches them.
+*/
 process.env.GIT_DIR = path.join(tmpdir(), 'guardrails-no-such-git-dir');
 
 let root: string;
 
 /**
- * The environment every git call in these tests runs under. Inherited GIT_*
- * variables are stripped: under a git hook (this suite runs at pre-push) they
- * point at the REAL repository, and a test's `git add` would land there.
- */
+The environment every git call in these tests runs under. Inherited GIT_*
+variables are stripped: under a git hook (this suite runs at pre-push) they
+point at the REAL repository, and a test's `git add` would land there.
+*/
 function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
@@ -146,10 +146,10 @@ interface Call {
 }
 
 /**
- * An Exec that answers each git subcommand from `answers` (by its first
- * argument) and records every call. `onCall` runs before the answer, for the
- * cases that need to observe the filesystem mid-flight.
- */
+An Exec that answers each git subcommand from `answers` (by its first
+argument) and records every call. `onCall` runs before the answer, for the
+cases that need to observe the filesystem mid-flight.
+*/
 function scripted(
   answers: Partial<Record<string, ExecResult>>,
   calls: Call[],
@@ -180,9 +180,9 @@ const HEALTHY: Partial<Record<string, ExecResult>> = {
 };
 
 /**
- * A branch cut from a commit local `main` had not reached yet, as a worktree
- * cut from `origin/main` is: `main` at X, the branch forked at Y, one ahead.
- */
+A branch cut from a commit local `main` had not reached yet, as a worktree
+cut from `origin/main` is: `main` at X, the branch forked at Y, one ahead.
+*/
 async function branchAheadOfLaggingMain(): Promise<{ fork: string }> {
   const lagging = await git('rev-parse', 'HEAD');
   writeFileSync(path.join(root, 'y.ts'), 'export const y = 1;\n');

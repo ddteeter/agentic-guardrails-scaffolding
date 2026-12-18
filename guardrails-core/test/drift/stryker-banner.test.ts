@@ -1,19 +1,19 @@
 /**
- * Drift guard for the one piece of stryker OUTPUT TEXT guardrails parses.
- *
- * `isZeroMutantRun` reads stryker's instrumenter banner to decide that
- * a change set had nothing to mutate — the reading that keeps a commit touching
- * only interfaces or a barrel of re-exports from being blocked as a crashed
- * analyzer. The banner is upstream-owned prose, so a stryker upgrade can change
- * it silently, and the failure mode is invisible: the excuse stops applying,
- * every zero-mutant change set starts failing the commit gate again, and
- * nothing says why.
- *
- * The rest of the registry probes id EXISTENCE against schemas and configs.
- * This one cannot: there is no schema for a log line. So it runs real stryker
- * over a real zero-mutant file and asserts guardrails still reads a zero out of
- * what comes back.
- */
+Drift guard for the one piece of stryker OUTPUT TEXT guardrails parses.
+
+`isZeroMutantRun` reads stryker's instrumenter banner to decide that
+a change set had nothing to mutate — the reading that keeps a commit touching
+only interfaces or a barrel of re-exports from being blocked as a crashed
+analyzer. The banner is upstream-owned prose, so a stryker upgrade can change
+it silently, and the failure mode is invisible: the excuse stops applying,
+every zero-mutant change set starts failing the commit gate again, and
+nothing says why.
+
+The rest of the registry probes id EXISTENCE against schemas and configs.
+This one cannot: there is no schema for a log line. So it runs real stryker
+over a real zero-mutant file and asserts guardrails still reads a zero out of
+what comes back.
+*/
 
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,11 +33,11 @@ const repoRoot = path.resolve(here, '../../..');
 const strykerBin = path.join(repoRoot, 'node_modules', '.bin', 'stryker');
 
 /**
- * The `command` runner is deliberate. The framework runners are what THROW on a
- * zero-mutant run, and that throw is the symptom; the banner is the signal, and
- * it prints either way. Probing it through the runner that does not throw keeps
- * this test about the text guardrails parses, and keeps it fast.
- */
+The `command` runner is deliberate. The framework runners are what THROW on a
+zero-mutant run, and that throw is the symptom; the banner is the signal, and
+it prints either way. Probing it through the runner that does not throw keeps
+this test about the text guardrails parses, and keeps it fast.
+*/
 async function strykerOutputForZeroMutants(): Promise<string> {
   const directory = await mkdtemp(
     path.join(tmpdir(), 'guardrails-stryker-banner-'),

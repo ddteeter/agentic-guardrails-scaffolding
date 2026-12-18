@@ -1,15 +1,15 @@
 /**
- * The gate decision engine (§2.1) — pure logic shared by the Claude Code
- * stop-gate and the Copilot commit-gate. Given the current violations, the
- * loaded session tally, and cross-session recurrence, it decides whether to
- * let the turn end (clean), divert the fix to a restricted fixer subagent
- * (delegate), or stop hiding and hand the main agent an aggregate plus the
- * manifest path to resolve itself (escalate) — and computes the next persisted
- * state.
- *
- * Keeping this a pure function means the whole control loop is unit-testable
- * without a filesystem, a git repo, or a running agent.
- */
+The gate decision engine (§2.1) — pure logic shared by the Claude Code
+stop-gate and the Copilot commit-gate. Given the current violations, the
+loaded session tally, and cross-session recurrence, it decides whether to
+let the turn end (clean), divert the fix to a restricted fixer subagent
+(delegate), or stop hiding and hand the main agent an aggregate plus the
+manifest path to resolve itself (escalate) — and computes the next persisted
+state.
+
+Keeping this a pure function means the whole control loop is unit-testable
+without a filesystem, a git repo, or a running agent.
+*/
 
 import { fixerCheckNote } from './fixer-check-line.js';
 import {
@@ -45,16 +45,16 @@ export interface GateConfig {
   fastFixer: string;
   thoroughFixer: string;
   /**
-   * The agent a structural finding is handed to, or `undefined` where this
-   * host is not offered one (Copilot): see `toGateConfig`.
-   */
+  The agent a structural finding is handed to, or `undefined` where this
+  host is not offered one (Copilot): see `toGateConfig`.
+  */
   structuralFixer?: string;
   /**
-   * Classifies a violation as "loose" — a class where a green fix can be far
-   * from a good one (architecture, mutants, logic-revealing type errors,
-   * maybe-live dead code). Loose classes route above the bottom tier from
-   * attempt 1. Safety mechanism, not an optimization (§2.3).
-   */
+  Classifies a violation as "loose" — a class where a green fix can be far
+  from a good one (architecture, mutants, logic-revealing type errors,
+  maybe-live dead code). Loose classes route above the bottom tier from
+  attempt 1. Safety mechanism, not an optimization (§2.3).
+  */
   isLoose?: (violation: Violation) => boolean;
 }
 
@@ -64,64 +64,64 @@ export interface GateInput {
   recurrence: RecurrenceCounts;
   manifestPath: string;
   /**
-   * The manifest's absolute path, which the refactorer's check line names
-   * (decision 11): it may run from the parent checkout while the manifest
-   * lives in a nested worktree. Absent, every line names `manifestPath`.
-   */
+  The manifest's absolute path, which the refactorer's check line names
+  (decision 11): it may run from the parent checkout while the manifest
+  lives in a nested worktree. Absent, every line names `manifestPath`.
+  */
   manifestFile?: string | undefined;
   config: GateConfig;
   /** True when the host is retrying because this Stop hook already blocked the
-   * turn. Retry cycles spend attempts but are not separate recurring mistakes. */
+  turn. Retry cycles spend attempts but are not separate recurring mistakes. */
   isRetry?: boolean | undefined;
   /**
-   * A live claim ANOTHER manifest holds on files this one also names (#76), or
-   * absent when there is none.
-   *
-   * Resolved by the caller, which owns the state directory, and passed in so
-   * this stays a pure function. The distinction it carries is one no digest
-   * can: `lastViolationDigest` answers "is a fixer already running on THIS
-   * manifest", and the two rungs write different manifests, so the cross-rung
-   * collision — a commit-rung fixer and a Stop-rung fixer in one file — is
-   * invisible to it. See `FixerLease`.
-   */
+  A live claim ANOTHER manifest holds on files this one also names (#76), or
+  absent when there is none.
+  
+  Resolved by the caller, which owns the state directory, and passed in so
+  this stays a pure function. The distinction it carries is one no digest
+  can: `lastViolationDigest` answers "is a fixer already running on THIS
+  manifest", and the two rungs write different manifests, so the cross-rung
+  collision — a commit-rung fixer and a Stop-rung fixer in one file — is
+  invisible to it. See `FixerLease`.
+  */
   leaseOverlap?: LeaseOverlap | undefined;
   /**
-   * The structural loop this manifest is in (#287), loaded by the caller:
-   * whether its structural findings are with the refactorer or already
-   * handed back. Absent when none is open.
-   */
+  The structural loop this manifest is in (#287), loaded by the caller:
+  whether its structural findings are with the refactorer or already
+  handed back. Absent when none is open.
+  */
   structuralLoop?: StructuralLoop | undefined;
   /**
-   * Whether a fixer has made a tool call since the last block (#348), or
-   * `undefined` where the host cannot say. Set only when Claude Code sent a
-   * `background_tasks` list: see `isFixerSeenSinceBlock` in `gate.ts`.
-   *
-   * `false` on a retry means the pointer was never acted on, so the block
-   * re-issues it rather than charging an attempt no fixer spent.
-   */
+  Whether a fixer has made a tool call since the last block (#348), or
+  `undefined` where the host cannot say. Set only when Claude Code sent a
+  `background_tasks` list: see `isFixerSeenSinceBlock` in `gate.ts`.
+  
+  `false` on a retry means the pointer was never acted on, so the block
+  re-issues it rather than charging an attempt no fixer spent.
+  */
   isFixerSeen?: boolean | undefined;
 }
 
 /**
- * What a gate firing did. `wait` is the Stop rung standing down for a fixer
- * of the session still in flight, or saying once that the fixer a commit
- * waited on has finished (decision 29): nothing was verified either way.
- * `defer` blocks and tells the agent to wait for another rung's fixer in the
- * same files (#76), naming none to spawn, so it charges no attempt (#348).
- */
+What a gate firing did. `wait` is the Stop rung standing down for a fixer
+of the session still in flight, or saying once that the fixer a commit
+waited on has finished (decision 29): nothing was verified either way.
+`defer` blocks and tells the agent to wait for another rung's fixer in the
+same files (#76), naming none to spawn, so it charges no attempt (#348).
+*/
 export type GateOutcome =
   'clean' | 'defer' | 'delegate' | 'escalate' | 'release' | 'wait';
 
 /**
- * The facts one gate decision produces that are worth keeping, as one row of
- * the decision log (#83).
- *
- * Returned rather than written: `decideGate` is shared by the Claude Code
- * stop-gate and the Copilot commit-gate and must stay a pure function over its
- * input, so the CALLER — which already owns the state directory — appends the
- * row. `at`, `rung` and `session` are the caller's to add; see
- * `DecisionRecord`.
- */
+The facts one gate decision produces that are worth keeping, as one row of
+the decision log (#83).
+
+Returned rather than written: `decideGate` is shared by the Claude Code
+stop-gate and the Copilot commit-gate and must stay a pure function over its
+input, so the CALLER — which already owns the state directory — appends the
+row. `at`, `rung` and `session` are the caller's to add; see
+`DecisionRecord`.
+*/
 export interface GateLogEntry {
   outcome: GateOutcome;
   /**
@@ -129,10 +129,10 @@ export interface GateLogEntry {
   */
   fixer?: string | undefined;
   /**
-   * The attempt this firing charged. Zero on a clean turn and on a defer,
-   * which charge none; the session's standing count on a release, which is
-   * past the ladder, and on a re-issue (#348), which charges none.
-   */
+  The attempt this firing charged. Zero on a clean turn and on a defer,
+  which charge none; the session's standing count on a release, which is
+  past the ladder, and on a re-issue (#348), which charges none.
+  */
   attempt: number;
   violations: number;
   /**
@@ -140,15 +140,15 @@ export interface GateLogEntry {
   */
   rules: Record<string, number>;
   /**
-   * The previous attempt's delta (#81) — how many findings it added that its
-   * own manifest did not contain, and how many it removed. Both zero where
-   * there is nothing to compare against: a first block, a clean turn, a
-   * release, or a session written before the identities were persisted.
-   *
-   * Logged for EVERY firing, not only the net-damage one the budget forgives:
-   * an attempt that resolved two and introduced one never reaches the
-   * regression path, and is exactly the tier-accuracy signal the report wants.
-   */
+  The previous attempt's delta (#81) — how many findings it added that its
+  own manifest did not contain, and how many it removed. Both zero where
+  there is nothing to compare against: a first block, a clean turn, a
+  release, or a session written before the identities were persisted.
+  
+  Logged for EVERY firing, not only the net-damage one the budget forgives:
+  an attempt that resolved two and introduced one never reaches the
+  regression path, and is exactly the tier-accuracy signal the report wants.
+  */
   introduced: number;
   resolved: number;
   /**
@@ -156,16 +156,16 @@ export interface GateLogEntry {
   */
   stalled: boolean;
   /**
-   * How many other findings this block held back for a later attempt, while
-   * its manifest carried a structural finding (#287). Present only on a block
-   * that held some back, so a row written before it existed reads the same.
-   */
+  How many other findings this block held back for a later attempt, while
+  its manifest carried a structural finding (#287). Present only on a block
+  that held some back, so a row written before it existed reads the same.
+  */
   waiting?: number;
   /**
-   * The block re-issued the spawn pointer, uncharged, because no fixer ran
-   * since the last one (#348). Present only on such a block, so a row
-   * written before it existed reads the same.
-   */
+  The block re-issued the spawn pointer, uncharged, because no fixer ran
+  since the last one (#348). Present only on such a block, so a row
+  written before it existed reads the same.
+  */
   reissued?: boolean;
 }
 
@@ -203,22 +203,22 @@ function tersePointer(
 }
 
 /**
- * The message for a retry whose manifest is IDENTICAL to the one the previous
- * block reported — reported from a live adoption (#39).
- *
- * The fixer subagent runs in the background, so the move `tersePointer` asks
- * for next ("then try to stop again") naturally re-fires the gate while the
- * fixer is still working. Repeating the spawn instruction verbatim there is an
- * instruction to spawn a SECOND fixer against the same manifest, and an agent
- * following it literally does exactly that — two fixers racing edits on the
- * same files.
- *
- * So this says the one thing the identical manifest actually proves: nothing
- * has changed yet. It still names the manifest and the fixer, because the other
- * reading is live too — the fixer may have finished having achieved nothing, in
- * which case the agent needs to know what to spawn once it has confirmed that.
- * What it deliberately does NOT do is repeat an unconditional order to spawn.
- */
+The message for a retry whose manifest is IDENTICAL to the one the previous
+block reported — reported from a live adoption (#39).
+
+The fixer subagent runs in the background, so the move `tersePointer` asks
+for next ("then try to stop again") naturally re-fires the gate while the
+fixer is still working. Repeating the spawn instruction verbatim there is an
+instruction to spawn a SECOND fixer against the same manifest, and an agent
+following it literally does exactly that — two fixers racing edits on the
+same files.
+
+So this says the one thing the identical manifest actually proves: nothing
+has changed yet. It still names the manifest and the fixer, because the other
+reading is live too — the fixer may have finished having achieved nothing, in
+which case the agent needs to know what to spawn once it has confirmed that.
+What it deliberately does NOT do is repeat an unconditional order to spawn.
+*/
 function unchangedPointer(
   count: number,
   manifestPath: string,
@@ -234,11 +234,11 @@ function unchangedPointer(
 }
 
 /**
- * The spawn pointer again, for a block where no fixer has run since the last
- * one (#348). It says so rather than "still running": the host listed no
- * fixer in flight and none was seen making a call, so there is nothing to
- * wait for.
- */
+The spawn pointer again, for a block where no fixer has run since the last
+one (#348). It says so rather than "still running": the host listed no
+fixer in flight and none was seen making a call, so there is nothing to
+wait for.
+*/
 function reissuedPointer(
   count: number,
   manifestPath: string,
@@ -251,40 +251,40 @@ function reissuedPointer(
 }
 
 /**
- * How many blocks one fix loop may leave uncharged (#348): a re-issue where
- * no fixer ran, or a deferral to another rung's fixer. Past it the block is
- * charged, so a session that never spawns, or a lease that never clears,
- * still walks the ladder to escalation.
- */
+How many blocks one fix loop may leave uncharged (#348): a re-issue where
+no fixer ran, or a deferral to another rung's fixer. Past it the block is
+charged, so a session that never spawns, or a lease that never clears,
+still walks the ladder to escalation.
+*/
 const MAX_UNCHARGED_BLOCKS = 2;
 
 /**
- * How many attempts one fix loop may forgive before a regression starts costing
- * budget like any other failure.
- *
- * One, and bounded on purpose. Forgiveness exists so a fixer cannot walk the
- * ladder to escalation on damage it caused itself; an unbounded version instead
- * hands a fixer that breaks something DIFFERENT on every retry an endless loop,
- * because `isStalled` only recognises a regression that repeats itself
- * verbatim. With a ceiling of one, a loop fires at most `maxAttempts + 2` times
- * whatever the fixer does.
- */
+How many attempts one fix loop may forgive before a regression starts costing
+budget like any other failure.
+
+One, and bounded on purpose. Forgiveness exists so a fixer cannot walk the
+ladder to escalation on damage it caused itself; an unbounded version instead
+hands a fixer that breaks something DIFFERENT on every retry an endless loop,
+because `isStalled` only recognises a regression that repeats itself
+verbatim. With a ceiling of one, a loop fires at most `maxAttempts + 2` times
+whatever the fixer does.
+*/
 const MAX_FORGIVEN_ATTEMPTS = 1;
 
 /**
- * The delegate message for a retry whose previous attempt introduced findings
- * its own manifest did not contain (#81).
- *
- * The main agent currently has to work this out by reading the fixer's report
- * against its own memory of the file. Saying it here costs two clauses, and it
- * is the difference between "this violation class is hard" and "the last fixer
- * broke something" — which are different problems with different next moves.
- *
- * It stays a POINTER: the new findings are still a fixer's work, and the
- * manifest still holds them. What changes is that the fixer is told the new
- * findings are the previous one's damage, so it undoes them rather than builds
- * on them.
- */
+The delegate message for a retry whose previous attempt introduced findings
+its own manifest did not contain (#81).
+
+The main agent currently has to work this out by reading the fixer's report
+against its own memory of the file. Saying it here costs two clauses, and it
+is the difference between "this violation class is hard" and "the last fixer
+broke something" — which are different problems with different next moves.
+
+It stays a POINTER: the new findings are still a fixer's work, and the
+manifest still holds them. What changes is that the fixer is told the new
+findings are the previous one's damage, so it undoes them rather than builds
+on them.
+*/
 function regressionPointer(
   violations: readonly Violation[],
   manifestPath: string,
@@ -308,12 +308,12 @@ function regressionPointer(
 }
 
 /**
- * How many contested files the wait note names before it stops enumerating.
- *
- * The same bound, for the same reason, as `MAX_NAMED_RULES`: this message
- * exists to tell an agent to wait, and a full file list on a wide manifest is
- * the enumeration the terse-pointer design spends a subagent to avoid.
- */
+How many contested files the wait note names before it stops enumerating.
+
+The same bound, for the same reason, as `MAX_NAMED_RULES`: this message
+exists to tell an agent to wait, and a full file list on a wide manifest is
+the enumeration the terse-pointer design spends a subagent to avoid.
+*/
 const MAX_NAMED_FILES = 4;
 
 function namedFiles(files: readonly string[]): string {
@@ -325,12 +325,12 @@ function namedFiles(files: readonly string[]): string {
 }
 
 /**
- * What a fix loop added outside its manifest under the add-only grant
- * (#287), for every blocking pointer of that manifest: the main agent owns
- * those files once the loop ends, and the refactorer's own report is not
- * checked. '' when it added nothing. The caller passes only the files that
- * still exist.
- */
+What a fix loop added outside its manifest under the add-only grant
+(#287), for every blocking pointer of that manifest: the main agent owns
+those files once the loop ends, and the refactorer's own report is not
+checked. '' when it added nothing. The caller passes only the files that
+still exist.
+*/
 export function loopAdditionsNote(added: {
   readonly created: readonly string[];
   readonly addedTo: readonly string[];
@@ -346,15 +346,15 @@ export function loopAdditionsNote(added: {
 }
 
 /**
- * The factual half of every "somebody else is in these files" message: who
- * holds them, which fixer is working them, and which files they are.
- *
- * Shared rather than written twice because both rungs say it — the Stop gate
- * through `leasedPointer` below, the commit gate through its own pointer in the
- * CLI — and the two must not drift into describing the same collision
- * differently. The INSTRUCTION differs by rung (try to stop again / commit
- * again / do not edit them yourself) and stays at each call site.
- */
+The factual half of every "somebody else is in these files" message: who
+holds them, which fixer is working them, and which files they are.
+
+Shared rather than written twice because both rungs say it — the Stop gate
+through `leasedPointer` below, the commit gate through its own pointer in the
+CLI — and the two must not drift into describing the same collision
+differently. The INSTRUCTION differs by rung (try to stop again / commit
+again / do not edit them yourself) and stays at each call site.
+*/
 export function leaseWaitNote(overlap: LeaseOverlap): string {
   return (
     `${overlap.files.length} of the file(s) named here are also in ` +
@@ -364,24 +364,24 @@ export function leaseWaitNote(overlap: LeaseOverlap): string {
 }
 
 /**
- * The delegate message for a block whose files a fixer from ANOTHER manifest
- * already holds (#76).
- *
- * The damage this replaces is recorded on the issue: two fixers, two manifests,
- * one file; one of them removed two imports as unused while the other's code
- * still used them. Neither was wrong about its own manifest — and that is the
- * point. The gate had told the agent to spawn the second one.
- *
- * So this says the one thing that is true across both manifests: somebody is
- * already in these files. It still blocks, still names the manifest, and still
- * forbids reading it; what it withholds is the unconditional order to spawn,
- * which is the sentence an agent follows literally.
- *
- * It also names WHY a concurrent edit is worse than a lost write for one class
- * in particular. Whether an import is used depends on code the other fixer is
- * writing, so a dead-code finding computed against a contested file is not a
- * finding — and that class is precisely what the observed collision destroyed.
- */
+The delegate message for a block whose files a fixer from ANOTHER manifest
+already holds (#76).
+
+The damage this replaces is recorded on the issue: two fixers, two manifests,
+one file; one of them removed two imports as unused while the other's code
+still used them. Neither was wrong about its own manifest — and that is the
+point. The gate had told the agent to spawn the second one.
+
+So this says the one thing that is true across both manifests: somebody is
+already in these files. It still blocks, still names the manifest, and still
+forbids reading it; what it withholds is the unconditional order to spawn,
+which is the sentence an agent follows literally.
+
+It also names WHY a concurrent edit is worse than a lost write for one class
+in particular. Whether an import is used depends on code the other fixer is
+writing, so a dead-code finding computed against a contested file is not a
+finding — and that class is precisely what the observed collision destroyed.
+*/
 function leasedPointer(
   violations: readonly Violation[],
   manifestPath: string,
@@ -410,7 +410,7 @@ interface DelegatePointerInput {
   */
   isStalled: boolean;
   /** Present only when the previous attempt was net damage — see
-   *  `regressionPointer`. */
+  `regressionPointer`. */
   regression: ViolationDelta | undefined;
   /**
   A fixer from another manifest already holds some of these files.
@@ -423,18 +423,18 @@ interface DelegatePointerInput {
 }
 
 /**
- * Which of the four delegate messages this block gets. Ordered by how much the
- * signal constrains the next move: another rung's fixer in these files means do
- * nothing and wait for IT, an unchanged manifest means do nothing and wait for
- * the one already spawned here, a regression means spawn the thorough tier and
- * tell it what it is looking at, and otherwise the loop proceeds normally.
- *
- * The overlap outranks the stall deliberately. `unchangedPointer` ends by
- * telling the agent to spawn a fresh fixer once the one it already spawned has
- * finished having changed nothing — correct advice about THIS manifest, and
- * wrong while another rung's fixer is mid-edit in the same files, because the
- * fixer that has not moved this manifest is not the one to wait for.
- */
+Which of the four delegate messages this block gets. Ordered by how much the
+signal constrains the next move: another rung's fixer in these files means do
+nothing and wait for IT, an unchanged manifest means do nothing and wait for
+the one already spawned here, a regression means spawn the thorough tier and
+tell it what it is looking at, and otherwise the loop proceeds normally.
+
+The overlap outranks the stall deliberately. `unchangedPointer` ends by
+telling the agent to spawn a fresh fixer once the one it already spawned has
+finished having changed nothing — correct advice about THIS manifest, and
+wrong while another rung's fixer is mid-edit in the same files, because the
+fixer that has not moved this manifest is not the one to wait for.
+*/
 function delegatePointer(input: DelegatePointerInput): string {
   const { violations, manifestPath, fixerAgent, overlap, regression } = input;
   if (overlap !== undefined) {
@@ -457,10 +457,10 @@ function delegatePointer(input: DelegatePointerInput): string {
 }
 
 /**
- * The path a spawn pointer's check line names: the manifest's absolute path
- * when it names the refactorer (decision 11), else the path the pointer
- * prints.
- */
+The path a spawn pointer's check line names: the manifest's absolute path
+when it names the refactorer (decision 11), else the path the pointer
+prints.
+*/
 function checkLinePath(input: GateInput, route: LadderRoute): string {
   return route.isStructural
     ? (input.manifestFile ?? input.manifestPath)
@@ -468,15 +468,15 @@ function checkLinePath(input: GateInput, route: LadderRoute): string {
 }
 
 /**
- * What every pointer says about a manifest of `clone-reshaped` findings
- * (#287), at either rung; the caller adds that rung's next move.
- *
- * Addressed to the MAIN agent and never to a fixer: the honest exits
- * (extracting a shared module, or making one site call the other) reach
- * outside the files a scope-locked fixer may edit, and a false finding has
- * no exit a fixer could take at all. So it names the manifest and says to
- * read it, which every other pointer forbids.
- */
+What every pointer says about a manifest of `clone-reshaped` findings
+(#287), at either rung; the caller adds that rung's next move.
+
+Addressed to the MAIN agent and never to a fixer: the honest exits
+(extracting a shared module, or making one site call the other) reach
+outside the files a scope-locked fixer may edit, and a false finding has
+no exit a fixer could take at all. So it names the manifest and says to
+read it, which every other pointer forbids.
+*/
 export function cloneReshapedPointer(
   count: number,
   manifestPath: string,
@@ -494,14 +494,14 @@ export function cloneReshapedPointer(
 }
 
 /**
- * What every pointer says about a manifest of structural findings handed to
- * the main agent (#287), at either rung; the caller adds what waits and that
- * rung's next move.
- *
- * Handed over because the refactorer left them unchanged, or because this
- * host is offered none. Either way no fixer is named: a scope-locked fixer
- * cannot create the module the honest exit usually needs.
- */
+What every pointer says about a manifest of structural findings handed to
+the main agent (#287), at either rung; the caller adds what waits and that
+rung's next move.
+
+Handed over because the refactorer left them unchanged, or because this
+host is offered none. Either way no fixer is named: a scope-locked fixer
+cannot create the module the honest exit usually needs.
+*/
 export function structuralHandBackPointer(
   count: number,
   manifestPath: string,
@@ -517,22 +517,22 @@ export function structuralHandBackPointer(
 }
 
 /**
- * How many distinct rule-ids the escalation names before it stops enumerating.
- *
- * A bound rather than the full set, because the set is what this message must
- * not be: an escalation on a wide manifest can span a dozen rules, and a dozen
- * `rule ×n` pairs is the enumeration again in a thinner disguise. Four names
- * the shape of the work ("mostly surviving mutants, plus some tsc") and the
- * tail is a count.
- */
+How many distinct rule-ids the escalation names before it stops enumerating.
+
+A bound rather than the full set, because the set is what this message must
+not be: an escalation on a wide manifest can span a dozen rules, and a dozen
+`rule ×n` pairs is the enumeration again in a thinner disguise. Four names
+the shape of the work ("mostly surviving mutants, plus some tsc") and the
+tail is a count.
+*/
 const MAX_NAMED_RULES = 4;
 
 /**
- * `ruleId ×count` for the most frequent rules, most frequent first, with the
- * tail collapsed into a count. Ties break on the rule-id so the string is
- * deterministic — this text is asserted on, and an order that depended on
- * analyzer emission order would make those assertions flaky.
- */
+`ruleId ×count` for the most frequent rules, most frequent first, with the
+tail collapsed into a count. Ties break on the rule-id so the string is
+deterministic — this text is asserted on, and an order that depended on
+analyzer emission order would make those assertions flaky.
+*/
 function countByRule(violations: readonly Violation[]): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const violation of violations) {
@@ -558,41 +558,41 @@ export function ruleBreakdown(violations: readonly Violation[]): string {
 }
 
 /**
- * The terminal hand-back: the fixer ladder is spent, so the MAIN agent gets the
- * violations to resolve itself.
- *
- * It gets an AGGREGATE and the manifest path, not the violations themselves
- * (#80). This message fires only after both fixer tiers are spent — i.e. on the
- * hardest manifests, which are also the longest — so enumerating here made the
- * design's context discipline strongest when the work was easy and absent when
- * it was hard; 17 violations landing inline in the main thread was observed in
- * a live adoption. The manifest holds every detail this summary elides, and
- * this is the one moment at which the main agent reading it is correct: there
- * is no fixer left to read it instead.
- *
- * `inFlightFixer` names a fixer that has not reported yet, and is present only
- * when this escalation fires on a retry whose manifest is unchanged. That is
- * the same signal `unchangedPointer` reads on the delegate path, and it matters
- * here for the same reason: resolving them directly sends the main agent into
- * files a subagent may still be editing, and two writers on one file lose each
- * other's work. Observed live — the main agent's edit raced a running fixer's
- * and survived only because the stale text no longer matched.
- *
- * The escalation is NOT withheld while a fixer is in flight. An unchanged
- * digest cannot distinguish "still running" from "finished and achieved
- * nothing", so waiting for a change that may never arrive would trade a race
- * for a hang, and the attempt budget is spent either way. What changes is that
- * the agent is told to let the in-flight fixer land before it starts editing.
- */
+The terminal hand-back: the fixer ladder is spent, so the MAIN agent gets the
+violations to resolve itself.
+
+It gets an AGGREGATE and the manifest path, not the violations themselves
+(#80). This message fires only after both fixer tiers are spent — i.e. on the
+hardest manifests, which are also the longest — so enumerating here made the
+design's context discipline strongest when the work was easy and absent when
+it was hard; 17 violations landing inline in the main thread was observed in
+a live adoption. The manifest holds every detail this summary elides, and
+this is the one moment at which the main agent reading it is correct: there
+is no fixer left to read it instead.
+
+`inFlightFixer` names a fixer that has not reported yet, and is present only
+when this escalation fires on a retry whose manifest is unchanged. That is
+the same signal `unchangedPointer` reads on the delegate path, and it matters
+here for the same reason: resolving them directly sends the main agent into
+files a subagent may still be editing, and two writers on one file lose each
+other's work. Observed live — the main agent's edit raced a running fixer's
+and survived only because the stale text no longer matched.
+
+The escalation is NOT withheld while a fixer is in flight. An unchanged
+digest cannot distinguish "still running" from "finished and achieved
+nothing", so waiting for a change that may never arrive would trade a race
+for a hang, and the attempt budget is spent either way. What changes is that
+the agent is told to let the in-flight fixer land before it starts editing.
+*/
 interface EscalationPointerInput {
   violations: readonly Violation[];
   manifestPath: string;
   inFlightFixer?: string | undefined;
   /**
-   * A fixer from another manifest holding some of these files (#76) — the
-   * cross-rung case the `isStalled` signal above cannot see, and the more
-   * dangerous one here: the main agent is being told to start editing.
-   */
+  A fixer from another manifest holding some of these files (#76) — the
+  cross-rung case the `isStalled` signal above cannot see, and the more
+  dangerous one here: the main agent is being told to start editing.
+  */
   overlap?: LeaseOverlap | undefined;
 }
 
@@ -683,10 +683,10 @@ interface LogEntryInput {
 }
 
 /**
- * One decision log row, built from what this firing already knows. `waiting`
- * is written only when something was held back, so a row from before #287
- * reads the same.
- */
+One decision log row, built from what this firing already knows. `waiting`
+is written only when something was held back, so a row from before #287
+reads the same.
+*/
 function logEntry(input: LogEntryInput): GateLogEntry {
   const entry = {
     outcome: input.outcome,
@@ -707,11 +707,11 @@ function logEntry(input: LogEntryInput): GateLogEntry {
 }
 
 /**
- * The row for a block whose manifest carries a structural finding (#287):
- * delegated to the refactorer or handed to the main agent, with how many
- * other findings it held back when it held any. The commit rung charges no
- * attempt; Stop passes the one its ladder reached.
- */
+The row for a block whose manifest carries a structural finding (#287):
+delegated to the refactorer or handed to the main agent, with how many
+other findings it held back when it held any. The commit rung charges no
+attempt; Stop passes the one its ladder reached.
+*/
 export function sequencedLogEntry(input: {
   outcome: 'delegate' | 'escalate';
   fixer: string | undefined;
@@ -725,56 +725,55 @@ export function sequencedLogEntry(input: {
 }
 
 /**
- * The row for a firing that produced NO VERDICT: the working diff could not be
- * read, so nothing was audited and verify never ran.
- *
- * Exported because the Stop gate decides this case before `decideGate` is
- * reached -- there is no violation set to decide over -- and #83 logs every
- * firing, so the one outcome with nothing behind it still needs a row. Built
- * through `logEntry` rather than spelled out, so the row's shape keeps one
- * definition; the zero counts are honest rather than defaulted, because
- * nothing was counted.
- */
+The row for a firing that produced NO VERDICT: the working diff could not be
+read, so nothing was audited and verify never ran.
+
+Exported because the Stop gate decides this case before `decideGate` is
+reached -- there is no violation set to decide over -- and #83 logs every
+firing, so the one outcome with nothing behind it still needs a row. Built
+through `logEntry` rather than spelled out, so the row's shape keeps one
+definition; the zero counts are honest rather than defaulted, because
+nothing was counted.
+*/
 export function noVerdictLogEntry(): GateLogEntry {
   return logEntry({ outcome: 'escalate', violations: [], attempt: 0 });
 }
 
 /**
- * The row for a Stop that waited on `fixer` rather than gating (decision 29).
- * Nothing was verified and no attempt charged, so every count is zero.
- */
+The row for a Stop that waited on `fixer` rather than gating (decision 29).
+Nothing was verified and no attempt charged, so every count is zero.
+*/
 export function waitLogEntry(fixer: string): GateLogEntry {
   return logEntry({ outcome: 'wait', fixer, violations: [], attempt: 0 });
 }
 
 /**
- * What the previous attempt did to the violation set, or `undefined` where
- * there is nothing to compare against — a first block, or a session written
- * before the identities were persisted.
- *
- * Every firing computes it, because the log wants the counts even when the
- * budget does not care about them (`GateLogEntry.introduced`).
- */
+What the previous attempt did to the violation set, or `undefined` where
+there is nothing to compare against — a first block, or a session written
+before the identities were persisted.
+
+Every firing computes it, because the log wants the counts even when the
+budget does not care about them (`GateLogEntry.introduced`).
+*/
 function attemptDelta(
   session: SessionState,
   violations: readonly Violation[],
   isRetry: boolean,
 ): ViolationDelta | undefined {
   const previous = session.lastViolationKeys;
-  if (!isRetry || previous === undefined) {
-    return undefined;
-  }
-  return violationDelta(previous, violationKeys(violations));
+  return !isRetry || previous === undefined
+    ? undefined
+    : violationDelta(previous, violationKeys(violations));
 }
 
 /**
- * Whether that delta was NET DAMAGE: something introduced and nothing resolved.
- *
- * Partial progress is progress — a fixer that resolved three and introduced one
- * moved the loop forward and spends its attempt like any other. The case this
- * names is the one the budget could not see: an attempt whose entire effect was
- * to add findings its own manifest never contained.
- */
+Whether that delta was NET DAMAGE: something introduced and nothing resolved.
+
+Partial progress is progress — a fixer that resolved three and introduced one
+moved the loop forward and spends its attempt like any other. The case this
+names is the one the budget could not see: an attempt whose entire effect was
+to add findings its own manifest never contained.
+*/
 function isNetDamage(delta: ViolationDelta | undefined): boolean {
   return (
     delta !== undefined &&
@@ -784,12 +783,12 @@ function isNetDamage(delta: ViolationDelta | undefined): boolean {
 }
 
 /**
- * The release: the main agent received the escalation pointer on the
- * preceding blocked Stop. If it still cannot resolve the violation, release
- * this retry and leave the commit/CI gate as the hard backstop. Without this
- * terminal state, resetting attempts after escalation restarts the fixer
- * ladder forever.
- */
+The release: the main agent received the escalation pointer on the
+preceding blocked Stop. If it still cannot resolve the violation, release
+this retry and leave the commit/CI gate as the hard backstop. Without this
+terminal state, resetting attempts after escalation restarts the fixer
+ladder forever.
+*/
 function releaseDecision(input: GateInput): GateDecision {
   const { violations, session } = input;
   return {
@@ -811,22 +810,22 @@ function releaseDecision(input: GateInput): GateDecision {
 }
 
 /**
- * A manifest holding `clone-reshaped` findings escalates at once (#287):
- * they are the main agent's to resolve, never a fixer's (see
- * `cloneReshapedPointer`), so no fixer is named and no attempt is charged.
- * `undefined` when there are none.
- *
- * The caller writes only those findings to the manifest; the rest are
- * counted here, so the pointer can say they exist.
- *
- * Unlike a spent ladder, the session is NOT marked escalated, because that
- * would release the next retry whole, and with it the findings this block
- * held back unseen. The next Stop decides on what is there: the clone record
- * releases a clone still reshaped (block once, then release), and anything
- * else goes to the ladder. That cannot loop, since each recorded group is
- * reported once. An escalation left over from an earlier turn is cleared, as
- * the ladder clears it, for the same reason.
- */
+A manifest holding `clone-reshaped` findings escalates at once (#287):
+they are the main agent's to resolve, never a fixer's (see
+`cloneReshapedPointer`), so no fixer is named and no attempt is charged.
+`undefined` when there are none.
+
+The caller writes only those findings to the manifest; the rest are
+counted here, so the pointer can say they exist.
+
+Unlike a spent ladder, the session is NOT marked escalated, because that
+would release the next retry whole, and with it the findings this block
+held back unseen. The next Stop decides on what is there: the clone record
+releases a clone still reshaped (block once, then release), and anything
+else goes to the ladder. That cannot loop, since each recorded group is
+reported once. An escalation left over from an earlier turn is cleared, as
+the ladder clears it, for the same reason.
+*/
 function cloneReshapedDecision(input: GateInput): GateDecision | undefined {
   const { violations, session } = input;
   const reshaped = violations.filter(
@@ -858,22 +857,21 @@ function cloneReshapedDecision(input: GateInput): GateDecision | undefined {
 }
 
 /**
- * The decisions taken before the fixer ladder is consulted: the release of a
- * retry after an escalation, then a manifest that goes straight to the main
- * agent. `undefined` when neither applies.
- */
+The decisions taken before the fixer ladder is consulted: the release of a
+retry after an escalation, then a manifest that goes straight to the main
+agent. `undefined` when neither applies.
+*/
 function beforeTheLadder(input: GateInput): GateDecision | undefined {
-  if (input.isRetry === true && input.session.escalated === true) {
-    return releaseDecision(input);
-  }
-  return cloneReshapedDecision(input);
+  return input.isRetry === true && input.session.escalated === true
+    ? releaseDecision(input)
+    : cloneReshapedDecision(input);
 }
 
 /**
- * A fresh ladder for a new phase of the fix loop (#287, decision 6): no
- * attempts spent, and no previous manifest to measure a delta or a stall
- * against, since the last one held different findings.
- */
+A fresh ladder for a new phase of the fix loop (#287, decision 6): no
+attempts spent, and no previous manifest to measure a delta or a stall
+against, since the last one held different findings.
+*/
 function freshLadder(session: SessionState): SessionState {
   const {
     lastViolationDigest: _digest,
@@ -884,9 +882,9 @@ function freshLadder(session: SessionState): SessionState {
 }
 
 /**
- * What a Stop pointer adds for the findings a structural block held back, or
- * '' when it held none.
- */
+What a Stop pointer adds for the findings a structural block held back, or
+'' when it held none.
+*/
 function heldNote(waiting: number): string {
   return waiting === 0
     ? ''
@@ -923,10 +921,10 @@ interface LadderRoute {
 }
 
 /**
- * The ladder for a plan that runs one (#287): the structural findings, for
- * the refactorer; the findings held behind a handed-back loop; or everything.
- * A phase that opens or closes here restarts the ladder (decision 6a).
- */
+The ladder for a plan that runs one (#287): the structural findings, for
+the refactorer; the findings held behind a handed-back loop; or everything.
+A phase that opens or closes here restarts the ladder (decision 6a).
+*/
 function ladderRoute(
   input: GateInput,
   plan: Exclude<StopPlan, { kind: 'handed-back' }>,
@@ -986,12 +984,12 @@ interface HandBack {
 }
 
 /**
- * Structural findings go to the main agent (#287): the refactorer's ladder
- * is spent on them, or this host offers none, or they were handed back
- * before. No fixer is named. The held findings get a fresh ladder next
- * (decision 6a); only when nothing is held is the session escalated, so the
- * retry releases as a spent ladder's does (decision 6b).
- */
+Structural findings go to the main agent (#287): the refactorer's ladder
+is spent on them, or this host offers none, or they were handed back
+before. No fixer is named. The held findings get a fresh ladder next
+(decision 6a); only when nothing is held is the session escalated, so the
+retry releases as a spent ladder's does (decision 6b).
+*/
 function handBackDecision(input: GateInput, hand: HandBack): GateDecision {
   return {
     outcome: 'escalate',
@@ -1056,9 +1054,9 @@ export function decideGate(input: GateInput): GateDecision {
 }
 
 /**
- * The attempt a charged block spends: forgiven, rather than charged, when the
- * last fixer only broke things (#81), up to `MAX_FORGIVEN_ATTEMPTS`.
- */
+The attempt a charged block spends: forgiven, rather than charged, when the
+last fixer only broke things (#81), up to `MAX_FORGIVEN_ATTEMPTS`.
+*/
 function chargeAttempt(
   session: SessionState,
   regression: ViolationDelta | undefined,
@@ -1070,20 +1068,20 @@ function chargeAttempt(
 }
 
 /**
- * How a block on the ladder is charged (#348). A `defer` and a `reissue`
- * spend one of the loop's `MAX_UNCHARGED_BLOCKS` instead of an attempt.
- */
+How a block on the ladder is charged (#348). A `defer` and a `reissue`
+spend one of the loop's `MAX_UNCHARGED_BLOCKS` instead of an attempt.
+*/
 type LadderCharge =
   | { ledger: SessionState; kind: 'charged' | 'reissue' }
   | { ledger: SessionState; kind: 'defer'; overlap: LeaseOverlap };
 
 /**
- * Charge one block (#348). Under the cap: a block where no fixer has run is
- * not due an attempt, and is a deferral when another rung's fixer holds the
- * files and a re-issue otherwise; a due attempt that would spend the ladder
- * is charged, so it escalates, and is otherwise a deferral when the files
- * are held. Past the cap every block is charged.
- */
+Charge one block (#348). Under the cap: a block where no fixer has run is
+not due an attempt, and is a deferral when another rung's fixer holds the
+files and a re-issue otherwise; a due attempt that would spend the ladder
+is charged, so it escalates, and is otherwise a deferral when the files
+are held. Past the cap every block is charged.
+*/
 function chargeBlock(
   input: GateInput,
   tallied: SessionState,
@@ -1209,9 +1207,9 @@ function ladderDecision(input: GateInput, route: LadderRoute): GateDecision {
 }
 
 /**
- * The ladder is spent: structural findings go back to the main agent, and
- * anything else escalates to it.
- */
+The ladder is spent: structural findings go back to the main agent, and
+anything else escalates to it.
+*/
 function spentLadderDecision(step: LadderStep): GateDecision {
   const { input, route, attempt, corrected, delta, isStalled } = step;
   const { violations } = route;
@@ -1257,11 +1255,11 @@ function spentLadderDecision(step: LadderStep): GateDecision {
 }
 
 /**
- * Another rung's fixer holds these files, so the agent is told to wait for it
- * and to spawn nothing (#76). Nothing was handed to a fixer, so no attempt is
- * charged and the previous manifest stays the one a retry compares against
- * (#348). The fixer named is the one holding the files.
- */
+Another rung's fixer holds these files, so the agent is told to wait for it
+and to spawn nothing (#76). Nothing was handed to a fixer, so no attempt is
+charged and the previous manifest stays the one a retry compares against
+(#348). The fixer named is the one holding the files.
+*/
 function deferDecision(step: LadderStep, overlap: LeaseOverlap): GateDecision {
   const { input, route } = step;
   const { violations } = route;
@@ -1290,9 +1288,9 @@ function deferDecision(step: LadderStep, overlap: LeaseOverlap): GateDecision {
 }
 
 /**
- * A fixer is named: charged as an attempt, or re-issued uncharged where no
- * fixer ran since the last block (#348).
- */
+A fixer is named: charged as an attempt, or re-issued uncharged where no
+fixer ran since the last block (#348).
+*/
 function delegateDecision(step: LadderStep): GateDecision {
   const { input, route, fixerAgent } = step;
   const { violations } = route;

@@ -1,16 +1,16 @@
 /**
- * The pure core of `guardrails init`: decides what to do with each file
- * guardrails wants to scaffold, without ever touching a filesystem.
- *
- * `detect()` reads the world and `applyScaffold()` (a later piece) writes to
- * it; this module sits between them and does neither. Both the desired
- * content and the on-disk content are handed in as plain data, which is what
- * lets the whole decision table (spec §6.4) be proven by fast unit tests
- * instead of filesystem integration tests -- this repo gates mutation testing
- * at zero tolerance on changed production files, and `init` is exactly the
- * string-and-path-heavy shape that produces hundreds of mutants. If a rule in
- * here ever needs to read a file, that need belongs in `detect()` instead.
- */
+The pure core of `guardrails init`: decides what to do with each file
+guardrails wants to scaffold, without ever touching a filesystem.
+
+`detect()` reads the world and `applyScaffold()` (a later piece) writes to
+it; this module sits between them and does neither. Both the desired
+content and the on-disk content are handed in as plain data, which is what
+lets the whole decision table (spec §6.4) be proven by fast unit tests
+instead of filesystem integration tests -- this repo gates mutation testing
+at zero tolerance on changed production files, and `init` is exactly the
+string-and-path-heavy shape that produces hundreds of mutants. If a rule in
+here ever needs to read a file, that need belongs in `detect()` instead.
+*/
 import {
   silentlySkippedAnalyzers,
   silentSkipWarning,
@@ -68,11 +68,11 @@ export interface PlanInput {
 }
 
 /**
- * Paths guardrails seeds once and never rewrites again -- spec §6.4 SEED-ONCE.
- * `guardrails.config.json` holds the consumer's policy and their sanctioned
- * suppressions; losing it would be the worst thing this command could do, so
- * it is never overwritten, not even with `--force`.
- */
+Paths guardrails seeds once and never rewrites again -- spec §6.4 SEED-ONCE.
+`guardrails.config.json` holds the consumer's policy and their sanctioned
+suppressions; losing it would be the worst thing this command could do, so
+it is never overwritten, not even with `--force`.
+*/
 const SEED_ONCE_PATHS: ReadonlySet<string> = new Set([
   'guardrails.config.json',
   '.dependency-cruiser.cjs',
@@ -82,22 +82,22 @@ const SEED_ONCE_PATHS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Seeded once wherever it sits: a Swift root's SwiftLint config (GR-11),
- * which lives under the root rather than at a path known in advance.
- */
+Seeded once wherever it sits: a Swift root's SwiftLint config (GR-11),
+which lives under the root rather than at a path known in advance.
+*/
 function isSeedOnceByName(path: string): boolean {
   return path.slice(path.lastIndexOf('/') + 1) === '.swiftlint.yml';
 }
 
 /**
- * Paths where init merges only its own entries, leaving the rest of the file
- * untouched -- spec §6.4 SHARED. The consumer is expected to own these files,
- * so they never produce `drift`. `isSharedPath` (from `merge.ts`) is the
- * single source of truth for this set: a path is shared precisely because a
- * merger there knows how to touch only guardrails' own part of it, so
- * classification and merging are read off the same table instead of two
- * lists that could drift apart.
- */
+Paths where init merges only its own entries, leaving the rest of the file
+untouched -- spec §6.4 SHARED. The consumer is expected to own these files,
+so they never produce `drift`. `isSharedPath` (from `merge.ts`) is the
+single source of truth for this set: a path is shared precisely because a
+merger there knows how to touch only guardrails' own part of it, so
+classification and merging are read off the same table instead of two
+lists that could drift apart.
+*/
 export function classifyFile(path: string): FileClass {
   if (SEED_ONCE_PATHS.has(path) || isSeedOnceByName(path)) {
     return 'seed-once';
@@ -118,11 +118,11 @@ interface FileDecision {
 }
 
 /**
- * OWNED: unmodified -> rewritten on upgrade; modified -> left alone and
- * reported as drift; `--force` overwrites. Identical-to-desired is checked
- * before the manifest checksum so a file that happens to already be correct
- * never reports drift or update, regardless of manifest state.
- */
+OWNED: unmodified -> rewritten on upgrade; modified -> left alone and
+reported as drift; `--force` overwrites. Identical-to-desired is checked
+before the manifest checksum so a file that happens to already be correct
+never reports drift or update, regardless of manifest state.
+*/
 function decideOwned(
   path: string,
   desiredContent: string,
@@ -175,13 +175,13 @@ function decideOwned(
 }
 
 /**
- * `package.json` gets its own reason text because `mergePackageJsonScripts`
- * re-serialises the whole file via `JSON.stringify` whenever anything
- * actually changed (see `merge.ts`'s `mergePackageJsonScripts`) -- a
- * consumer whose formatter disagrees with ours (4-space, tabs) needs `--plan`
- * to say a merge here can change formatting, not just add guardrails'
- * entries, or the reformat reads as `--plan` lying about what a merge does.
- */
+`package.json` gets its own reason text because `mergePackageJsonScripts`
+re-serialises the whole file via `JSON.stringify` whenever anything
+actually changed (see `merge.ts`'s `mergePackageJsonScripts`) -- a
+consumer whose formatter disagrees with ours (4-space, tabs) needs `--plan`
+to say a merge here can change formatting, not just add guardrails'
+entries, or the reformat reads as `--plan` lying about what a merge does.
+*/
 function sharedMergeReason(path: string): string {
   return path === 'package.json'
     ? `${path} is shared; merging in guardrails' entries and re-serialising ` +
@@ -190,10 +190,10 @@ function sharedMergeReason(path: string): string {
 }
 
 /**
- * SHARED: absent -> create; present -> merge, always. Never `drift` -- the
- * consumer owns these files, and merging touches only guardrails' own
- * entries, so `--force` changes nothing about this decision.
- */
+SHARED: absent -> create; present -> merge, always. Never `drift` -- the
+consumer owns these files, and merging touches only guardrails' own
+entries, so `--force` changes nothing about this decision.
+*/
 function decideShared(
   path: string,
   currentContent: string | undefined,
@@ -211,10 +211,10 @@ function decideShared(
 }
 
 /**
- * SEED-ONCE: absent -> create; present -> unchanged, always, even with
- * `--force`. `guardrails.config.json` holds the consumer's policy and their
- * sanctioned suppressions.
- */
+SEED-ONCE: absent -> create; present -> unchanged, always, even with
+`--force`. `guardrails.config.json` holds the consumer's policy and their
+sanctioned suppressions.
+*/
 function decideSeedOnce(
   path: string,
   currentContent: string | undefined,
@@ -262,12 +262,12 @@ const SWIFT_STACK_NEEDS =
   'Linux CI job `--stack=typescript`.';
 
 /**
- * What a repository with Swift packages and no `swift` stack is told
- * (GR-11): that the config init is about to seed has the stack, or, for a
- * config that is already there and so never edited, what to add to it; and
- * either way what a Swift stack needs that init can neither install nor
- * decide.
- */
+What a repository with Swift packages and no `swift` stack is told
+(GR-11): that the config init is about to seed has the stack, or, for a
+config that is already there and so never edited, what to add to it; and
+either way what a Swift stack needs that init can neither install nor
+decide.
+*/
 function swiftNote(
   swift: RepoFacts['swift'],
   isSeedingConfig: boolean,

@@ -1,12 +1,12 @@
 /**
- * What the gates checked, for `guardrails stats` (#284): the share of a
- * rung's runs that were cached, the share whose change set was empty, how
- * long each analyzer took, and what the clone evidence check counted (#296).
- *
- * Read from the run-log rows' `cached`, `diff`, `analyzers` and `clones`. A
- * row written before they were recorded says nothing of them, so it counts as
- * unknown, never as a run that was not cached or not empty.
- */
+What the gates checked, for `guardrails stats` (#284): the share of a
+rung's runs that were cached, the share whose change set was empty, how
+long each analyzer took, and what the clone evidence check counted (#296).
+
+Read from the run-log rows' `cached`, `diff`, `analyzers` and `clones`. A
+row written before they were recorded says nothing of them, so it counts as
+unknown, never as a run that was not cached or not empty.
+*/
 import type { ClonesPart, GateRow } from './run-log.js';
 import { type Spread, spreadOfSome } from './spread.js';
 

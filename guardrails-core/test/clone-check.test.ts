@@ -56,10 +56,10 @@ interface FakeGit {
 }
 
 /**
- * A git that answers only the argument lists it was given, from `repoRoot`.
- * Anything else exits 1, so a call the test did not expect reads as a pruned
- * blob rather than passing silently.
- */
+A git that answers only the argument lists it was given, from `repoRoot`.
+Anything else exits 1, so a call the test did not expect reads as a pruned
+blob rather than passing silently.
+*/
 function fakeGit(responses: Record<string, string | ExecResult>): FakeGit {
   const calls: string[] = [];
   const exec: Exec = (command, args, options) => {

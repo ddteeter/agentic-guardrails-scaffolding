@@ -1,19 +1,19 @@
 /**
- * Which suppressions a proposed edit would ADD (#77).
- *
- * The fixer contract says a violation the fixer cannot honestly fix is
- * reported, never suppressed. In the field fixers kept writing the suppression
- * anyway -- `fallow-ignore-next-line` under a prompt that said "Do not add
- * suppressions", `// Stryker disable` on a mutant they could not kill -- and
- * the diff-auditor only caught it at the NEXT gate, one full rework cycle
- * later. The scope-lock sees the edit before it lands, so this is where the
- * honest route and the effective route can be made the same route.
- *
- * Counted with the auditor's own lexer (`auditSource`), so "a suppression"
- * means exactly what the gate will later flag, and as a multiset per file by
- * `kind|text`: an Edit's replacement text routinely carries a directive it did
- * not touch, and that is not an addition, but a second copy of one is.
- */
+Which suppressions a proposed edit would ADD (#77).
+
+The fixer contract says a violation the fixer cannot honestly fix is
+reported, never suppressed. In the field fixers kept writing the suppression
+anyway -- `fallow-ignore-next-line` under a prompt that said "Do not add
+suppressions", `// Stryker disable` on a mutant they could not kill -- and
+the diff-auditor only caught it at the NEXT gate, one full rework cycle
+later. The scope-lock sees the edit before it lands, so this is where the
+honest route and the effective route can be made the same route.
+
+Counted with the auditor's own lexer (`auditSource`), so "a suppression"
+means exactly what the gate will later flag, and as a multiset per file by
+`kind|text`: an Edit's replacement text routinely carries a directive it did
+not touch, and that is not an addition, but a second copy of one is.
+*/
 
 import { type AuditFinding, auditSource } from './audit.js';
 

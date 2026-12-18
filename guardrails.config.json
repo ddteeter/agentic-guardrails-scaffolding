@@ -131,6 +131,10 @@
     {
       "key": "guardrails-core/src/gate.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
       "reason": "False clone of the #266 class, approved by the developer for #254. Adding mutationTimeoutRetestAll to ForwardedVerifyOptions made its run of documented optional fields match StrykerPart in run-log.ts (46 lines): gate options forwarded to verify and a run-log record, alike only in being lists of optional fields, with no logic to share and no reason to change together. The directive sits on the clone's first line (analyzerRungs). It costs clone detection on that one declaration run; a real future copy of it would not be reported. Remove it if #266 makes type-only clones advisory."
+    },
+    {
+      "key": "guardrails-core/src/decision-log.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
+      "reason": "False clone, approved by the developer for #279 (unicorn 80). unicorn/prefer-logical-operator-over-ternary rewrote isDecisionRecord from a ternary to an && chain, which matched isFixerLease in state.ts: runtime validators for two unrelated persisted formats (decision-log rows, leases.json) that share no fields and will not change together; extracting a helper would couple them. The directive sits on the validator's first line. It costs clone detection on that one function; a real future copy of it would not be reported."
     }
   ],
   "distribution": "solo",

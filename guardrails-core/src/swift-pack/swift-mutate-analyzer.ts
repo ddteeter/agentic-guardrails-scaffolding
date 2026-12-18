@@ -1,16 +1,16 @@
 /**
- * The `swift-mutate` analyzer (GR-15): the Swift pack's side of the
- * mutation runner. For each package with a changed file in the stack's
- * mutation scope it writes the runner a request, starts the runner as a
- * process of its own (so the machine's lock can be held around it and
- * nothing else), and reads the report back.
- *
- * The report is in the schema Stryker writes, so the Stryker adapter reads
- * it; what it finds is re-labelled as this analyzer's. No line ranges are
- * handed to the adapter: its range filter is containment (Stryker's rule,
- * for verdicts folded back from a cache), the Swift generator's is
- * intersection, and this report holds nothing the run did not ask for.
- */
+The `swift-mutate` analyzer (GR-15): the Swift pack's side of the
+mutation runner. For each package with a changed file in the stack's
+mutation scope it writes the runner a request, starts the runner as a
+process of its own (so the machine's lock can be held around it and
+nothing else), and reads the report back.
+
+The report is in the schema Stryker writes, so the Stryker adapter reads
+it; what it finds is re-labelled as this analyzer's. No line ranges are
+handed to the adapter: its range filter is containment (Stryker's rule,
+for verdicts folded back from a cache), the Swift generator's is
+intersection, and this report holds nothing the run did not ask for.
+*/
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -74,9 +74,9 @@ export interface MutateRun {
   */
   lineRanges: () => Promise<ReadonlyMap<string, readonly LineRange[]>>;
   /**
-   * Start the CLI with `args` under the machine's lock, from the
-   * repository root; `undefined` when there is no built CLI to start.
-   */
+  Start the CLI with `args` under the machine's lock, from the
+  repository root; `undefined` when there is no built CLI to start.
+  */
   launch: ((args: string[]) => Promise<LockedRun>) | undefined;
   readFile: (file: string) => string | undefined;
   /**
@@ -157,14 +157,14 @@ function relabelled(violation: Violation): Violation {
 }
 
 /**
- * A mutant whose build ran out of time even when built alone. Dropped, it
- * would be a green gate over a mutant nobody tested (the Swift pack design,
- * Owner decisions 23); counted killed, a kill nothing made. The owner's ruling is that it
- * fails the gate, and that the one way past is a disable directive, which
- * the diff auditor reports as a `mutation-suppress` for the owner to
- * approve: with it on the line above, the generator marks the mutant
- * `Ignored` and it is never built.
- */
+A mutant whose build ran out of time even when built alone. Dropped, it
+would be a green gate over a mutant nobody tested (the Swift pack design,
+Owner decisions 23); counted killed, a kill nothing made. The owner's ruling is that it
+fails the gate, and that the one way past is a disable directive, which
+the diff auditor reports as a `mutation-suppress` for the owner to
+approve: with it on the line above, the generator marks the mutant
+`Ignored` and it is never built.
+*/
 function unbuilt(file: string, mutant: StrykerMutant): Violation {
   const name = mutant.mutatorName;
   const { line } = mutant.location.start;
@@ -212,10 +212,10 @@ interface PackageRun {
 }
 
 /**
- * What a runner that ran amounts to. A kill outranks everything, a report
- * counts only from an exit of 0, and an exit of 0 with no report is a
- * failure: the report is the one thing a clean run always leaves.
- */
+What a runner that ran amounts to. A kill outranks everything, a report
+counts only from an exit of 0, and an exit of 0 with no report is a
+failure: the report is the one thing a clean run always leaves.
+*/
 function verdictOf(
   run: MutateRun,
   packageRun: PackageRun,
@@ -230,9 +230,11 @@ function verdictOf(
   if (hasExited && result.code === 0 && isStrykerReportJson(report)) {
     return findingsIn(report, packageRun.files);
   }
-  return hasExited && result.code === EXIT_BASELINE_FAILED
-    ? [baselineFailed(packageRun.directory, result.stderr)]
-    : [analyzerFailedViolation('swift-mutate', result)];
+  return [
+    hasExited && result.code === EXIT_BASELINE_FAILED
+      ? baselineFailed(packageRun.directory, result.stderr)
+      : analyzerFailedViolation('swift-mutate', result),
+  ];
 }
 
 async function mutatePackage(
@@ -325,10 +327,10 @@ function byPackage(
 }
 
 /**
- * Mutate the changed lines of every changed file in the stack's mutation
- * scope, a package at a time: SwiftPM is CPU-heavy, and each run holds the
- * machine's lock.
- */
+Mutate the changed lines of every changed file in the stack's mutation
+scope, a package at a time: SwiftPM is CPU-heavy, and each run holds the
+machine's lock.
+*/
 export async function swiftMutateOver(run: MutateRun): Promise<Violation[]> {
   const inScope = run.files.filter((file) =>
     isInMutationScope(run.stack, file),
@@ -361,10 +363,10 @@ export interface RunnerCommand {
 }
 
 /**
- * The runner's command, when the built CLI is beside `moduleUrl`. From
- * `dist/` it is a sibling of the bundle running this; from `src/` (tests, a
- * checkout before its build) there is none.
- */
+The runner's command, when the built CLI is beside `moduleUrl`. From
+`dist/` it is a sibling of the bundle running this; from `src/` (tests, a
+checkout before its build) there is none.
+*/
 export function runnerBeside(
   moduleUrl: string,
   isFile: (file: string) => boolean = existsSync,

@@ -1,17 +1,17 @@
 /**
- * The resolution contract the generated hook command depends on, as a test.
- *
- * Every hook now runs `node -e "import('guardrails-core/cli')"`, so Node's
- * upward `node_modules` walk — not any code in this repo — decides whether the
- * guardrail runs at all. These are the layouts an adopter can be in; the design
- * they justify is in docs/superpowers/specs/2026-09-02-cli-resolution-design.md
- * §3, and this file is what keeps that section honest.
- *
- * The fixtures install a SYNTHETIC package rather than the real build: the
- * subject here is Node's resolution algorithm and our `exports` shape, and a
- * synthetic package needs no `dist/` to exist. `package-exports.test.ts` pins
- * the real map; `smoke:tarball` proves the real tarball.
- */
+The resolution contract the generated hook command depends on, as a test.
+
+Every hook now runs `node -e "import('guardrails-core/cli')"`, so Node's
+upward `node_modules` walk — not any code in this repo — decides whether the
+guardrail runs at all. These are the layouts an adopter can be in; the design
+they justify is in docs/superpowers/specs/2026-09-02-cli-resolution-design.md
+§3, and this file is what keeps that section honest.
+
+The fixtures install a SYNTHETIC package rather than the real build: the
+subject here is Node's resolution algorithm and our `exports` shape, and a
+synthetic package needs no `dist/` to exist. `package-exports.test.ts` pins
+the real map; `smoke:tarball` proves the real tarball.
+*/
 import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,

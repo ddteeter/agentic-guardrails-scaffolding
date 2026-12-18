@@ -1,23 +1,23 @@
 /**
- * Drift guard for the vitest JSON report `fixer-check` reads (#338).
- *
- * `vitest-run.test.ts` pins `parseVitestReport` against hand-written copies of
- * the report. Those copies cannot notice the installed vitest writing a
- * different shape: a renamed `assertionResults`, a file that failed to load
- * reported some other way. Either would turn every fixer-check run into
- * "no verdict", or worse, into a run that read as clean.
- *
- * So this runs the INSTALLED vitest through `runVitest`, exactly as fixer-check
- * does, over a fixture with one failure of each kind the parser distinguishes —
- * a failed test inside nested suites, and a file that never loaded — beside one
- * that passes, and asserts what comes back. It is the same shape as
- * `stryker-runner.test.ts`: a fixture whose expected finding is known, run
- * through the real tool.
- *
- * The fixture is written to a temp directory with `node_modules` symlinked in,
- * for the reason the stryker guard gives: a nested vitest cannot start from
- * inside this repository's own mutation sandbox.
- */
+Drift guard for the vitest JSON report `fixer-check` reads (#338).
+
+`vitest-run.test.ts` pins `parseVitestReport` against hand-written copies of
+the report. Those copies cannot notice the installed vitest writing a
+different shape: a renamed `assertionResults`, a file that failed to load
+reported some other way. Either would turn every fixer-check run into
+"no verdict", or worse, into a run that read as clean.
+
+So this runs the INSTALLED vitest through `runVitest`, exactly as fixer-check
+does, over a fixture with one failure of each kind the parser distinguishes —
+a failed test inside nested suites, and a file that never loaded — beside one
+that passes, and asserts what comes back. It is the same shape as
+`stryker-runner.test.ts`: a fixture whose expected finding is known, run
+through the real tool.
+
+The fixture is written to a temp directory with `node_modules` symlinked in,
+for the reason the stryker guard gives: a nested vitest cannot start from
+inside this repository's own mutation sandbox.
+*/
 
 import { mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

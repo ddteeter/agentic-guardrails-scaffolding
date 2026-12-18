@@ -1,13 +1,13 @@
 /**
- * dependency-cruiser adapter: maps `depcruise --output-type json` output into
- * `Violation[]`.
- *
- * dependency-cruiser reports rule violations under `summary.violations`, each a
- * forbidden edge `{ from, to, rule: { name, severity }, cycle? }`. Every
- * violation is `fixable: false`: dependency-cruiser has no safe autofix, and a
- * graph fix (delete the import, invert the dependency, add an exception) is a
- * judgment, never a silent autofix. Paths are emitted repo-relative already.
- */
+dependency-cruiser adapter: maps `depcruise --output-type json` output into
+`Violation[]`.
+
+dependency-cruiser reports rule violations under `summary.violations`, each a
+forbidden edge `{ from, to, rule: { name, severity }, cycle? }`. Every
+violation is `fixable: false`: dependency-cruiser has no safe autofix, and a
+graph fix (delete the import, invert the dependency, add an exception) is a
+judgment, never a silent autofix. Paths are emitted repo-relative already.
+*/
 
 import { parseJsonText } from '../json-file.js';
 import type { Severity, Violation } from '../violation.js';
@@ -124,10 +124,9 @@ export function parseDepcruiseJson(
   _repoRoot: string,
 ): Violation[] {
   const { parsed } = parseJsonText(stdout);
-  if (!isDepcruiseReport(parsed)) {
-    return [];
-  }
-  return parsed.summary.violations
-    .map((violation) => toViolation(violation))
-    .filter((violation): violation is Violation => violation !== undefined);
+  return isDepcruiseReport(parsed)
+    ? parsed.summary.violations
+        .map((violation) => toViolation(violation))
+        .filter((violation): violation is Violation => violation !== undefined)
+    : [];
 }

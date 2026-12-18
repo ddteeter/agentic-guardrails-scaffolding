@@ -1,17 +1,17 @@
 /**
- * What a run's timeouts cost (#236), as the progress plugin sees them.
- *
- * Stryker gives every mutant it runs a timeout of `timeoutFactor × netTime +
- * timeoutMS + the dry run's overhead`, and a wall-clock Timeout then restarts
- * the test runner process. Neither the restart nor a mutant's own duration is
- * reported to a plugin: what it sees is the plan (each mutant's timeout) and
- * each result as it completes. So this adds up, per kind of result, the
- * budget stryker set and the time since the result before -- which is the
- * mutant's real cost at concurrency 1, the timeout re-test's setting (#202).
- *
- * Fed by the plugin; never throws, and reads every event defensively, since
- * it runs inside stryker and must not fail a run over a measurement.
- */
+What a run's timeouts cost (#236), as the progress plugin sees them.
+
+Stryker gives every mutant it runs a timeout of `timeoutFactor × netTime +
+timeoutMS + the dry run's overhead`, and a wall-clock Timeout then restarts
+the test runner process. Neither the restart nor a mutant's own duration is
+reported to a plugin: what it sees is the plan (each mutant's timeout) and
+each result as it completes. So this adds up, per kind of result, the
+budget stryker set and the time since the result before -- which is the
+mutant's real cost at concurrency 1, the timeout re-test's setting (#202).
+
+Fed by the plugin; never throws, and reads every event defensively, since
+it runs inside stryker and must not fail a run over a measurement.
+*/
 import { realpathSync } from 'node:fs';
 
 import { isRecord } from './is-record.js';
@@ -41,10 +41,10 @@ function isCount(value: unknown): value is number {
 }
 
 /**
- * `root` as stryker names files under it: by real path, so a repo reached
- * through a symlink (macOS's `/var` is `/private/var`) still contains them.
- * `root` itself when it cannot be resolved.
- */
+`root` as stryker names files under it: by real path, so a repo reached
+through a symlink (macOS's `/var` is `/private/var`) still contains them.
+`root` itself when it cannot be resolved.
+*/
 function realRoot(root: string): string {
   try {
     return realpathSync(root);
@@ -132,9 +132,9 @@ export class TimeoutMeter {
   readonly #files = new Map<string, FileTally>();
 
   /**
-   * `root` is the repo, which file names are made relative to; `options` is
-   * what stryker injects, read for its timeout settings and nothing else.
-   */
+  `root` is the repo, which file names are made relative to; `options` is
+  what stryker injects, read for its timeout settings and nothing else.
+  */
   constructor(root: string, options: unknown) {
     this.#root = realRoot(root);
     const { timeoutMS, timeoutFactor, concurrency } = isRecord(options)

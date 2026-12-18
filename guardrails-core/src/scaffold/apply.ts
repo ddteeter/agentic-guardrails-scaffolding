@@ -1,27 +1,27 @@
 /**
- * Applies a `ScaffoldPlan` (Task 4) through an injected filesystem seam.
- *
- * Every touch -- read, write, or wiring up `core.hooksPath` -- goes through
- * `ApplyDependencies`, so the whole of this module is unit-testable against an
- * in-memory map: no temp directories, no cleanup, and (per the phase this
- * belongs to) a provable idempotency property -- applying, re-planning, and
- * re-applying on an untouched repo writes nothing.
- *
- * `planScaffold` decided WHAT to do with each path; this module decides HOW:
- * an owned/seed-once `create`/`update` writes `desired[path]` verbatim and (for
- * owned files only) refreshes its manifest checksum; a `drift`/`unchanged`
- * writes nothing, except that an owned `unchanged` whose record is stale has
- * its record refreshed (`recordStaleUnchanged`); a shared `create` or `merge` is routed to the Task 5 merger
- * for that path. The two OWNED/SEED-ONCE kinds that write (`create`/`update`)
- * never write a no-op: `planScaffold` only ever hands out `create`/`update`
- * when `currentContent !== desiredContent`, so idempotency for those files is
- * a `plan.ts` property, not one enforced again here. SHARED is different:
- * `decideShared` always returns `merge` once a shared file exists (spec §6.4
- * SHARED never reports drift, regardless of content), so THIS module is
- * where the idempotency property actually lives for those four paths -- a
- * merge whose result equals what's already on disk is treated as a no-op,
- * not a write.
- */
+Applies a `ScaffoldPlan` (Task 4) through an injected filesystem seam.
+
+Every touch -- read, write, or wiring up `core.hooksPath` -- goes through
+`ApplyDependencies`, so the whole of this module is unit-testable against an
+in-memory map: no temp directories, no cleanup, and (per the phase this
+belongs to) a provable idempotency property -- applying, re-planning, and
+re-applying on an untouched repo writes nothing.
+
+`planScaffold` decided WHAT to do with each path; this module decides HOW:
+an owned/seed-once `create`/`update` writes `desired[path]` verbatim and (for
+owned files only) refreshes its manifest checksum; a `drift`/`unchanged`
+writes nothing, except that an owned `unchanged` whose record is stale has
+its record refreshed (`recordStaleUnchanged`); a shared `create` or `merge` is routed to the Task 5 merger
+for that path. The two OWNED/SEED-ONCE kinds that write (`create`/`update`)
+never write a no-op: `planScaffold` only ever hands out `create`/`update`
+when `currentContent !== desiredContent`, so idempotency for those files is
+a `plan.ts` property, not one enforced again here. SHARED is different:
+`decideShared` always returns `merge` once a shared file exists (spec §6.4
+SHARED never reports drift, regardless of content), so THIS module is
+where the idempotency property actually lives for those four paths -- a
+merge whose result equals what's already on disk is treated as a no-op,
+not a write.
+*/
 import path from 'node:path';
 
 import {
@@ -54,14 +54,14 @@ export interface ApplyResult {
 }
 
 /**
- * The one owned path that only takes effect once git is told to look for it.
- * Re-pointing `core.hooksPath` costs nothing to repeat, but there is no
- * reason to run it on a run that didn't touch the script.
- */
+The one owned path that only takes effect once git is told to look for it.
+Re-pointing `core.hooksPath` costs nothing to repeat, but there is no
+reason to run it on a run that didn't touch the script.
+*/
 const GIT_HOOKS_SCRIPT_PATH = '.githooks/pre-commit';
 
 /** Accumulates the effects of applying every action, so each per-action
- * helper stays a plain function of its inputs rather than a closure. */
+helper stays a plain function of its inputs rather than a closure. */
 interface ApplyAccumulator {
   readonly written: string[];
   readonly skipped: string[];
@@ -71,20 +71,20 @@ interface ApplyAccumulator {
 }
 
 /**
- * SHARED: always routes through its merger (`merge.ts`'s `SHARED_MERGERS`),
- * whether the file is being created fresh (`current` absent) or merged into
- * (`current` present) -- each merger already knows how to handle an absent
- * file. Writes only when the merged result actually differs from what's on
- * disk, which is what makes a re-run of an up-to-date repo a no-op even
- * though `planScaffold` reports `merge` for these paths every time.
- *
- * A merge that fails closed (unparseable consumer JSON) also produces a
- * result equal to `current` -- indistinguishable from "already up to date"
- * by that comparison alone, and silently doing nothing is exactly how the
- * guardrail hook loop would fail to install without a trace. `parseFailed`
- * is how the merger reports which one actually happened, so the two cases
- * that both skip a write don't also both skip being reported.
- */
+SHARED: always routes through its merger (`merge.ts`'s `SHARED_MERGERS`),
+whether the file is being created fresh (`current` absent) or merged into
+(`current` present) -- each merger already knows how to handle an absent
+file. Writes only when the merged result actually differs from what's on
+disk, which is what makes a re-run of an up-to-date repo a no-op even
+though `planScaffold` reports `merge` for these paths every time.
+
+A merge that fails closed (unparseable consumer JSON) also produces a
+result equal to `current` -- indistinguishable from "already up to date"
+by that comparison alone, and silently doing nothing is exactly how the
+guardrail hook loop would fail to install without a trace. `parseFailed`
+is how the merger reports which one actually happened, so the two cases
+that both skip a write don't also both skip being reported.
+*/
 function applySharedAction(
   actionPath: SharedPath,
   desiredContent: string,
@@ -112,15 +112,15 @@ function applySharedAction(
 }
 
 /**
- * OWNED/SEED-ONCE: `drift`/`unchanged` never write; `create`/`update` write
- * `desired[path]` verbatim, unconditionally -- unlike `applySharedAction`,
- * this never compares against `current` first, because it doesn't need to:
- * `planScaffold` only produces `create`/`update` when the content actually
- * differs (see `decideOwned`), so every write here is already known to be
- * real. Owned writes refresh their manifest checksum; seed-once writes
- * (which only ever happen once) do not, since seed-once files are never
- * tracked for drift in the first place.
- */
+OWNED/SEED-ONCE: `drift`/`unchanged` never write; `create`/`update` write
+`desired[path]` verbatim, unconditionally -- unlike `applySharedAction`,
+this never compares against `current` first, because it doesn't need to:
+`planScaffold` only produces `create`/`update` when the content actually
+differs (see `decideOwned`), so every write here is already known to be
+real. Owned writes refresh their manifest checksum; seed-once writes
+(which only ever happen once) do not, since seed-once files are never
+tracked for drift in the first place.
+*/
 function applyDirectAction(
   action: PlannedAction,
   desiredContent: string,
@@ -144,13 +144,13 @@ function applyDirectAction(
 }
 
 /**
- * An owned `unchanged` file is the template already, so nothing is written to
- * it, but its record can still be stale. A consumer who takes a release's new
- * text by hand leaves the checksum of what init last wrote, and the next
- * template change then reads the file as edited and reports drift on a file
- * nobody edited. Recording the template here closes that. A record that is
- * already current is left alone, so a repeat run still writes nothing.
- */
+An owned `unchanged` file is the template already, so nothing is written to
+it, but its record can still be stale. A consumer who takes a release's new
+text by hand leaves the checksum of what init last wrote, and the next
+template change then reads the file as edited and reports drift on a file
+nobody edited. Recording the template here closes that. A record that is
+already current is left alone, so a repeat run still writes nothing.
+*/
 function recordStaleUnchanged(
   action: PlannedAction,
   desiredContent: string,
@@ -169,13 +169,13 @@ function recordStaleUnchanged(
 }
 
 /**
- * Reads back the manifest already on disk, so a rewrite preserves entries for
- * files this run didn't touch. Absent and malformed are NOT the same thing
- * here, unlike the SHARED mergers' fail-closed convention: a brand-new repo
- * legitimately has no manifest yet, but a manifest that exists and fails to
- * parse is a corrupted file worth surfacing, so only that case adds a
- * warning.
- */
+Reads back the manifest already on disk, so a rewrite preserves entries for
+files this run didn't touch. Absent and malformed are NOT the same thing
+here, unlike the SHARED mergers' fail-closed convention: a brand-new repo
+legitimately has no manifest yet, but a manifest that exists and fails to
+parse is a corrupted file worth surfacing, so only that case adds a
+warning.
+*/
 function readExistingManifest(
   manifestFullPath: string,
   dependencies: ApplyDependencies,
@@ -193,19 +193,19 @@ function readExistingManifest(
 }
 
 /**
- * Rewrites the manifest with the existing FILE entries plus a fresh checksum
- * for every OWNED file this run wrote or re-recorded -- never called when
- * there is neither, which is what keeps a repeat run of an up-to-date repo
- * from touching the manifest at all.
- *
- * `version` always OVERWRITES whatever `guardrailsVersion` was already on
- * disk; it is never read from `existing`. Preserving it the way file entries
- * are preserved would mean a repo first scaffolded by a build that stamped
- * '' (or any stale version) stays stamped that way forever, through every
- * later `init --apply` -- the caller always knows the version actually
- * running right now, which is a strictly better answer than whatever an
- * earlier run happened to record.
- */
+Rewrites the manifest with the existing FILE entries plus a fresh checksum
+for every OWNED file this run wrote or re-recorded -- never called when
+there is neither, which is what keeps a repeat run of an up-to-date repo
+from touching the manifest at all.
+
+`version` always OVERWRITES whatever `guardrailsVersion` was already on
+disk; it is never read from `existing`. Preserving it the way file entries
+are preserved would mean a repo first scaffolded by a build that stamped
+'' (or any stale version) stays stamped that way forever, through every
+later `init --apply` -- the caller always knows the version actually
+running right now, which is a strictly better answer than whatever an
+earlier run happened to record.
+*/
 function writeManifest(
   manifestFullPath: string,
   existing: ScaffoldManifest | undefined,

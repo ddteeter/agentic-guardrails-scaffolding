@@ -1,7 +1,7 @@
 /**
- * Run one guardrails command against a fixture the way a consumer's hook
- * does: `runCommand` from the CLI, real `spawnExec`, real analyzers.
- */
+Run one guardrails command against a fixture the way a consumer's hook
+does: `runCommand` from the CLI, real `spawnExec`, real analyzers.
+*/
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -16,10 +16,10 @@ export interface ParityOutcome {
   stdout: string[];
   stderr: string[];
   /**
-   * Every violations manifest the command left in the state directory, by
-   * file name. The printed lines do not carry a violation's package, related
-   * tests or guidance; the manifest a fixer is pointed at does.
-   */
+  Every violations manifest the command left in the state directory, by
+  file name. The printed lines do not carry a violation's package, related
+  tests or guidance; the manifest a fixer is pointed at does.
+  */
   manifests: Record<string, unknown>;
 }
 
@@ -62,9 +62,9 @@ function readManifests(root: string): Record<string, unknown> {
 }
 
 /**
- * `stdin` is what the hook's host would send: empty for a git hook or a
- * terminal, a tool call's JSON for a PreToolUse rung.
- */
+`stdin` is what the hook's host would send: empty for a git hook or a
+terminal, a tool call's JSON for a PreToolUse rung.
+*/
 export async function runParityCommand(
   root: string,
   argv: readonly string[],

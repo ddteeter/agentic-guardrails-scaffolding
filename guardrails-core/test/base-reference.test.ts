@@ -8,12 +8,12 @@ import {
 } from '../src/base-reference.js';
 
 const ok = (stdout: string): ExecResult => ({ stdout, stderr: '', code: 0 });
-const fails = (code = 1): ExecResult => ({ stdout: '', stderr: '', code });
+const fails = (): ExecResult => ({ stdout: '', stderr: '', code: 1 });
 
 /**
- * An `Exec` that answers by the command it is given and records every call, so
- * a test can assert that `gh` was NOT reached as easily as that it was.
- */
+An `Exec` that answers by the command it is given and records every call, so
+a test can assert that `gh` was NOT reached as easily as that it was.
+*/
 function fakeExec(answers: Record<string, ExecResult> = {}): {
   exec: Exec;
   calls: string[];
@@ -279,11 +279,11 @@ describe('resolveEffectiveBase', () => {
 });
 
 /**
- * The failure paths, each distinguished from its neighbour. Every one of these
- * kills a mutant that the happy-path tests above leave alive: a guard that
- * still returns the right answer for the inputs a test happens to use is not a
- * guard anyone has checked.
- */
+The failure paths, each distinguished from its neighbour. Every one of these
+kills a mutant that the happy-path tests above leave alive: a guard that
+still returns the right answer for the inputs a test happens to use is not a
+guard anyone has checked.
+*/
 describe('resolveEffectiveBase failure paths', () => {
   it('uses the configured base when git cannot be started', async () => {
     const exec = gitCannotStart;
@@ -516,21 +516,20 @@ describe('resolveEffectiveBase cache lifetime', () => {
 });
 
 /**
- * The branch-lookup guard, pinned against a host that WOULD answer.
- *
- * Every one of these needs `gh` able to resolve a base, because that is the
- * only way skipping the guard produces a different answer. A fixture where git
- * and gh both fail proves nothing: the run lands on the configured base either
- * way, and every mutant in the guard survives it.
- */
+The branch-lookup guard, pinned against a host that WOULD answer.
+
+Every one of these needs `gh` able to resolve a base, because that is the
+only way skipping the guard produces a different answer. A fixture where git
+and gh both fail proves nothing: the run lands on the configured base either
+way, and every mutant in the guard survives it.
+*/
 describe('the branch lookup short-circuits before the host is asked', () => {
   const ghWouldAnswer = (git: ExecResult): Exec => {
     return (command, args) => {
-      if (command === 'git' && args.includes('--abbrev-ref')) {
-        return Promise.resolve(git);
-      }
       return Promise.resolve(
-        ok(JSON.stringify({ baseRefName: 'feature/parent' })),
+        command === 'git' && args.includes('--abbrev-ref')
+          ? git
+          : ok(JSON.stringify({ baseRefName: 'feature/parent' })),
       );
     };
   };

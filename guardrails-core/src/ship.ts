@@ -1,28 +1,28 @@
 import { randomUUID } from 'node:crypto';
 /**
- * `guardrails ship`: push the branch, find or open its pull request, wait for
- * its checks, and write down how it went -- as ONE command an agent can run
- * with `run_in_background` and be woken by once.
- *
- * The three waits this replaces were the expensive part of shipping. The
- * push gate queues behind a machine-wide lock and can take most of an hour;
- * CI takes as long again. An agent that watched either in the foreground woke
- * every ten minutes on the tool timeout and re-paid its whole context each time
- * (see `foreground-wait.ts`). Backgrounded as one command, it is woken once,
- * reads one status file, and acts on one of five states.
- *
- * ship runs the push gate itself, before `git push` (#204). Run from inside
- * the pre-push hook, the gate's wait for the lock held the push's connection
- * open, and a remote that closed it as idle turned a gate verdict into a
- * transport error. Now the gate waits with no connection open, its exit
- * decides the outcome, and the hook's own gate finds this tree's pass record
- * and returns at once. No marker or variable tells the hook to skip: any
- * miss -- the tree changed, the base moved -- runs the full gate in the hook,
- * as before.
- *
- * Every git and gh call goes through the injected `Exec`, so the outcome
- * classification is tested without a network.
- */
+`guardrails ship`: push the branch, find or open its pull request, wait for
+its checks, and write down how it went -- as ONE command an agent can run
+with `run_in_background` and be woken by once.
+
+The three waits this replaces were the expensive part of shipping. The
+push gate queues behind a machine-wide lock and can take most of an hour;
+CI takes as long again. An agent that watched either in the foreground woke
+every ten minutes on the tool timeout and re-paid its whole context each time
+(see `foreground-wait.ts`). Backgrounded as one command, it is woken once,
+reads one status file, and acts on one of five states.
+
+ship runs the push gate itself, before `git push` (#204). Run from inside
+the pre-push hook, the gate's wait for the lock held the push's connection
+open, and a remote that closed it as idle turned a gate verdict into a
+transport error. Now the gate waits with no connection open, its exit
+decides the outcome, and the hook's own gate finds this tree's pass record
+and returns at once. No marker or variable tells the hook to skip: any
+miss -- the tree changed, the base moved -- runs the full gate in the hook,
+as before.
+
+Every git and gh call goes through the injected `Exec`, so the outcome
+classification is tested without a network.
+*/
 
 import {
   accessSync,
@@ -96,10 +96,10 @@ export interface ShipStatus {
 }
 
 /**
- * What can be done about a `ci-red`, from evidence only. Whether a failure
- * is flaky is never guessed: ship says only whether the base moved since the
- * commit was tested, and which workflow runs have failed jobs to re-run.
- */
+What can be done about a `ci-red`, from evidence only. Whether a failure
+is flaky is never guessed: ship says only whether the base moved since the
+commit was tested, and which workflow runs have failed jobs to re-run.
+*/
 interface Diagnosis {
   /**
   Whether the pushed commit still contains `origin/<base>`, asked after CI.
@@ -143,16 +143,16 @@ export interface ShipOptions {
   */
   baseBranch: string;
   /**
-   * Whether `baseBranch` was given (`--base`) rather than resolved. A given
-   * base is handed to both push gates in `GUARDRAILS_BASE`, which they would
-   * not otherwise know (#262); a resolved one they resolve alike.
-   */
+  Whether `baseBranch` was given (`--base`) rather than resolved. A given
+  base is handed to both push gates in `GUARDRAILS_BASE`, which they would
+  not otherwise know (#262); a resolved one they resolve alike.
+  */
   baseFromFlag?: boolean | undefined;
   /**
-   * Remember `base` as `branch`'s pull request base once ship opens one
-   * (#262), so a gate that remembered "no pull request" for the branch
-   * before it existed does not keep scoping to the configured base.
-   */
+  Remember `base` as `branch`'s pull request base once ship opens one
+  (#262), so a gate that remembered "no pull request" for the branch
+  before it existed does not keep scoping to the configured base.
+  */
   rememberBase?: ((branch: string, base: string) => void) | undefined;
   /**
   A pull request body to open with; otherwise `gh pr create --fill`.
@@ -178,10 +178,10 @@ export interface ShipOptions {
   */
   attach?: readonly string[] | undefined;
   /**
-   * `ship.preflight` (#243): commands run before the push gate, each from the
-   * repository root, stopping at the first to fail; `warnings` are the
-   * entries the config dropped.
-   */
+  `ship.preflight` (#243): commands run before the push gate, each from the
+  repository root, stopping at the first to fail; `warnings` are the
+  entries the config dropped.
+  */
   preflight?:
     | {
         commands: readonly string[];
@@ -189,9 +189,9 @@ export interface ShipOptions {
       }
     | undefined;
   /**
-   * `ship.labelGatedChecks` (#264): the checks that are human gates. When
-   * every failed check is one of them, the diagnosis is `wait`.
-   */
+  `ship.labelGatedChecks` (#264): the checks that are human gates. When
+  every failed check is one of them, the diagnosis is `wait`.
+  */
   labelGatedChecks?: readonly string[] | undefined;
   now?: () => Date;
   /**
@@ -218,16 +218,16 @@ interface ShipTimes {
 }
 
 /**
- * What the scaffolded pre-push hook prints when it gave up waiting for the
- * machine-wide gate lock. Exported so the template and this classifier are
- * pinned to one string by a test, not by memory.
- */
+What the scaffolded pre-push hook prints when it gave up waiting for the
+machine-wide gate lock. Exported so the template and this classifier are
+pinned to one string by a test, not by memory.
+*/
 
 /**
- * What the scaffolded pre-push hook prints when guardrails-core is missing
- * from the checkout. It shares the push-blocked prefix, but no gate ran: the
- * fix is `npm ci`, not a code change, so it is reported as an error.
- */
+What the scaffolded pre-push hook prints when guardrails-core is missing
+from the checkout. It shares the push-blocked prefix, but no gate ran: the
+fix is `npm ci`, not a code change, so it is reported as an error.
+*/
 export const NOT_INSTALLED_MARKER =
   'guardrails-core is not installed in this checkout';
 
@@ -239,10 +239,10 @@ const GATE_BLOCK_MARKER = 'guardrails: push blocked';
 const TAIL_LINES = 40;
 
 /**
- * How long a freshly pushed pull request may show no checks before "none" is
- * believed: CI registers its checks a few seconds after the push, and a watch
- * started before that reports nothing to wait for.
- */
+How long a freshly pushed pull request may show no checks before "none" is
+believed: CI registers its checks a few seconds after the push, and a watch
+started before that reports nothing to wait for.
+*/
 const NO_CHECKS_RETRIES = 8;
 const NO_CHECKS_YET = 'no checks reported';
 const NO_CHECKS_DELAY_MS = 15_000;
@@ -258,17 +258,17 @@ function tailOf(text: string): string {
 }
 
 /**
- * Why a push failed, from what the hook printed. ship's own gate has passed
- * by the time it pushes, so this is reached only when the hook's gate missed
- * that pass and ran in full (or when git failed for another reason). A lock
- * timeout is checked first: the hook that timed out also says the push was
- * blocked. An uninstalled checkout says so too, but no gate ran, so it is an
- * error.
- *
- * Only the hook's own last `push blocked` line says whether the checkout was
- * uninstalled (#178). The gate's output runs the project's tests, and text
- * from anywhere in it once turned a gate block into an `error`.
- */
+Why a push failed, from what the hook printed. ship's own gate has passed
+by the time it pushes, so this is reached only when the hook's gate missed
+that pass and ran in full (or when git failed for another reason). A lock
+timeout is checked first: the hook that timed out also says the push was
+blocked. An uninstalled checkout says so too, but no gate ran, so it is an
+error.
+
+Only the hook's own last `push blocked` line says whether the checkout was
+uninstalled (#178). The gate's output runs the project's tests, and text
+from anywhere in it once turned a gate block into an `error`.
+*/
 export function classifyPushFailure(
   result: ExecResult,
 ): 'gate-blocked' | 'preflight-failed' | 'lock-timeout' | 'error' {
@@ -292,9 +292,9 @@ export function classifyPushFailure(
 }
 
 /**
- * A preflight-failed outcome read out of a failed push's `text`: the hook's
- * `guardrails preflight` named the command it stopped on (#243).
- */
+A preflight-failed outcome read out of a failed push's `text`: the hook's
+`guardrails preflight` named the command it stopped on (#243).
+*/
 function hookPreflightFailed(text: string): Outcome {
   const command = text
     .split('\n')
@@ -307,12 +307,12 @@ function hookPreflightFailed(text: string): Outcome {
 }
 
 /**
- * The lines a blocked gate prints for what blocked it (`printGateDetail`): a
- * violation, `<file>:<line> [<rule>] <message> (<tool>)`, and an added
- * suppression, `<file>:<line> added <kind>: <text>`. Anchored, with classes
- * that cannot overlap the separators after them, so a match never
- * backtracks.
- */
+The lines a blocked gate prints for what blocked it (`printGateDetail`): a
+violation, `<file>:<line> [<rule>] <message> (<tool>)`, and an added
+suppression, `<file>:<line> added <kind>: <text>`. Anchored, with classes
+that cannot overlap the separators after them, so a match never
+backtracks.
+*/
 const VIOLATION_LINE = /^([^\s:]+):(\d+|\?) \[([^\]\s]+)\](?: |$)/;
 const SUPPRESSION_LINE = /^([^\s:]+):(\d+) added ([^\s:]+):/;
 
@@ -334,9 +334,9 @@ function gateFailure(line: string): string[] {
 }
 
 /**
- * What a blocked gate printed as blocking it, each `<file>:<line> <rule>` or
- * `<file>:<line> added <kind>`, in the order it printed them.
- */
+What a blocked gate printed as blocking it, each `<file>:<line> <rule>` or
+`<file>:<line> added <kind>`, in the order it printed them.
+*/
 export function gateFailures(text: string): string[] {
   return text.split('\n').flatMap((line) => gateFailure(line));
 }
@@ -363,27 +363,27 @@ function parsePullRequest(text: string): PullRequest | undefined {
 }
 
 /**
- * One row of a gh listing: a check and its bucket from `gh pr checks`, or a
- * workflow and its conclusion from `gh run list`.
- */
+One row of a gh listing: a check and its bucket from `gh pr checks`, or a
+workflow and its conclusion from `gh run list`.
+*/
 interface Listed {
   name: string;
   outcome: string;
 }
 
 /**
- * One row of `gh pr checks`, with the name of the workflow whose run it is
- * part of: `''` for a check no workflow ran, or a gh too old to say.
- */
+One row of `gh pr checks`, with the name of the workflow whose run it is
+part of: `''` for a check no workflow ran, or a gh too old to say.
+*/
 interface Check extends Listed {
   workflow: string;
 }
 
 /**
- * The rows of a `gh pr checks --json name,bucket[,workflow]` listing, or
- * `undefined` when gh printed no list. A malformed row is dropped, not
- * trusted.
- */
+The rows of a `gh pr checks --json name,bucket[,workflow]` listing, or
+`undefined` when gh printed no list. A malformed row is dropped, not
+trusted.
+*/
 export function parseChecks(text: string): Check[] | undefined {
   const { parsed } = parseJsonText(text);
   if (!Array.isArray(parsed)) {
@@ -405,10 +405,10 @@ export function parseChecks(text: string): Check[] | undefined {
 }
 
 /**
- * One row of `gh run list`: a workflow run, the event that started it, its
- * id, which grows with each run, whether it is still going, and which attempt
- * it is on. A re-run keeps the id and bumps the attempt.
- */
+One row of `gh run list`: a workflow run, the event that started it, its
+id, which grows with each run, whether it is still going, and which attempt
+it is on. A re-run keeps the id and bumps the attempt.
+*/
 interface Run extends Listed {
   event: string;
   id: number;
@@ -443,11 +443,11 @@ function runKey(run: Run): string {
 }
 
 /**
- * The latest run of each workflow and event, in listed order (#199). A
- * re-triggered workflow leaves its older run on the commit, and the newer run
- * is the one that says how the workflow went: an older failure under a newer
- * pending run is not red. A malformed row is dropped, not trusted.
- */
+The latest run of each workflow and event, in listed order (#199). A
+re-triggered workflow leaves its older run on the commit, and the newer run
+is the one that says how the workflow went: an older failure under a newer
+pending run is not red. A malformed row is dropped, not trusted.
+*/
 function parseRuns(text: string): Run[] | undefined {
   const { parsed } = parseJsonText(text);
   if (!Array.isArray(parsed)) {
@@ -475,10 +475,10 @@ function parseRuns(text: string): Run[] | undefined {
 const RED_BUCKETS: ReadonlySet<string> = new Set(['fail', 'cancel']);
 
 /**
- * Workflow run conclusions that mean the run did not pass. `startup_failure`
- * is why runs are read at all: a workflow that fails to start creates no
- * check runs, so `gh pr checks` shows nothing wrong (#172).
- */
+Workflow run conclusions that mean the run did not pass. `startup_failure`
+is why runs are read at all: a workflow that fails to start creates no
+check runs, so `gh pr checks` shows nothing wrong (#172).
+*/
 const RED_CONCLUSIONS: ReadonlySet<string> = new Set([
   'startup_failure',
   'failure',
@@ -535,9 +535,9 @@ function gh(options: ShipOptions, args: string[]): Promise<ExecResult> {
 }
 
 /**
- * The branch's pull request, or `undefined` when gh names none. Read-only:
- * it never opens one.
- */
+The branch's pull request, or `undefined` when gh names none. Read-only:
+it never opens one.
+*/
 async function viewPullRequest(
   options: ShipOptions,
   branch: string,
@@ -553,9 +553,9 @@ async function viewPullRequest(
 }
 
 /**
- * git's refusal of a push that would drop commits the remote has: the branch
- * was rebased or amended since it was last pushed, or someone else pushed.
- */
+git's refusal of a push that would drop commits the remote has: the branch
+was rebased or amended since it was last pushed, or someone else pushed.
+*/
 const REWRITTEN_BRANCH =
   /\[rejected\][^\n]*\((?:non-fast-forward|stale info|fetch first)\)/;
 
@@ -564,9 +564,9 @@ const REWRITTEN_BRANCH_HINT =
   '(rebased?); re-run with --force-with-lease';
 
 /**
- * How a connection to a remote reads when it drops, from ssh, git or the
- * transport under them. No host is named: a remote can be anywhere.
- */
+How a connection to a remote reads when it drops, from ssh, git or the
+transport under them. No host is named: a remote can be anywhere.
+*/
 const TRANSPORT_FAILURE =
   /Connection (?:to \S+ )?closed by|Connection reset by peer|Connection timed out|the remote end hung up unexpectedly|Broken pipe/;
 
@@ -576,11 +576,11 @@ const TRANSPORT_HINT =
   'gate returns at once.';
 
 /**
- * What to tell the agent about a failed push, when there is something: git
- * refused it as a rewrite (ship never forces on its own), or the connection
- * dropped after the gate passed. A block is not a dropped connection, even
- * when the remote closed it while the hook's gate ran.
- */
+What to tell the agent about a failed push, when there is something: git
+refused it as a rewrite (ship never forces on its own), or the connection
+dropped after the gate passed. A block is not a dropped connection, even
+when the remote closed it while the hook's gate ran.
+*/
 function pushHint(text: string, state: ShipState): string | undefined {
   if (REWRITTEN_BRANCH.test(text)) {
     return REWRITTEN_BRANCH_HINT;
@@ -600,10 +600,10 @@ function pushFailureText(pushed: ExecResult, state: ShipState): string {
 }
 
 /**
- * An outcome that stopped the ship before anything was pushed, still naming
- * the pull request the branch already has: a blocked gate or a failed push
- * does not make an open PR disappear (deferred from #122).
- */
+An outcome that stopped the ship before anything was pushed, still naming
+the pull request the branch already has: a blocked gate or a failed push
+does not make an open PR disappear (deferred from #122).
+*/
 async function withExistingPullRequest(
   options: ShipOptions,
   branch: string,
@@ -661,10 +661,10 @@ function gateEnvironment(options: ShipOptions): NodeJS.ProcessEnv {
 }
 
 /**
- * Run the push gate the way the pre-push hook does, from the repository
- * root. It takes the machine-wide lock while no connection to the remote is
- * open, which is the point (#204).
- */
+Run the push gate the way the pre-push hook does, from the repository
+root. It takes the machine-wide lock while no connection to the remote is
+open, which is the point (#204).
+*/
 function runPushGate(options: ShipOptions): Promise<ExecResult> {
   return options.exec(options.pushGate.command, [...options.pushGate.args], {
     cwd: options.repoRoot,
@@ -675,11 +675,11 @@ function runPushGate(options: ShipOptions): Promise<ExecResult> {
 const NOTHING_PUSHED = 'Nothing was pushed.';
 
 /**
- * What the push gate's run says about pushing: `undefined` to push, or the
- * outcome to stop on. The signal is read BEFORE the exit code: the exec seam
- * reports a killed child as exit 0, and a gate that never reached a verdict
- * must never read as a pass.
- */
+What the push gate's run says about pushing: `undefined` to push, or the
+outcome to stop on. The signal is read BEFORE the exit code: the exec seam
+reports a killed child as exit 0, and a gate that never reached a verdict
+must never read as a pass.
+*/
 function gateVerdict(gated: ExecResult): Outcome | undefined {
   const text = output(gated);
   if (gated.signal !== undefined) {
@@ -714,10 +714,10 @@ function gateVerdict(gated: ExecResult): Outcome | undefined {
 }
 
 /**
- * The outcome to stop on when HEAD is no longer `sha` after the gate, or
- * `undefined` when it still is. The gate checked one commit; pushing another
- * would push what it never checked.
- */
+The outcome to stop on when HEAD is no longer `sha` after the gate, or
+`undefined` when it still is. The gate checked one commit; pushing another
+would push what it never checked.
+*/
 async function headMoved(
   options: ShipOptions,
   sha: string,
@@ -739,10 +739,10 @@ async function headMoved(
 const PREFLIGHT_STOPPED = 'Nothing was pushed; the gate did not run.';
 
 /**
- * What a preflight run says about going on to the gate: `undefined` to go
- * on, or the outcome to stop on. A command that exited non-zero is
- * `preflight-failed`; one that reached no verdict is an `error`.
- */
+What a preflight run says about going on to the gate: `undefined` to go
+on, or the outcome to stop on. A command that exited non-zero is
+`preflight-failed`; one that reached no verdict is an `error`.
+*/
 function preflightOutcome(run: PreflightRun): Outcome | undefined {
   if (run.verdict === 'failed') {
     const { command, result } = run;
@@ -755,22 +755,21 @@ function preflightOutcome(run: PreflightRun): Outcome | undefined {
       failing: [command],
     };
   }
-  if (run.verdict === 'error') {
-    return failure(
-      'error',
-      `${output(run.result)}\nguardrails ship: preflight "${run.command}" ` +
-        `${run.why}. ${PREFLIGHT_STOPPED}`,
-    );
-  }
-  return undefined;
+  return run.verdict === 'error'
+    ? failure(
+        'error',
+        `${output(run.result)}\nguardrails ship: preflight "${run.command}" ` +
+          `${run.why}. ${PREFLIGHT_STOPPED}`,
+      )
+    : undefined;
 }
 
 /**
- * Run `ship.preflight` before the gate (#243): `undefined` to go on to the
- * gate, or the outcome to stop on. Nothing configured asks nothing. A pass
- * is followed by the HEAD check, so a command that commits cannot lead into
- * a gate of another commit.
- */
+Run `ship.preflight` before the gate (#243): `undefined` to go on to the
+gate, or the outcome to stop on. Nothing configured asks nothing. A pass
+is followed by the HEAD check, so a command that commits cannot lead into
+a gate of another commit.
+*/
 async function preflightStop(
   options: ShipOptions,
   branch: string,
@@ -794,9 +793,9 @@ async function preflightStop(
 }
 
 /**
- * Run the push gate, then push only on its pass, and only the commit it
- * gated: the warnings to carry on with, or the outcome to stop on.
- */
+Run the push gate, then push only on its pass, and only the commit it
+gated: the warnings to carry on with, or the outcome to stop on.
+*/
 async function gateThenPush(
   options: ShipOptions,
   branch: string,
@@ -810,9 +809,9 @@ async function gateThenPush(
 }
 
 /**
- * The commit `origin` has for the branch, or `''` when it has no such branch
- * (or could not be asked).
- */
+The commit `origin` has for the branch, or `''` when it has no such branch
+(or could not be asked).
+*/
 async function remoteHead(
   options: ShipOptions,
   branch: string,
@@ -841,16 +840,16 @@ function endingOf(pushed: ExecResult): string {
 }
 
 /**
- * Push HEAD and confirm `origin` has it: the warnings to carry on when it
- * does, or the outcome when it does not.
- *
- * git's exit code is not enough. The exec seam reports a push ended by a
- * signal as exit 0, and three ships whose push gate ran cold ended that way
- * with nothing on the remote (#170). On a branch with an open pull request
- * the old commit's checks were then read as this commit's. So the remote is
- * asked, and a push that did not land is made once more: the gate has passed
- * by then, so the second push is quick.
- */
+Push HEAD and confirm `origin` has it: the warnings to carry on when it
+does, or the outcome when it does not.
+
+git's exit code is not enough. The exec seam reports a push ended by a
+signal as exit 0, and three ships whose push gate ran cold ended that way
+with nothing on the remote (#170). On a branch with an open pull request
+the old commit's checks were then read as this commit's. So the remote is
+asked, and a push that did not land is made once more: the gate has passed
+by then, so the second push is quick.
+*/
 async function pushHead(
   options: ShipOptions,
   branch: string,
@@ -894,9 +893,9 @@ interface FoundPullRequest {
 }
 
 /**
- * The warning for attachments gh did not post: its last line of output, which
- * is where gh says what failed, on one line so the summary stays one line.
- */
+The warning for attachments gh did not post: its last line of output, which
+is where gh says what failed, on one line so the summary stays one line.
+*/
 function attachWarning(result: ExecResult): string {
   const last = output(result).trimEnd().split('\n').at(-1) ?? '';
   return `attachments not posted: ${last}`;
@@ -907,9 +906,9 @@ function attachArguments(options: ShipOptions): string[] {
 }
 
 /**
- * Post the attachments on a pull request that was already open. A failure is
- * a warning: the push happened and CI still decides the outcome.
- */
+Post the attachments on a pull request that was already open. A failure is
+a warning: the push happened and CI still decides the outcome.
+*/
 async function commentAttachments(
   options: ShipOptions,
   pr: PullRequest,
@@ -940,11 +939,11 @@ interface Opening {
 }
 
 /**
- * The title and body a new pull request opens with: `--title`, else the body
- * file's `# <title>` line (stripped from the body), else the last commit's
- * subject. Without a body file gh fills the body. The file is read here, as
- * gh read it before, so an edit made while the gate ran is what opens.
- */
+The title and body a new pull request opens with: `--title`, else the body
+file's `# <title>` line (stripped from the body), else the last commit's
+subject. Without a body file gh fills the body. The file is read here, as
+gh read it before, so an edit made while the gate ran is what opens.
+*/
 async function openingOf(
   options: ShipOptions,
   branch: string,
@@ -984,9 +983,9 @@ async function openingOf(
 }
 
 /**
- * The warning for a pull request titled by a last commit whose type is not
- * the branch's, which a squash merge would carry onto the base (#175).
- */
+The warning for a pull request titled by a last commit whose type is not
+the branch's, which a squash merge would carry onto the base (#175).
+*/
 function titleWarnings(
   pr: PullRequest,
   mismatch: TypeMismatch | undefined,
@@ -1059,11 +1058,11 @@ What gh says when it is older than the `workflow` field of `gh pr checks`.
 const UNKNOWN_WORKFLOW_FIELD = 'Unknown JSON field: "workflow"';
 
 /**
- * The checks as `gh pr checks --json` lists them right now, with the listing's
- * text for the error tail. `checks` is `undefined` when the listing was
- * unreadable. A gh too old to name each check's workflow is asked without it,
- * which loses only the run a still-running failed check is in.
- */
+The checks as `gh pr checks --json` lists them right now, with the listing's
+text for the error tail. `checks` is `undefined` when the listing was
+unreadable. A gh too old to name each check's workflow is asked without it,
+which loses only the run a still-running failed check is in.
+*/
 async function readChecks(
   options: ShipOptions,
   number: string,
@@ -1083,9 +1082,9 @@ async function readChecks(
 }
 
 /**
- * The workflow runs on the pushed commit, with the listing's text for the
- * error tail. `runs` is `undefined` when the listing was unreadable.
- */
+The workflow runs on the pushed commit, with the listing's text for the
+error tail. `runs` is `undefined` when the listing was unreadable.
+*/
 async function readRuns(
   options: ShipOptions,
   sha: string,
@@ -1114,10 +1113,10 @@ The repository being shipped, as gh fills it in for `gh api`.
 const REPOSITORY_API = 'repos/{owner}/{repo}';
 
 /**
- * Where the base branch's required check names are, each a path under the
- * repository and the jq filter that prints one name per line: rulesets, then
- * classic branch protection. A repository may use either.
- */
+Where the base branch's required check names are, each a path under the
+repository and the jq filter that prints one name per line: rulesets, then
+classic branch protection. A repository may use either.
+*/
 const REQUIRED_CHECK_SOURCES: readonly (readonly [string, string])[] = [
   [
     'rules/branches',
@@ -1128,10 +1127,10 @@ const REQUIRED_CHECK_SOURCES: readonly (readonly [string, string])[] = [
 ];
 
 /**
- * The names of the checks the base branch requires. A source gh could not
- * read requires nothing: a token may lack access to it, and ship then judges
- * by the checks and runs it can see.
- */
+The names of the checks the base branch requires. A source gh could not
+read requires nothing: a token may lack access to it, and ship then judges
+by the checks and runs it can see.
+*/
 async function requiredChecks(options: ShipOptions): Promise<string[]> {
   const answers = await Promise.all(
     REQUIRED_CHECK_SOURCES.map(([source, filter]) =>
@@ -1153,11 +1152,11 @@ async function requiredChecks(options: ShipOptions): Promise<string[]> {
 type Verdict = Omit<Outcome, 'pr' | 'url'>;
 
 /**
- * The runs that did not pass. A cancelled run is left out when another run of
- * its workflow on the commit was not cancelled: `concurrency:
- * cancel-in-progress` leaves the run it replaced behind, and the run that
- * replaced it is the one that says how the workflow went.
- */
+The runs that did not pass. A cancelled run is left out when another run of
+its workflow on the commit was not cancelled: `concurrency:
+cancel-in-progress` leaves the run it replaced behind, and the run that
+replaced it is the one that says how the workflow went.
+*/
 function redRuns<T extends Listed>(runs: readonly T[]): T[] {
   const outlived = new Set(
     runs.filter((run) => run.outcome !== 'cancelled').map((run) => run.name),
@@ -1192,10 +1191,10 @@ function unreportedOf(evidence: Evidence): string[] {
 }
 
 /**
- * What one watch-then-list round says, or `undefined` when it is too early to
- * say and the caller should wait and watch again. `canWait` is false once the
- * registration window has run out.
- */
+What one watch-then-list round says, or `undefined` when it is too early to
+say and the caller should wait and watch again. `canWait` is false once the
+registration window has run out.
+*/
 function judgeChecks(
   evidence: Evidence,
   watchText: string,
@@ -1233,20 +1232,20 @@ What gh says when it is older than a flag ship passes.
 const UNKNOWN_FLAG = 'unknown flag: --fail-fast';
 
 /**
- * How often, in seconds, ship's gh watches look at CI (#293). gh's own
- * defaults (10 seconds for `pr checks`, 3 for `run watch`) spend the
- * account's shared GraphQL budget hundreds of times over on an hour-long CI
- * run, and other sessions run out with it. CI takes tens of minutes, so
- * learning a result up to a minute late costs nothing.
- */
+How often, in seconds, ship's gh watches look at CI (#293). gh's own
+defaults (10 seconds for `pr checks`, 3 for `run watch`) spend the
+account's shared GraphQL budget hundreds of times over on an hour-long CI
+run, and other sessions run out with it. CI takes tens of minutes, so
+learning a result up to a minute late costs nothing.
+*/
 const POLL_INTERVAL = ['--interval', '60'] as const;
 
 /**
- * Watch the checks until they settle or one fails (#178). Without
- * `--fail-fast` the watch ends only with the slowest check, which can be the
- * better part of an hour after the first one went red; the checks still
- * running are left to run. A gh that predates the flag is watched without it.
- */
+Watch the checks until they settle or one fails (#178). Without
+`--fail-fast` the watch ends only with the slowest check, which can be the
+better part of an hour after the first one went red; the checks still
+running are left to run. A gh that predates the flag is watched without it.
+*/
 async function watchUntilFirstFailure(
   options: ShipOptions,
   number: string,
@@ -1265,9 +1264,9 @@ async function watchUntilFirstFailure(
 }
 
 /**
- * What CI says about the pushed commit right now, or the listing's text when
- * the checks or the runs could not be read.
- */
+What CI says about the pushed commit right now, or the listing's text when
+the checks or the runs could not be read.
+*/
 async function readEvidence(
   options: ShipOptions,
   number: string,
@@ -1332,12 +1331,12 @@ async function watchChecks(
 }
 
 /**
- * The runs `--rerun-failed` would re-run: each red run that has jobs to re-run
- * (a run that failed to start has none), and each run still going whose
- * workflow a failed check belongs to -- `--fail-fast` ends the watch at the
- * first failed check, before its run has concluded. Ids come only from
- * `gh run list`, never from a check's link, whose ids are not run ids.
- */
+The runs `--rerun-failed` would re-run: each red run that has jobs to re-run
+(a run that failed to start has none), and each run still going whose
+workflow a failed check belongs to -- `--fail-fast` ends the watch at the
+first failed check, before its run has concluded. Ids come only from
+`gh run list`, never from a check's link, whose ids are not run ids.
+*/
 function rerunnableOf(evidence: Listing): Run[] {
   const failedIn = new Set(
     evidence.checks
@@ -1357,9 +1356,9 @@ function rerunnableOf(evidence: Listing): Run[] {
 type BaseAnswer = Diagnosis['base'];
 
 /**
- * Whether the base moved since `sha` was tested, with the warning to carry
- * when that could not be told. It never changes the state: only the advice.
- */
+Whether the base moved since `sha` was tested, with the warning to carry
+when that could not be told. It never changes the state: only the advice.
+*/
 async function baseSinceTested(
   options: ShipOptions,
   sha: string,
@@ -1388,11 +1387,11 @@ const RERUN_ADVICE =
   'and ship again';
 
 /**
- * The failed checks, by name, when every one is a human gate the config
- * names; otherwise `undefined`. A red run counts only when a failed check
- * of its workflow explains it: a run that failed to start, or one gh named
- * no workflow for, is not known to be a gate.
- */
+The failed checks, by name, when every one is a human gate the config
+names; otherwise `undefined`. A red run counts only when a failed check
+of its workflow explains it: a run that failed to start, or one gh named
+no workflow for, is not known to be a gate.
+*/
 function gatedFailures(
   options: ShipOptions,
   evidence: Listing,
@@ -1435,13 +1434,13 @@ function waitAdvice(
 }
 
 /**
- * The `rerun-failed` line for what is known about the base.
- *
- * A base that moved is no reason to rebase first (#300): `baseCheck` refuses
- * to push a branch that is behind its base, so the red run tested a commit
- * that held the base as it was then, and the base's new commits did not
- * cause the failure.
- */
+The `rerun-failed` line for what is known about the base.
+
+A base that moved is no reason to rebase first (#300): `baseCheck` refuses
+to push a branch that is behind its base, so the red run tested a commit
+that held the base as it was then, and the base's new commits did not
+cause the failure.
+*/
 function rerunLine(base: BaseAnswer, origin: string): string {
   const lines: Record<BaseAnswer, string> = {
     contains: `${origin} has not moved since this commit was tested: ${RERUN_ADVICE}`,
@@ -1510,9 +1509,9 @@ async function diagnoseRed(
 }
 
 /**
- * Watch the checks, and diagnose them when they are red: how CI ended, with
- * the warnings the diagnosis raised.
- */
+Watch the checks, and diagnose them when they are red: how CI ended, with
+the warnings the diagnosis raised.
+*/
 async function settle(
   options: ShipOptions,
   pr: PullRequest,
@@ -1525,10 +1524,10 @@ async function settle(
 }
 
 /**
- * Why `gh` cannot ship from here, or `undefined` when it can. Asked BEFORE the
- * push: everything after the push needs `gh`, and a branch pushed with no pull
- * request and no watch is a half-done ship that reports only a shell error.
- */
+Why `gh` cannot ship from here, or `undefined` when it can. Asked BEFORE the
+push: everything after the push needs `gh`, and a branch pushed with no pull
+request and no watch is a half-done ship that reports only a shell error.
+*/
 async function ghUnavailable(
   options: ShipOptions,
 ): Promise<string | undefined> {
@@ -1553,11 +1552,11 @@ async function ghUnavailable(
 }
 
 /**
- * Why the `--body-file` cannot be used, or `undefined` when it can (or none
- * was given). Asked BEFORE the push for the same reason as `ghUnavailable`:
- * `gh pr create` reads it only after the gate has run, and a missing file
- * then leaves a pushed branch with no pull request (dialed.run #194).
- */
+Why the `--body-file` cannot be used, or `undefined` when it can (or none
+was given). Asked BEFORE the push for the same reason as `ghUnavailable`:
+`gh pr create` reads it only after the gate has run, and a missing file
+then leaves a pushed branch with no pull request (dialed.run #194).
+*/
 function bodyFileUnreadable(options: ShipOptions): string | undefined {
   const { bodyFile } = options;
   if (bodyFile === undefined) {
@@ -1575,9 +1574,9 @@ function bodyFileUnreadable(options: ShipOptions): string | undefined {
 }
 
 /**
- * Whether `commit` contains `origin/<base>`, after fetching it: `unfetched`
- * when the fetch failed or was killed, `unknown` when git could not say.
- */
+Whether `commit` contains `origin/<base>`, after fetching it: `unfetched`
+when the fetch failed or was killed, `unknown` when git could not say.
+*/
 type Containment = 'contains' | 'missing' | 'unfetched' | 'unknown';
 
 async function baseContainment(
@@ -1628,16 +1627,16 @@ async function conflictsWith(
 }
 
 /**
- * Whether the branch can merge into its base, asked BEFORE the push and so
- * before the gate lock (#178): a branch that is behind fails its required
- * checks or goes CONFLICTING mid-gate, after the lane has paid for the gate.
- *
- * Answers an outcome to stop on, or the warnings to carry on with. A branch
- * that contains `origin/<base>` cannot conflict with it, so merge-tree runs
- * only for one that does not. Anything git cannot answer -- an offline fetch,
- * a missing ref, a kill -- ships as before with a warning: this check saves a
- * gate, and must never be the reason a push did not happen.
- */
+Whether the branch can merge into its base, asked BEFORE the push and so
+before the gate lock (#178): a branch that is behind fails its required
+checks or goes CONFLICTING mid-gate, after the lane has paid for the gate.
+
+Answers an outcome to stop on, or the warnings to carry on with. A branch
+that contains `origin/<base>` cannot conflict with it, so merge-tree runs
+only for one that does not. Anything git cannot answer -- an offline fetch,
+a missing ref, a kill -- ships as before with a warning: this check saves a
+gate, and must never be the reason a push did not happen.
+*/
 async function baseCheck(
   options: ShipOptions,
   branch: string,
@@ -1686,9 +1685,9 @@ function clockOf(options: ShipOptions): () => number {
 }
 
 /**
- * The commit HEAD names, or the outcome to stop on when git named none: a
- * push could not then be confirmed.
- */
+The commit HEAD names, or the outcome to stop on when git named none: a
+push could not then be confirmed.
+*/
 async function headCommit(options: ShipOptions): Promise<string | Outcome> {
   const head = await options.exec('git', ['rev-parse', 'HEAD'], {
     cwd: options.repoRoot,
@@ -1704,9 +1703,9 @@ async function headCommit(options: ShipOptions): Promise<string | Outcome> {
 }
 
 /**
- * The commit HEAD names, when gh can be used and nothing else is `unusable`;
- * otherwise the outcome to stop on, gh's first.
- */
+The commit HEAD names, when gh can be used and nothing else is `unusable`;
+otherwise the outcome to stop on, gh's first.
+*/
 async function usableHead(
   options: ShipOptions,
   unusable?: string,
@@ -1718,10 +1717,10 @@ async function usableHead(
 }
 
 /**
- * Everything asked before the push: whether gh and the body file can be
- * used, the commit to push, and the base. The commit and the warnings to
- * carry on with, or the outcome to stop on.
- */
+Everything asked before the push: whether gh and the body file can be
+used, the commit to push, and the base. The commit and the warnings to
+carry on with, or the outcome to stop on.
+*/
 async function prechecks(
   options: ShipOptions,
   branch: string,
@@ -1737,11 +1736,11 @@ async function prechecks(
 }
 
 /**
- * The warning for a working tree that is not HEAD. The push gate checks the
- * working tree, untracked files included, but git pushes HEAD, so a gate
- * that passed did not check exactly what was pushed. A warning only: CI
- * checks what was pushed.
- */
+The warning for a working tree that is not HEAD. The push gate checks the
+working tree, untracked files included, but git pushes HEAD, so a gate
+that passed did not check exactly what was pushed. A warning only: CI
+checks what was pushed.
+*/
 async function treeWarnings(options: ShipOptions): Promise<string[]> {
   const status = await options.exec('git', ['status', '--porcelain'], {
     cwd: options.repoRoot,
@@ -1764,9 +1763,9 @@ async function treeWarnings(options: ShipOptions): Promise<string[]> {
 }
 
 /**
- * `settle`, with how long it took kept for the run log, and the warnings
- * gathered before the watch put ahead of the watch's own.
- */
+`settle`, with how long it took kept for the run log, and the warnings
+gathered before the watch put ahead of the watch's own.
+*/
 async function settleWithWarnings(
   options: ShipOptions,
   pr: PullRequest,
@@ -1782,9 +1781,9 @@ async function settleWithWarnings(
 }
 
 /**
- * A ship of the branch, with the `ship.preflight` entries the config
- * dropped warned of first, however it ended.
- */
+A ship of the branch, with the `ship.preflight` entries the config
+dropped warned of first, however it ended.
+*/
 async function shipOutcome(
   options: ShipOptions,
   branch: string,
@@ -1851,10 +1850,10 @@ interface RerunPlan {
 }
 
 /**
- * The commit origin has for the branch and its pull request, when HEAD is
- * that commit; otherwise the outcome to stop on. A re-run is only of what
- * was pushed: the runs on any other commit did not test this one.
- */
+The commit origin has for the branch and its pull request, when HEAD is
+that commit; otherwise the outcome to stop on. A re-run is only of what
+was pushed: the runs on any other commit did not test this one.
+*/
 async function pushedPullRequest(
   options: ShipOptions,
   branch: string,
@@ -1883,15 +1882,15 @@ async function pushedPullRequest(
 }
 
 /**
- * What to re-run, derived afresh from gh -- never from the status file, which
- * may be another ship's -- or the outcome to stop on.
- *
- * A base that moved since the commit was tested does not stop it (#300): the
- * branch held the base when it was pushed (`baseCheck` sees to that), so the
- * base's new commits did not cause the failure. The re-run tests the same
- * merge as before, and a warning says the rebase is still owed where a
- * ruleset requires an up-to-date branch.
- */
+What to re-run, derived afresh from gh -- never from the status file, which
+may be another ship's -- or the outcome to stop on.
+
+A base that moved since the commit was tested does not stop it (#300): the
+branch held the base when it was pushed (`baseCheck` sees to that), so the
+base's new commits did not cause the failure. The re-run tests the same
+merge as before, and a warning says the rebase is still owed where a
+ruleset requires an up-to-date branch.
+*/
 async function rerunPlan(
   options: ShipOptions,
   branch: string,
@@ -1932,10 +1931,10 @@ async function rerunPlan(
 }
 
 /**
- * Re-run the failed jobs of each target, or say what gh refused. A run still
- * going is waited for first: GitHub re-runs only a run that has concluded,
- * and `--fail-fast` reports a failed check before its run has.
- */
+Re-run the failed jobs of each target, or say what gh refused. A run still
+going is waited for first: GitHub re-runs only a run that has concluded,
+and `--fail-fast` reports a failed check before its run has.
+*/
 async function rerunTargets(
   options: ShipOptions,
   targets: readonly Run[],
@@ -1954,9 +1953,9 @@ async function rerunTargets(
 }
 
 /**
- * Whether every target has started a new attempt, looked for a bounded
- * number of times. A re-run keeps its run's id and bumps its attempt.
- */
+Whether every target has started a new attempt, looked for a bounded
+number of times. A re-run keeps its run's id and bumps its attempt.
+*/
 async function haveNewAttemptsStarted(
   options: ShipOptions,
   sha: string,
@@ -1981,10 +1980,10 @@ async function haveNewAttemptsStarted(
 }
 
 /**
- * `ship --rerun-failed`: re-run the failed jobs of the pushed commit, wait for
- * the new attempts, then watch and diagnose the checks as a ship does. It
- * pushes nothing and is only ever asked for: ship never re-runs on its own.
- */
+`ship --rerun-failed`: re-run the failed jobs of the pushed commit, wait for
+the new attempts, then watch and diagnose the checks as a ship does. It
+pushes nothing and is only ever asked for: ship never re-runs on its own.
+*/
 async function rerunOutcome(
   options: ShipOptions,
   branch: string,

@@ -1,9 +1,9 @@
 /**
- * The Swift analyzers' runners (GR-07): what each spawns, in what
- * directory and environment, and what it makes of the answer. The tools'
- * answers are the recordings under `fixtures/swift-tools/`, read as if the
- * stack's package were at `/repo/ios`.
- */
+The Swift analyzers' runners (GR-07): what each spawns, in what
+directory and environment, and what it makes of the answer. The tools'
+answers are the recordings under `fixtures/swift-tools/`, read as if the
+stack's package were at `/repo/ios`.
+*/
 
 import {
   existsSync,
@@ -62,9 +62,9 @@ interface Call {
 type Answer = Partial<ExecResult> | ((args: string[]) => Partial<ExecResult>);
 
 /**
- * A machine with the pinned tools: each answers its version command with
- * its pin, and any other command with `answers[command]`.
- */
+A machine with the pinned tools: each answers its version command with
+its pin, and any other command with `answers[command]`.
+*/
 function machine(answers: Record<string, Answer> = {}): {
   exec: Exec;
   calls: Call[];
@@ -117,7 +117,7 @@ function seams(overrides: Partial<SwiftSeams> = {}): SwiftSeams {
 }
 
 function analyzer(tool: string, given: SwiftSeams = seams()): SwiftAnalyzer {
-  const found = swiftAnalyzers(given).find(
+  const found = swiftAnalyzers({ seams: given }).find(
     (candidate) => candidate.tool === tool,
   );
   if (found === undefined) {
@@ -201,8 +201,9 @@ describe('swiftlint', () => {
 
   it('runs the binary the run resolves', async () => {
     const { exec, ran } = machine({
-      '/opt/swiftlint': (args) =>
-        args[0] === 'version' ? { stdout: PINS.swiftlint } : { stdout: '[]' },
+      '/opt/swiftlint': (args) => ({
+        stdout: args[0] === 'version' ? PINS.swiftlint : '[]',
+      }),
     });
     await analyzer('swiftlint').run(
       { exec, repoRoot: '/repo' },
@@ -261,8 +262,9 @@ describe('swiftlint', () => {
 
   it('lints files of a stack at the repository root by their own paths', async () => {
     const { exec, calls } = machine({
-      swiftlint: (args) =>
-        args[0] === 'version' ? { stdout: PINS.swiftlint } : { stdout: '[]' },
+      swiftlint: (args) => ({
+        stdout: args[0] === 'version' ? PINS.swiftlint : '[]',
+      }),
     });
     await analyzer('swiftlint').run(
       { exec, repoRoot: '/repo' },
@@ -477,11 +479,12 @@ describe('before a pinned tool runs', () => {
 
   it('asks each tool for its version once per run, and again in the next', async () => {
     const answers = {
-      swiftlint: (args: string[]) =>
-        args[0] === 'version' ? { stdout: PINS.swiftlint } : { stdout: '[]' },
+      swiftlint: (args: string[]) => ({
+        stdout: args[0] === 'version' ? PINS.swiftlint : '[]',
+      }),
     };
     const first = machine(answers);
-    const table = swiftAnalyzers(seams());
+    const table = swiftAnalyzers({ seams: seams() });
     const lint = table.find(({ tool }) => tool === 'swiftlint');
     await lint?.run(
       { exec: first.exec, repoRoot: '/repo' },
@@ -515,10 +518,10 @@ describe('before a pinned tool runs', () => {
     const { developerDir: _developerDirectory, ...elsewhere } = stack();
     // Every analyzer but `swift-dupes`, which reads text and needs no
     // Xcode (`swift-dupes-analyzer.test.ts` holds that it runs without one).
-    const table = swiftAnalyzers(seams()).filter(
+    const table = swiftAnalyzers({ seams: seams() }).filter(
       (each) => each.tool !== 'swift-dupes',
     );
-    expect(table).toHaveLength(swiftAnalyzers(seams()).length - 1);
+    expect(table).toHaveLength(swiftAnalyzers({ seams: seams() }).length - 1);
     const results = [];
     for (const each of table) {
       results.push(

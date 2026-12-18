@@ -1,10 +1,10 @@
 /**
- * SwiftLint adapter (GR-07): `swiftlint lint --reporter json` into
- * violations. SwiftLint's own severity is kept: `Error` blocks, `Warning`
- * advises (with `strict: true`, which the stack's config sets, every
- * finding is an `Error`). Not `fixable`: `--fix` corrects only some rules,
- * and the report does not say which.
- */
+SwiftLint adapter (GR-07): `swiftlint lint --reporter json` into
+violations. SwiftLint's own severity is kept: `Error` blocks, `Warning`
+advises (with `strict: true`, which the stack's config sets, every
+finding is an `Error`). Not `fixable`: `--fix` corrects only some rules,
+and the report does not say which.
+*/
 
 import type { Violation } from '../violation.js';
 import {

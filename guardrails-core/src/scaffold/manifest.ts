@@ -1,17 +1,17 @@
 /**
- * The committed scaffold manifest (`.guardrails/scaffold.json`).
- *
- * `guardrails init` writes a set of files into a consumer repo, and a re-run
- * has to tell three cases apart: a file it wrote that nobody touched (safe to
- * upgrade), a file the consumer edited (leave alone, report drift), and a file
- * it has never written (create). A checksum per file is what separates them.
- *
- * Serialization is deterministic — sorted keys, no timestamp — so the committed
- * file stays out of every diff and a CI drift-check can work on it.
- *
- * It lives BESIDE `.guardrails/state/`, not inside it: state is gitignored and
- * swept on a TTL, and this must be committed.
- */
+The committed scaffold manifest (`.guardrails/scaffold.json`).
+
+`guardrails init` writes a set of files into a consumer repo, and a re-run
+has to tell three cases apart: a file it wrote that nobody touched (safe to
+upgrade), a file the consumer edited (leave alone, report drift), and a file
+it has never written (create). A checksum per file is what separates them.
+
+Serialization is deterministic — sorted keys, no timestamp — so the committed
+file stays out of every diff and a CI drift-check can work on it.
+
+It lives BESIDE `.guardrails/state/`, not inside it: state is gitignored and
+swept on a TTL, and this must be committed.
+*/
 import { createHash } from 'node:crypto';
 
 import { isRecord } from './record.js';
@@ -22,10 +22,10 @@ export interface ScaffoldManifest {
   readonly guardrailsVersion: string;
   readonly files: Readonly<Record<string, string>>;
   /**
-   * Path -> `fingerprint` of the content written, beside its exact checksum.
-   * Absent in manifests written before 0.12.0; those fall back to the bundled
-   * legacy table (see `modificationOf`).
-   */
+  Path -> `fingerprint` of the content written, beside its exact checksum.
+  Absent in manifests written before 0.12.0; those fall back to the bundled
+  legacy table (see `modificationOf`).
+  */
   readonly fingerprints?: Readonly<Record<string, string>>;
 }
 
@@ -37,35 +37,35 @@ export function checksum(content: string): string {
 }
 
 /**
- * Content hash over the words alone: lowercased, with everything that is not
- * a Unicode letter or digit removed. Formatters rewrite whitespace, wrapping,
- * quote characters, optional punctuation and markdown markers, but not words,
- * so a file a consumer's formatter reformatted after `init` wrote it keeps
- * the fingerprint of what was written. Whichever formatter the repo runs.
- *
- * It errs both ways, deliberately. A formatter that changes a letter or digit
- * (renumbering a list) makes a reformat read as an edit, which is the old,
- * safe behaviour. An edit that changes only punctuation reads as unmodified
- * and is overwritten on upgrade, which owned files' do-not-edit contract
- * accepts.
- */
+Content hash over the words alone: lowercased, with everything that is not
+a Unicode letter or digit removed. Formatters rewrite whitespace, wrapping,
+quote characters, optional punctuation and markdown markers, but not words,
+so a file a consumer's formatter reformatted after `init` wrote it keeps
+the fingerprint of what was written. Whichever formatter the repo runs.
+
+It errs both ways, deliberately. A formatter that changes a letter or digit
+(renumbering a list) makes a reformat read as an edit, which is the old,
+safe behaviour. An edit that changes only punctuation reads as unmodified
+and is overwritten on upgrade, which owned files' do-not-edit contract
+accepts.
+*/
 export function fingerprint(content: string): string {
   const words = content.toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, '');
   return `words-${checksum(words)}`;
 }
 
 /**
- * How an owned file on disk relates to what `init` recorded writing there:
- * byte-identical, the same words under a consumer's formatter, or edited.
- *
- * The recorded fingerprint is the manifest's own when it has one. A manifest
- * written before fingerprints existed falls back to `legacyFingerprints`,
- * the bundled table mapping every checksum a release ever wrote to that
- * content's fingerprint. Going through the recorded checksum keeps the proof
- * specific to this repo: the file is a reformat of what was written HERE, not
- * merely of something some release shipped. A path the manifest does not
- * record is always `edited`. Words alone never vouch for a file.
- */
+How an owned file on disk relates to what `init` recorded writing there:
+byte-identical, the same words under a consumer's formatter, or edited.
+
+The recorded fingerprint is the manifest's own when it has one. A manifest
+written before fingerprints existed falls back to `legacyFingerprints`,
+the bundled table mapping every checksum a release ever wrote to that
+content's fingerprint. Going through the recorded checksum keeps the proof
+specific to this repo: the file is a reformat of what was written HERE, not
+merely of something some release shipped. A path the manifest does not
+record is always `edited`. Words alone never vouch for a file.
+*/
 export function modificationOf(
   path: string,
   onDisk: string,
@@ -103,12 +103,12 @@ export function isUnmodified(
 }
 
 /**
- * Parse a manifest defensively. Anything malformed yields `undefined` (treat the
- * repo as unscaffolded); an individual entry with a non-string checksum is
- * dropped, which makes that file read as untracked — so `init` reports drift
- * rather than silently overwriting a consumer's edit. Both directions fail
- * toward not touching the consumer's files.
- */
+Parse a manifest defensively. Anything malformed yields `undefined` (treat the
+repo as unscaffolded); an individual entry with a non-string checksum is
+dropped, which makes that file read as untracked — so `init` reports drift
+rather than silently overwriting a consumer's edit. Both directions fail
+toward not touching the consumer's files.
+*/
 export function parseManifest(parsed: unknown): ScaffoldManifest | undefined {
   if (!isRecord(parsed)) {
     return undefined;

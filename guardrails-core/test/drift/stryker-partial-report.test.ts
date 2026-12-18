@@ -1,28 +1,28 @@
 /**
- * Drift guard for stryker's PARTIAL incremental report on a stopped run
- * (#156; plan `docs/superpowers/plans/2026-11-07-stryker-incrementals.md`,
- * task 0.4 and Phase 4).
- *
- * Stryker 10 saves what it has tested so far when a run is interrupted
- * (stryker-js#5986), and loses it when a second signal arrives while it shuts
- * down (#6257). Measured on 2026-11-07 (plan.md, "Roadmap: fixer-loop
- * hardening"): a gate stopped by a signal to its whole process tree hands
- * stryker exactly that second signal -- its own, then the gate's forward --
- * and a dialed.run gate stopped 1h40m in left `reports/` empty.
- *
- * So this runs REAL stryker through the gate's real spawn chain --
- * `runUnderLock` over a temp lock, the machine's real `lockf` or `flock`, the
- * resolved bin -- and stops it part-way, two ways:
- *
- * 1. the gate stops it (`terminateChildren`: one SIGINT to the group);
- * 2. stryker is signalled directly AND the gate stops it, the tree-kill shape.
- *    This one appends the BUILT progress plugin, which is what absorbs the
- *    repeat -- so it needs `npm run build`, as CI and the pre-push gate do.
- *
- * Either way the cache left behind must parse and hold Killed results the
- * next run can reuse. Skipped under this repo's own mutation pass, for the
- * reasons `under-mutation.ts` gives.
- */
+Drift guard for stryker's PARTIAL incremental report on a stopped run
+(#156; plan `docs/superpowers/plans/2026-11-07-stryker-incrementals.md`,
+task 0.4 and Phase 4).
+
+Stryker 10 saves what it has tested so far when a run is interrupted
+(stryker-js#5986), and loses it when a second signal arrives while it shuts
+down (#6257). Measured on 2026-11-07 (plan.md, "Roadmap: fixer-loop
+hardening"): a gate stopped by a signal to its whole process tree hands
+stryker exactly that second signal -- its own, then the gate's forward --
+and a dialed.run gate stopped 1h40m in left `reports/` empty.
+
+So this runs REAL stryker through the gate's real spawn chain --
+`runUnderLock` over a temp lock, the machine's real `lockf` or `flock`, the
+resolved bin -- and stops it part-way, two ways:
+
+1. the gate stops it (`terminateChildren`: one SIGINT to the group);
+2. stryker is signalled directly AND the gate stops it, the tree-kill shape.
+   This one appends the BUILT progress plugin, which is what absorbs the
+   repeat -- so it needs `npm run build`, as CI and the pre-push gate do.
+
+Either way the cache left behind must parse and hold Killed results the
+next run can reuse. Skipped under this repo's own mutation pass, for the
+reasons `under-mutation.ts` gives.
+*/
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
@@ -46,15 +46,15 @@ const builtPlugin = path.resolve(
 );
 
 /** Functions in the fixture, one test each. Every test naps, so the dry run
- *  and each mutant take long enough to stop the run part-way through. */
+and each mutant take long enough to stop the run part-way through. */
 const FUNCTIONS = 12;
 
 /**
- * A fixture whose every test run appends a line to `runLog`, an absolute path
- * outside stryker's sandbox. More lines than tests means the dry run is over
- * and mutants are being tested -- the window in which a partial report has
- * something in it.
- */
+A fixture whose every test run appends a line to `runLog`, an absolute path
+outside stryker's sandbox. More lines than tests means the dry run is over
+and mutants are being tested -- the window in which a partial report has
+something in it.
+*/
 async function buildFixture(): Promise<{ directory: string; runLog: string }> {
   const directory = await mkdtemp(
     path.join(tmpdir(), 'guardrails-stryker-partial-'),
@@ -161,10 +161,10 @@ function withReporters(reporters: string): string[] {
 }
 
 /**
- * Start the fixture's stryker under the lock, as the gate starts it. With
- * `plugin`, the run appends it the way the gate appends the progress plugin
- * on a run that holds the lock.
- */
+Start the fixture's stryker under the lock, as the gate starts it. With
+`plugin`, the run appends it the way the gate appends the progress plugin
+on a run that holds the lock.
+*/
 function startLocked(
   directory: string,
   lock: string,
@@ -243,22 +243,22 @@ function incrementalReport(directory: string): string {
 }
 
 /**
-The last `lines` lines of `text`.
+The last 20 lines of `text`.
 */
-function tail(text: string, lines = 20): string {
-  return text.split('\n').slice(-lines).join('\n');
+function tail(text: string): string {
+  return text.split('\n').slice(-20).join('\n');
 }
 
 /**
- * What a stopped run left behind, so a missing report names its cause (#358).
- * The progress plugin removes `${lock}.holder.json` on `'exit'`, which every
- * `process.exit` runs -- a save, and stryker's "Forced exit" -- but a death by
- * a signal's default action does not:
- *
- * - holder file left, and no report: a repeat signal hit the default kill;
- * - "Forced exit" printed: a repeat signal reached stryker;
- * - holder file gone, neither line printed: there was nothing to save.
- */
+What a stopped run left behind, so a missing report names its cause (#358).
+The progress plugin removes `${lock}.holder.json` on `'exit'`, which every
+`process.exit` runs -- a save, and stryker's "Forced exit" -- but a death by
+a signal's default action does not:
+
+- holder file left, and no report: a repeat signal hit the default kill;
+- "Forced exit" printed: a repeat signal reached stryker;
+- holder file gone, neither line printed: there was nothing to save.
+*/
 function stopEvidence(
   run: LockedRun,
   lock: string,

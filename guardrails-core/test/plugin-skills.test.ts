@@ -5,11 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Packaging guard for the plugin's skills. A skill only earns its keep if it is
- * (a) shipped and (b) REACHABLE — an agent that never hears about it will
- * rediscover the method the expensive way. So this pins both the skill's own
- * shape and the pointer from the agent tier that routes to it.
- */
+Packaging guard for the plugin's skills. A skill only earns its keep if it is
+(a) shipped and (b) REACHABLE — an agent that never hears about it will
+rediscover the method the expensive way. So this pins both the skill's own
+shape and the pointer from the agent tier that routes to it.
+*/
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginDirectory = path.resolve(here, '../../guardrails-plugin');
 const skillsDirectory = path.join(pluginDirectory, 'skills');

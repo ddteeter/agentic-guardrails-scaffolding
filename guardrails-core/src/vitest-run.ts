@@ -1,11 +1,11 @@
 /**
- * The tests `fixer-check` runs (#338), through vitest: its JSON report read
- * into the failures a fixer acts on.
- *
- * The report is vitest's `--reporter=json` shape, which follows Jest's: one
- * `testResults` entry per test file, each with its `assertionResults`. Only
- * the fields read here are checked; anything else in the report is ignored.
- */
+The tests `fixer-check` runs (#338), through vitest: its JSON report read
+into the failures a fixer acts on.
+
+The report is vitest's `--reporter=json` shape, which follows Jest's: one
+`testResults` entry per test file, each with its `assertionResults`. Only
+the fields read here are checked; anything else in the report is ignored.
+*/
 
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,9 +22,9 @@ import type {
 import { analyzerFailedViolation } from './verify/analyzer-failure.js';
 
 /**
- * `file` as a repo-relative POSIX path when it is under `repoRoot`; any
- * other path as vitest wrote it.
- */
+`file` as a repo-relative POSIX path when it is under `repoRoot`; any
+other path as vitest wrote it.
+*/
 function repoRelative(file: string, repoRoot: string): string {
   const relative = path.relative(repoRoot, file);
   return relative.startsWith('..') ? file : relative.split(path.sep).join('/');
@@ -52,10 +52,10 @@ function messageOf(assertion: Record<string, unknown>): unknown {
 }
 
 /**
- * One test file's failures: each failed test, or, for a file that failed
- * with no failed test (it did not load, or a hook threw), the file itself.
- * `undefined` when the entry is not a test file result.
- */
+One test file's failures: each failed test, or, for a file that failed
+with no failed test (it did not load, or a hook threw), the file itself.
+`undefined` when the entry is not a test file result.
+*/
 function fileFailures(
   result: unknown,
   repoRoot: string,
@@ -78,10 +78,9 @@ function fileFailures(
       name: titlesOf(assertion),
       message: firstLine(messageOf(assertion), 'the test failed'),
     }));
-  if (failures.length > 0 || result.status !== 'failed') {
-    return failures;
-  }
-  return [{ file, message: firstLine(result.message, 'the file failed') }];
+  return failures.length > 0 || result.status !== 'failed'
+    ? failures
+    : [{ file, message: firstLine(result.message, 'the file failed') }];
 }
 
 function parsedJson(text: string): unknown {
@@ -95,9 +94,9 @@ function parsedJson(text: string): unknown {
 }
 
 /**
- * What vitest's JSON report `text` says, or `undefined` when it is not one:
- * a run that wrote no readable report gave no verdict.
- */
+What vitest's JSON report `text` says, or `undefined` when it is not one:
+a run that wrote no readable report gave no verdict.
+*/
 export function parseVitestReport(
   text: string,
   repoRoot: string,
@@ -128,9 +127,9 @@ function readReport(file: string): string {
 }
 
 /**
- * What a finished vitest run came to: a budget stop or a crash is no
- * verdict, a run of no test file is not a run.
- */
+What a finished vitest run came to: a budget stop or a crash is no
+verdict, a run of no test file is not a run.
+*/
 function outcomeOf(
   result: ExecResult,
   text: string,
@@ -164,12 +163,12 @@ function outcomeOf(
 }
 
 /**
- * Run `files` (repo-relative test files) with the repository's own vitest,
- * from its root, for at most `budgetMs`. Coverage is off, so a repository's
- * coverage thresholds cannot fail a partial run; the report goes to a
- * temporary file, because what the tests print would corrupt stdout, and the
- * file is removed afterwards.
- */
+Run `files` (repo-relative test files) with the repository's own vitest,
+from its root, for at most `budgetMs`. Coverage is off, so a repository's
+coverage thresholds cannot fail a partial run; the report goes to a
+temporary file, because what the tests print would corrupt stdout, and the
+file is removed afterwards.
+*/
 export async function runVitest(
   run: Pick<StackRun, 'exec' | 'repoRoot' | 'resolveBin'>,
   files: readonly string[],

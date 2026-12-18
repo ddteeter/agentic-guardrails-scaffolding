@@ -1,11 +1,11 @@
 /**
- * `guardrails init` end to end, against a real temporary repository.
- *
- * The unit-level pieces (detect, plan, merge, apply, the desired map) each have
- * their own tests; what only this file can prove is the assembly -- above all
- * the ONE safety property the command exists to guarantee: it never writes
- * unless `--apply` was passed.
- */
+`guardrails init` end to end, against a real temporary repository.
+
+The unit-level pieces (detect, plan, merge, apply, the desired map) each have
+their own tests; what only this file can prove is the assembly -- above all
+the ONE safety property the command exists to guarantee: it never writes
+unless `--apply` was passed.
+*/
 import {
   existsSync,
   mkdirSync,
@@ -57,8 +57,8 @@ afterEach(() => {
 const ok = (stdout: string): ExecResult => ({ stdout, stderr: '', code: 0 });
 
 /** git as `detect` sees it: a toplevel at the fixture, an origin/HEAD, and no
- *  `core.hooksPath` yet. Every invocation is recorded so the tests can assert
- *  what `--apply` did (and, just as importantly, what a plan run did not). */
+`core.hooksPath` yet. Every invocation is recorded so the tests can assert
+what `--apply` did (and, just as importantly, what a plan run did not). */
 const gitExec: Exec = (command, args, options) => {
   const line = [command, ...args].join(' ');
   execCalls.push({ line, cwd: options?.cwd });
@@ -74,7 +74,7 @@ const gitExec: Exec = (command, args, options) => {
   return Promise.resolve(ok(''));
 };
 
-function dependencies(over: Partial<CliDependencies> = {}): CliDependencies {
+function dependencies(): CliDependencies {
   return {
     cwd: root,
     exec: gitExec,
@@ -92,7 +92,6 @@ function dependencies(over: Partial<CliDependencies> = {}): CliDependencies {
     stderr: (text) => {
       errors.push(text);
     },
-    ...over,
   };
 }
 
@@ -330,13 +329,13 @@ describe('init --apply', () => {
 });
 
 /**
- * The sharpest destructive edge `init --apply` could have: a consumer whose
- * `core.hooksPath` already points somewhere (husky sets `.husky/_`) has every
- * hook they own -- pre-commit, commit-msg, lint-staged -- silently killed the
- * moment we repoint it, and `scripts.prepare` re-kills it on every
- * `npm install` forever. Not installing our hook is merely incomplete, and
- * it is VISIBLE; overwriting theirs is destructive and silent.
- */
+The sharpest destructive edge `init --apply` could have: a consumer whose
+`core.hooksPath` already points somewhere (husky sets `.husky/_`) has every
+hook they own -- pre-commit, commit-msg, lint-staged -- silently killed the
+moment we repoint it, and `scripts.prepare` re-kills it on every
+`npm install` forever. Not installing our hook is merely incomplete, and
+it is VISIBLE; overwriting theirs is destructive and silent.
+*/
 describe('init --apply — a consumer who already has a foreign core.hooksPath', () => {
   const FOREIGN = '.husky/_';
 

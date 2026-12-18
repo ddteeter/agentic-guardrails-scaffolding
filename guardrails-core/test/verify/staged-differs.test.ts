@@ -1,13 +1,13 @@
 /**
- * The commit rung judges what is on disk, and commits what is in the index.
- *
- * The staged file list comes from the index; every analyzer then reads the
- * file from the working tree. A staged file that also has unstaged changes
- * (partial staging, or an edit made while the gate was running) is therefore
- * judged on content the commit does not hold. Found on the Swift-pack lane:
- * a staged clone pair passed the commit gate because the working copy had
- * been edited meanwhile. `runVerify` refuses such a file instead.
- */
+The commit rung judges what is on disk, and commits what is in the index.
+
+The staged file list comes from the index; every analyzer then reads the
+file from the working tree. A staged file that also has unstaged changes
+(partial staging, or an edit made while the gate was running) is therefore
+judged on content the commit does not hold. Found on the Swift-pack lane:
+a staged clone pair passed the commit gate because the working copy had
+been edited meanwhile. `runVerify` refuses such a file instead.
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -72,9 +72,9 @@ interface Git {
   */
   staged: readonly string[];
   /**
-   * What each successive `git ls-files --modified` answers: the first before
-   * the analyzers run, the second after.
-   */
+  What each successive `git ls-files --modified` answers: the first before
+  the analyzers run, the second after.
+  */
   modified: readonly (readonly string[] | ExecResult)[];
 }
 
@@ -290,11 +290,11 @@ describe('a staged file that differs on disk', () => {
 });
 
 /**
- * `fixer-check` judges the working tree a fixer is editing (#287). Its edits
- * are unstaged, so at the commit rung every staged file it touched differs on
- * disk -- the normal state after a fix, not a reason to refuse. Naming the
- * files it wants judged turns the guard off and adds them to the change set.
- */
+`fixer-check` judges the working tree a fixer is editing (#287). Its edits
+are unstaged, so at the commit rung every staged file it touched differs on
+disk -- the normal state after a fix, not a reason to refuse. Naming the
+files it wants judged turns the guard off and adds them to the change set.
+*/
 describe('a run that names the working-tree files it judges', () => {
   it('runs the analyzers on a staged file that differs on disk, and does not refuse it', async () => {
     const result = await verify(
@@ -340,10 +340,10 @@ const LOOP_LINE =
   'src/shared.ts src/util.ts';
 
 /**
- * A commit-rung verify whose open fix loop added `src/shared.ts` and
- * `src/util.ts` (#287). Git lists `staged` as staged, `modified` as
- * differing from the index, and answers `loop` for the loop files.
- */
+A commit-rung verify whose open fix loop added `src/shared.ts` and
+`src/util.ts` (#287). Git lists `staged` as staged, `modified` as
+differing from the index, and answers `loop` for the loop files.
+*/
 async function loopVerify(git: {
   staged: readonly string[];
   modified?: readonly string[];

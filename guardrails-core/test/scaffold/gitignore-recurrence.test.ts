@@ -1,20 +1,20 @@
 /**
- * Real-`git` proof for the Task-8 fix (plan.md "Solo -> team"): the
- * consumer-facing `.gitignore` block `mergeGitignore` writes must let a team
- * commit `.guardrails/state/recurrence.json` while every OTHER file directly
- * under `.guardrails/state/` (session tallies, violation manifests) stays
- * ignored.
- *
- * `merge.ts`'s own test suite (`merge.test.ts`) proves the exact STRING
- * `mergeGitignore` produces -- it is deliberately pure, no filesystem. That
- * proves the block has the right shape, not that git actually honors the
- * negation the way `.gitignore`'s documented semantics say it should (a
- * negated pattern is a no-op if its parent directory is itself excluded --
- * see the comment on `GITIGNORE_BLOCK` in `merge.ts`). This suite spawns a
- * real, throwaway `git` repo and asks `git check-ignore` the question
- * directly, so the claim is proven against git's actual behavior rather than
- * against this project's understanding of the gitignore spec.
- */
+Real-`git` proof for the Task-8 fix (plan.md "Solo -> team"): the
+consumer-facing `.gitignore` block `mergeGitignore` writes must let a team
+commit `.guardrails/state/recurrence.json` while every OTHER file directly
+under `.guardrails/state/` (session tallies, violation manifests) stays
+ignored.
+
+`merge.ts`'s own test suite (`merge.test.ts`) proves the exact STRING
+`mergeGitignore` produces -- it is deliberately pure, no filesystem. That
+proves the block has the right shape, not that git actually honors the
+negation the way `.gitignore`'s documented semantics say it should (a
+negated pattern is a no-op if its parent directory is itself excluded --
+see the comment on `GITIGNORE_BLOCK` in `merge.ts`). This suite spawns a
+real, throwaway `git` repo and asks `git check-ignore` the question
+directly, so the claim is proven against git's actual behavior rather than
+against this project's understanding of the gitignore spec.
+*/
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -49,8 +49,8 @@ function git(args: string[]): string {
 }
 
 /** `git check-ignore` exits 1 (not an error) for a tracked/un-ignored path --
- *  `execFileSync` throws on any non-zero exit, so that case is caught
- *  explicitly rather than treated as a real failure. */
+`execFileSync` throws on any non-zero exit, so that case is caught
+explicitly rather than treated as a real failure. */
 function isIgnored(relativePath: string): boolean {
   try {
     git(['check-ignore', '--quiet', relativePath]);

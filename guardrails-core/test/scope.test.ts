@@ -693,8 +693,8 @@ describe('manifestRung (#287)', () => {
 
 const CLONE = 'fallow/code-duplication';
 
-function grantsOf(sessionId = 's1', now = Date.now()) {
-  return collectSessionScope([root], sessionId, now).grants;
+function grantsOf(now = Date.now()) {
+  return collectSessionScope([root], 's1', now).grants;
 }
 
 describe('the add-only grant each root offers (#287)', () => {
@@ -764,7 +764,7 @@ describe('the add-only grant each root offers (#287)', () => {
     const now = Date.now();
     const old = (now - LEASE_TTL_MS - 1000) / 1000;
     utimesSync(marker, old, old);
-    expect(grantsOf('s1', now)).toEqual([]);
+    expect(grantsOf(now)).toEqual([]);
   });
 
   it("does not read another session's record", () => {

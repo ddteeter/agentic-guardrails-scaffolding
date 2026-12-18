@@ -1,8 +1,8 @@
 /**
- * `enclosingSpans` (#196): the lines of the function, or failing that the
- * top-level statement, each changed line sits in, parsed by the real
- * `typescript`.
- */
+`enclosingSpans` (#196): the lines of the function, or failing that the
+top-level statement, each changed line sits in, parsed by the real
+`typescript`.
+*/
 
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';

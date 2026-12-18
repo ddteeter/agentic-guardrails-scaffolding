@@ -1,15 +1,15 @@
 /**
- * A repo whose stryker run leaves one timed-out mutant no test is named as
- * killing, for the tests that pin `mutationTimeouts.retestLimit`'s wiring
- * (#202). Stryker is faked by `timeoutFixtureExec`, which writes that report
- * on every run and counts the runs: two under the default limit (the run and
- * its re-test), one when the limit is 0.
- *
- * With `warm`, the repo also holds an incremental cache the gate keeps, which
- * supplies most of the run's verdicts: kills in a second changed file. A push
- * run over it is warm, so the limit applies there (#379); without it the run
- * is cold, and at push, ci and verify every timeout is re-tested.
- */
+A repo whose stryker run leaves one timed-out mutant no test is named as
+killing, for the tests that pin `mutationTimeouts.retestLimit`'s wiring
+(#202). Stryker is faked by `timeoutFixtureExec`, which writes that report
+on every run and counts the runs: two under the default limit (the run and
+its re-test), one when the limit is 0.
+
+With `warm`, the repo also holds an incremental cache the gate keeps, which
+supplies most of the run's verdicts: kills in a second changed file. A push
+run over it is warm, so the limit applies there (#379); without it the run
+is cold, and at push, ci and verify every timeout is re-tested.
+*/
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 

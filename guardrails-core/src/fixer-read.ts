@@ -1,20 +1,20 @@
 /**
- * `search`, `list` and `read` (#319): the read-only commands a confined fixer
- * runs beside its `fixer-check` line, on hosts whose fixer has a shell but no
- * search or file tool of its own.
- *
- * The capability lock lets the line through on its shape alone (see
- * `fixer-command.ts`); the paths are checked here. Every path argument is
- * resolved against the checkout, realpathed, and refused when it lands outside
- * the checkout or inside a `.git` directory, so a symlink cannot carry a read
- * out of the repository.
- *
- * Every git call runs without a shell, with `GIT_*` stripped from its
- * environment (a hook's `GIT_DIR` would point it at another repository), with
- * fsmonitor off (a configured fsmonitor is a program git would start), and
- * with its stdin closed. Output is capped, so one broad pattern cannot flood
- * the fixer's context.
- */
+`search`, `list` and `read` (#319): the read-only commands a confined fixer
+runs beside its `fixer-check` line, on hosts whose fixer has a shell but no
+search or file tool of its own.
+
+The capability lock lets the line through on its shape alone (see
+`fixer-command.ts`); the paths are checked here. Every path argument is
+resolved against the checkout, realpathed, and refused when it lands outside
+the checkout or inside a `.git` directory, so a symlink cannot carry a read
+out of the repository.
+
+Every git call runs without a shell, with `GIT_*` stripped from its
+environment (a hook's `GIT_DIR` would point it at another repository), with
+fsmonitor off (a configured fsmonitor is a program git would start), and
+with its stdin closed. Output is capped, so one broad pattern cannot flood
+the fixer's context.
+*/
 
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -89,12 +89,12 @@ function notInCheckout(argument: string): FixerReadResult {
 }
 
 /**
- * `argument`, resolved against the checkout, as a path relative to the
- * checkout's real path (`.` for the checkout itself) -- or `undefined` when it
- * does not exist, or its real path is outside the checkout or inside a `.git`
- * directory. Comparing real paths on both sides also settles macOS's
- * `/private` prefix, whichever side carries it.
- */
+`argument`, resolved against the checkout, as a path relative to the
+checkout's real path (`.` for the checkout itself) -- or `undefined` when it
+does not exist, or its real path is outside the checkout or inside a `.git`
+directory. Comparing real paths on both sides also settles macOS's
+`/private` prefix, whichever side carries it.
+*/
 function confinePath(root: string, argument: string): string | undefined {
   const resolved = path.resolve(root, argument);
   if (!existsSync(resolved)) {
@@ -130,9 +130,9 @@ function git(
 }
 
 /**
- * What to answer for a git run that failed -- one that could not start, or
- * exited above `lastSuccess` -- or `undefined` when it did not fail.
- */
+What to answer for a git run that failed -- one that could not start, or
+exited above `lastSuccess` -- or `undefined` when it did not fail.
+*/
 function gitFailure(
   result: ExecResult,
   lastSuccess: number,
@@ -146,9 +146,9 @@ function gitFailure(
 }
 
 /**
- * The first lines of `lines` that fit: at most `maxLines` of them, and at most
- * `MAX_BYTES` counting each one's newline.
- */
+The first lines of `lines` that fit: at most `maxLines` of them, and at most
+`MAX_BYTES` counting each one's newline.
+*/
 function fitting(lines: readonly string[], maxLines: number): string[] {
   const kept: string[] = [];
   let bytes = 0;
@@ -167,9 +167,9 @@ function printed(lines: readonly string[]): string {
 }
 
 /**
- * Result lines as `search` and `list` print them: exit 1 and nothing printed
- * when there are none, else as many as fit and a note when some did not.
- */
+Result lines as `search` and `list` print them: exit 1 and nothing printed
+when there are none, else as many as fit and a note when some did not.
+*/
 function resultLines(lines: readonly string[]): FixerReadResult {
   if (lines.length === 0) {
     return { code: 1, stdout: '', stderr: '' };
@@ -180,10 +180,10 @@ function resultLines(lines: readonly string[]): FixerReadResult {
 }
 
 /**
- * `search <regex> [path]`: `git grep` over tracked and untracked files (not
- * ignored ones), as `file:line:text`. Exit 0 with matches, 1 with none, 2 on
- * bad input.
- */
+`search <regex> [path]`: `git grep` over tracked and untracked files (not
+ignored ones), as `file:line:text`. Exit 0 with matches, 1 with none, 2 on
+bad input.
+*/
 export async function runSearch(
   request: FixerReadRequest,
 ): Promise<FixerReadResult> {
@@ -216,10 +216,10 @@ export async function runSearch(
 }
 
 /**
- * `list [glob]`: the checkout's tracked and untracked files (not ignored
- * ones), one per line, sorted, filtered by `glob` when one is given. Exit 0
- * with files, 1 with none, 2 on bad input.
- */
+`list [glob]`: the checkout's tracked and untracked files (not ignored
+ones), one per line, sorted, filtered by `glob` when one is given. Exit 0
+with files, 1 with none, 2 on bad input.
+*/
 export async function runList(
   request: FixerReadRequest,
 ): Promise<FixerReadResult> {
@@ -285,10 +285,10 @@ function linesOf(text: string): string[] {
 }
 
 /**
- * The lines of `range` that survive `fitting`, which holds them to
- * `MAX_READ_LINES`, numbered as `cat -n` numbers them, and a note
- * naming the next line when the file goes on past them.
- */
+The lines of `range` that survive `fitting`, which holds them to
+`MAX_READ_LINES`, numbered as `cat -n` numbers them, and a note
+naming the next line when the file goes on past them.
+*/
 function printedRange(lines: readonly string[], range: ReadRange): string {
   const numbered = lines
     .slice(range.from - 1, range.to)
@@ -310,10 +310,10 @@ function printedRange(lines: readonly string[], range: ReadRange): string {
 }
 
 /**
- * `read <file> [from] [to]`: the file's lines, numbered, at most 400 of them a
- * call. Exit 0, or 2 on bad input, a path outside the checkout, a directory
- * or a binary file.
- */
+`read <file> [from] [to]`: the file's lines, numbered, at most 400 of them a
+call. Exit 0, or 2 on bad input, a path outside the checkout, a directory
+or a binary file.
+*/
 export async function runRead(
   request: FixerReadRequest,
 ): Promise<FixerReadResult> {
@@ -334,8 +334,7 @@ export async function runRead(
     return refusal(`${range.file} is binary; refusing to print it.`);
   }
   const lines = linesOf(bytes.toString('utf8'));
-  if (lines.length > 0 && range.from > lines.length) {
-    return refusal(`${range.file} has ${String(lines.length)} line(s).`);
-  }
-  return { code: 0, stdout: printedRange(lines, range), stderr: '' };
+  return lines.length > 0 && range.from > lines.length
+    ? refusal(`${range.file} has ${String(lines.length)} line(s).`)
+    : { code: 0, stdout: printedRange(lines, range), stderr: '' };
 }

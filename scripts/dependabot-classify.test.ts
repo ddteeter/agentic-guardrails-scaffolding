@@ -1,9 +1,9 @@
 /**
- * The entry the `classify` job runs, run the way the job runs it: plain
- * `node` on the TypeScript file, with nothing installed and no loader. Node
- * strips the types itself, so this fails if the script (or anything it
- * imports) uses syntax type stripping does not erase.
- */
+The entry the `classify` job runs, run the way the job runs it: plain
+`node` on the TypeScript file, with nothing installed and no loader. Node
+strips the types itself, so this fails if the script (or anything it
+imports) uses syntax type stripping does not erase.
+*/
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

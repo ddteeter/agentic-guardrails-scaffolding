@@ -1,36 +1,36 @@
 /**
- * Drift guards for the facts the incremental-cache REWRITER rests on (#156).
- *
- * `runStryker` no longer keeps or deletes stryker's incremental cache whole: it
- * reads it, drops the verdicts it cannot vouch for, and writes the rest back
- * for `--incremental` to reuse. That rewriter trusts three things about real
- * stryker that no hand-written report can establish, and each `it` below pins
- * one of them against a live run over a fixture whose verdicts are known:
- *
- * 1. **Report shape.** A Killed mutant's `killedBy` names test ids, and each id
- *    resolves to exactly one test under `testFiles[<file>].tests` — which is
- *    how the rewriter learns which FILE killed a mutant. The vitest runner
- *    gives tests an id, a name and a start `location` (since stryker 10.1,
- *    stryker-js#6188) and nothing else: no per-test file, so the file is
- *    known only from the `testFiles` key. The location is a position in that
- *    file, read from its source — which `merge-reports.ts` relies on when it
- *    matches one test across reports by name and location.
- * 2. **The upstream gap (#67, stryker-js#6119).** A module-level ("static")
- *    mutant that survived is reused on the next run even after a killing test
- *    is added, because static mutants have no per-test coverage for stryker's
- *    differ to compare. This is the bug the rewriter's "always drop Survived"
- *    rule closes, and the test documents it rather than tolerating it: if it
- *    stops reproducing upstream, the failure is the notice.
- * 3. **Ranges fold back (#155's premise).** A `--mutate file:a-b` run reuses
- *    only in-range mutants, but the report it writes carries EVERY cached
- *    verdict — out-of-range mutants in the same file and whole other files —
- *    and the cache it writes keeps them too. So a line-range gate must filter
- *    its own verdicts by range; stryker will not do it for it.
- *
- * Measured on @stryker-mutator/core 10.1.1 with the vitest runner. Fixtures
- * are written to a temp directory and skipped under this repo's own mutation
- * pass, for the reasons `stryker-runner.test.ts` gives.
- */
+Drift guards for the facts the incremental-cache REWRITER rests on (#156).
+
+`runStryker` no longer keeps or deletes stryker's incremental cache whole: it
+reads it, drops the verdicts it cannot vouch for, and writes the rest back
+for `--incremental` to reuse. That rewriter trusts three things about real
+stryker that no hand-written report can establish, and each `it` below pins
+one of them against a live run over a fixture whose verdicts are known:
+
+1. **Report shape.** A Killed mutant's `killedBy` names test ids, and each id
+   resolves to exactly one test under `testFiles[<file>].tests` — which is
+   how the rewriter learns which FILE killed a mutant. The vitest runner
+   gives tests an id, a name and a start `location` (since stryker 10.1,
+   stryker-js#6188) and nothing else: no per-test file, so the file is
+   known only from the `testFiles` key. The location is a position in that
+   file, read from its source — which `merge-reports.ts` relies on when it
+   matches one test across reports by name and location.
+2. **The upstream gap (#67, stryker-js#6119).** A module-level ("static")
+   mutant that survived is reused on the next run even after a killing test
+   is added, because static mutants have no per-test coverage for stryker's
+   differ to compare. This is the bug the rewriter's "always drop Survived"
+   rule closes, and the test documents it rather than tolerating it: if it
+   stops reproducing upstream, the failure is the notice.
+3. **Ranges fold back (#155's premise).** A `--mutate file:a-b` run reuses
+   only in-range mutants, but the report it writes carries EVERY cached
+   verdict — out-of-range mutants in the same file and whole other files —
+   and the cache it writes keeps them too. So a line-range gate must filter
+   its own verdicts by range; stryker will not do it for it.
+
+Measured on @stryker-mutator/core 10.1.1 with the vitest runner. Fixtures
+are written to a temp directory and skipped under this repo's own mutation
+pass, for the reasons `stryker-runner.test.ts` gives.
+*/
 
 import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -54,7 +54,7 @@ const repoRoot = path.resolve(here, '../../..');
 const strykerBin = path.join(repoRoot, 'node_modules', '.bin', 'stryker');
 
 /** One boundary the weak test never asserts (`>=` → `>` survives at line 2);
- *  every other mutant is killed. Lines 3 and 5 hold the two return literals. */
+every other mutant is killed. Lines 3 and 5 hold the two return literals. */
 const TIER_SOURCE = `export function tier(spend: number): string {
   if (spend >= 1000) {
     return 'gold';
@@ -76,8 +76,8 @@ describe('tier', () => {
 `;
 
 /** Evaluated at import, so every mutant in it is static. The weak test checks
- *  only the TYPE of the literal, which leaves the `'item'` → `''` mutant
- *  standing; the strong one pins the value, which kills it. */
+only the TYPE of the literal, which leaves the `'item'` → `''` mutant
+standing; the strong one pins the value, which kills it. */
 const UNIT_SOURCE = `export const UNIT = { one: 'item' };
 `;
 
@@ -93,7 +93,7 @@ describe('unit', () => {
 `;
 
 /** Same `it` name as the weak test: the fixer strengthens the test in place,
- *  which is the loop #67 reported (see `stryker-incremental.test.ts`). */
+which is the loop #67 reported (see `stryker-incremental.test.ts`). */
 const STRONG_UNIT_TEST = `import { describe, expect, it } from 'vitest';
 
 import { UNIT } from './src/unit.js';
@@ -108,8 +108,8 @@ describe('unit', () => {
 const MUTATED = ['src/tier.ts', 'src/unit.ts'];
 
 /** Stryker's incremental summary, e.g. `3 of 11 mutant result(s) are reused.`
- *  Hardcoded upstream text, pinned the same way `stryker-incremental.test.ts`
- *  pins it. */
+Hardcoded upstream text, pinned the same way `stryker-incremental.test.ts`
+pins it. */
 const REUSE_SUMMARY = /(\d{1,9}) of \d{1,9} mutant result\(s\) are reused/;
 
 async function buildFixture(): Promise<string> {
@@ -193,7 +193,7 @@ function observedMutant(file: string, value: unknown): ObservedMutant {
 }
 
 /** `[key, record[key][listKey]]` for each entry of a report section, with a
- *  missing or malformed list read as empty. */
+missing or malformed list read as empty. */
 function listsUnder(section: unknown, listKey: string): [string, unknown[]][] {
   if (!isRecord(section)) {
     return [];

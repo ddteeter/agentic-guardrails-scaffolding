@@ -1,10 +1,10 @@
 /**
- * End-to-end integration: real `git` and real `spawnExec` (child_process) over a
- * throwaway repo, with only the linter binaries stubbed. Proves the plumbing the
- * unit tests inject around — diff-scoping against a base branch, real process
- * spawning, adapter mapping, gate decision, and state persistence — hangs
- * together for the full Stop-loop.
- */
+End-to-end integration: real `git` and real `spawnExec` (child_process) over a
+throwaway repo, with only the linter binaries stubbed. Proves the plumbing the
+unit tests inject around — diff-scoping against a base branch, real process
+spawning, adapter mapping, gate decision, and state persistence — hangs
+together for the full Stop-loop.
+*/
 
 import {
   chmodSync,
@@ -76,25 +76,25 @@ const isolatedExec: Exec = (command, args, options) =>
   });
 
 /**
- * Pin every git call to the temp repo in ARGV.
- *
- * `cwd` and `env` both live in `src/exec.ts` — which the mutation gate mutates.
- * A mutant that drops either one sends these commands at whatever repository
- * git discovers instead, and stryker's sandbox sits INSIDE this repo, so
- * discovery walks straight up to it. That is not hypothetical: a mutation run
- * committed the temp repo's tree onto this branch, deleting 122 files, before
- * the mutant was (correctly) reported killed. Killing the mutant does not undo
- * the side effect it had while being evaluated.
- *
- * Argv comes from this test file, and stryker never mutates test files, so
- * these flags hold no matter what happens to exec.ts. They also override any
- * inherited GIT_DIR / GIT_WORK_TREE, making them a superset of the env
- * scrubbing above rather than a replacement for it.
- *
- * Only the destructive calls need this: the gate under test issues read-only
- * git (`diff`, `merge-base`, `ls-files`), where an escape costs a wrong answer
- * and a failed test, not a corrupted repository.
- */
+Pin every git call to the temp repo in ARGV.
+
+`cwd` and `env` both live in `src/exec.ts` — which the mutation gate mutates.
+A mutant that drops either one sends these commands at whatever repository
+git discovers instead, and stryker's sandbox sits INSIDE this repo, so
+discovery walks straight up to it. That is not hypothetical: a mutation run
+committed the temp repo's tree onto this branch, deleting 122 files, before
+the mutant was (correctly) reported killed. Killing the mutant does not undo
+the side effect it had while being evaluated.
+
+Argv comes from this test file, and stryker never mutates test files, so
+these flags hold no matter what happens to exec.ts. They also override any
+inherited GIT_DIR / GIT_WORK_TREE, making them a superset of the env
+scrubbing above rather than a replacement for it.
+
+Only the destructive calls need this: the gate under test issues read-only
+git (`diff`, `merge-base`, `ls-files`), where an escape costs a wrong answer
+and a failed test, not a corrupted repository.
+*/
 function pinnedToTemporaryRepo(args: string[]): string[] {
   return ['--git-dir', path.join(root, '.git'), '--work-tree', root, ...args];
 }

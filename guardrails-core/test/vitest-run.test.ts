@@ -1,8 +1,8 @@
 /**
- * The tests `fixer-check` runs (#338): what vitest's JSON report says, read
- * into failures a fixer can act on. The fixtures are trimmed copies of what
- * vitest 4 writes with `--reporter=json`.
- */
+The tests `fixer-check` runs (#338): what vitest's JSON report says, read
+into failures a fixer can act on. The fixtures are trimmed copies of what
+vitest 4 writes with `--reporter=json`.
+*/
 
 import {
   existsSync,
@@ -216,10 +216,10 @@ interface Spawn {
 }
 
 /**
- * A vitest that writes `written` (when given) where it was told to, then
- * exits as `result` says. Records each spawn, and whether its report file
- * was still there once the run returned.
- */
+A vitest that writes `written` (when given) where it was told to, then
+exits as `result` says. Records each spawn, and whether its report file
+was still there once the run returned.
+*/
 function fakeVitest(
   written: string | undefined,
   result: Partial<ExecResult> = {},

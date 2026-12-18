@@ -1,22 +1,22 @@
 /**
- * The branch's change set is measured from where it forked, whatever state
- * local `main` is in (#179).
- *
- * The fixture forks `feature` from `origin/main`'s tip, which changed
- * `upstream.ts` after local `main`'s first commit. Local `main` is then put in
- * each of three places:
- *
- * - **behind** the fork point: still at the first commit, as a checkout that
- *   never pulled. A diff against it holds `upstream.ts`, which the branch
- *   inherited and never touched.
- * - **at** the fork point.
- * - **ahead** of it: pulled after the branch forked, with a change to
- *   `ahead.ts`. A diff against it shows `ahead.ts` as modified, by the branch,
- *   which it was not.
- *
- * In all three the gate must see the branch's own files and nothing else:
- * its committed change, an uncommitted edit, and an untracked file.
- */
+The branch's change set is measured from where it forked, whatever state
+local `main` is in (#179).
+
+The fixture forks `feature` from `origin/main`'s tip, which changed
+`upstream.ts` after local `main`'s first commit. Local `main` is then put in
+each of three places:
+
+- **behind** the fork point: still at the first commit, as a checkout that
+  never pulled. A diff against it holds `upstream.ts`, which the branch
+  inherited and never touched.
+- **at** the fork point.
+- **ahead** of it: pulled after the branch forked, with a change to
+  `ahead.ts`. A diff against it shows `ahead.ts` as modified, by the branch,
+  which it was not.
+
+In all three the gate must see the branch's own files and nothing else:
+its committed change, an uncommitted edit, and an untracked file.
+*/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -31,9 +31,9 @@ import { changedLineRanges } from '../../src/verify/mutate-ranges.js';
 let root: string;
 
 /**
- * Inherited GIT_* variables are stripped: under a git hook they point at the
- * REAL repository, and this test's git calls would read (or write) it.
- */
+Inherited GIT_* variables are stripped: under a git hook they point at the
+REAL repository, and this test's git calls would read (or write) it.
+*/
 function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),

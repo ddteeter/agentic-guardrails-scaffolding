@@ -1,9 +1,9 @@
 /**
- * The Swift pack, end to end, against the real tools (`npm run
- * test:swift-live`): the registered pack's own runners and autofix, the
- * real file system and environment, one small package on disk. What the
- * unit tests assert from recordings, this asserts from the binaries.
- */
+The Swift pack, end to end, against the real tools (`npm run
+test:swift-live`): the registered pack's own runners and autofix, the
+real file system and environment, one small package on disk. What the
+unit tests assert from recordings, this asserts from the binaries.
+*/
 
 import {
   existsSync,
@@ -66,9 +66,9 @@ function materialise(files: Readonly<Record<string, string>>): string {
 }
 
 /**
- * A package on disk for the tests of the enclosing `describe`: written
- * before them, removed after. The function it returns says where.
- */
+A package on disk for the tests of the enclosing `describe`: written
+before them, removed after. The function it returns says where.
+*/
 function packageOnDisk(files: Readonly<Record<string, string>>): () => string {
   let directory = '';
   beforeAll(() => {

@@ -1,25 +1,25 @@
 /**
- * The durable record of what each gate decision actually did, and the report
- * over it (#83).
- *
- * The terse-pointer design exists to move violation work off the main agent and
- * onto a cheap, scope-locked one; nothing in the loop reported whether it does.
- * Producing that answer for one adoption took parsing ~92 MB of agent
- * transcripts with ad-hoc scripts — not something an adopter can do, and not
- * something this repo could do on itself as a routine check. `decideGate`
- * already computes the fact on every firing (`outcome`, `fixerAgent`, the
- * attempt, the delta) and then throws it away.
- *
- * Two of the most useful findings in that audit are only visible in aggregate —
- * the zero-edit rate, and that escalations correlate with fixer regressions
- * rather than with violation difficulty. Neither is visible from inside one
- * session, which is the only vantage point the loop otherwise has.
- *
- * This module is the pure half: the row shape, its validator, and the summary.
- * Appending and reading live in `./state-store.js` with the rest of the
- * persistence, and the caller — not `decideGate` — writes the row, so the
- * decision engine stays a pure function.
- */
+The durable record of what each gate decision actually did, and the report
+over it (#83).
+
+The terse-pointer design exists to move violation work off the main agent and
+onto a cheap, scope-locked one; nothing in the loop reported whether it does.
+Producing that answer for one adoption took parsing ~92 MB of agent
+transcripts with ad-hoc scripts — not something an adopter can do, and not
+something this repo could do on itself as a routine check. `decideGate`
+already computes the fact on every firing (`outcome`, `fixerAgent`, the
+attempt, the delta) and then throws it away.
+
+Two of the most useful findings in that audit are only visible in aggregate —
+the zero-edit rate, and that escalations correlate with fixer regressions
+rather than with violation difficulty. Neither is visible from inside one
+session, which is the only vantage point the loop otherwise has.
+
+This module is the pure half: the row shape, its validator, and the summary.
+Appending and reading live in `./state-store.js` with the rest of the
+persistence, and the caller — not `decideGate` — writes the row, so the
+decision engine stays a pure function.
+*/
 
 import type { GateLogEntry, GateOutcome } from './gate-decision.js';
 import { isAbsentOr, isRecord } from './is-record.js';
@@ -42,35 +42,35 @@ const OUTCOMES: ReadonlySet<unknown> = new Set<GateOutcome>([
 ]);
 
 /**
- * One gate decision, as one line of `.guardrails/state/decisions.jsonl`.
- *
- * The gate's own row (`GateLogEntry`) plus the three facts only the caller
- * knows: when it fired, which rung fired it, and for which session. Extending
- * rather than restating is what stops the log's shape from drifting away from
- * the decision's.
- */
+One gate decision, as one line of `.guardrails/state/decisions.jsonl`.
+
+The gate's own row (`GateLogEntry`) plus the three facts only the caller
+knows: when it fired, which rung fired it, and for which session. Extending
+rather than restating is what stops the log's shape from drifting away from
+the decision's.
+*/
 export interface DecisionRecord extends GateLogEntry {
   /**
   ISO-8601 instant the decision was made.
   */
   at: string;
   /**
-   * Which gate fired — `stop`, `commit`, `push`, `ci`. A string rather than a
-   * union of the rungs that write today, because a row already on disk must
-   * keep parsing when a new rung starts writing.
-   */
+  Which gate fired — `stop`, `commit`, `push`, `ci`. A string rather than a
+  union of the rungs that write today, because a row already on disk must
+  keep parsing when a new rung starts writing.
+  */
   rung: string;
   /**
-   * The session the decision belongs to. Carried so a later reader can group a
-   * fix loop's firings together; the report uses it to count how many sessions
-   * the log covers.
-   */
+  The session the decision belongs to. Carried so a later reader can group a
+  fix loop's firings together; the report uses it to count how many sessions
+  the log covers.
+  */
   session: string;
   /**
-   * The Stop gate skipped verify because the tree matched the last clean one.
-   * Absent on every other row, so a log written before this existed reads the
-   * same.
-   */
+  The Stop gate skipped verify because the tree matched the last clean one.
+  Absent on every other row, so a log written before this existed reads the
+  same.
+  */
   cached?: boolean;
 }
 
@@ -82,18 +82,17 @@ function isNumberRecord(value: unknown): boolean {
 }
 
 /**
- * Runtime validator for one logged row.
- *
- * The log is append-only and read back by a different process, possibly after a
- * partial write or a hand edit, so a malformed line must be dropped rather than
- * counted — a phantom outcome would show up in the report as delegation that
- * never happened.
- */
+Runtime validator for one logged row.
+
+The log is append-only and read back by a different process, possibly after a
+partial write or a hand edit, so a malformed line must be dropped rather than
+counted — a phantom outcome would show up in the report as delegation that
+never happened.
+*/
+// fallow-ignore-next-line code-duplication
 export function isDecisionRecord(value: unknown): value is DecisionRecord {
-  if (!isRecord(value)) {
-    return false;
-  }
   return (
+    isRecord(value) &&
     typeof value.at === 'string' &&
     typeof value.rung === 'string' &&
     typeof value.session === 'string' &&
@@ -121,28 +120,28 @@ interface RungSummary {
   total: number;
   clean: number;
   /**
-   * Blocks that told the agent to wait for another rung's fixer in the same
-   * files (#348). No fixer was handed anything, so none is a block the
-   * delegation share counts.
-   */
+  Blocks that told the agent to wait for another rung's fixer in the same
+  files (#348). No fixer was handed anything, so none is a block the
+  delegation share counts.
+  */
   defer: number;
   delegate: number;
   escalate: number;
   release: number;
   /**
-   * Firings that stood down for a fixer of the session still at work, or said
-   * once that it had finished (decision 29). Neither verified anything, so
-   * neither is a block the delegation share counts.
-   */
+  Firings that stood down for a fixer of the session still at work, or said
+  once that it had finished (decision 29). Neither verified anything, so
+  neither is a block the delegation share counts.
+  */
   wait: number;
   /**
   `delegate + escalate` — the decisions that actually stopped the agent.
   */
   blocking: number;
   /**
-   * `delegate / blocking`, or `undefined` when nothing blocked. Not zero: 0/0
-   * is unknown, and printing 0% would read as "a fixer never handled anything".
-   */
+  `delegate / blocking`, or `undefined` when nothing blocked. Not zero: 0/0
+  is unknown, and printing 0% would read as "a fixer never handled anything".
+  */
   delegationShare: number | undefined;
   /**
   Escalations that followed an attempt which introduced violations of its own.
@@ -208,10 +207,12 @@ function accumulate(rung: RungSummary, entry: DecisionRecord): void {
   if (entry.outcome === 'escalate' && entry.introduced > 0) {
     rung.regressionEscalations += 1;
   }
-  if (entry.waiting !== undefined) {
-    rung.sequenced += 1;
-    rung.held += entry.waiting;
+  if (entry.waiting === undefined) {
+    return;
   }
+
+  rung.sequenced += 1;
+  rung.held += entry.waiting;
 }
 
 function finish(rung: RungSummary): RungSummary {
@@ -234,11 +235,11 @@ function ruleTotals(records: readonly DecisionRecord[]): [string, number][] {
 }
 
 /**
- * Aggregate the log into the numbers the report prints.
- *
- * Pure over the rows, so the report is testable without a state directory and
- * an adopter can compute the same numbers from the same file.
- */
+Aggregate the log into the numbers the report prints.
+
+Pure over the rows, so the report is testable without a state directory and
+an adopter can compute the same numbers from the same file.
+*/
 export function summarizeDecisions(
   records: readonly DecisionRecord[],
 ): DecisionSummary {
@@ -307,9 +308,9 @@ function rungLines(rung: RungSummary): string[] {
 }
 
 /**
- * The blocks a rung deferred to another rung's fixer (#348). Nothing for a
- * rung that never deferred, so a log without them reads as it did.
- */
+The blocks a rung deferred to another rung's fixer (#348). Nothing for a
+rung that never deferred, so a log without them reads as it did.
+*/
 function deferLines(rung: RungSummary): string[] {
   return rung.defer === 0
     ? []
@@ -321,9 +322,9 @@ function deferLines(rung: RungSummary): string[] {
 }
 
 /**
- * The firings a rung stood down for a fixer in flight (decision 29). Nothing
- * for a rung that never waited, so a log without them reads as it did.
- */
+The firings a rung stood down for a fixer in flight (decision 29). Nothing
+for a rung that never waited, so a log without them reads as it did.
+*/
 function waitLines(rung: RungSummary): string[] {
   return rung.wait === 0
     ? []
@@ -334,10 +335,10 @@ function waitLines(rung: RungSummary): string[] {
 }
 
 /**
- * The extra rounds sequencing costs (#287): how many blocks held findings
- * back behind a structural one, and how many they held. Nothing for a rung
- * that sequenced nothing, so a log without them reads as it did.
- */
+The extra rounds sequencing costs (#287): how many blocks held findings
+back behind a structural one, and how many they held. Nothing for a rung
+that sequenced nothing, so a log without them reads as it did.
+*/
 function sequencedLines(rung: RungSummary): string[] {
   return rung.sequenced === 0
     ? []
@@ -348,25 +349,25 @@ function sequencedLines(rung: RungSummary): string[] {
 }
 
 /**
- * What this report does NOT measure.
- *
- * Only `runStopGate` appends a row for every decision (#53): the commit rung
- * writes a manifest and blocks, but records no decision, and the push and ci
- * rungs run through the same commit path. A table headed by one rung, with
- * nothing saying the others never write, invites the opposite reading of the
- * same output -- "the commit gate decided nothing" rather than "the commit
- * gate is not measured". The share above is therefore a share of STOP-rung
- * decisions, not of all gate firings.
- *
- * The rows the other rungs do write are a release of a `clone-reshaped`
- * finding not raised a second time, and a block that hands a structural
- * duplication finding to the refactorer or back to the main agent (#287,
- * decision 7). The note says so: a commit rung appearing in the table must
- * not read as the commit rung being measured.
- *
- * Delete this line the day another rung records every decision, and not
- * before.
- */
+What this report does NOT measure.
+
+Only `runStopGate` appends a row for every decision (#53): the commit rung
+writes a manifest and blocks, but records no decision, and the push and ci
+rungs run through the same commit path. A table headed by one rung, with
+nothing saying the others never write, invites the opposite reading of the
+same output -- "the commit gate decided nothing" rather than "the commit
+gate is not measured". The share above is therefore a share of STOP-rung
+decisions, not of all gate firings.
+
+The rows the other rungs do write are a release of a `clone-reshaped`
+finding not raised a second time, and a block that hands a structural
+duplication finding to the refactorer or back to the main agent (#287,
+decision 7). The note says so: a commit rung appearing in the table must
+not read as the commit rung being measured.
+
+Delete this line the day another rung records every decision, and not
+before.
+*/
 const COVERAGE_CAVEAT =
   'note: only the stop rung records every decision (#53), so the share above ' +
   'covers stop-rung firings only — the commit, push and ci rungs record only ' +

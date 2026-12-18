@@ -1,15 +1,15 @@
 /**
- * How big a rung's own change set is, and the commit it sits on (#284), for
- * the gate's row in the machine-wide run log.
- *
- * The scopes are the ones `verify`'s `changedFiles` hands its analyzers: the
- * staged files at the commit rung; the working tree against the branch's
- * merge base, untracked files included, at every other rung.
- *
- * Nothing here can fail a gate: a git call that does not answer leaves the
- * row without the field, so each reader answers `undefined` rather than a
- * guess.
- */
+How big a rung's own change set is, and the commit it sits on (#284), for
+the gate's row in the machine-wide run log.
+
+The scopes are the ones `verify`'s `changedFiles` hands its analyzers: the
+staged files at the commit rung; the working tree against the branch's
+merge base, untracked files included, at every other rung.
+
+Nothing here can fail a gate: a git call that does not answer leaves the
+row without the field, so each reader answers `undefined` rather than a
+guess.
+*/
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -28,9 +28,9 @@ export interface DiffStatInput {
   baseBranch: string;
   scope: 'branch' | 'staged';
   /**
-   * The branch scope's untracked files, when the caller has already listed
-   * them; `git ls-files` is asked when it has not.
-   */
+  The branch scope's untracked files, when the caller has already listed
+  them; `git ls-files` is asked when it has not.
+  */
   untracked?: readonly string[] | undefined;
   /**
   An untracked file's text, or `undefined` when it cannot be read. Defaults
@@ -64,10 +64,10 @@ function countOf(text: string): number {
 }
 
 /**
- * The entries of `git diff --numstat -z`. A record is `added\tremoved\tpath`;
- * a rename's path is empty and its old and new names follow as two more
- * fields, so it is one file, under its new name.
- */
+The entries of `git diff --numstat -z`. A record is `added\tremoved\tpath`;
+a rename's path is empty and its old and new names follow as two more
+fields, so it is one file, under its new name.
+*/
 function parseNumstat(stdout: string): NumstatEntry[] {
   const fields = stdout.split('\0');
   const entries: NumstatEntry[] = [];
@@ -87,10 +87,10 @@ function parseNumstat(stdout: string): NumstatEntry[] {
 }
 
 /**
- * The lines of a file's text, as numstat counts them for a new file: a last
- * line without a newline still counts. A binary file -- a NUL in it, as git
- * decides -- or one that cannot be read has none.
- */
+The lines of a file's text, as numstat counts them for a new file: a last
+line without a newline still counts. A binary file -- a NUL in it, as git
+decides -- or one that cannot be read has none.
+*/
 function linesOf(text: string | undefined): number {
   if (text === undefined || text.includes('\0')) {
     return 0;
@@ -165,9 +165,9 @@ async function untrackedStat(
 }
 
 /**
- * The rung's change set, in files and lines; `undefined` when git could not
- * say what it is.
- */
+The rung's change set, in files and lines; `undefined` when git could not
+say what it is.
+*/
 export async function diffStat(
   input: DiffStatInput,
 ): Promise<DiffPart | undefined> {
@@ -189,9 +189,9 @@ export async function diffStat(
 }
 
 /**
- * The commit HEAD names; `null` on an unborn branch, which has none; and
- * `undefined` when git could not say.
- */
+The commit HEAD names; `null` on an unborn branch, which has none; and
+`undefined` when git could not say.
+*/
 export async function headOf(
   exec: Exec,
   repoRoot: string,

@@ -1,14 +1,14 @@
 /**
- * The request a caller hands the Swift mutation runner (GR-15): which
- * package, which files and lines, where the sandbox and the report go. It
- * is the whole of the runner's input, a JSON file, so that the runner can
- * be another process and, one day, another project.
- *
- * Every path is relative to the runner's working directory unless it says
- * otherwise. The package, its local dependencies and its files must be
- * inside that directory: the sandbox mirrors each at its relative path, so
- * the paths between them stay the ones their manifests name.
- */
+The request a caller hands the Swift mutation runner (GR-15): which
+package, which files and lines, where the sandbox and the report go. It
+is the whole of the runner's input, a JSON file, so that the runner can
+be another process and, one day, another project.
+
+Every path is relative to the runner's working directory unless it says
+otherwise. The package, its local dependencies and its files must be
+inside that directory: the sandbox mirrors each at its relative path, so
+the paths between them stay the ones their manifests name.
+*/
 
 import path from 'node:path';
 
@@ -217,9 +217,9 @@ function problemOf(
 }
 
 /**
- * Is `raw` a request? Answered by the rules alone, so the type it narrows
- * to is exactly what they checked.
- */
+Is `raw` a request? Answered by the rules alone, so the type it narrows
+to is exactly what they checked.
+*/
 function isRequestInput(
   raw: Readonly<Record<string, unknown>>,
   problems: readonly string[],
@@ -244,10 +244,10 @@ const SETTING_KEYS: ReadonlySet<string> = new Set([
 ] satisfies (keyof RunnerSettings)[]);
 
 /**
- * The runner settings `raw` holds, for a caller that keeps them in a
- * config of its own: each one that is valid, and a problem for each that is
- * not, by the rules a request is read with. Every other key is left out.
- */
+The runner settings `raw` holds, for a caller that keeps them in a
+config of its own: each one that is valid, and a problem for each that is
+not, by the rules a request is read with. Every other key is left out.
+*/
 export function parseSettings(raw: Readonly<Record<string, unknown>>): {
   settings: RunnerSettings;
   problems: string[];
@@ -274,9 +274,9 @@ function parseJson(text: string): unknown {
 }
 
 /**
- * The request `text` holds, with its defaults; or every problem with it. A
- * key the contract does not name is left out.
- */
+The request `text` holds, with its defaults; or every problem with it. A
+key the contract does not name is left out.
+*/
 export function parseRequest(
   text: string,
 ): { request: MutationRequest } | { problems: string[] } {

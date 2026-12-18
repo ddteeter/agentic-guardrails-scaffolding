@@ -1,11 +1,11 @@
 /**
- * What the `swift-mutate` analyzer works out from a package's manifest
- * before it starts the runner (GR-15), and the request it then writes. The
- * runner is on the other side of a boundary and cannot read a manifest, so
- * the two things it needs from one are worked out here: which test targets
- * test the files under mutation, and which local packages have to be
- * mirrored beside the package for it to build at all.
- */
+What the `swift-mutate` analyzer works out from a package's manifest
+before it starts the runner (GR-15), and the request it then writes. The
+runner is on the other side of a boundary and cannot read a manifest, so
+the two things it needs from one are worked out here: which test targets
+test the files under mutation, and which local packages have to be
+mirrored beside the package for it to build at all.
+*/
 
 import path from 'node:path';
 
@@ -17,17 +17,17 @@ import { type PackageManifest, sourcesOf } from './manifest.js';
 import { packageCheckFailed } from './package-failure.js';
 
 /**
- * Where the runner's files are kept, repo-relative: each package's request
- * and report, the workers' sandboxes, and the ledger.
- */
+Where the runner's files are kept, repo-relative: each package's request
+and report, the workers' sandboxes, and the ledger.
+*/
 export const MUTATION_DIRECTORY = '.guardrails/mutation';
 
 /**
- * The test targets that test `files` (each relative to the package): those
- * whose manifest dependencies name the target a file is in, or a product
- * of this package that holds it. In the manifest's order; empty when none
- * does, and then every test of the package is run.
- */
+The test targets that test `files` (each relative to the package): those
+whose manifest dependencies name the target a file is in, or a product
+of this package that holds it. In the manifest's order; empty when none
+does, and then every test of the package is run.
+*/
 export function testTargetsOf(
   manifest: PackageManifest,
   files: readonly string[],
@@ -80,9 +80,9 @@ interface DependencyWalk {
 }
 
 /**
- * Add the local package at `dependency` to `found`, and its own local
- * dependencies after it. Answers the violations that stop the walk.
- */
+Add the local package at `dependency` to `found`, and its own local
+dependencies after it. Answers the violations that stop the walk.
+*/
 async function follow(
   dependency: string,
   walk: DependencyWalk,
@@ -115,10 +115,10 @@ async function followAll(
 }
 
 /**
- * The directories of every local package `manifest`'s package depends on,
- * its dependencies' own included, repo-relative and each once; or the
- * violations that say why they could not be worked out.
- */
+The directories of every local package `manifest`'s package depends on,
+its dependencies' own included, repo-relative and each once; or the
+violations that say why they could not be worked out.
+*/
 export async function localDependenciesOf(
   manifest: PackageManifest,
   walk: DependencyWalk,
@@ -145,10 +145,10 @@ export interface FileToMutate {
 }
 
 /**
- * The request for one package, and where it is written. The runner's files
- * for a package are kept under its directory's name (`root` for a package
- * at the repository's own root, whose directory has none).
- */
+The request for one package, and where it is written. The runner's files
+for a package are kept under its directory's name (`root` for a package
+at the repository's own root, whose directory has none).
+*/
 export function mutationRequest(given: {
   /**
   The package, repo-relative.

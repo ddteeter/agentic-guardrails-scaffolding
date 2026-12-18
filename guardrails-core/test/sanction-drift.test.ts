@@ -163,17 +163,17 @@ describe('sanctionCountDrift — several keys in one file', () => {
 });
 
 /**
- * #103: the integrity half of `sanctions-check` — the three FACTUAL failures
- * (malformed, count drift, misplaced directive) — has to be reachable from the
- * local rungs, where it costs milliseconds, rather than only from CI, where the
- * reporter discovered a count drift 1h9m after committing it.
- *
- * Precedence is asserted rather than assumed: a stale count means the source
- * moved under the policy file, and every placement report that follows is noise
- * about the same one defect. `sanctionsCheckCommand` already ordered them that
- * way; pulling the order into one function is what stops the two callers
- * drifting apart.
- */
+#103: the integrity half of `sanctions-check` — the three FACTUAL failures
+(malformed, count drift, misplaced directive) — has to be reachable from the
+local rungs, where it costs milliseconds, rather than only from CI, where the
+reporter discovered a count drift 1h9m after committing it.
+
+Precedence is asserted rather than assumed: a stale count means the source
+moved under the policy file, and every placement report that follows is noise
+about the same one defect. `sanctionsCheckCommand` already ordered them that
+way; pulling the order into one function is what stops the two callers
+drifting apart.
+*/
 describe('sanctionIntegrity', () => {
   const key = `src/a.ts|mutation-suppress|${DISABLE}`;
 

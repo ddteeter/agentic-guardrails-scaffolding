@@ -1,20 +1,20 @@
 /**
- * Per-release upgrade notes (#151): `upgrades/<version>.md`, shipped in the
- * tarball, written for the agent doing an upgrade rather than for a changelog
- * reader. The prose body says what changed and why; the frontmatter is the
- * part a program can act on -- phrases to search an adopter's own instruction
- * files for (`supersedes`), and scripts, hooks or config keys to add (`wire`).
- *
- * The `upgrading-guardrails` skill reads both. `init --plan` will read the
- * frontmatter to warn on its own (#152), which is why it has a parser at all.
- *
- * Only the subset of YAML these files use is read: top-level `key: value`, and
- * lists of flat maps (`  - key: value` then `    key: value`). Values are bare,
- * single-quoted (`''` is a quote) or double-quoted without escapes -- the form
- * prettier rewrites a value holding a quote into on commit. Anything else is refused with the line it
- * is on, so a notes file can never be half-read -- and no YAML dependency
- * ships for three keys.
- */
+Per-release upgrade notes (#151): `upgrades/<version>.md`, shipped in the
+tarball, written for the agent doing an upgrade rather than for a changelog
+reader. The prose body says what changed and why; the frontmatter is the
+part a program can act on -- phrases to search an adopter's own instruction
+files for (`supersedes`), and scripts, hooks or config keys to add (`wire`).
+
+The `upgrading-guardrails` skill reads both. `init --plan` will read the
+frontmatter to warn on its own (#152), which is why it has a parser at all.
+
+Only the subset of YAML these files use is read: top-level `key: value`, and
+lists of flat maps (`  - key: value` then `    key: value`). Values are bare,
+single-quoted (`''` is a quote) or double-quoted without escapes -- the form
+prettier rewrites a value holding a quote into on commit. Anything else is refused with the line it
+is on, so a notes file can never be half-read -- and no YAML dependency
+ships for three keys.
+*/
 
 interface Superseded {
   /**
@@ -77,10 +77,10 @@ function unterminated(lineNumber: number): NotesError {
 }
 
 /**
- * A double-quoted value, as prettier rewrites a single-quoted one that holds a
- * quote. Without escapes: prettier only picks double quotes when none are
- * needed, so a backslash is refused rather than half-understood.
- */
+A double-quoted value, as prettier rewrites a single-quoted one that holds a
+quote. Without escapes: prettier only picks double quotes when none are
+needed, so a backslash is refused rather than half-understood.
+*/
 function doubleQuoted(raw: string, lineNumber: number): string {
   const inner = raw.slice(1, -1);
   if (raw.length < 2 || !raw.endsWith('"') || inner.includes('"')) {
@@ -222,9 +222,9 @@ function readFrontmatter(text: string): Frontmatter {
 }
 
 /**
- * One list item's fields, every one present, known and non-empty. `where`
- * names the item for the refusal, counting from 1 as a reader would.
- */
+One list item's fields, every one present, known and non-empty. `where`
+names the item for the refusal, counting from 1 as a reader would.
+*/
 function fieldsOf(
   item: Item,
   allowed: readonly string[],
@@ -296,9 +296,9 @@ function notesOf(frontmatter: Frontmatter, body: string): UpgradeNotes {
 }
 
 /**
- * Read an upgrade-notes file, or say what is wrong with it. Never throws: a
- * caller reading every release's notes reports a bad file and goes on.
- */
+Read an upgrade-notes file, or say what is wrong with it. Never throws: a
+caller reading every release's notes reports a bad file and goes on.
+*/
 export function parseUpgradeNotes(
   text: string,
 ): { notes: UpgradeNotes } | { error: string } {

@@ -1,12 +1,12 @@
 /**
- * `parse` applied to every element of `list`, or `undefined` if it is not an
- * array or any one element does not parse — a list is valid whole or not at
- * all.
- *
- * Shared by the readers of two files read from disk, the incremental mutation
- * cache and the machine-wide run log, which carried one copy each until the
- * `dupes` analyzer named the pair.
- */
+`parse` applied to every element of `list`, or `undefined` if it is not an
+array or any one element does not parse — a list is valid whole or not at
+all.
+
+Shared by the readers of two files read from disk, the incremental mutation
+cache and the machine-wide run log, which carried one copy each until the
+`dupes` analyzer named the pair.
+*/
 export function parseList<T>(
   list: unknown,
   parse: (element: unknown) => T | undefined,
@@ -20,24 +20,24 @@ export function parseList<T>(
 }
 
 /**
- * One parsed entry: the value, or a human-readable reason it was rejected.
- */
+One parsed entry: the value, or a human-readable reason it was rejected.
+*/
 export type ParsedEntry<T> = { value: T } | { malformed: string };
 
 /**
- * Walk a config array, splitting entries into the ones that validated and the
- * reasons the rest did not.
- *
- * Shared by both sanction forms. The two used to carry a copy each of this
- * loop, which the `dupes` analyzer reported as 17 duplicated lines the moment
- * the second one was written — the duplication was introduced and removed in
- * the same change, which is the analyzer working exactly as intended. Moved
- * here from config.ts when fallow 3.53 named two more copies, one of them in
- * a Swift pack key that config.ts imports.
- *
- * Positions are 1-based, because the message is read by a human counting
- * entries in a JSON array.
- */
+Walk a config array, splitting entries into the ones that validated and the
+reasons the rest did not.
+
+Shared by both sanction forms. The two used to carry a copy each of this
+loop, which the `dupes` analyzer reported as 17 duplicated lines the moment
+the second one was written — the duplication was introduced and removed in
+the same change, which is the analyzer working exactly as intended. Moved
+here from config.ts when fallow 3.53 named two more copies, one of them in
+a Swift pack key that config.ts imports.
+
+Positions are 1-based, because the message is read by a human counting
+entries in a JSON array.
+*/
 export function parseEntryList<T>(
   value: unknown,
   parseEntry: (entry: unknown, position: number) => ParsedEntry<T>,
@@ -59,17 +59,17 @@ export function parseEntryList<T>(
 }
 
 /**
- * A config key's value, or `undefined` with the warnings that say why.
- */
+A config key's value, or `undefined` with the warnings that say why.
+*/
 export interface ParsedKey<T> {
   value: T | undefined;
   warnings: string[];
 }
 
 /**
- * A key whose value must be a list, read by `read`: absent leaves it out
- * silently, any other shape leaves it out and is named by `problem`.
- */
+A key whose value must be a list, read by `read`: absent leaves it out
+silently, any other shape leaves it out and is named by `problem`.
+*/
 export function fromList<T>(
   value: unknown,
   problem: string,

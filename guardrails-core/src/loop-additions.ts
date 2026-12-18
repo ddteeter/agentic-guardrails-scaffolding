@@ -1,15 +1,15 @@
 /**
- * The life of a fix loop's record of what it added (#287), as the gates see
- * it. `add-only-grant.ts` writes what the refactorer adds; this decides when
- * a record starts, when it ends, and what a blocking pointer says about it.
- *
- * A structural loop opening starts a fresh record. A pass, a clean Stop and a
- * hand-back close it, and a closed record grants nothing, so a refactorer
- * that outlives its loop cannot keep adding. While the record is open, every
- * blocking pointer of its manifest names the files it lists: the main agent
- * owns them once the loop ends, and the refactorer's own report is not
- * checked.
- */
+The life of a fix loop's record of what it added (#287), as the gates see
+it. `add-only-grant.ts` writes what the refactorer adds; this decides when
+a record starts, when it ends, and what a blocking pointer says about it.
+
+A structural loop opening starts a fresh record. A pass, a clean Stop and a
+hand-back close it, and a closed record grants nothing, so a refactorer
+that outlives its loop cannot keep adding. While the record is open, every
+blocking pointer of its manifest names the files it lists: the main agent
+owns them once the loop ends, and the refactorer's own report is not
+checked.
+*/
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -26,22 +26,22 @@ import {
 } from './state-store.js';
 
 /**
- * What a gate firing does to the record: a structural loop opens, the loop
- * ends (`close`, saying nothing), it is handed back to the main agent
- * (closing it, and saying what it added), or it goes on as it is.
- */
+What a gate firing does to the record: a structural loop opens, the loop
+ends (`close`, saying nothing), it is handed back to the main agent
+(closing it, and saying what it added), or it goes on as it is.
+*/
 export type LoopEvent = 'open' | 'close' | 'hand-back' | 'keep';
 
 const FRESH: LoopAdditions = { created: [], addedTo: [], isClosed: false };
 
 /**
- * Move manifest `id`'s record for `event`, and return the note a blocking
- * pointer carries for it: '' unless the record is open, or this hand-back
- * just closed it.
- *
- * An unreadable record is left as it is. It denies the grant, and replacing
- * it would refund whatever it had counted.
- */
+Move manifest `id`'s record for `event`, and return the note a blocking
+pointer carries for it: '' unless the record is open, or this hand-back
+just closed it.
+
+An unreadable record is left as it is. It denies the grant, and replacing
+it would refund whatever it had counted.
+*/
 export function settleLoopAdditions(
   repoRoot: string,
   id: string,
@@ -76,9 +76,9 @@ function isOnDisk(repoRoot: string, file: string): boolean {
 }
 
 /**
- * The open record kept beside manifest `id` in state directory `directory`:
- * empty when there is none, it is closed, or it cannot be read.
- */
+The open record kept beside manifest `id` in state directory `directory`:
+empty when there is none, it is closed, or it cannot be read.
+*/
 export function openLoopAdditions(
   directory: string,
   id: string,
@@ -88,10 +88,10 @@ export function openLoopAdditions(
 }
 
 /**
- * `guardrails report`'s section on the fix loops' records (#287): for each,
- * whether it is open, and what it created and added lines to. '' when there
- * is no record, so a repo that never used the grant reads as before.
- */
+`guardrails report`'s section on the fix loops' records (#287): for each,
+whether it is open, and what it created and added lines to. '' when there
+is no record, so a repo that never used the grant reads as before.
+*/
 export function formatLoopAdditionsReport(directory: string): string {
   const records = listLoopAdditions(directory);
   if (records.length === 0) {

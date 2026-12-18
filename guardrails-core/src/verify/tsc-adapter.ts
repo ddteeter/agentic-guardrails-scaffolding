@@ -1,18 +1,18 @@
 /**
- * TypeScript adapter: maps `tsc --noEmit --pretty false` output into
- * `Violation[]`. Type errors are never mechanically fixable (`fixable: false`)
- * and always `error` severity. The TS error code (e.g. `TS2322`) is the stable
- * rule id.
- *
- * On parsing fragility (tsc has no JSON diagnostics mode): we pin the format
- * with `--pretty false`, whose one-line `file(line,col): error TSxxxx: msg`
- * shape has been stable across TS 3–5. We match only that shape, so unrelated
- * lines — the trailing `Found N errors` summary and indented related-info
- * ("'x' is declared here.") continuation lines — are skipped rather than
- * mis-parsed. If this ever proves brittle, the robust (heavier) alternative is
- * the TypeScript compiler API (`ts.getPreEmitDiagnostics`), which couples us to
- * the repo's TS version and is deferred until a real break demands it.
- */
+TypeScript adapter: maps `tsc --noEmit --pretty false` output into
+`Violation[]`. Type errors are never mechanically fixable (`fixable: false`)
+and always `error` severity. The TS error code (e.g. `TS2322`) is the stable
+rule id.
+
+On parsing fragility (tsc has no JSON diagnostics mode): we pin the format
+with `--pretty false`, whose one-line `file(line,col): error TSxxxx: msg`
+shape has been stable across TS 3–5. We match only that shape, so unrelated
+lines — the trailing `Found N errors` summary and indented related-info
+("'x' is declared here.") continuation lines — are skipped rather than
+mis-parsed. If this ever proves brittle, the robust (heavier) alternative is
+the TypeScript compiler API (`ts.getPreEmitDiagnostics`), which couples us to
+the repo's TS version and is deferred until a real break demands it.
+*/
 
 import path from 'node:path';
 
@@ -30,7 +30,7 @@ export function parseTscOutput(stdout: string, repoRoot: string): Violation[] {
     if (!match) {
       continue;
     }
-    const [, rawFile, lineNumber, code, message] = match;
+    const [, rawFile, lineNumber, code = 'tsc/unknown', message = ''] = match;
     // Bound to a name, and broken across lines, so two constraints can hold at
     // once. `unicorn/prefer-simple-condition-first` wants the cheap
     // `rawFile !== undefined` test to lead; Stryker's disable comments match by
@@ -51,10 +51,10 @@ export function parseTscOutput(stdout: string, repoRoot: string): Violation[] {
       ? path.relative(repoRoot, rawFile)
       : (rawFile ?? '');
     violations.push({
-      ruleId: code ?? 'tsc/unknown',
+      ruleId: code,
       file,
       line: Number(lineNumber),
-      message: message ?? '',
+      message,
       severity: 'error',
       fixable: false,
       tool: 'tsc',

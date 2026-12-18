@@ -1,36 +1,36 @@
 /**
- * Drift guard for stryker's MUTATE-SCOPE resolution.
- *
- * Since #69 the analyzer intersects the changed-file set with the positive
- * globs in the consumer's `stryker.conf.json`, so a file no glob covers is
- * reported out-of-scope instead of mutated and blocked. That intersection is
- * computed HERE, with `path.matchesGlob`, while stryker computes its own with
- * `minimatch` (`config/file-matcher.js`, `{ dot: false }` for mutate patterns,
- * on `path.resolve`d absolute paths). Two implementations of one grammar.
- *
- * Agreeing today was measured, not assumed — across braces, extglobs,
- * character classes, `?`, `**` spanning and stryker's own default pattern. But
- * nothing in this repo would notice them diverging, and the failure would be
- * silent in the worst direction: a file the project DID declare in scope
- * quietly dropped from the mutation gate, which under-reports rather than
- * over-reports. That is the one failure this pack exists to prevent, and it is
- * what buys the zero-dependency matcher instead of a `minimatch` dependency.
- *
- * So: a fixture whose `mutate` array exercises the grammar, resolved by REAL
- * stryker, compared against what `applyMutateScope` and `applyMutateNegations`
- * resolve over the same files.
- *
- * `--dryRunOnly` with the `command` runner, because scope resolution happens in
- * `ProjectReader` before any test runs and is runner-independent — the whole
- * probe costs under a second. Stryker names the files it will mutate at debug
- * level; asserting against that log line is deliberate, the same choice
- * `stryker-incremental.test.ts` makes for its reuse summary. This file IS the
- * drift guard, so a reworded log failing here is the loud notice that the
- * behaviour can no longer be observed.
- *
- * Fixture written to a temp directory at run time, and skipped under this
- * repo's own mutation pass, for the reasons `stryker-runner.test.ts` gives.
- */
+Drift guard for stryker's MUTATE-SCOPE resolution.
+
+Since #69 the analyzer intersects the changed-file set with the positive
+globs in the consumer's `stryker.conf.json`, so a file no glob covers is
+reported out-of-scope instead of mutated and blocked. That intersection is
+computed HERE, with `path.matchesGlob`, while stryker computes its own with
+`minimatch` (`config/file-matcher.js`, `{ dot: false }` for mutate patterns,
+on `path.resolve`d absolute paths). Two implementations of one grammar.
+
+Agreeing today was measured, not assumed — across braces, extglobs,
+character classes, `?`, `**` spanning and stryker's own default pattern. But
+nothing in this repo would notice them diverging, and the failure would be
+silent in the worst direction: a file the project DID declare in scope
+quietly dropped from the mutation gate, which under-reports rather than
+over-reports. That is the one failure this pack exists to prevent, and it is
+what buys the zero-dependency matcher instead of a `minimatch` dependency.
+
+So: a fixture whose `mutate` array exercises the grammar, resolved by REAL
+stryker, compared against what `applyMutateScope` and `applyMutateNegations`
+resolve over the same files.
+
+`--dryRunOnly` with the `command` runner, because scope resolution happens in
+`ProjectReader` before any test runs and is runner-independent — the whole
+probe costs under a second. Stryker names the files it will mutate at debug
+level; asserting against that log line is deliberate, the same choice
+`stryker-incremental.test.ts` makes for its reuse summary. This file IS the
+drift guard, so a reworded log failing here is the loud notice that the
+behaviour can no longer be observed.
+
+Fixture written to a temp directory at run time, and skipped under this
+repo's own mutation pass, for the reasons `stryker-runner.test.ts` gives.
+*/
 
 import { mkdtemp, mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,18 +53,18 @@ const repoRoot = path.resolve(here, '../../..');
 const strykerBin = path.join(repoRoot, 'node_modules', '.bin', 'stryker');
 
 /**
- * The fixture's `mutate` array, exercising every construct the two matchers
- * could disagree about: a brace expansion, an extglob, `**` spanning nested
- * directories, a bare path, and a negation.
- *
- * Then a negation in each grammar `applyMutateNegations` once answered with
- * "excludes every file" (#168): a one-item brace that is really a file name,
- * `?`, a character class, an extglob, and a mutation range — which stryker
- * strips from a negated pattern, excluding the whole file. Each sits beside a
- * sibling it must NOT exclude, so over-matching fails as loudly as
- * under-matching. No comma-bearing brace: `strykerMutateNegations` splits on
- * commas as stryker's CLI does, and this fixture reaches stryker by config.
- */
+The fixture's `mutate` array, exercising every construct the two matchers
+could disagree about: a brace expansion, an extglob, `**` spanning nested
+directories, a bare path, and a negation.
+
+Then a negation in each grammar `applyMutateNegations` once answered with
+"excludes every file" (#168): a one-item brace that is really a file name,
+`?`, a character class, an extglob, and a mutation range — which stryker
+strips from a negated pattern, excluding the whole file. Each sits beside a
+sibling it must NOT exclude, so over-matching fails as loudly as
+under-matching. No comma-bearing brace: `strykerMutateNegations` splits on
+commas as stryker's CLI does, and this fixture reaches stryker by config.
+*/
 const MUTATE = [
   'src/**/*.{ts,tsx}',
   'lib/!(vendor).ts',
@@ -78,14 +78,14 @@ const MUTATE = [
 ];
 
 /**
- * Every source file in the fixture, repo-relative — the candidate set the
- * gate's own changed-file list plays in production.
- *
- * No dotfiles: stryker's INPUT walk (`resolveInputFileNames`) decides those
- * separately from the mutate patterns, so a dotfile mismatch here would
- * indict the input walk rather than the matcher this guard is about. The
- * matchers' agreement on `dot: false` is pinned by unit tests instead.
- */
+Every source file in the fixture, repo-relative — the candidate set the
+gate's own changed-file list plays in production.
+
+No dotfiles: stryker's INPUT walk (`resolveInputFileNames`) decides those
+separately from the mutate patterns, so a dotfile mismatch here would
+indict the input walk rather than the matcher this guard is about. The
+matchers' agreement on `dot: false` is pinned by unit tests instead.
+*/
 const SOURCES = [
   'src/a.ts',
   'src/nested/b.tsx',
@@ -109,8 +109,8 @@ const SOURCES = [
 ];
 
 /**
- * Stryker's own debug line naming what it resolved, as a JSON array.
- */
+Stryker's own debug line naming what it resolved, as a JSON array.
+*/
 const FILES_TO_MUTATE = /Files to mutate: (\[[^\]]*])/;
 
 async function buildFixture(): Promise<string> {
@@ -164,22 +164,21 @@ async function buildFixture(): Promise<string> {
 }
 
 /**
- * What stryker itself resolved the fixture's `mutate` array to, as
- * fixture-relative paths.
- */
+What stryker itself resolved the fixture's `mutate` array to, as
+fixture-relative paths.
+*/
 function parseFilesToMutate(output: string, directory: string): string[] {
   const match = FILES_TO_MUTATE.exec(output);
   if (match?.[1] === undefined) {
     return [];
   }
   const absolute: unknown = JSON.parse(match[1]);
-  if (!Array.isArray(absolute)) {
-    return [];
-  }
-  return absolute
-    .filter((entry): entry is string => typeof entry === 'string')
-    .map((entry) => path.relative(directory, entry))
-    .toSorted((left, right) => left.localeCompare(right));
+  return Array.isArray(absolute)
+    ? absolute
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map((entry) => path.relative(directory, entry))
+        .toSorted((left, right) => left.localeCompare(right))
+    : [];
 }
 
 describeUnlessMutating(here)(

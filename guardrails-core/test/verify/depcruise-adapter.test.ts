@@ -157,12 +157,12 @@ describe('parseDepcruiseJson', () => {
 });
 
 /**
- * Guard-rejection suite. Each malformed case is paired with a VALID violation
- * alongside it, so a guard that wrongly ACCEPTS the malformed shape emits a
- * violation and the `toEqual([])` assertion fails. Asserting `[]` against the
- * malformed shape alone is not enough: most guards fail open to `[]` anyway,
- * which is why these mutants survived the original suite.
- */
+Guard-rejection suite. Each malformed case is paired with a VALID violation
+alongside it, so a guard that wrongly ACCEPTS the malformed shape emits a
+violation and the `toEqual([])` assertion fails. Asserting `[]` against the
+malformed shape alone is not enough: most guards fail open to `[]` anyway,
+which is why these mutants survived the original suite.
+*/
 const validDepcruiseViolation = {
   from: 'guardrails-core/src/valid-from.ts',
   to: 'guardrails-core/src/valid-to.ts',

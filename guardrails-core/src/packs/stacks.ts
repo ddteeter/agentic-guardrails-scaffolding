@@ -1,16 +1,16 @@
 /**
- * Which stack a file belongs to (GR-03), and the stack every repository has
- * when it configures none (GR-02).
- */
+Which stack a file belongs to (GR-03), and the stack every repository has
+when it configures none (GR-02).
+*/
 
 import path from 'node:path';
 
 import type { StackConfig, StackPackId, WholeProjectTrigger } from './pack.js';
 
 /**
- * Every pack id, as a runtime list: the type is the authority, this is the
- * witness `stacks` parsing and `--stack` validate against.
- */
+Every pack id, as a runtime list: the type is the authority, this is the
+witness `stacks` parsing and `--stack` validate against.
+*/
 export const STACK_PACK_IDS: readonly StackPackId[] = ['typescript', 'swift'];
 
 export function isStackPackId(value: unknown): value is StackPackId {
@@ -33,19 +33,19 @@ The `root` that means the repository root.
 const REPOSITORY_ROOT = '.';
 
 /**
- * TypeScript keeps running knip and dependency-cruiser on every commit, as
- * it always has. A Swift stack's graph checks wait for a change under it:
- * they need a toolchain, and a web-only change cannot break them.
- */
+TypeScript keeps running knip and dependency-cruiser on every commit, as
+it always has. A Swift stack's graph checks wait for a change under it:
+they need a toolchain, and a web-only change cannot break them.
+*/
 export function defaultTrigger(pack: StackPackId): WholeProjectTrigger {
   return pack === 'typescript' ? 'always' : 'stack-changes';
 }
 
 /**
- * What a repository with no `stacks` key has: one TypeScript stack at the
- * root, excluding nothing. This is exactly the behaviour from before stacks
- * existed, which is the point of it.
- */
+What a repository with no `stacks` key has: one TypeScript stack at the
+root, excluding nothing. This is exactly the behaviour from before stacks
+existed, which is the point of it.
+*/
 export function implicitStack(): StackConfig {
   return {
     pack: 'typescript',
@@ -80,11 +80,11 @@ function rootLength(stack: StackConfig): number {
 }
 
 /**
- * The stack that owns `file` (a repo-relative POSIX path): the one with the
- * longest root that contains it and does not exclude it, the first listed
- * when two roots are the same. A file in no stack has no owner, and no
- * stack's analyzers see it.
- */
+The stack that owns `file` (a repo-relative POSIX path): the one with the
+longest root that contains it and does not exclude it, the first listed
+when two roots are the same. A file in no stack has no owner, and no
+stack's analyzers see it.
+*/
 export function stackOf(
   file: string,
   stacks: readonly StackConfig[],
@@ -102,12 +102,12 @@ export function stackOf(
 }
 
 /**
- * Route a per-file question to the stack that owns the file. `bind` turns a
- * stack into its answerer and is called once per stack, the first time one
- * of its files is asked about, so a stack nobody asks about reads nothing
- * from disk. A file no stack owns, or one whose stack has no answerer, gets
- * no answer.
- */
+Route a per-file question to the stack that owns the file. `bind` turns a
+stack into its answerer and is called once per stack, the first time one
+of its files is asked about, so a stack nobody asks about reads nothing
+from disk. A file no stack owns, or one whose stack has no answerer, gets
+no answer.
+*/
 export function perStack<Answer>(
   stacks: readonly StackConfig[],
   bind: (
@@ -131,10 +131,10 @@ export function perStack<Answer>(
 }
 
 /**
- * `perStack`, for a question a stack's PACK answers: `bind` is handed the
- * pack that gates the stack. A stack whose pack this version does not have
- * has nobody to ask, so its files get no answer.
- */
+`perStack`, for a question a stack's PACK answers: `bind` is handed the
+pack that gates the stack. A stack whose pack this version does not have
+has nobody to ask, so its files get no answer.
+*/
 export function perPack<Pack extends { id: StackPackId }, Answer>(
   stacks: readonly StackConfig[],
   packs: readonly Pack[],
@@ -150,10 +150,10 @@ export function perPack<Pack extends { id: StackPackId }, Answer>(
 }
 
 /**
- * Every configured stack's `debugTargets`: the targets whose files may hold
- * `#if DEBUG`, as the diff auditor is told them. None when no stacks are
- * configured.
- */
+Every configured stack's `debugTargets`: the targets whose files may hold
+`#if DEBUG`, as the diff auditor is told them. None when no stacks are
+configured.
+*/
 export function debugTargetsOf(
   stacks: readonly StackConfig[] | undefined,
 ): string[] {
@@ -171,11 +171,11 @@ const JSCPD_CONFIG_PLACES = [
 ];
 
 /**
- * Every file a Swift stack's duplication scan (`swift-dupes`) reads jscpd's
- * config from, repo-relative, as the diff auditor is told them: jscpd is
- * run from the stack root and reads the config there and nowhere else, so
- * a repository with no Swift stack has none.
- */
+Every file a Swift stack's duplication scan (`swift-dupes`) reads jscpd's
+config from, repo-relative, as the diff auditor is told them: jscpd is
+run from the stack root and reads the config there and nowhere else, so
+a repository with no Swift stack has none.
+*/
 export function jscpdConfigFilesOf(
   stacks: readonly StackConfig[] | undefined,
 ): string[] {
@@ -189,11 +189,11 @@ export function jscpdConfigFilesOf(
 }
 
 /**
- * The import rules file of every stack that names one of its own
- * (`importRules`), repo-relative, as the diff auditor is told them: a rules
- * file under the default name is known by that name, and one under any
- * other only by the stack that points at it.
- */
+The import rules file of every stack that names one of its own
+(`importRules`), repo-relative, as the diff auditor is told them: a rules
+file under the default name is known by that name, and one under any
+other only by the stack that points at it.
+*/
 export function importRulesFilesOf(
   stacks: readonly StackConfig[] | undefined,
 ): string[] {

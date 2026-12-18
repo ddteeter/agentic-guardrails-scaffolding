@@ -1,8 +1,8 @@
 /**
- * Command logic for the `guardrails` CLI, with all process I/O injected as
- * `CliDependencies` so every subcommand is unit-testable without spawning a process.
- * `cli.ts` is a thin bootstrap that supplies the real dependencies.
- */
+Command logic for the `guardrails` CLI, with all process I/O injected as
+`CliDependencies` so every subcommand is unit-testable without spawning a process.
+`cli.ts` is a thin bootstrap that supplies the real dependencies.
+*/
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -241,32 +241,32 @@ export interface CliDependencies {
   readStdin: () => Promise<string>;
   cwd: string;
   /**
-   * Where this CLI was resolved from, as a filesystem path. Injected rather
-   * than read from `import.meta.url` here so the check has a test seam.
-   * Optional because `cli.ts` — the only real caller — must stay a
-   * logic-free wire kept out of the mutation gate's diff scope: any change to
-   * it charges that file's entire (currently zero) mutation coverage to
-   * whatever diff touches it. `outsideRepoMessage` falls back to reading
-   * `import.meta.url` itself, from inside `cli-core.ts`, which is already
-   * fully covered.
-   */
+  Where this CLI was resolved from, as a filesystem path. Injected rather
+  than read from `import.meta.url` here so the check has a test seam.
+  Optional because `cli.ts` — the only real caller — must stay a
+  logic-free wire kept out of the mutation gate's diff scope: any change to
+  it charges that file's entire (currently zero) mutation coverage to
+  whatever diff touches it. `outsideRepoMessage` falls back to reading
+  `import.meta.url` itself, from inside `cli-core.ts`, which is already
+  fully covered.
+  */
   selfPath?: string;
   /**
-   * The process environment, injected for the same reason as `selfPath`: so
-   * the session-root lookup (`sessionCwd`) has a seam. Falls back to
-   * `process.env`, read here rather than in the logic-free `cli.ts`.
-   */
+  The process environment, injected for the same reason as `selfPath`: so
+  the session-root lookup (`sessionCwd`) has a seam. Falls back to
+  `process.env`, read here rather than in the logic-free `cli.ts`.
+  */
   env?: NodeJS.ProcessEnv;
   /**
-   * Stop every analyzer still running; defaults to `terminateChildren`. A seam
-   * for the hook deadline, whose real effect is on processes a test cannot
-   * afford to start.
-   */
+  Stop every analyzer still running; defaults to `terminateChildren`. A seam
+  for the hook deadline, whose real effect is on processes a test cannot
+  afford to start.
+  */
   terminate?: () => number;
   /**
-   * End the process; defaults to `process.exit`. The hook deadline's way out of
-   * a gate that is still pending.
-   */
+  End the process; defaults to `process.exit`. The hook deadline's way out of
+  a gate that is still pending.
+  */
   exit?: (code: number) => void;
   /**
   Who a mutation-lock wait in progress is waiting on; defaults to
@@ -279,11 +279,11 @@ export interface CliDependencies {
   */
   gatePhase?: () => string | undefined;
   /**
-   * When this process started, epoch milliseconds: what a hook gate's deadline
-   * counts from (#317). Defaults to `performance.timeOrigin`, read here rather
-   * than in the logic-free `cli.ts`. A seam because a test runner's worker
-   * process outlives any hook deadline.
-   */
+  When this process started, epoch milliseconds: what a hook gate's deadline
+  counts from (#317). Defaults to `performance.timeOrigin`, read here rather
+  than in the logic-free `cli.ts`. A seam because a test runner's worker
+  process outlives any hook deadline.
+  */
   startedAt?: number;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
@@ -292,13 +292,13 @@ export interface CliDependencies {
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * What every rung forwards to `runVerify` straight from the config file:
- * which analyzers, at which rung, with which mutation settings, over which
- * stacks. `verify`, the stop gate and the commit-rung gates each listed
- * these field by field until the `dupes` analyzer reported the copies; a
- * setting forwarded on one rung and not another is a rung that silently
- * checks something else.
- */
+What every rung forwards to `runVerify` straight from the config file:
+which analyzers, at which rung, with which mutation settings, over which
+stacks. `verify`, the stop gate and the commit-rung gates each listed
+these field by field until the `dupes` analyzer reported the copies; a
+setting forwarded on one rung and not another is a rung that silently
+checks something else.
+*/
 function verifySettingsOf(config: RepoConfig) {
   return {
     analyzers: config.analyzers,
@@ -322,18 +322,18 @@ function binResolver(repoRoot: string): (tool: string) => string {
 }
 
 /**
- * The `CommitGateOptions` fields both commit-rung callers derive the same way
- * from `config` and `repoRoot` — `gateCommitCommand` (`.husky/pre-commit`) and
- * `gatePreToolUseCommand` (the Copilot commit/push gate). Extracted once the
- * `dupes` analyzer flagged the two call sites as a 12-line clone: this mapping
- * is the one thing they must evolve together — a config field forwarded to
- * `runCommitGate` at one call site and not the other is a real regression, not
- * an accident of two similar-looking sites. Each caller still spreads its own
- * extra fields (`sessionId`, `profile`, `changedScope`) on top.
- *
- * `dialect` is the host the block will be handed to; the git hook knows none
- * and passes `claude`, as its pointer does.
- */
+The `CommitGateOptions` fields both commit-rung callers derive the same way
+from `config` and `repoRoot` — `gateCommitCommand` (`.husky/pre-commit`) and
+`gatePreToolUseCommand` (the Copilot commit/push gate). Extracted once the
+`dupes` analyzer flagged the two call sites as a 12-line clone: this mapping
+is the one thing they must evolve together — a config field forwarded to
+`runCommitGate` at one call site and not the other is a real regression, not
+an accident of two similar-looking sites. Each caller still spreads its own
+extra fields (`sessionId`, `profile`, `changedScope`) on top.
+
+`dialect` is the host the block will be handed to; the git hook knows none
+and passes `claude`, as its pointer does.
+*/
 function commitGateOptionsFromConfig(
   repoRoot: string,
   config: RepoConfig,
@@ -375,9 +375,9 @@ function commitGateOptionsFromConfig(
 }
 
 /**
- * `--retest-all` (#254): re-test every timed-out mutant this run, whatever
- * `mutationTimeouts.retestLimit` says. A release run's flag.
- */
+`--retest-all` (#254): re-test every timed-out mutant this run, whatever
+`mutationTimeouts.retestLimit` says. A release run's flag.
+*/
 const RETEST_ALL_FLAG = '--retest-all';
 
 const RETEST_ALL_SCOPE =
@@ -392,12 +392,12 @@ const STACK_FLAG_SCOPE =
   'the commit and push rungs gate every stack.\n';
 
 /**
- * Why a command's `--stack` cannot be honoured, or `undefined` when it can
- * (or was not given). The flag splits one repository's gates across two CI
- * machines, so only the commands a CI job runs take it; anywhere else it is
- * refused rather than ignored, because a rung that silently gated less than
- * it was asked to is the failure this tool exists to prevent.
- */
+Why a command's `--stack` cannot be honoured, or `undefined` when it can
+(or was not given). The flag splits one repository's gates across two CI
+machines, so only the commands a CI job runs take it; anywhere else it is
+refused rather than ignored, because a rung that silently gated less than
+it was asked to is the failure this tool exists to prevent.
+*/
 function refusedStackFlag(
   rest: string[],
   canTakeFlag: boolean,
@@ -425,7 +425,7 @@ function printViolations(
 }
 
 /** The stderr detail the two `enforcement`-governed gates share: every
- *  violation, then every added suppression the diff-auditor found. */
+violation, then every added suppression the diff-auditor found. */
 function printGateDetail(
   dependencies: CliDependencies,
   violations: readonly Violation[],
@@ -440,30 +440,30 @@ function printGateDetail(
 }
 
 /** Said outright on both `warn` paths: a zero exit (or a silent allow) must
- *  never be mistakable for a clean gate, and the reader is told exactly which
- *  setting makes it enforce. */
+never be mistakable for a clean gate, and the reader is told exactly which
+setting makes it enforce. */
 const NOT_BLOCKING_NOTE =
   'guardrails: not blocking (enforcement: warn). Set "enforcement": ' +
   '"block" in guardrails.config.json to make this gate enforce.\n';
 
 /**
- * The repository root every command works from — the git toplevel, never the
- * directory the command happened to be invoked in.
- *
- * A hook payload's `cwd` and `deps.cwd` are both "where this ran", which is not
- * the same question. Trusting them made a subdirectory invocation silently
- * fail-open: `guardrails.config.json`, `tsconfig.json` and `package.json` all
- * resolve at the ROOT, so from `src/` the config vanished, every analyzer
- * became `auto` + undeclared (skip-in-silence), and `gate --mode=stop` reported
- * a clean turn over a live type error. `stateDirectory` moved with it, so the
- * recurrence ledger fragmented and nested `.guardrails/` directories escaped
- * the root-anchored `.gitignore` pattern.
- *
- * `resolveRepoRoot` degrades to `cwd` rather than throwing, so a non-git
- * directory keeps behaving exactly as it did. `install-hooks` already resolved
- * this way through `detect`, for the same reason spelled out on its own
- * docstring — this makes the rest of the CLI agree with it.
- */
+The repository root every command works from — the git toplevel, never the
+directory the command happened to be invoked in.
+
+A hook payload's `cwd` and `deps.cwd` are both "where this ran", which is not
+the same question. Trusting them made a subdirectory invocation silently
+fail-open: `guardrails.config.json`, `tsconfig.json` and `package.json` all
+resolve at the ROOT, so from `src/` the config vanished, every analyzer
+became `auto` + undeclared (skip-in-silence), and `gate --mode=stop` reported
+a clean turn over a live type error. `stateDirectory` moved with it, so the
+recurrence ledger fragmented and nested `.guardrails/` directories escaped
+the root-anchored `.gitignore` pattern.
+
+`resolveRepoRoot` degrades to `cwd` rather than throwing, so a non-git
+directory keeps behaving exactly as it did. `install-hooks` already resolved
+this way through `detect`, for the same reason spelled out on its own
+docstring — this makes the rest of the CLI agree with it.
+*/
 function commandRepoRoot(
   dependencies: CliDependencies,
   hookCwd?: string,
@@ -472,23 +472,25 @@ function commandRepoRoot(
 }
 
 /**
- * Which ref this run verifies against, and a line saying so when it is not the
- * configured default (#104).
- *
- * Silent fallback, visible resolution. Every failure path inside
- * `resolveEffectiveBase` lands on `config.baseBranch`, which is WIDER than a
- * pull request's base -- so a wrong answer costs time, never coverage, and is
- * not worth a message on a rung that runs every turn. A base that is NOT the
- * configured one is worth a message, because it is the difference between a
- * 30-second run and a 30-minute one, and nobody should have to guess which
- * they are getting.
- */
+Which ref this run verifies against, and a line saying so when it is not the
+configured default (#104).
+
+Silent fallback, visible resolution. Every failure path inside
+`resolveEffectiveBase` lands on `config.baseBranch`, which is WIDER than a
+pull request's base -- so a wrong answer costs time, never coverage, and is
+not worth a message on a rung that runs every turn. A base that is NOT the
+configured one is worth a message, because it is the difference between a
+30-second run and a 30-minute one, and nobody should have to guess which
+they are getting.
+*/
 async function resolveBase(
   dependencies: CliDependencies,
   repoRoot: string,
   config: RepoConfig,
-  explicit?: string,
-  cache: BaseReferenceCache = baseReferenceCache(repoRoot),
+  {
+    explicit,
+    cache = baseReferenceCache(repoRoot),
+  }: { explicit?: string | undefined; cache?: BaseReferenceCache } = {},
 ): Promise<EffectiveBase> {
   return resolveEffectiveBase({
     exec: dependencies.exec,
@@ -501,20 +503,20 @@ async function resolveBase(
 }
 
 /**
- * The resolved base, plus a line saying so when it is not the configured one
- * (#104).
- *
- * Silent fallback, visible resolution. Every failure path inside
- * `resolveEffectiveBase` lands on `config.baseBranch`, which is WIDER than a
- * pull request's base -- so a wrong answer costs time, never coverage, and is
- * not worth a message. A base that is NOT the configured one IS worth one,
- * because it is the difference between a 30-second run and one you kill at 30
- * minutes, and nobody should have to guess which they are getting.
- *
- * The hook rungs (stop, pretooluse) call `resolveBase` directly instead: they
- * answer a hook with a JSON decision, and an advisory line on stderr is noise
- * in a channel nobody asked to read.
- */
+The resolved base, plus a line saying so when it is not the configured one
+(#104).
+
+Silent fallback, visible resolution. Every failure path inside
+`resolveEffectiveBase` lands on `config.baseBranch`, which is WIDER than a
+pull request's base -- so a wrong answer costs time, never coverage, and is
+not worth a message. A base that is NOT the configured one IS worth one,
+because it is the difference between a 30-second run and one you kill at 30
+minutes, and nobody should have to guess which they are getting.
+
+The hook rungs (stop, pretooluse) call `resolveBase` directly instead: they
+answer a hook with a JSON decision, and an advisory line on stderr is noise
+in a channel nobody asked to read.
+*/
 async function reportedBase(
   dependencies: CliDependencies,
   repoRoot: string,
@@ -523,12 +525,9 @@ async function reportedBase(
 ): Promise<EffectiveBase> {
   // `ship --base` reaches its push gates through the environment (#262).
   const environment = dependencies.env ?? process.env;
-  const resolved = await resolveBase(
-    dependencies,
-    repoRoot,
-    config,
-    flag(rest, 'base') ?? environment[BASE_ENVIRONMENT_VARIABLE],
-  );
+  const resolved = await resolveBase(dependencies, repoRoot, config, {
+    explicit: flag(rest, 'base') ?? environment[BASE_ENVIRONMENT_VARIABLE],
+  });
   if (resolved.base !== config.baseBranch) {
     const why =
       resolved.source === 'flag' ? '--base' : "this branch's pull request";
@@ -541,10 +540,10 @@ async function reportedBase(
 }
 
 /**
- * The preamble of every command a person or a git hook runs directly (verify,
- * the commit/push/ci gates, ship): the repository root, its config, and the
- * base -- reported when it is not the configured one.
- */
+The preamble of every command a person or a git hook runs directly (verify,
+the commit/push/ci gates, ship): the repository root, its config, and the
+base -- reported when it is not the configured one.
+*/
 async function directContext(
   dependencies: CliDependencies,
   rest: string[],
@@ -556,10 +555,10 @@ async function directContext(
 }
 
 /**
- * `directContext` for the commands a `--stack` flag can reach: `undefined`
- * (having said why) when the flag cannot be honoured here, and otherwise the
- * context.
- */
+`directContext` for the commands a `--stack` flag can reach: `undefined`
+(having said why) when the flag cannot be honoured here, and otherwise the
+context.
+*/
 async function stackAwareContext(
   dependencies: CliDependencies,
   rest: string[],
@@ -574,10 +573,10 @@ async function stackAwareContext(
 }
 
 /**
- * The one-line verdict, with warnings counted apart from errors: a
- * non-blocking advisory printed as "1 violation(s)." beside a zero exit sent
- * agents looking for a failure that was not there.
- */
+The one-line verdict, with warnings counted apart from errors: a
+non-blocking advisory printed as "1 violation(s)." beside a zero exit sent
+agents looking for a failure that was not there.
+*/
 function verdictLine(violations: readonly Violation[]): string {
   if (violations.length === 0) {
     return 'clean (0 violations).';
@@ -615,13 +614,13 @@ async function verifyCommand(
 }
 
 /**
- * The preamble every stdin-driven hook command shares: read the host's payload,
- * then resolve the repository root FROM the cwd that payload reports.
- *
- * The two lines always travel together — the root is derived from the parsed
- * input, so neither is useful without the other — and three commands carried a
- * copy each until the `dupes` analyzer reported it.
- */
+The preamble every stdin-driven hook command shares: read the host's payload,
+then resolve the repository root FROM the cwd that payload reports.
+
+The two lines always travel together — the root is derived from the parsed
+input, so neither is useful without the other — and three commands carried a
+copy each until the `dupes` analyzer reported it.
+*/
 async function hookContext(
   dependencies: CliDependencies,
 ): Promise<{ input: HookInput; repoRoot: string }> {
@@ -630,20 +629,20 @@ async function hookContext(
 }
 
 /**
- * Print `init`'s silent-skip warning at a rung that actually checks something.
- *
- * `adopting-guardrails` names a green `verify` as the exit criterion of an
- * adoption ("not 'files written' — green"), and the branch gates are what
- * enforce it afterwards. Until now the only command that mentioned an analyzer
- * being skipped was `init`, so every later run — including the one the adopter
- * was told to trust — printed `clean (0 violations)` with no hint that most of
- * the pack had not run. A warning delivered once, at scaffold time, is not
- * where a reader is standing when they draw the conclusion.
- *
- * Written after the count so it reads as a qualification of the result just
- * stated, and to stderr like every other advisory line, so a `--json` consumer
- * on stdout is unaffected.
- */
+Print `init`'s silent-skip warning at a rung that actually checks something.
+
+`adopting-guardrails` names a green `verify` as the exit criterion of an
+adoption ("not 'files written' — green"), and the branch gates are what
+enforce it afterwards. Until now the only command that mentioned an analyzer
+being skipped was `init`, so every later run — including the one the adopter
+was told to trust — printed `clean (0 violations)` with no hint that most of
+the pack had not run. A warning delivered once, at scaffold time, is not
+where a reader is standing when they draw the conclusion.
+
+Written after the count so it reads as a qualification of the result just
+stated, and to stderr like every other advisory line, so a `--json` consumer
+on stdout is unaffected.
+*/
 function warnAboutSilentSkips(
   dependencies: CliDependencies,
   silent: readonly (readonly [string, string])[],
@@ -671,12 +670,12 @@ async function autofixCommand(dependencies: CliDependencies): Promise<number> {
 }
 
 /**
- * Record the linked worktrees a Claude Code main thread's landed edit sits in,
- * at the session root, for its Stop gate to check (#334). Called from the
- * PostToolUse `autofix` hook, which fires only after an edit has landed; a
- * subagent's edit (`agent_id` present) and a host with no CLAUDE_PROJECT_DIR
- * record nothing. A Bash-only edit fires no such hook, and is not seen.
- */
+Record the linked worktrees a Claude Code main thread's landed edit sits in,
+at the session root, for its Stop gate to check (#334). Called from the
+PostToolUse `autofix` hook, which fires only after an edit has landed; a
+subagent's edit (`agent_id` present) and a host with no CLAUDE_PROJECT_DIR
+record nothing. A Bash-only edit fires no such hook, and is not seen.
+*/
 function recordSessionEdits(
   dependencies: CliDependencies,
   input: HookInput,
@@ -694,28 +693,28 @@ function recordSessionEdits(
 }
 
 /**
- * Where a SESSION-scoped rung (stop, session-start, session-end) should look
- * for its repository: the session's root, not wherever the shell last went.
- *
- * A hook payload's `cwd` follows the agent's shell. Probed live on Claude
- * Code: after a `cd` into a nested worktree the Stop payload named the
- * worktree, while CLAUDE_PROJECT_DIR still named the launch root -- and under
- * `claude --worktree` CLAUDE_PROJECT_DIR is the worktree itself, so it is the
- * session's own root in both cases. In the dialed.run adoption an
- * orchestrating session's Stop gate verified -- and sent fixers into -- lane
- * worktrees other agents were mid-way through, about 150 times.
- *
- * Only for Claude Code's main thread: a subagent (`agent_id` present) works in
- * its own checkout, and Codex and Copilot expose no project root at all, so
- * they keep the payload cwd. A CLAUDE_PROJECT_DIR outside any repository (a
- * session launched in a home directory) is ignored rather than verified.
- * Tool-scoped rungs never use this: a lane agent's commit gate must check the
- * lane's worktree.
- *
- * Anchoring here stopped the Stop gate checking a worktree the main thread
- * edited ITSELF, too, so the root is where a Stop starts, not all it covers:
- * the worktrees the `autofix` hook recorded follow it (#334, `stopCheckouts`).
- */
+Where a SESSION-scoped rung (stop, session-start, session-end) should look
+for its repository: the session's root, not wherever the shell last went.
+
+A hook payload's `cwd` follows the agent's shell. Probed live on Claude
+Code: after a `cd` into a nested worktree the Stop payload named the
+worktree, while CLAUDE_PROJECT_DIR still named the launch root -- and under
+`claude --worktree` CLAUDE_PROJECT_DIR is the worktree itself, so it is the
+session's own root in both cases. In the dialed.run adoption an
+orchestrating session's Stop gate verified -- and sent fixers into -- lane
+worktrees other agents were mid-way through, about 150 times.
+
+Only for Claude Code's main thread: a subagent (`agent_id` present) works in
+its own checkout, and Codex and Copilot expose no project root at all, so
+they keep the payload cwd. A CLAUDE_PROJECT_DIR outside any repository (a
+session launched in a home directory) is ignored rather than verified.
+Tool-scoped rungs never use this: a lane agent's commit gate must check the
+lane's worktree.
+
+Anchoring here stopped the Stop gate checking a worktree the main thread
+edited ITSELF, too, so the root is where a Stop starts, not all it covers:
+the worktrees the `autofix` hook recorded follow it (#334, `stopCheckouts`).
+*/
 function sessionCwd(
   dependencies: CliDependencies,
   input: HookInput,
@@ -725,10 +724,10 @@ function sessionCwd(
 }
 
 /**
- * The repository root of a Claude Code main thread's session, from
- * CLAUDE_PROJECT_DIR; `undefined` for a subagent, for Codex and Copilot, and
- * for a CLAUDE_PROJECT_DIR outside any repository. See `sessionCwd`.
- */
+The repository root of a Claude Code main thread's session, from
+CLAUDE_PROJECT_DIR; `undefined` for a subagent, for Codex and Copilot, and
+for a CLAUDE_PROJECT_DIR outside any repository. See `sessionCwd`.
+*/
 function claudeSessionRoot(
   dependencies: CliDependencies,
   input: HookInput,
@@ -754,11 +753,11 @@ interface StopCall {
 }
 
 /**
- * The Stop gate, over every checkout this session answers for: the session
- * root, then each worktree its main thread edited (#334). One block at a
- * time: the first checkout that blocks, or waits on a fixer, decides the
- * turn, and the rest are checked at a later Stop.
- */
+The Stop gate, over every checkout this session answers for: the session
+root, then each worktree its main thread edited (#334). One block at a
+time: the first checkout that blocks, or waits on a fixer, decides the
+turn, and the rest are checked at a later Stop.
+*/
 async function gateStopCommand(
   dependencies: CliDependencies,
   dialect: Dialect,
@@ -783,13 +782,13 @@ async function gateStopCommand(
 }
 
 /**
- * Gate one checkout, and say whether that decided the Stop.
- *
- * A worktree that adopted guardrails but has no install of its own cannot be
- * gated in-process with its own config and bins, so the Stop blocks once
- * with the install remedy, and on the retry moves on, as an untrusted install
- * does for the session root.
- */
+Gate one checkout, and say whether that decided the Stop.
+
+A worktree that adopted guardrails but has no install of its own cannot be
+gated in-process with its own config and bins, so the Stop blocks once
+with the install remedy, and on the retry moves on, as an untrusted install
+does for the session root.
+*/
 async function isCheckoutDecided(
   call: StopCall,
   checkout: string,
@@ -819,11 +818,11 @@ function worktreeInstallRemedy(checkout: string): string {
 }
 
 /**
- * The checkouts a Stop gates, in order: the session root, then -- for a
- * Claude Code main thread only -- each live worktree it edited that adopted
- * guardrails, sorted. A subagent, Codex and Copilot gate the one checkout
- * they always did.
- */
+The checkouts a Stop gates, in order: the session root, then -- for a
+Claude Code main thread only -- each live worktree it edited that adopted
+guardrails, sorted. A subagent, Codex and Copilot gate the one checkout
+they always did.
+*/
 function stopCheckouts(call: StopCall): string[] {
   const isMainThread =
     claudeSessionRoot(call.dependencies, call.input, call.dialect) !==
@@ -846,11 +845,11 @@ function isStopDecided(decision: GateDecision): boolean {
 }
 
 /**
- * Run the Stop gate over one checkout, with that checkout's own config and
- * bins, and say what it decided. A worktree's manifest is named by its
- * absolute path, since the pointer is read in the session root; agent
- * definitions are read from the session root, where the fixer is spawned.
- */
+Run the Stop gate over one checkout, with that checkout's own config and
+bins, and say what it decided. A worktree's manifest is named by its
+absolute path, since the pointer is read in the session root; agent
+definitions are read from the session root, where the fixer is spawned.
+*/
 async function gateCheckout(
   call: StopCall,
   checkout: string,
@@ -906,36 +905,36 @@ async function gateCheckout(
 }
 
 /**
- * The commit/push/ci gate. All three run the same checks; they differ only in
- * which change set the diff-scoped analyzers see.
- *
- * `commit` narrows to the staged files, because under branch scope stryker
- * re-mutates everything the branch has touched on every commit and the cost of
- * committing grows the longer a branch runs. `push` and `ci` keep the branch
- * scope, which is what catches the one thing staged scope cannot see: a commit
- * that removes the test killing a mutant in a file it does not itself touch.
- */
+The commit/push/ci gate. All three run the same checks; they differ only in
+which change set the diff-scoped analyzers see.
+
+`commit` narrows to the staged files, because under branch scope stryker
+re-mutates everything the branch has touched on every commit and the cost of
+committing grows the longer a branch runs. `push` and `ci` keep the branch
+scope, which is what catches the one thing staged scope cannot see: a commit
+that removes the test killing a mutant in a file it does not itself touch.
+*/
 /**
- * The commit rung's delegation pointer, mirroring the stop gate's.
- *
- * #49: the terse-pointer → fixer loop existed only at `stop`, so commit-rung
- * violations arrived with no delegation path — and the surface that actually
- * consumes agent context, the PreToolUse deny, said "run `guardrails verify`",
- * which dumps every violation into the transcript. On the reported adoption
- * that was 214 mutants worked through inline.
- *
- * Falls back to the old counts-and-verify wording when no fixer is known, so
- * a caller without a config still gets something actionable.
- *
- * `waitFor` is the commit rung's half of the cross-rung collision guard (#76):
- * when a Stop-rung fixer already holds some of these files, this surface is
- * where the instruction to put a SECOND one in them would otherwise be given.
- * The wording mirrors the stop gate's — same facts, this rung's next move.
- *
- * The count is of what BLOCKS, which is also all the manifest holds: a
- * warning is not a violation to fix, and counting seven "Nothing to do"
- * deferrals beside two errors sent a fixer after nine.
- */
+The commit rung's delegation pointer, mirroring the stop gate's.
+
+#49: the terse-pointer → fixer loop existed only at `stop`, so commit-rung
+violations arrived with no delegation path — and the surface that actually
+consumes agent context, the PreToolUse deny, said "run `guardrails verify`",
+which dumps every violation into the transcript. On the reported adoption
+that was 214 mutants worked through inline.
+
+Falls back to the old counts-and-verify wording when no fixer is known, so
+a caller without a config still gets something actionable.
+
+`waitFor` is the commit rung's half of the cross-rung collision guard (#76):
+when a Stop-rung fixer already holds some of these files, this surface is
+where the instruction to put a SECOND one in them would otherwise be given.
+The wording mirrors the stop gate's — same facts, this rung's next move.
+
+The count is of what BLOCKS, which is also all the manifest holds: a
+warning is not a violation to fix, and counting seven "Nothing to do"
+deferrals beside two errors sent a fixer after nine.
+*/
 function commitPointer(
   violations: readonly Violation[],
   findingCount: number,
@@ -957,35 +956,29 @@ function commitPointer(
     ? fixerCheckNote(delegation.checkPath)
     : '';
   const after = deferred === undefined ? '' : ` Also, ${deferred}`;
-  if (delegation.waitFor !== undefined) {
-    return `${counts}${waitPointer(delegation.manifestPath, delegation.waitFor)}${after}`;
-  }
-  return (
-    `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
-    `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
-    `commit again.${checkNote}` +
-    `${heldNote(delegation.waiting)}${staged}${after}`
-  );
+  return delegation.waitFor === undefined
+    ? `${counts}Written to ${delegation.manifestPath}. Do NOT read it. Spawn ` +
+        `the ${delegation.fixerAgent} subagent and give it that path to fix, then ` +
+        `commit again.${checkNote}` +
+        `${heldNote(delegation.waiting)}${staged}${after}`
+    : `${counts}${waitPointer(delegation.manifestPath, delegation.waitFor)}${after}`;
 }
 
 /**
- * What a commit pointer says while a fixer is already in these files.
- *
- * Its own manifest's fixer (decision 5) is still working on what this block
- * found again: an unchanged manifest means "not done yet", not "changed
- * nothing". Another manifest's fixer is the cross-rung collision (#76).
- */
+What a commit pointer says while a fixer is already in these files.
+
+Its own manifest's fixer (decision 5) is still working on what this block
+found again: an unchanged manifest means "not done yet", not "changed
+nothing". Another manifest's fixer is the cross-rung collision (#76).
+*/
 function waitPointer(manifestPath: string, waitFor: LeaseOverlap): string {
-  if (waitFor.manifestPath === manifestPath) {
-    return stillWorkingPointer(waitFor);
-  }
-  return (
-    `Written to ${manifestPath}, but ${leaseWaitNote(waitFor)}. Do NOT read ` +
-    `either manifest, and do NOT spawn a fixer yet: two fixers editing one ` +
-    `file lose each other's work, and a dead-code or unused-import finding ` +
-    `computed against a file another fixer is changing is not a finding. ` +
-    `Wait for that ${waitFor.fixerAgent} to report, then commit again.`
-  );
+  return waitFor.manifestPath === manifestPath
+    ? stillWorkingPointer(waitFor)
+    : `Written to ${manifestPath}, but ${leaseWaitNote(waitFor)}. Do NOT read ` +
+        `either manifest, and do NOT spawn a fixer yet: two fixers editing one ` +
+        `file lose each other's work, and a dead-code or unused-import finding ` +
+        `computed against a file another fixer is changing is not a finding. ` +
+        `Wait for that ${waitFor.fixerAgent} to report, then commit again.`;
 }
 
 /**
@@ -1003,9 +996,9 @@ function stillWorkingPointer({
 }
 
 /**
- * How many other findings a commit block held back for the next attempt
- * (#287), or '' when it held none, so the next block is not a surprise.
- */
+How many other findings a commit block held back for the next attempt
+(#287), or '' when it held none, so the next block is not a surprise.
+*/
 function heldNote(waiting: number): string {
   return waiting === 0
     ? ''
@@ -1014,12 +1007,12 @@ function heldNote(waiting: number): string {
 }
 
 /**
- * The commit rung's pointer for a block handed to the main agent (#287): its
- * manifest holds only `clone-reshaped` findings, or only structural ones the
- * refactorer left unchanged or this host offers none for. No fixer is named.
- * `loopAdditions` names what the refactorer added outside the manifest, which
- * is the main agent's from here on.
- */
+The commit rung's pointer for a block handed to the main agent (#287): its
+manifest holds only `clone-reshaped` findings, or only structural ones the
+refactorer left unchanged or this host offers none for. No fixer is named.
+`loopAdditions` names what the refactorer added outside the manifest, which
+is the main agent's from here on.
+*/
 function directPointer(
   direct: CommitDirect,
   loopAdditions: string | undefined = '',
@@ -1035,15 +1028,15 @@ function directPointer(
 }
 
 /**
- * What to do about the staged files that differ on disk, or '' when there are
- * none.
- *
- * Said by the commit pointers rather than left to the manifest, because it is
- * the one blocking class that is about the index: a fixer edits files and
- * cannot stage them, so "spawn the fixer" was a dead end for it. The way out
- * is the agent's own `git add`, as a command of its own (see
- * `HOOK_ORDER_NOTE`).
- */
+What to do about the staged files that differ on disk, or '' when there are
+none.
+
+Said by the commit pointers rather than left to the manifest, because it is
+the one blocking class that is about the index: a fixer edits files and
+cannot stage them, so "spawn the fixer" was a dead end for it. The way out
+is the agent's own `git add`, as a command of its own (see
+`HOOK_ORDER_NOTE`).
+*/
 function indexRemedy(violations: readonly Violation[]): string {
   const files = violations
     .filter((violation) => violation.ruleId === STAGED_DIFFERS_RULE)
@@ -1059,20 +1052,20 @@ function indexRemedy(violations: readonly Violation[]): string {
 }
 
 /**
- * Why the PreToolUse rung refuses a commit the git hook would pass: it runs
- * before the command, so the index it reads is the one from before the
- * command's own `git add` or `-a`. Not said at the git hook, which runs after
- * them.
- */
+Why the PreToolUse rung refuses a commit the git hook would pass: it runs
+before the command, so the index it reads is the one from before the
+command's own `git add` or `-a`. Not said at the git hook, which runs after
+them.
+*/
 const HOOK_ORDER_NOTE =
   ' This check runs before the command does, so a ' +
   '`git add <file> && git commit` or a `git commit -a` of a partly staged ' +
   'file is refused here, before its add runs.';
 
 /**
- * Is everything that blocks a partly staged file? Then no fixer is named: the
- * manifest holds nothing one could resolve.
- */
+Is everything that blocks a partly staged file? Then no fixer is named: the
+manifest holds nothing one could resolve.
+*/
 function isIndexOnly(
   violations: readonly Violation[],
   findingCount: number,
@@ -1086,19 +1079,19 @@ function isIndexOnly(
 }
 
 /**
- * What a commit rung that deferred its mutation run leaves undone (#229), or
- * `undefined` when nothing was deferred.
- *
- * A busy lock defers by design and the push rung re-mutates the whole branch,
- * so nothing escapes. But a lane that commits and stops leaves its first
- * sight of the survivors to its pre-push: on one lane, 46 of them. The
- * per-file advisory says "Nothing to do", which is true of the commit; this
- * says the work is not done until the push has measured them.
- *
- * It names no command to run now (#295). It once said to run the push rung in
- * the background, and every lane that read it started one of its own, outside
- * the schedule a coordinator keeps for the machine-wide lock.
- */
+What a commit rung that deferred its mutation run leaves undone (#229), or
+`undefined` when nothing was deferred.
+
+A busy lock defers by design and the push rung re-mutates the whole branch,
+so nothing escapes. But a lane that commits and stops leaves its first
+sight of the survivors to its pre-push: on one lane, 46 of them. The
+per-file advisory says "Nothing to do", which is true of the commit; this
+says the work is not done until the push has measured them.
+
+It names no command to run now (#295). It once said to run the push rung in
+the background, and every lane that read it started one of its own, outside
+the schedule a coordinator keeps for the machine-wide lock.
+*/
 function deferredMutationNote(
   violations: readonly Violation[],
 ): string | undefined {
@@ -1132,10 +1125,10 @@ function deferredMutationNote(
 }
 
 /**
- * The git hook's pointer under the findings it printed: the fixer, unless all
- * that blocks is a partly staged file, which no fixer can resolve; and what to
- * do about such a file, when there is one.
- */
+The git hook's pointer under the findings it printed: the fixer, unless all
+that blocks is a partly staged file, which no fixer can resolve; and what to
+do about such a file, when there is one.
+*/
 function printCommitHookPointer(
   dependencies: CliDependencies,
   repoRoot: string,
@@ -1278,10 +1271,10 @@ async function gateCommitCommand(
 }
 
 /**
- * The PreToolUse deny reason for a block delegated to a fixer: the pointer,
- * any warnings, and the note for a fixer this checkout has no definition for.
- * A pointer that names no fixer has no agent to be missing.
- */
+The PreToolUse deny reason for a block delegated to a fixer: the pointer,
+any warnings, and the note for a fixer this checkout has no definition for.
+A pointer that names no fixer has no agent to be missing.
+*/
 function delegatedCommitReason(block: {
   violations: readonly Violation[];
   findingCount: number;
@@ -1340,30 +1333,30 @@ const SHELL_TOOLS = /^(?:bash|shell|powershell)$/i;
 // unreachable — no input distinguished the two patterns — which is the kind of
 // dead alternation a regex mutator does not decompose finely enough to report.
 /**
- * A git write in COMMAND POSITION, with git's global options allowed between
- * `git` and the subcommand.
- *
- * The separator and padding classes are deliberately DISJOINT -- `\n` in the
- * separator, `[ \t]` in the padding -- so no input has two readings. An earlier
- * version put `\n` in both, and this repo's own lint caught the super-linear
- * backtracking before it landed. The option run is bounded the same way: each
- * option is one non-space token, so it cannot overlap the padding around it.
- *
- * `-c` and `-C` are spelled out because they take a SEPARATE value token
- * (`-c core.hooksPath=/dev/null`); every other global option is either a flag
- * or carries its value with an `=`, so one token covers it.
- *
- * The option run exists for `git -c core.hooksPath=/dev/null commit`, which
- * DEFEATS the git-hook floor and is the exact bypass the scaffolded AGENTS.md
- * forbids by name -- an instruction naming a bypass the hook cannot see is
- * worse than no instruction. `git -C <path> commit` and `git --no-pager commit`
- * come along for free; the former was previously an accepted miss on the
- * grounds that the hooks still run, which stays true and now costs nothing.
- *
- * Still a command-POSITION test, not a shell parser: `FOO=1 git commit` and
- * `xargs git commit` remain misses, for the reason already recorded -- neither
- * skips the git hooks, so the git-native floor still catches them.
- */
+A git write in COMMAND POSITION, with git's global options allowed between
+`git` and the subcommand.
+
+The separator and padding classes are deliberately DISJOINT -- `\n` in the
+separator, `[ \t]` in the padding -- so no input has two readings. An earlier
+version put `\n` in both, and this repo's own lint caught the super-linear
+backtracking before it landed. The option run is bounded the same way: each
+option is one non-space token, so it cannot overlap the padding around it.
+
+`-c` and `-C` are spelled out because they take a SEPARATE value token
+(`-c core.hooksPath=/dev/null`); every other global option is either a flag
+or carries its value with an `=`, so one token covers it.
+
+The option run exists for `git -c core.hooksPath=/dev/null commit`, which
+DEFEATS the git-hook floor and is the exact bypass the scaffolded AGENTS.md
+forbids by name -- an instruction naming a bypass the hook cannot see is
+worse than no instruction. `git -C <path> commit` and `git --no-pager commit`
+come along for free; the former was previously an accepted miss on the
+grounds that the hooks still run, which stays true and now costs nothing.
+
+Still a command-POSITION test, not a shell parser: `FOO=1 git commit` and
+`xargs git commit` remain misses, for the reason already recorded -- neither
+skips the git hooks, so the git-native floor still catches them.
+*/
 const GIT_WRITE = new RegExp(
   `${COMMAND_START}git${GIT_GLOBAL_OPTIONS}[ \t]+(?:commit|push)\\b`,
 );
@@ -1390,16 +1383,16 @@ const OUT_OF_REACH =
   '(`git -C <dir> ...`), without the bypass.';
 
 /**
- * The part of a command the git-write patterns are matched against: what the
- * shell RUNS, with what it merely holds as text taken out -- the bodies of
- * quoted heredocs, and, for bash, the strings that can only be data.
- *
- * What is taken out is exactly where a hook bypass can hide: a quoted heredoc
- * is a note when it is written to a file and a script when it is fed to a
- * shell. That is not this function's to guard. `isBypassingGit` asks the RAW
- * command, before anything here is dropped, and a command that names a
- * bypass is gated by it whatever this returns.
- */
+The part of a command the git-write patterns are matched against: what the
+shell RUNS, with what it merely holds as text taken out -- the bodies of
+quoted heredocs, and, for bash, the strings that can only be data.
+
+What is taken out is exactly where a hook bypass can hide: a quoted heredoc
+is a note when it is written to a file and a script when it is fed to a
+shell. That is not this function's to guard. `isBypassingGit` asks the RAW
+command, before anything here is dropped, and a command that names a
+bypass is gated by it whatever this returns.
+*/
 function commandText(input: ShellCall): string {
   const text = withoutQuotedHeredocBodies(input.command);
   return input.toolName.toLowerCase() === BASH_TOOL
@@ -1408,31 +1401,31 @@ function commandText(input: ShellCall): string {
 }
 
 /**
- * Does `pattern` find its git write in what this call runs -- read as it is
- * written, or read again with the quote marks gone?
- *
- * The second reading is for a script put together from adjacent quoted
- * pieces (`bash -c 'true'';'" git commit"`): the shell joins them into one
- * word, so the `;` and the `git` are side by side to it and have quote marks
- * between them to the pattern. Either reading is enough. It over-matches -- a
- * search that names a separator and a commit as two patterns reads as a
- * write -- which is the direction to be wrong in.
- */
+Does `pattern` find its git write in what this call runs -- read as it is
+written, or read again with the quote marks gone?
+
+The second reading is for a script put together from adjacent quoted
+pieces (`bash -c 'true'';'" git commit"`): the shell joins them into one
+word, so the `;` and the `git` are side by side to it and have quote marks
+between them to the pattern. Either reading is enough. It over-matches -- a
+search that names a separator and a commit as two patterns reads as a
+write -- which is the direction to be wrong in.
+*/
 function hasWrite(pattern: RegExp, call: ShellCall): boolean {
   const text = commandText(call);
   return pattern.test(text) || pattern.test(text.replaceAll(/['"]/g, ''));
 }
 
 /**
- * The one tool whose strings are read with bash quoting.
- *
- * `SHELL_TOOLS` admits `powershell` and a bare `shell` to this gate as well,
- * and PowerShell quotes differently: a backtick escapes there and a
- * backslash is a character, so a string bash would close is still open, and
- * a commit bash sees inside a string is outside one. A tool this cannot name
- * as bash keeps its strings, which is how every tool was read before strings
- * were set aside at all.
- */
+The one tool whose strings are read with bash quoting.
+
+`SHELL_TOOLS` admits `powershell` and a bare `shell` to this gate as well,
+and PowerShell quotes differently: a backtick escapes there and a
+backslash is a character, so a string bash would close is still open, and
+a commit bash sees inside a string is outside one. A tool this cannot name
+as bash keeps its strings, which is how every tool was read before strings
+were set aside at all.
+*/
 const BASH_TOOL = 'bash';
 
 /**
@@ -1448,10 +1441,10 @@ function shellCall(input: HookInput): ShellCall {
 }
 
 /**
- * Which change set this git write is judged over. A commit alone is the commit
- * rung, which is staged-scoped like `.husky/pre-commit`; anything with a push
- * in it is judged over the whole branch, as the push rung is.
- */
+Which change set this git write is judged over. A commit alone is the commit
+rung, which is staged-scoped like `.husky/pre-commit`; anything with a push
+in it is judged over the whole branch, as the push rung is.
+*/
 function writeScope(call: ShellCall): 'staged' | 'branch' {
   // A bypassing write git is not in command position for has no `git push`
   // for the pattern to find; the word is taken for it.
@@ -1462,17 +1455,17 @@ function writeScope(call: ShellCall): 'staged' | 'branch' {
 }
 
 /**
- * Is this a push and nothing else -- no commit riding along, no hook bypass --
- * so that the pre-push hook is the gate it will meet?
- */
+Is this a push and nothing else -- no commit riding along, no hook bypass --
+so that the pre-push hook is the gate it will meet?
+*/
 function isPlainPush(call: ShellCall): boolean {
   return !hasWrite(GIT_COMMIT, call) && !hasHookBypass(call.command);
 }
 
 /**
- * Is this hook call a shell tool running a git write (commit or push)? The
- * only calls the pretooluse gate has an opinion about.
- */
+Is this hook call a shell tool running a git write (commit or push)? The
+only calls the pretooluse gate has an opinion about.
+*/
 function isShellGitWrite(input: HookInput): boolean {
   return (
     // Equivalent mutants on the two `!== undefined` clauses: forcing either
@@ -1488,20 +1481,20 @@ function isShellGitWrite(input: HookInput): boolean {
 }
 
 /**
- * Deny a foreground wait (see `foreground-wait.ts`), and say whether it did.
- *
- * On Claude Code, only its `Bash` tool, and `run_in_background` allows: that
- * wakes the agent once, when the command exits. Codex and Copilot have no such
- * wake, so a check is another model call; their shell tools are denied too,
- * unless the command hands the job off (`nohup`/`setsid` with a trailing `&`,
- * which `foregroundWait` reads as not a wait), and the message says to detach
- * and finish instead.
- *
- * The config is read from the checkout the command runs in, the way
- * `decidingHook` reads its deadline -- by walking the filesystem, because this
- * runs on every Bash call and a git spawn per call is a cost every command
- * would pay.
- */
+Deny a foreground wait (see `foreground-wait.ts`), and say whether it did.
+
+On Claude Code, only its `Bash` tool, and `run_in_background` allows: that
+wakes the agent once, when the command exits. Codex and Copilot have no such
+wake, so a check is another model call; their shell tools are denied too,
+unless the command hands the job off (`nohup`/`setsid` with a trailing `&`,
+which `foregroundWait` reads as not a wait), and the message says to detach
+and finish instead.
+
+The config is read from the checkout the command runs in, the way
+`decidingHook` reads its deadline -- by walking the filesystem, because this
+runs on every Bash call and a git spawn per call is a cost every command
+would pay.
+*/
 function didDenyForegroundWait(
   dependencies: CliDependencies,
   input: HookInput,
@@ -1528,17 +1521,17 @@ function didDenyForegroundWait(
 }
 
 /**
- * Deny a call the capability lock denies (#287), before anything else in the
- * commit gate's hook looks at it.
- *
- * On Claude both `Bash` hooks run for one call, so a fixer's `git commit`
- * denied by scope-check would still reach the commit gate, which would rewrite
- * the session's commit manifest, open a marker, take a lease, update the clone
- * record -- spending a block-once release -- and perhaps run stryker. It asks
- * scope-check's question through the same read-only helper, and writes no
- * refusal row: scope-check's row is the record. An
- * allowed line falls through; the gate has nothing to say about it.
- */
+Deny a call the capability lock denies (#287), before anything else in the
+commit gate's hook looks at it.
+
+On Claude both `Bash` hooks run for one call, so a fixer's `git commit`
+denied by scope-check would still reach the commit gate, which would rewrite
+the session's commit manifest, open a marker, take a lease, update the clone
+record -- spending a block-once release -- and perhaps run stryker. It asks
+scope-check's question through the same read-only helper, and writes no
+refusal row: scope-check's row is the record. An
+allowed line falls through; the gate has nothing to say about it.
+*/
 async function didDenyLockedCapability(
   dependencies: CliDependencies,
   input: HookInput,
@@ -1565,9 +1558,9 @@ async function didDenyLockedCapability(
 }
 
 /**
- * The remedy when the write's repository cannot be told: the two literal
- * shapes `commandTarget` always resolves.
- */
+The remedy when the write's repository cannot be told: the two literal
+shapes `commandTarget` always resolves.
+*/
 function unknownTargetMessage(reason: string): string {
   return (
     `guardrails: cannot tell which repository this git write lands in ` +
@@ -1577,11 +1570,11 @@ function unknownTargetMessage(reason: string): string {
 }
 
 /**
- * The repository the command's git write lands in (#123) -- not the one the
- * payload's `cwd` names, which is where the shell stood BEFORE a `cd` or a
- * `git -C` moved it. Denies the write, and answers `undefined`, when that
- * cannot be told: guessing would gate the wrong repository, which is the bug.
- */
+The repository the command's git write lands in (#123) -- not the one the
+payload's `cwd` names, which is where the shell stood BEFORE a `cd` or a
+`git -C` moved it. Denies the write, and answers `undefined`, when that
+cannot be told: guessing would gate the wrong repository, which is the bug.
+*/
 async function writeRepoRoot(
   dependencies: CliDependencies,
   input: HookInput,
@@ -1605,11 +1598,11 @@ async function writeRepoRoot(
 }
 
 /**
- * The environment variable a delegated pretooluse run reads its repository
- * root from. Set only by `delegateToTarget`, on the run it spawns, so that run
- * gates exactly that root: re-reading `cd ../x` from the rewritten cwd would
- * land somewhere else.
- */
+The environment variable a delegated pretooluse run reads its repository
+root from. Set only by `delegateToTarget`, on the run it spawns, so that run
+gates exactly that root: re-reading `cd ../x` from the rewritten cwd would
+land somewhere else.
+*/
 const PRETOOLUSE_TARGET = 'GUARDRAILS_PRETOOLUSE_TARGET';
 
 /**
@@ -1620,9 +1613,9 @@ function selfLocation(dependencies: CliDependencies): string {
 }
 
 /**
- * Where `repoRoot`'s own guardrails-core CLI resolves from, the way the hook
- * command resolves it when run there. Empty when nothing resolves.
- */
+Where `repoRoot`'s own guardrails-core CLI resolves from, the way the hook
+command resolves it when run there. Empty when nothing resolves.
+*/
 function resolveCliFrom(repoRoot: string): { cli?: string } {
   try {
     const requireFrom = createRequire(path.join(repoRoot, 'package.json'));
@@ -1633,10 +1626,10 @@ function resolveCliFrom(repoRoot: string): { cli?: string } {
 }
 
 /**
- * `repoRoot`'s OWN guardrails-core CLI: the one that resolves from it and
- * lives inside it. `undefined` when nothing resolves, and when what resolves
- * belongs to an enclosing directory or a link pointing outside.
- */
+`repoRoot`'s OWN guardrails-core CLI: the one that resolves from it and
+lives inside it. `undefined` when nothing resolves, and when what resolves
+belongs to an enclosing directory or a link pointing outside.
+*/
 function ownCli(repoRoot: string): string | undefined {
   const { cli } = resolveCliFrom(repoRoot);
   return cli !== undefined && isWithinRepo(realpathSync(repoRoot), cli)
@@ -1645,9 +1638,9 @@ function ownCli(repoRoot: string): string | undefined {
 }
 
 /**
- * The deny for a write into a repository that adopted guardrails but has no
- * guardrails-core of its own (#115's remedy, naming the target).
- */
+The deny for a write into a repository that adopted guardrails but has no
+guardrails-core of its own (#115's remedy, naming the target).
+*/
 function targetInstallRemedy(repoRoot: string): string {
   return (
     `guardrails: this git write lands in ${repoRoot}, which has a ` +
@@ -1657,9 +1650,9 @@ function targetInstallRemedy(repoRoot: string): string {
 }
 
 /**
- * Run `repoRoot`'s own guardrails-core CLI on `args`, from `repoRoot`, the
- * way the hook command runs it there.
- */
+Run `repoRoot`'s own guardrails-core CLI on `args`, from `repoRoot`, the
+way the hook command runs it there.
+*/
 function runOwnCli(
   dependencies: CliDependencies,
   repoRoot: string,
@@ -1674,16 +1667,16 @@ function runOwnCli(
 }
 
 /**
- * Hand a write that lands in ANOTHER repository to that repository's own
- * install (#123): its config, its pinned version, its tree. The payload's cwd
- * is rewritten to the target root too, so a target whose guardrails-core
- * predates the marker still gates the right tree through its own `cwd` path.
- *
- * A target with no install of its own is denied when it adopted guardrails
- * (there is a gate that should have run) and allowed when it did not (there
- * is nothing to enforce, and its git hooks still run). A delegate that fails
- * throws, so `decidingHook` denies the write rather than letting it through.
- */
+Hand a write that lands in ANOTHER repository to that repository's own
+install (#123): its config, its pinned version, its tree. The payload's cwd
+is rewritten to the target root too, so a target whose guardrails-core
+predates the marker still gates the right tree through its own `cwd` path.
+
+A target with no install of its own is denied when it adopted guardrails
+(there is a gate that should have run) and allowed when it did not (there
+is nothing to enforce, and its git hooks still run). A delegate that fails
+throws, so `decidingHook` denies the write rather than letting it through.
+*/
 async function delegateToTarget(
   dependencies: CliDependencies,
   stdin: string,
@@ -1727,11 +1720,11 @@ async function delegateToTarget(
 }
 
 /**
- * The root this run gates in-process, or `undefined` once the write is
- * decided another way: denied because its target is unknowable, or handed to
- * the target repository's own install. A delegated run takes its root from
- * the marker and never delegates again.
- */
+The root this run gates in-process, or `undefined` once the write is
+decided another way: denied because its target is unknowable, or handed to
+the target repository's own install. A delegated run takes its root from
+the marker and never delegates again.
+*/
 async function gateRoot(
   dependencies: CliDependencies,
   input: HookInput,
@@ -1766,9 +1759,9 @@ interface HookRun {
 }
 
 /** `gate --mode=pretooluse`: the Copilot commit/push gate. Self-filters on the
- * shell-tool + git-commit/push command shape rather than relying on hook
- * matcher config, because VS Code's Copilot hook host ignores matchers — the
- * command must gate itself regardless of how `.github/hooks` is configured. */
+shell-tool + git-commit/push command shape rather than relying on hook
+matcher config, because VS Code's Copilot hook host ignores matchers — the
+command must gate itself regardless of how `.github/hooks` is configured. */
 async function gatePreToolUseCommand(
   dependencies: CliDependencies,
   run: HookRun,
@@ -1776,15 +1769,14 @@ async function gatePreToolUseCommand(
   const { dialect } = run;
   const stdin = await dependencies.readStdin();
   const input = parseHookInput(stdin);
-  if (await didDenyLockedCapability(dependencies, input, dialect)) {
-    return;
-  }
-  // A read-only guardrails command (#319) writes nothing, and its pattern is
-  // quoted text the bypass and git-write readers would take for a command.
-  if (isReadCommandCall(input)) {
-    return; // allow (silent)
-  }
-  if (didDenyForegroundWait(dependencies, input, dialect)) {
+  if (
+    (await didDenyLockedCapability(dependencies, input, dialect)) ||
+    // A read-only guardrails command (#319) writes nothing, and its pattern
+    // is quoted text the bypass and git-write readers would take for a
+    // command: allowed, silently.
+    isReadCommandCall(input) ||
+    didDenyForegroundWait(dependencies, input, dialect)
+  ) {
     return;
   }
   const call = shellCall(input);
@@ -1894,18 +1886,18 @@ async function gatePreToolUseCommand(
 }
 
 /**
- * Is the checkout this commit lands in another one than the session's (#349)?
- * Then its pointer names the manifest absolutely: read from the session's
- * checkout, a path relative to the target names that checkout's own manifest
- * of the same id, which can be a stale one from an earlier loop.
- *
- * A delegated run is always elsewhere: its payload cwd was rewritten to the
- * target, so the marker is the only trace of where the commit came from. The
- * session's checkout is the one its Stop gate reads (`sessionCwd`), and only
- * the pointer's form depends on it, never which repository is gated. Compared
- * by real path, since one directory can have two names (macOS's `/var` is
- * `/private/var`).
- */
+Is the checkout this commit lands in another one than the session's (#349)?
+Then its pointer names the manifest absolutely: read from the session's
+checkout, a path relative to the target names that checkout's own manifest
+of the same id, which can be a stale one from an earlier loop.
+
+A delegated run is always elsewhere: its payload cwd was rewritten to the
+target, so the marker is the only trace of where the commit came from. The
+session's checkout is the one its Stop gate reads (`sessionCwd`), and only
+the pointer's form depends on it, never which repository is gated. Compared
+by real path, since one directory can have two names (macOS's `/var` is
+`/private/var`).
+*/
 function isTargetElsewhere(
   dependencies: CliDependencies,
   input: HookInput,
@@ -1921,21 +1913,21 @@ function isTargetElsewhere(
 }
 
 /**
- * `directory` by its real path, or as given when it does not exist: a
- * session's cwd can have been removed while the session runs.
- */
+`directory` by its real path, or as given when it does not exist: a
+session's cwd can have been removed while the session runs.
+*/
 function realDirectory(directory: string): string {
   return existsSync(directory) ? realpathSync(directory) : directory;
 }
 
 /**
- * Stand the commit rung down while a fixer of this session is in flight
- * (decision 29), and say whether it did. Before `runCommitGate`, so no
- * analyzer runs and no manifest, marker, clone record, loop state or lease
- * claim moves: a gate run mid-fix would re-ladder the loop under its own fixer.
- * Only `waitedAt` is stamped, which bounds the wait to one per fresh sighting
- * (decision 30). A call with no session -- the git hook -- never waits.
- */
+Stand the commit rung down while a fixer of this session is in flight
+(decision 29), and say whether it did. Before `runCommitGate`, so no
+analyzer runs and no manifest, marker, clone record, loop state or lease
+claim moves: a gate run mid-fix would re-ladder the loop under its own fixer.
+Only `waitedAt` is stamped, which bounds the wait to one per fresh sighting
+(decision 30). A call with no session -- the git hook -- never waits.
+*/
 function didStandDownForFixer(
   dependencies: CliDependencies,
   input: HookInput,
@@ -1968,12 +1960,12 @@ function didStandDownForFixer(
 }
 
 /**
- * Allow an agent's commit the gate passed. In Claude Code a deferred mutation
- * run (#317) and a release line (#298) ride along as context, the one thing a
- * passing PreToolUse hook can say to the agent: its stderr is not shown.
- * Copilot and Codex have no such channel, so there the allow stays silent, as
- * it is with nothing to say.
- */
+Allow an agent's commit the gate passed. In Claude Code a deferred mutation
+run (#317) and a release line (#298) ride along as context, the one thing a
+passing PreToolUse hook can say to the agent: its stderr is not shown.
+Copilot and Codex have no such channel, so there the allow stays silent, as
+it is with nothing to say.
+*/
 function allowCommit(
   dependencies: CliDependencies,
   passed: { release: string | undefined; violations: readonly Violation[] },
@@ -1984,10 +1976,11 @@ function allowCommit(
     deferred === undefined ? undefined : `guardrails: ${deferred}`,
     passed.release,
   ].filter((line) => line !== undefined);
-  if (dialect === 'claude' && lines.length > 0) {
-    const context = formatPreToolUseContext(lines.join('\n\n'));
-    dependencies.stdout(JSON.stringify(context));
+  if (dialect !== 'claude' || lines.length === 0) {
+    return;
   }
+  const context = formatPreToolUseContext(lines.join('\n\n'));
+  dependencies.stdout(JSON.stringify(context));
 }
 
 /**
@@ -2000,17 +1993,17 @@ function withReleaseLine(reason: string, release: string | undefined): string {
 const CONFIG_FILE = CONFIG_FILE_NAME;
 
 /** `sanctions-check`: CI approval-visibility gate for the diff-auditor's escape
- * hatch. It can only FAIL on a malformed `sanctionedSuppressions` entry in the
- * head config (exit 1, listing each). A newly-granted exemption — a key absent
- * from the merge-base config, or a key whose total count increased — is never a
- * failure: it is printed prominently for the reviewer and the check exits 0, so
- * it can be a required status check without deadlocking the very merge that
- * constitutes its approval. The gate itself (`runCommitGate`) is what enforces
- * reality: an occurrence beyond the declared count still blocks the commit
- * regardless of what this check reports. See src/sanctions.ts. */
+hatch. It can only FAIL on a malformed `sanctionedSuppressions` entry in the
+head config (exit 1, listing each). A newly-granted exemption — a key absent
+from the merge-base config, or a key whose total count increased — is never a
+failure: it is printed prominently for the reviewer and the check exits 0, so
+it can be a required status check without deadlocking the very merge that
+constitutes its approval. The gate itself (`runCommitGate`) is what enforces
+reality: an occurrence beyond the declared count still blocks the commit
+regardless of what this check reports. See src/sanctions.ts. */
 /**
- * The grants a branch introduces, one list per form, for `reportNewGrants`.
- */
+The grants a branch introduces, one list per form, for `reportNewGrants`.
+*/
 interface NewGrants {
   keyed: readonly SanctionGrant[];
   files: readonly SanctionedFile[];
@@ -2018,20 +2011,20 @@ interface NewGrants {
 }
 
 /**
- * Print the exemptions this branch introduces, for the reviewer whose merge IS
- * the approval.
- *
- * Each form gets its OWN heading on purpose. A path grant covers every
- * occurrence of one kind in one file, with no count bounding it and nothing
- * re-deriving it afterwards; a keyed grant is exact and verified every run; a
- * tool grant lets a confined fixer call an MCP tool with any input (#319).
- * Someone skimming this output should never have to work out which kind they
- * are being asked to approve.
- *
- * Extracted from `sanctionsCheckCommand` because adding the second form pushed
- * that function to cyclomatic 15, which `fallow health` caught at the pre-push
- * gate; each form's section is its own function for the same reason.
- */
+Print the exemptions this branch introduces, for the reviewer whose merge IS
+the approval.
+
+Each form gets its OWN heading on purpose. A path grant covers every
+occurrence of one kind in one file, with no count bounding it and nothing
+re-deriving it afterwards; a keyed grant is exact and verified every run; a
+tool grant lets a confined fixer call an MCP tool with any input (#319).
+Someone skimming this output should never have to work out which kind they
+are being asked to approve.
+
+Extracted from `sanctionsCheckCommand` because adding the second form pushed
+that function to cyclomatic 15, which `fallow health` caught at the pre-push
+gate; each form's section is its own function for the same reason.
+*/
 function reportNewGrants(
   dependencies: CliDependencies,
   grants: NewGrants,
@@ -2065,10 +2058,10 @@ function reportKeyedGrants(
 }
 
 /**
- * Labelled apart from the keyed grants, because a path grant is the broader of
- * the two: it covers every occurrence of one kind in one file, with no count
- * bounding it, and review is its only safeguard.
- */
+Labelled apart from the keyed grants, because a path grant is the broader of
+the two: it covers every occurrence of one kind in one file, with no count
+bounding it, and review is its only safeguard.
+*/
 function reportFileGrants(
   dependencies: CliDependencies,
   fileGrants: readonly SanctionedFile[],
@@ -2087,9 +2080,9 @@ function reportFileGrants(
 }
 
 /**
- * `fixerTools` grants are not diff-auditor exemptions, but they are the same
- * kind of decision: the developer gives one, and review is what approves it.
- */
+`fixerTools` grants are not diff-auditor exemptions, but they are the same
+kind of decision: the developer gives one, and review is what approves it.
+*/
 function reportToolGrants(
   dependencies: CliDependencies,
   tools: readonly FixerTool[],
@@ -2107,10 +2100,10 @@ function reportToolGrants(
 }
 
 /**
- * A declared budget that no longer matches the source. Factual, not a judgment
- * about whether the exemption is deserved, so it blocks: an over-provisioned
- * budget silently shrinks how much the auditor is watching.
- */
+A declared budget that no longer matches the source. Factual, not a judgment
+about whether the exemption is deserved, so it blocks: an over-provisioned
+budget silently shrinks how much the auditor is watching.
+*/
 function reportCountDrift(
   dependencies: CliDependencies,
   drift: readonly SanctionCountDrift[],
@@ -2129,13 +2122,13 @@ function reportCountDrift(
 }
 
 /**
- * A granted Stryker directive whose SCOPE has moved (#79).
- *
- * Blocks for the same reason the count guard does, and with more urgency: the
- * over-extension case is a fail-open. An unbound `restore` lets its `disable`
- * run to end of file, so the mutants after it are never generated and the
- * mutation score reads clean — nothing else in the loop can notice.
- */
+A granted Stryker directive whose SCOPE has moved (#79).
+
+Blocks for the same reason the count guard does, and with more urgency: the
+over-extension case is a fail-open. An unbound `restore` lets its `disable`
+run to end of file, so the mutants after it are never generated and the
+mutation score reads clean — nothing else in the loop can notice.
+*/
 function reportPlacementIssues(
   dependencies: CliDependencies,
   issues: readonly SanctionPlacementIssue[],
@@ -2155,11 +2148,11 @@ function reportPlacementIssues(
 }
 
 /**
- * A Swift stack's import count that its rules file no longer matches
- * (`swift-pack/import-counts.ts`). Factual, like a sanction count that
- * drifted, so it blocks: a deleted rule is a boundary nobody approved
- * loosening.
- */
+A Swift stack's import count that its rules file no longer matches
+(`swift-pack/import-counts.ts`). Factual, like a sanction count that
+drifted, so it blocks: a deleted rule is a boundary nobody approved
+loosening.
+*/
 function reportImportCountDrift(
   dependencies: CliDependencies,
   drifts: readonly ImportCountDrift[],
@@ -2274,12 +2267,12 @@ async function sanctionsCheckCommand(
 }
 
 /**
- * Read a violations manifest the caller named. The path is agent-supplied
- * input, so it is confined to the repo the same way every other path in this
- * CLI is: reading outside it on the strength of an argument is the over-read
- * the scope-lock exists to prevent. Returns `undefined` when the path is
- * unusable, so the caller can fail rather than silently derive nothing.
- */
+Read a violations manifest the caller named. The path is agent-supplied
+input, so it is confined to the repo the same way every other path in this
+CLI is: reading outside it on the strength of an argument is the over-read
+the scope-lock exists to prevent. Returns `undefined` when the path is
+unusable, so the caller can fail rather than silently derive nothing.
+*/
 function readManifest(
   dependencies: CliDependencies,
   manifest: string,
@@ -2301,16 +2294,16 @@ function readManifest(
 }
 
 /**
- * `sanction`: DERIVE the grant entry each added suppression would need, and
- * install nothing.
- *
- * The key is `file|kind|text` where `text` must match the auditor's lexer
- * exactly, so a hand-written key is a guess until `sanctions-check` says
- * otherwise — and the recorded cost of having no derivation path was an agent
- * reverse-engineering `audit.d.ts` out of `dist/`, then editing the policy file
- * 57 times from the main thread. There is deliberately no `--apply`: see
- * src/sanction-proposal.ts.
- */
+`sanction`: DERIVE the grant entry each added suppression would need, and
+install nothing.
+
+The key is `file|kind|text` where `text` must match the auditor's lexer
+exactly, so a hand-written key is a guess until `sanctions-check` says
+otherwise — and the recorded cost of having no derivation path was an agent
+reverse-engineering `audit.d.ts` out of `dist/`, then editing the policy file
+57 times from the main thread. There is deliberately no `--apply`: see
+src/sanction-proposal.ts.
+*/
 async function sanctionCommand(
   dependencies: CliDependencies,
   rest: string[],
@@ -2399,12 +2392,12 @@ async function derivedFromManifest(
 }
 
 /**
- * The clone groups a manifest names, from fallow's CURRENT report (#365):
- * the directive must sit directly above an instance's start line as fallow
- * reports it now, so a line remembered from the block could put it one line
- * off. fallow runs only when the manifest holds a duplication finding, and
- * `undefined` means its output was no clone report.
- */
+The clone groups a manifest names, from fallow's CURRENT report (#365):
+the directive must sit directly above an instance's start line as fallow
+reports it now, so a line remembered from the block could put it one line
+off. fallow runs only when the manifest holds a duplication finding, and
+`undefined` means its output was no clone report.
+*/
 async function cloneProposalsFor(
   dependencies: CliDependencies,
   violations: readonly Violation[],
@@ -2440,11 +2433,11 @@ type NamedManifest =
   | { refusal: string };
 
 /**
- * The manifest `fixer-check` was named, or the one line saying why it cannot
- * be used. The path is resolved against the git root, as the pointer that
- * printed it was, and must name a manifest in this checkout's own state
- * directory: the command reads nothing else on an argument's strength.
- */
+The manifest `fixer-check` was named, or the one line saying why it cannot
+be used. The path is resolved against the git root, as the pointer that
+printed it was, and must name a manifest in this checkout's own state
+directory: the command reads nothing else on an argument's strength.
+*/
 function namedManifest(
   repoRoot: string,
   rest: readonly string[],
@@ -2467,18 +2460,17 @@ function namedManifest(
     };
   }
   const { parsed } = readJsonFile(resolved);
-  if (!Array.isArray(parsed)) {
-    return { refusal: `no readable violations manifest at ${argument}.` };
-  }
-  return { id, manifest: parsed.filter((entry) => isViolation(entry)) };
+  return Array.isArray(parsed)
+    ? { id, manifest: parsed.filter((entry) => isViolation(entry)) }
+    : { refusal: `no readable violations manifest at ${argument}.` };
 }
 
 /**
- * The checkout whose manifest `fixer-check` was named: the one an absolute
- * path sits in (decision 11), else the cwd's, which a relative path is
- * resolved against. `namedManifest` still checks the path names a manifest
- * of that checkout's own state directory.
- */
+The checkout whose manifest `fixer-check` was named: the one an absolute
+path sits in (decision 11), else the cwd's, which a relative path is
+resolved against. `namedManifest` still checks the path names a manifest
+of that checkout's own state directory.
+*/
 function manifestCheckout(cwdRoot: string, rest: readonly string[]): string {
   const [argument] = rest;
   return argument !== undefined && path.isAbsolute(argument)
@@ -2487,13 +2479,13 @@ function manifestCheckout(cwdRoot: string, rest: readonly string[]): string {
 }
 
 /**
- * Run `fixer-check` through the install of the checkout its manifest lives in
- * (decision 11), as `delegateToTarget` runs a gate: that checkout's config,
- * pinned version and tree. A refactorer whose cwd is the parent checkout
- * reaches a nested worktree's manifest this way. The delegate's exit code is
- * passed through; a checkout with no install of its own, or a delegate that
- * was killed, exits 2.
- */
+Run `fixer-check` through the install of the checkout its manifest lives in
+(decision 11), as `delegateToTarget` runs a gate: that checkout's config,
+pinned version and tree. A refactorer whose cwd is the parent checkout
+reaches a nested worktree's manifest this way. The delegate's exit code is
+passed through; a checkout with no install of its own, or a delegate that
+was killed, exits 2.
+*/
 async function delegateFixerCheck(
   dependencies: CliDependencies,
   repoRoot: string,
@@ -2528,21 +2520,21 @@ function recordNothing(): void {
 }
 
 /**
- * The base-reference cache with its writes dropped: fixer-check reads a
- * remembered base and records none. A stale entry costs it one `gh` call.
- */
+The base-reference cache with its writes dropped: fixer-check reads a
+remembered base and records none. A stale entry costs it one `gh` call.
+*/
 function readOnlyBaseCache(repoRoot: string): BaseReferenceCache {
   return { read: baseReferenceCache(repoRoot).read, write: recordNothing };
 }
 
 /**
- * `fixer-check <manifest>` (#287): re-run the checks behind one manifest and
- * print what is still there and what is new. Read-only: it goes through
- * `runFixerCheck` alone, never a gate, so it writes no manifest, marker,
- * lease, decision, run-log row or clone record. Exit 0 when both lists are
- * empty and every analyzer gave a verdict, 1 when not, 2 when the manifest
- * cannot be used.
- */
+`fixer-check <manifest>` (#287): re-run the checks behind one manifest and
+print what is still there and what is new. Read-only: it goes through
+`runFixerCheck` alone, never a gate, so it writes no manifest, marker,
+lease, decision, run-log row or clone record. Exit 0 when both lists are
+empty and every analyzer gave a verdict, 1 when not, 2 when the manifest
+cannot be used.
+*/
 async function fixerCheckCommand(
   dependencies: CliDependencies,
   rest: string[],
@@ -2558,13 +2550,9 @@ async function fixerCheckCommand(
   }
   const config = loadConfig(repoRoot);
   // Quiet, as the hook rungs resolve it: a fixer reads the report on stdout.
-  const base = await resolveBase(
-    dependencies,
-    repoRoot,
-    config,
-    undefined,
-    readOnlyBaseCache(repoRoot),
-  );
+  const base = await resolveBase(dependencies, repoRoot, config, {
+    cache: readOnlyBaseCache(repoRoot),
+  });
   const report = await runFixerCheck({
     exec: dependencies.exec,
     repoRoot,
@@ -2581,13 +2569,13 @@ async function fixerCheckCommand(
 }
 
 /**
- * Exit code for an audit that could not read its input.
- *
- * Distinct from 1, which means "findings were found": a caller reading this
- * command's exit code has to be able to tell "nothing to report" from "nothing
- * was examined". Returning 0 for a killed `git diff` reported a clean audit of
- * a diff nobody had seen (#92).
- */
+Exit code for an audit that could not read its input.
+
+Distinct from 1, which means "findings were found": a caller reading this
+command's exit code has to be able to tell "nothing to report" from "nothing
+was examined". Returning 0 for a killed `git diff` reported a clean audit of
+a diff nobody had seen (#92).
+*/
 const AUDIT_UNREADABLE_EXIT = 2;
 
 async function auditCommand(dependencies: CliDependencies): Promise<number> {
@@ -2630,10 +2618,10 @@ function stateCommand(
 }
 
 /**
- * `guardrails report` — where the work landed (#83). Reads the durable decision
- * log and prints the delegation share, the escalation causes, and the rules
- * behind them.
- */
+`guardrails report` — where the work landed (#83). Reads the durable decision
+log and prints the delegation share, the escalation causes, and the rules
+behind them.
+*/
 function reportCommand(dependencies: CliDependencies): number {
   const directory = stateDirectory(dependencies.cwd);
   const decisions = summarizeDecisions(readDecisions(directory));
@@ -2655,21 +2643,21 @@ function denyPreToolUse(
 }
 
 /**
- * Read-family tool names across dialects: Claude's `Read`, `Grep` and `Glob`,
- * Copilot's `view` and `search` (whose documented aliases are `Grep`/`Glob`,
- * already covered).
- *
- * Search belongs here, not in the edit branch below. `hookFilePaths` reads
- * `tool_input.path`, which on `Grep`/`Glob` is the directory to search rather
- * than a file to change — so before search joined this list, a fixer grepping
- * its own repository was denied as an unlisted WRITE target, and the tool was
- * useless the moment it was granted.
- *
- * They are reads, and they take the read rule: anywhere inside the repo, never
- * outside it. A search rooted outside would reach exactly what the read-lock
- * exists to keep out (the user's `~/.claude` memory, say) one `pattern` at a
- * time, which is why granting the tools did not mean exempting them.
- */
+Read-family tool names across dialects: Claude's `Read`, `Grep` and `Glob`,
+Copilot's `view` and `search` (whose documented aliases are `Grep`/`Glob`,
+already covered).
+
+Search belongs here, not in the edit branch below. `hookFilePaths` reads
+`tool_input.path`, which on `Grep`/`Glob` is the directory to search rather
+than a file to change — so before search joined this list, a fixer grepping
+its own repository was denied as an unlisted WRITE target, and the tool was
+useless the moment it was granted.
+
+They are reads, and they take the read rule: anywhere inside the repo, never
+outside it. A search rooted outside would reach exactly what the read-lock
+exists to keep out (the user's `~/.claude` memory, say) one `pattern` at a
+time, which is why granting the tools did not mean exempting them.
+*/
 const READ_TOOLS = /^(?:read|view|grep|glob|search)$/i;
 
 function isReadTool(toolName: string | undefined): boolean {
@@ -2680,11 +2668,11 @@ function isReadTool(toolName: string | undefined): boolean {
 }
 
 /**
- * The agent types the scope-lock is FOR, as the hosts report them.
- *
- * Not agent-settable: the host writes these fields, so a fixer cannot rename
- * itself out of the lock.
- */
+The agent types the scope-lock is FOR, as the hosts report them.
+
+Not agent-settable: the host writes these fields, so a fixer cannot rename
+itself out of the lock.
+*/
 const FIXER_AGENT_TYPES: ReadonlySet<string> = new Set([
   'guardrail-fixer',
   'guardrail-fixer-thorough',
@@ -2695,25 +2683,25 @@ const FIXER_AGENT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Does the host's reported `agentType` name a fixer (#313)?
- *
- * A host namespaces an agent it loaded from a plugin as `<namespace>:<agent>`
- * -- Claude Code reported `guardrails-plugin:guardrail-fixer` for a
- * `--plugin-dir` install -- and the namespace depends on how the plugin was
- * installed. Only the name after the last `:` says which agent it is, so that
- * is what is matched. Matching the raw string failed OPEN: an unrecognised
- * type with an `agentId` is an ordinary subagent, and is not confined at all.
- */
+Does the host's reported `agentType` name a fixer (#313)?
+
+A host namespaces an agent it loaded from a plugin as `<namespace>:<agent>`
+-- Claude Code reported `guardrails-plugin:guardrail-fixer` for a
+`--plugin-dir` install -- and the namespace depends on how the plugin was
+installed. Only the name after the last `:` says which agent it is, so that
+is what is matched. Matching the raw string failed OPEN: an unrecognised
+type with an `agentId` is an ordinary subagent, and is not confined at all.
+*/
 function isFixerType(agentType: string): boolean {
   return FIXER_AGENT_TYPES.has(agentType.slice(agentType.lastIndexOf(':') + 1));
 }
 
 /**
- * What a Stop payload says of the session's fixers in flight (decision 30):
- * the `subagent` entries of `background_tasks` whose type is a fixer's. Only
- * on Claude Code: Codex and Copilot report no such list, and their Stop never
- * stands down, so a lease seen working must not stand it down either.
- */
+What a Stop payload says of the session's fixers in flight (decision 30):
+the `subagent` entries of `background_tasks` whose type is a fixer's. Only
+on Claude Code: Codex and Copilot report no such list, and their Stop never
+stands down, so a lease seen working must not stand it down either.
+*/
 function fixersInFlight(
   input: HookInput,
   dialect: Dialect,
@@ -2730,55 +2718,54 @@ function fixersInFlight(
 }
 
 /**
- * Should this caller be confined to the violations manifest?
- *
- * The manifest is keyed by SESSION, and a subagent shares its parent's session
- * id -- so without agent identity the lock cannot tell the fixer from the main
- * agent or from a sibling subagent fanned out in parallel, and confines all of
- * them.
- *
- * A PRESENT `agentId` is read the same way on every host: the fixer types are
- * confined, any other reported type is not, and a subagent whose type we
- * somehow did not get is confined -- unknown is not "not the fixer". The host
- * writes these fields, so a fixer cannot rename itself out of the lock.
- *
- * An ABSENT one is where the hosts differ, and `isAbsenceMainThread` carries
- * that:
- *
- * - **claude** reports identity on every hook event, and its SDK documents
- *   `agent_id` as present only inside a subagent -- "Absent for the main
- *   thread, even in --agent sessions". Absence positively identifies the MAIN
- *   THREAD, which is never the fixer.
- * - **codex** has reported subagent identity on `PreToolUse` since
- *   openai/codex#22882, but its main-thread payload is identical to every
- *   payload an older Codex sent, fixer included. So absence means "main
- *   thread" only once this session has shown a present `agent_id` (see
- *   `isAgentIdentityReported`); until then the session-scoped lock stands,
- *   because Codex has no per-agent tool allowlist and this hook is its only
- *   enforcement.
- * - **copilot** is read the way Codex is (#287). GitHub's hooks reference
- *   says a hook fired inside a subagent carries `agentId` and, when known,
- *   `agentType`, but this repo has only ever seen a `preToolUse` with
- *   neither. So absence means "main thread" only once this session
- *   has shown a present `agentId`; until then everyone in the session is
- *   confined. If Copilot never sends one, nothing changes.
- */
+Should this caller be confined to the violations manifest?
+
+The manifest is keyed by SESSION, and a subagent shares its parent's session
+id -- so without agent identity the lock cannot tell the fixer from the main
+agent or from a sibling subagent fanned out in parallel, and confines all of
+them.
+
+A PRESENT `agentId` is read the same way on every host: the fixer types are
+confined, any other reported type is not, and a subagent whose type we
+somehow did not get is confined -- unknown is not "not the fixer". The host
+writes these fields, so a fixer cannot rename itself out of the lock.
+
+An ABSENT one is where the hosts differ, and `isAbsenceMainThread` carries
+that:
+
+- **claude** reports identity on every hook event, and its SDK documents
+  `agent_id` as present only inside a subagent -- "Absent for the main
+  thread, even in --agent sessions". Absence positively identifies the MAIN
+  THREAD, which is never the fixer.
+- **codex** has reported subagent identity on `PreToolUse` since
+  openai/codex#22882, but its main-thread payload is identical to every
+  payload an older Codex sent, fixer included. So absence means "main
+  thread" only once this session has shown a present `agent_id` (see
+  `isAgentIdentityReported`); until then the session-scoped lock stands,
+  because Codex has no per-agent tool allowlist and this hook is its only
+  enforcement.
+- **copilot** is read the way Codex is (#287). GitHub's hooks reference
+  says a hook fired inside a subagent carries `agentId` and, when known,
+  `agentType`, but this repo has only ever seen a `preToolUse` with
+  neither. So absence means "main thread" only once this session
+  has shown a present `agentId`; until then everyone in the session is
+  confined. If Copilot never sends one, nothing changes.
+*/
 function isFixerCaller(
   input: HookInput,
   isAbsenceMainThread: boolean,
 ): boolean {
-  if (input.agentId === undefined) {
-    return !isAbsenceMainThread;
-  }
-  return input.agentType === undefined || isFixerType(input.agentType);
+  return input.agentId === undefined
+    ? !isAbsenceMainThread
+    : input.agentType === undefined || isFixerType(input.agentType);
 }
 
 /**
- * Is this a call the host positively attributes to a fixer -- a fixer TYPE,
- * not merely a caller the lock confines? Only that is evidence the fixer is
- * alive; a heartbeat from anything else would keep a dead fixer's lease
- * looking held.
- */
+Is this a call the host positively attributes to a fixer -- a fixer TYPE,
+not merely a caller the lock confines? Only that is evidence the fixer is
+alive; a heartbeat from anything else would keep a dead fixer's lease
+looking held.
+*/
 function isReportedFixer(input: HookInput): boolean {
   // No type is no fixer type: `?? ''` rather than a separate guard, which
   // would be redundant at runtime and exist only to narrow for the compiler.
@@ -2786,26 +2773,23 @@ function isReportedFixer(input: HookInput): boolean {
 }
 
 /**
- * Whether a missing `agentId` identifies the main thread on this dialect, for
- * this session -- see `isFixerCaller`. Read-only: `isAbsenceMainThread` is the
- * variant that also records what the call proves.
- */
+Whether a missing `agentId` identifies the main thread on this dialect, for
+this session -- see `isFixerCaller`. Read-only: `isAbsenceMainThread` is the
+variant that also records what the call proves.
+*/
 function isMainThreadWhenAbsent(
   dialect: Dialect,
   directory: string,
   sessionId: string,
 ): boolean {
-  if (dialect === 'claude') {
-    return true;
-  }
-  return isAgentIdentityReported(directory, sessionId);
+  return dialect === 'claude' || isAgentIdentityReported(directory, sessionId);
 }
 
 /**
- * `isMainThreadWhenAbsent`, recording the proof as it goes: a Codex or
- * Copilot call that carries an `agentId` settles the question for the calls
- * after it.
- */
+`isMainThreadWhenAbsent`, recording the proof as it goes: a Codex or
+Copilot call that carries an `agentId` settles the question for the calls
+after it.
+*/
 function isAbsenceMainThread(
   input: HookInput,
   dialect: Dialect,
@@ -2822,12 +2806,12 @@ function isAbsenceMainThread(
 }
 
 /**
- * Stamp the session's fixer leases as seen working (see
- * `FixerLease.lastSeenAt`), or as reported when the call is the fixer's
- * `fixer-check` line (see `FixerLease.isReported`), in every checkout the call
- * touches. The fixer's own tool calls pass through this hook, which makes it
- * the one place its liveness is visible to the gates waiting on it.
- */
+Stamp the session's fixer leases as seen working (see
+`FixerLease.lastSeenAt`), or as reported when the call is the fixer's
+`fixer-check` line (see `FixerLease.isReported`), in every checkout the call
+touches. The fixer's own tool calls pass through this hook, which makes it
+the one place its liveness is visible to the gates waiting on it.
+*/
 function recordFixerHeartbeat(
   roots: readonly string[],
   sessionId: string,
@@ -2848,12 +2832,12 @@ function recordFixerHeartbeat(
 }
 
 /**
- * Whether the scope-lock applies to this caller, given an open fix loop --
- * and, as a side effect, the bookkeeping that caller's identity proves: a
- * Codex `agent_id` settles how to read its absence for the rest of the
- * session, and a fixer's call is its heartbeat, or its report when the call
- * is its `fixer-check` line (decision 22).
- */
+Whether the scope-lock applies to this caller, given an open fix loop --
+and, as a side effect, the bookkeeping that caller's identity proves: a
+Codex `agent_id` settles how to read its absence for the rest of the
+session, and a fixer's call is its heartbeat, or its report when the call
+is its `fixer-check` line (decision 22).
+*/
 function isConfinedCaller(
   input: HookInput,
   dialect: Dialect,
@@ -2873,52 +2857,50 @@ function isConfinedCaller(
 }
 
 /**
- * Is this caller held to the capability lock (#287)?
- *
- * A caller the host names as a fixer always is, whether or not a loop is open:
- * with none open its allowed set is simply empty. While a loop is open, so is
- * any caller the scope-lock confines -- on Codex before the session has shown
- * identity, that is everyone.
- *
- * Read-only: it records neither identity nor a heartbeat, so the commit gate
- * can ask the same question without leaving a trace.
- */
+Is this caller held to the capability lock (#287)?
+
+A caller the host names as a fixer always is, whether or not a loop is open:
+with none open its allowed set is simply empty. While a loop is open, so is
+any caller the scope-lock confines -- on Codex before the session has shown
+identity, that is everyone.
+
+Read-only: it records neither identity nor a heartbeat, so the commit gate
+can ask the same question without leaving a trace.
+*/
 function isCapabilityLocked(
   input: HookInput,
   dialect: Dialect,
   repoRoot: string,
   isLoopOpen: boolean,
 ): boolean {
-  if (isReportedFixer(input)) {
-    return true;
-  }
   return (
-    isLoopOpen &&
-    isFixerCaller(
-      input,
-      isMainThreadWhenAbsent(
-        dialect,
-        stateDirectory(repoRoot),
-        input.sessionId ?? 'default',
-      ),
-    )
+    isReportedFixer(input) ||
+    (isLoopOpen &&
+      isFixerCaller(
+        input,
+        isMainThreadWhenAbsent(
+          dialect,
+          stateDirectory(repoRoot),
+          input.sessionId ?? 'default',
+        ),
+      ))
   );
 }
 
 /**
- * The capability lock's reason for denying this call, or `undefined` when it
- * allows it (#287).
- *
- * A locked caller gets no shell and no MCP, with three exemptions: a shell call
- * whose command is STRICTLY equal to one of `scope.checkLines` (no trimming and
- * no normalising -- anything that is not the line is not the line); a shell
- * call running a read-only command (#319); and an MCP tool the developer named
- * in `fixerTools`. The reason names the allowed lines, so the fixer learns the
- * exact spelling from the hook even if the main agent never passed it on.
- *
- * Shared by `scope-check` and the commit gate's PreToolUse hook, which both see
- * a Claude `Bash` call and must give it the same answer.
- */
+The capability lock's reason for denying this call, or `undefined` when it
+allows it (#287).
+
+A locked caller gets no shell and no MCP, with three exemptions: a shell call
+whose command is STRICTLY equal to one of `scope.checkLines` (no trimming and
+no normalising -- anything that is not the line is not the line); a shell
+call running a read-only command (#319); and an MCP tool the developer named
+in `fixerTools`. The reason names the allowed lines, so the fixer learns the
+exact spelling from the hook even if the main agent never passed it on.
+
+Shared by `scope-check` and the commit gate's PreToolUse hook, which both see
+a Claude `Bash` call and must give it the same answer.
+*/
 function capabilityDenial(
   input: HookInput,
   dialect: Dialect,
@@ -2930,10 +2912,8 @@ function capabilityDenial(
   if (!isShell && !toolName.startsWith('mcp__')) {
     return undefined;
   }
-  if (!isCapabilityLocked(input, dialect, repoRoot, scope.active)) {
-    return undefined;
-  }
   if (
+    !isCapabilityLocked(input, dialect, repoRoot, scope.active) ||
     isCheckLineCall(input, scope) ||
     isReadCommandCall(input) ||
     isGrantedMcpCall(toolName, repoRoot)
@@ -2944,23 +2924,23 @@ function capabilityDenial(
 }
 
 /**
- * Is this an MCP call the developer granted fixers in `fixerTools` (#319)?
- *
- * The config is read only here, last, so only a locked caller's otherwise
- * denied call pays for the file read. No `mcp__` test first: the parser drops
- * every name that is not an MCP tool, so a shell tool can never match, and the
- * test would be a mutant no case can kill. A malformed entry was dropped too,
- * failing closed.
- */
+Is this an MCP call the developer granted fixers in `fixerTools` (#319)?
+
+The config is read only here, last, so only a locked caller's otherwise
+denied call pays for the file read. No `mcp__` test first: the parser drops
+every name that is not an MCP tool, so a shell tool can never match, and the
+test would be a mutant no case can kill. A malformed entry was dropped too,
+failing closed.
+*/
 function isGrantedMcpCall(toolName: string, repoRoot: string): boolean {
   return loadConfig(repoRoot).fixerTools.some((tool) => tool.name === toolName);
 }
 
 /**
- * Is this a shell call running one of the read-only commands (#319)? Allowed
- * on its shape, whatever loop is open: the command confines its own paths.
- * Not a report (decision 5), so it stays out of `isCheckLineCall`.
- */
+Is this a shell call running one of the read-only commands (#319)? Allowed
+on its shape, whatever loop is open: the command confines its own paths.
+Not a report (decision 5), so it stays out of `isCheckLineCall`.
+*/
 function isReadCommandCall(input: HookInput): boolean {
   return (
     SHELL_TOOLS.test(input.toolName ?? '') &&
@@ -2969,10 +2949,10 @@ function isReadCommandCall(input: HookInput): boolean {
 }
 
 /**
- * Is this call a shell call whose command is STRICTLY one of
- * `scope.checkLines`? The capability lock's one exemption, and the call that
- * marks a fixer reported (decision 22).
- */
+Is this call a shell call whose command is STRICTLY one of
+`scope.checkLines`? The capability lock's one exemption, and the call that
+marks a fixer reported (decision 22).
+*/
 function isCheckLineCall(input: HookInput, scope: SessionScope): boolean {
   const command = input.command ?? '';
   return (
@@ -2983,19 +2963,19 @@ function isCheckLineCall(input: HookInput, scope: SessionScope): boolean {
 }
 
 /**
- * The session's scope for one hook call across `roots`, widened by the
- * worktree whose manifest a fixer-check line names absolutely (decision 11,
- * #364).
- *
- * A fixer whose cwd is the session's checkout runs the absolute line for a
- * manifest in a worktree nested inside it or beside it, and that checkout
- * holds no loop of its own, so the worktree has to join for the line to be
- * allowed and for the call to mark its leases reported. Only a fixer-check
- * line the scope does not already allow asks git which worktrees nest here,
- * so no other call pays for the spawn, and only the worktree the line names
- * joins, so no other lane's loop is touched. Shared by both hooks that see a
- * Claude `Bash` call.
- */
+The session's scope for one hook call across `roots`, widened by the
+worktree whose manifest a fixer-check line names absolutely (decision 11,
+#364).
+
+A fixer whose cwd is the session's checkout runs the absolute line for a
+manifest in a worktree nested inside it or beside it, and that checkout
+holds no loop of its own, so the worktree has to join for the line to be
+allowed and for the call to mark its leases reported. Only a fixer-check
+line the scope does not already allow asks git which worktrees nest here,
+so no other call pays for the spawn, and only the worktree the line names
+joins, so no other lane's loop is touched. Shared by both hooks that see a
+Claude `Bash` call.
+*/
 async function callScope(
   exec: Exec,
   input: HookInput,
@@ -3033,16 +3013,16 @@ function unallowedCheckLine(
 }
 
 /**
- * The worktrees nested in `repoRoot`, or named by the line itself (#364),
- * that hold an open loop of this session whose absolute line is the call's
- * command. The line admits a sibling worktree, which git's nested list leaves
- * out; each only nominates, and grants nothing, since the open loop must
- * still match. git failing lists none, which leaves the line.
- *
- * The worktrees this session's main thread edited (#334) are not asked: each
- * is a linked worktree of this repository, so whenever one's open loop
- * matches the command, the line names that same worktree.
- */
+The worktrees nested in `repoRoot`, or named by the line itself (#364),
+that hold an open loop of this session whose absolute line is the call's
+command. The line admits a sibling worktree, which git's nested list leaves
+out; each only nominates, and grants nothing, since the open loop must
+still match. git failing lists none, which leaves the line.
+
+The worktrees this session's main thread edited (#334) are not asked: each
+is a linked worktree of this repository, so whenever one's open loop
+matches the command, the line names that same worktree.
+*/
 async function namedWorktrees(
   exec: Exec,
   input: HookInput,
@@ -3064,14 +3044,14 @@ async function namedWorktrees(
 }
 
 /**
- * The checkout holding the manifest a fixer-check line names as its first
- * argument (#364), when it is a linked worktree of `repoRoot`'s repository: a
- * lane is a subagent, so its fixer runs from the session's checkout while the
- * lane works in a sibling worktree that git's nested list does not name.
- * Spelled as the line spells it, not resolved to its real path: the
- * open-loop filter compares lines built from this root, so a symlinked
- * spelling must survive to match.
- */
+The checkout holding the manifest a fixer-check line names as its first
+argument (#364), when it is a linked worktree of `repoRoot`'s repository: a
+lane is a subagent, so its fixer runs from the session's checkout while the
+lane works in a sibling worktree that git's nested list does not name.
+Spelled as the line spells it, not resolved to its real path: the
+open-loop filter compares lines built from this root, so a symlinked
+spelling must survive to match.
+*/
 function lineWorktree(
   [manifest]: readonly string[],
   repoRoot: string,
@@ -3197,27 +3177,27 @@ async function scopeCheckCommand(
 }
 
 /**
- * The edit-family tool names across dialects: Claude's `Edit`, `Write` and
- * `MultiEdit`, Copilot's `edit`, `create` and `str_replace_editor`, and the
- * `apply_patch` Codex and Copilot share.
- */
+The edit-family tool names across dialects: Claude's `Edit`, `Write` and
+`MultiEdit`, Copilot's `edit`, `create` and `str_replace_editor`, and the
+`apply_patch` Codex and Copilot share.
+*/
 const EDIT_TOOLS =
   /^(?:edit|write|multiedit|apply_patch|create|str_replace_editor)$/i;
 
 /**
- * The denial for a confined edit whose target the hook could not read
- * (#353): fail closed, since an empty target list breaks no scope.
- */
+The denial for a confined edit whose target the hook could not read
+(#353): fail closed, since an empty target list breaks no scope.
+*/
 const PATHLESS_EDIT_REASON =
   'Fixer scope-lock: this hook could not tell which file the edit writes, ' +
   'so it is refused. Name the file plainly: give the edit tool its file ' +
   'path, or send an apply_patch patch whose headers name each file.';
 
 /**
- * The confined caller's edit: the manifest's files, plus what the add-only
- * grant covers outside them (#287), and never an added suppression. The
- * grant's record is written last, once nothing else refuses the call.
- */
+The confined caller's edit: the manifest's files, plus what the add-only
+grant covers outside them (#287), and never an added suppression. The
+grant's record is written last, once nothing else refuses the call.
+*/
 async function enforceEditScope(
   refusals: RefusalContext,
   targets: readonly { file: string; absolute: string }[],
@@ -3276,11 +3256,11 @@ interface RefusalContext {
 }
 
 /**
- * Append one row to the refusal log (#287). The log is a measurement, so a
- * write that fails (a read-only checkout, a full disk) is dropped: it must
- * never stop the denial that follows, since a throwing hook lets the call
- * through.
- */
+Append one row to the refusal log (#287). The log is a measurement, so a
+write that fails (a read-only checkout, a full disk) is dropped: it must
+never stop the denial that follows, since a throwing hook lets the call
+through.
+*/
 function recordRefusal(
   context: RefusalContext,
   refusal: { kind: RefusalKind; path: string | undefined },
@@ -3313,18 +3293,18 @@ function refuse(
 }
 
 /**
- * The text a file holds now, or nothing if it does not exist yet -- the
- * "before" of a whole-file write.
- */
+The text a file holds now, or nothing if it does not exist yet -- the
+"before" of a whole-file write.
+*/
 function currentText(file: string): string {
   return existsSync(file) ? readFileSync(file, 'utf8') : '';
 }
 
 /**
- * Deny a fixer edit that ADDS a suppression (#77), before it lands rather than
- * one rework cycle later at the next gate. The message carries the route the
- * contract asks for instead, because "you were caught" is not an instruction.
- */
+Deny a fixer edit that ADDS a suppression (#77), before it lands rather than
+one rework cycle later at the next gate. The message carries the route the
+contract asks for instead, because "you were caught" is not an instruction.
+*/
 function didRefuseAddedSuppressions(context: RefusalContext): boolean {
   const { input, repoRoot } = context;
   const proposed = (input.edits ?? []).map((edit) => ({
@@ -3350,10 +3330,10 @@ function didRefuseAddedSuppressions(context: RefusalContext): boolean {
 }
 
 /**
- * End the session's state: in each live worktree its main thread edited
- * (#334), then at the session root, whose own deletion takes the record of
- * those worktrees with it.
- */
+End the session's state: in each live worktree its main thread edited
+(#334), then at the session root, whose own deletion takes the record of
+those worktrees with it.
+*/
 async function sessionEndCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
@@ -3371,23 +3351,23 @@ async function sessionEndCommand(
 }
 
 /**
- * `install-hooks`: activates the git-native pre-commit gate that
- * `.githooks/pre-commit` does nothing without. `scripts.prepare` (wired by
- * `init --apply`'s `package.json` merger) invokes this on every
- * `npm install`, which is what gets a fresh clone or a teammate's checkout
- * onto the gate without them running anything by hand.
- *
- * Reads the repo through `detect` rather than trusting `deps.cwd`, for two
- * reasons that are really one: `core.hooksPath` is per-clone LOCAL git
- * config, so it has to be read AND written at the repo root git resolved
- * (setting it from a subdirectory — `npm install` inside a monorepo package —
- * configures the wrong repository, or none), and `detect` is the one place
- * that reads it. Running on every `npm install` is exactly why the
- * foreign-hooksPath check belongs here too: without it this command does not
- * merely break a husky consumer's hooks once, it re-breaks them immediately
- * after `husky` restores them, forever. That refusal exits 0 — a warning, not
- * a failed `npm install`.
- */
+`install-hooks`: activates the git-native pre-commit gate that
+`.githooks/pre-commit` does nothing without. `scripts.prepare` (wired by
+`init --apply`'s `package.json` merger) invokes this on every
+`npm install`, which is what gets a fresh clone or a teammate's checkout
+onto the gate without them running anything by hand.
+
+Reads the repo through `detect` rather than trusting `deps.cwd`, for two
+reasons that are really one: `core.hooksPath` is per-clone LOCAL git
+config, so it has to be read AND written at the repo root git resolved
+(setting it from a subdirectory — `npm install` inside a monorepo package —
+configures the wrong repository, or none), and `detect` is the one place
+that reads it. Running on every `npm install` is exactly why the
+foreign-hooksPath check belongs here too: without it this command does not
+merely break a husky consumer's hooks once, it re-breaks them immediately
+after `husky` restores them, forever. That refusal exits 0 — a warning, not
+a failed `npm install`.
+*/
 async function installHooksCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
@@ -3422,9 +3402,9 @@ const SHIP_USAGE =
   '       [--force-with-lease] [--rerun-failed] [--attach=<file>[#alt]]...';
 
 /**
- * What `ship --help` prints: every flag, every outcome, and where the
- * outcome is written -- enough for an agent to run it without reading source.
- */
+What `ship --help` prints: every flag, every outcome, and where the
+outcome is written -- enough for an agent to run it without reading source.
+*/
 const SHIP_HELP =
   `usage: guardrails ${SHIP_USAGE}\n\n` +
   'Push the branch, find or open its pull request, wait for its checks, and\n' +
@@ -3471,25 +3451,25 @@ const SHIP_HELP =
   'then ship.\n';
 
 /**
- * The push gate as the pre-push hook runs it: the repository's own
- * guardrails-core under this Node, from the repository root, with no
- * `--base` -- so the pass it records is the one the hook's gate looks up
- * (#204). A `ship --base` reaches both in `GUARDRAILS_BASE` instead (#262). A repository with no install of its own falls back to this CLI;
- * a mismatch costs only a miss, and the hook then gates in full.
- */
+The push gate as the pre-push hook runs it: the repository's own
+guardrails-core under this Node, from the repository root, with no
+`--base` -- so the pass it records is the one the hook's gate looks up
+(#204). A `ship --base` reaches both in `GUARDRAILS_BASE` instead (#262). A repository with no install of its own falls back to this CLI;
+a mismatch costs only a miss, and the hook then gates in full.
+*/
 function pushGateOf(dependencies: CliDependencies, repoRoot: string): PushGate {
   const cli = resolveCliFrom(repoRoot).cli ?? selfLocation(dependencies);
   return { command: process.execPath, args: [cli, ...PUSH_GATE_ARGS] };
 }
 
 /**
- * `ship`: push, find or open the pull request, wait for its checks, and write
- * the outcome to a status file -- one command for an agent to background and
- * be woken by once (see `ship.ts`). Exit 0 only on green.
- *
- * Paths given as flags are read from where the command was run, as a shell
- * user means them; the default status file lives in the repository's state.
- */
+`ship`: push, find or open the pull request, wait for its checks, and write
+the outcome to a status file -- one command for an agent to background and
+be woken by once (see `ship.ts`). Exit 0 only on green.
+
+Paths given as flags are read from where the command was run, as a shell
+user means them; the default status file lives in the repository's state.
+*/
 async function shipCommand(
   dependencies: CliDependencies,
   rest: string[],
@@ -3543,11 +3523,11 @@ async function shipCommand(
 }
 
 /**
- * What `guardrails preflight` prints for a run, and its exit code. A failed
- * command ends on `preflightFailedLine`, which ship reads back out of a push
- * the hook stopped as `preflight-failed`; one that reached no verdict ends on
- * `preflightErrorLine`, which ship reads as `error`.
- */
+What `guardrails preflight` prints for a run, and its exit code. A failed
+command ends on `preflightFailedLine`, which ship reads back out of a push
+the hook stopped as `preflight-failed`; one that reached no verdict ends on
+`preflightErrorLine`, which ship reads as `error`.
+*/
 function reportPreflight(
   dependencies: CliDependencies,
   run: PreflightRun,
@@ -3586,12 +3566,12 @@ const PASSED_LINES: Readonly<
 };
 
 /**
- * `preflight [--mode=hook]` (#243): run `ship.preflight`, the cheap checks
- * before the push gate. The pre-push hook passes `--mode=hook`, which skips
- * the commands when the pass record covers this tree -- as it does when ship
- * ran them before its push. Run by hand it always runs them, and refreshes
- * the record. Exit 1 when a command failed or reached no verdict.
- */
+`preflight [--mode=hook]` (#243): run `ship.preflight`, the cheap checks
+before the push gate. The pre-push hook passes `--mode=hook`, which skips
+the commands when the pass record covers this tree -- as it does when ship
+ran them before its push. Run by hand it always runs them, and refreshes
+the record. Exit 1 when a command failed or reached no verdict.
+*/
 async function preflightCommand(
   dependencies: CliDependencies,
   rest: string[],
@@ -3622,9 +3602,9 @@ function flags(rest: string[], name: string): string[] {
 }
 
 /**
- * An `--attach` path made absolute from where the command was run, keeping
- * gh's `#<alt text>` suffix as written.
- */
+An `--attach` path made absolute from where the command was run, keeping
+gh's `#<alt text>` suffix as written.
+*/
 function resolveAttachment(cwd: string, file: string): string {
   const hash = file.indexOf('#');
   return hash === -1
@@ -3645,78 +3625,72 @@ function resolveDialect(rest: string[]): Dialect {
 }
 
 /**
- * The message for a CLI that resolved from outside the repository it is about
- * to guard, or `undefined` when it did not — or when there is no repository to
- * bound it against.
- *
- * Node resolves `guardrails-core` by walking up from the hook's cwd, and that
- * walk does not stop at the repository (spec §3, layout F). So a stray install
- * in an ancestor — `~/node_modules`, typically — satisfies every hook in a repo
- * that never installed guardrails, at whatever version that ancestor holds,
- * with no signal at all.
- *
- * `findGitRoot` rather than `resolveRepoRoot`: the latter falls back to `cwd`,
- * which would make "no repository here" indistinguishable from "the root is
- * cwd" and reject the hoisted-subpackage layout the walk exists to support.
- */
+The message for a CLI that resolved from outside the repository it is about
+to guard, or `undefined` when it did not — or when there is no repository to
+bound it against.
+
+Node resolves `guardrails-core` by walking up from the hook's cwd, and that
+walk does not stop at the repository (spec §3, layout F). So a stray install
+in an ancestor — `~/node_modules`, typically — satisfies every hook in a repo
+that never installed guardrails, at whatever version that ancestor holds,
+with no signal at all.
+
+`findGitRoot` rather than `resolveRepoRoot`: the latter falls back to `cwd`,
+which would make "no repository here" indistinguishable from "the root is
+cwd" and reject the hoisted-subpackage layout the walk exists to support.
+*/
 function outsideRepoMessage(dependencies: CliDependencies): string | undefined {
   const selfPath = selfLocation(dependencies);
   const repoRoot = findGitRoot(dependencies.cwd);
-  if (repoRoot === undefined || isWithinRepo(repoRoot, selfPath)) {
-    return undefined;
-  }
-  return (
-    `guardrails: resolved from ${selfPath}, which is outside ` +
-    `${repoRoot}. This happens when guardrails-core comes from an ` +
-    `ancestor directory's node_modules, or from a linked install ` +
-    `(npm link, or a file: dependency) pointing outside the repo. ` +
-    `${outsideRemedy(repoRoot)}\n`
-  );
+  return repoRoot === undefined || isWithinRepo(repoRoot, selfPath)
+    ? undefined
+    : `guardrails: resolved from ${selfPath}, which is outside ` +
+        `${repoRoot}. This happens when guardrails-core comes from an ` +
+        `ancestor directory's node_modules, or from a linked install ` +
+        `(npm link, or a file: dependency) pointing outside the repo. ` +
+        `${outsideRemedy(repoRoot)}\n`;
 }
 
 /**
- * What to do about a CLI that resolved from outside `repoRoot`.
- *
- * Two different situations used to get one answer, "npm install". A checkout
- * with no guardrails-core needs exactly that. But a fresh clone of a repo
- * whose bin target is BUILT (this one) has its own copy and no
- * `node_modules/.bin` link to it -- npm links bins before `prepare` builds the
- * target, and skips a bin whose target is missing -- so `npx guardrails-core`
- * walks up to an enclosing checkout. Installing again is not what that needs;
- * the link is, and the copy can be run by path meanwhile.
- */
+What to do about a CLI that resolved from outside `repoRoot`.
+
+Two different situations used to get one answer, "npm install". A checkout
+with no guardrails-core needs exactly that. But a fresh clone of a repo
+whose bin target is BUILT (this one) has its own copy and no
+`node_modules/.bin` link to it -- npm links bins before `prepare` builds the
+target, and skips a bin whose target is missing -- so `npx guardrails-core`
+walks up to an enclosing checkout. Installing again is not what that needs;
+the link is, and the copy can be run by path meanwhile.
+*/
 function outsideRemedy(repoRoot: string): string {
   const own = ownCli(repoRoot);
-  if (own === undefined) {
-    return `Run \`npm ci\` in ${repoRoot} to install it there, then retry.`;
-  }
-  return (
-    `${repoRoot} has its own copy, at ${own}, which this command did not ` +
-    `reach: \`npx guardrails-core\` walks up to an enclosing directory when ` +
-    `node_modules/.bin/guardrails-core is missing. Run ` +
-    `\`npm rebuild guardrails-core\` in ${repoRoot} to create that link, or ` +
-    `run \`node ${own}\` directly.`
-  );
+  return own === undefined
+    ? `Run \`npm ci\` in ${repoRoot} to install it there, then retry.`
+    : `${repoRoot} has its own copy, at ${own}, which this command did not ` +
+        `reach: \`npx guardrails-core\` walks up to an enclosing directory when ` +
+        `node_modules/.bin/guardrails-core is missing. Run ` +
+        `\`npm rebuild guardrails-core\` in ${repoRoot} to create that link, or ` +
+        `run \`node ${own}\` directly.`;
 }
 
 /**
- * Warn when the vendored guidance has rotted (#106).
- *
- * `src/guidance.ts` points violations at the consumer's COPY of a guidance doc
- * rather than at `node_modules`, so a copy left behind by an upgrade is a doc
- * the tool actively sends agents to read while it is out of date. `init --plan`
- * has always detected this; nothing ran it, which is why an adopting repo sat
- * 49 lines behind for six weeks.
- *
- * On `session-start` because that is the cheapest rung that fires often enough
- * to matter: the check is a checksum over files already on disk, with no
- * `detect()` and no spawn, and once a session is the right cadence for
- * something that changes only when the package is upgraded.
- *
- * Both classes are reported, and the drifted one is not a lesser case: an
- * edited file is excluded from every future upgrade, permanently and silently,
- * and this is the only place that is ever said out loud.
- */
+Warn when the vendored guidance has rotted (#106).
+
+`src/guidance.ts` points violations at the consumer's COPY of a guidance doc
+rather than at `node_modules`, so a copy left behind by an upgrade is a doc
+the tool actively sends agents to read while it is out of date. `init --plan`
+has always detected this; nothing ran it, which is why an adopting repo sat
+49 lines behind for six weeks.
+
+On `session-start` because that is the cheapest rung that fires often enough
+to matter: the check is a checksum over files already on disk, with no
+`detect()` and no spawn, and once a session is the right cadence for
+something that changes only when the package is upgraded.
+
+Both classes are reported, and the drifted one is not a lesser case: an
+edited file is excluded from every future upgrade, permanently and silently,
+and this is the only place that is ever said out loud.
+*/
 function warnAboutStaleGuidance(
   dependencies: CliDependencies,
   repoRoot: string,
@@ -3767,14 +3741,14 @@ function unbuiltFixersOf(repoRoot: string): string[] {
 }
 
 /**
- * Say, as a session starts, that it starts without its fixer agents.
- *
- * Only a checkout that GENERATES them can be in this state (see
- * `fixer-agents.ts`), and the moment to say it is now: Claude Code loads
- * agents when a session starts, so a build run later in this session changes
- * the files and not what the session can spawn. Silent everywhere else, and
- * once the build has run -- this fires on every session.
- */
+Say, as a session starts, that it starts without its fixer agents.
+
+Only a checkout that GENERATES them can be in this state (see
+`fixer-agents.ts`), and the moment to say it is now: Claude Code loads
+agents when a session starts, so a build run later in this session changes
+the files and not what the session can spawn. Silent everywhere else, and
+once the build has run -- this fires on every session.
+*/
 function warnAboutUnbuiltFixers(
   dependencies: CliDependencies,
   repoRoot: string,
@@ -3793,24 +3767,24 @@ function warnAboutUnbuiltFixers(
 }
 
 /**
- * What a pointer adds when the fixer it names has no definition in this
- * checkout, or nothing.
- *
- * A pointer that says only "spawn the guardrail-fixer" leaves a session with
- * no such agent type nowhere to go: the gate blocks until the fixer has run.
- * So where the definition is missing the fallback is named -- and only there,
- * because "resolve them yourself" is the instruction the pointer otherwise
- * exists to withhold. Claude Code only: `.claude/agents/` is its directory,
- * and the other hosts' agents are committed files.
- *
- * Never on a pointer that says to WAIT for another rung's fixer (`waitFor`).
- * That fixer exists and holds some of these files; "resolve them yourself"
- * beside "do not spawn a fixer yet" is an instruction to edit under it, the
- * two-writers-in-one-file collision the wait is there to prevent (#76).
- *
- * The manifest is named, not pointed at: after "do NOT read it", "that
- * manifest" is the one sentence in the message that must not be ambiguous.
- */
+What a pointer adds when the fixer it names has no definition in this
+checkout, or nothing.
+
+A pointer that says only "spawn the guardrail-fixer" leaves a session with
+no such agent type nowhere to go: the gate blocks until the fixer has run.
+So where the definition is missing the fallback is named -- and only there,
+because "resolve them yourself" is the instruction the pointer otherwise
+exists to withhold. Claude Code only: `.claude/agents/` is its directory,
+and the other hosts' agents are committed files.
+
+Never on a pointer that says to WAIT for another rung's fixer (`waitFor`).
+That fixer exists and holds some of these files; "resolve them yourself"
+beside "do not spawn a fixer yet" is an instruction to edit under it, the
+two-writers-in-one-file collision the wait is there to prevent (#76).
+
+The manifest is named, not pointed at: after "do NOT read it", "that
+manifest" is the one sentence in the message that must not be ambiguous.
+*/
 function missingFixerNote(asked: {
   repoRoot: string;
   fixerAgent: string;
@@ -3819,33 +3793,28 @@ function missingFixerNote(asked: {
   waitFor?: CommitDelegation['waitFor'];
 }): string {
   const { fixerAgent } = asked;
-  if (
-    asked.dialect !== 'claude' ||
-    asked.waitFor !== undefined ||
-    !isFixerAgentMissing(fixerAgent, repoSourceReader(asked.repoRoot))
-  ) {
-    return '';
-  }
-  return (
-    ` NOTE: this checkout has no definition for ${fixerAgent} ` +
-    `(.claude/agents/${fixerAgent}.md is missing: \`npm run build\` ` +
-    `generates it, and a session loads its agents when it starts). If you ` +
-    `cannot spawn it, read ${asked.manifestPath} and resolve the violations ` +
-    `yourself; then build and start a new session.`
-  );
+  return asked.dialect === 'claude' &&
+    asked.waitFor === undefined &&
+    isFixerAgentMissing(fixerAgent, repoSourceReader(asked.repoRoot))
+    ? ` NOTE: this checkout has no definition for ${fixerAgent} ` +
+        `(.claude/agents/${fixerAgent}.md is missing: \`npm run build\` ` +
+        `generates it, and a session loads its agents when it starts). If you ` +
+        `cannot spawn it, read ${asked.manifestPath} and resolve the violations ` +
+        `yourself; then build and start a new session.`
+    : '';
 }
 
 /**
- * What a pointer adds when the gate also raised warnings, or nothing.
- *
- * A warning is not in the manifest and not in the pointer's count: it is not
- * a violation to fix. On the hook surface it is printed in full. A blocked
- * PreToolUse or Stop has no such surface -- the pointer is all the agent is
- * given -- so without this an advisory raised on a blocked iteration
- * (`guardrails/analyzer-unknown`, an out-of-scope file, a warn-level
- * architecture rule) was seen by nobody. An aggregate, like the escalation's:
- * what there is to know is that they exist and which rules they are.
- */
+What a pointer adds when the gate also raised warnings, or nothing.
+
+A warning is not in the manifest and not in the pointer's count: it is not
+a violation to fix. On the hook surface it is printed in full. A blocked
+PreToolUse or Stop has no such surface -- the pointer is all the agent is
+given -- so without this an advisory raised on a blocked iteration
+(`guardrails/analyzer-unknown`, an out-of-scope file, a warn-level
+architecture rule) was seen by nobody. An aggregate, like the escalation's:
+what there is to know is that they exist and which rules they are.
+*/
 function advisoryNote(advisories: readonly Violation[]): string {
   return advisories.length === 0
     ? ''
@@ -3854,9 +3823,9 @@ function advisoryNote(advisories: readonly Violation[]): string {
 }
 
 /**
- * Deny this call if it is a git write; let anything else through. The one
- * shape of refusal every host honours on a pre-tool hook.
- */
+Deny this call if it is a git write; let anything else through. The one
+shape of refusal every host honours on a pre-tool hook.
+*/
 function denyGitWrite(
   dependencies: CliDependencies,
   input: HookInput,
@@ -3869,11 +3838,11 @@ function denyGitWrite(
 }
 
 /**
- * Block the stop once with `reason`; on the host's retry, release with the
- * reason on stderr instead. Blocking again would only spend the host's
- * continuation cap (eight on Claude Code and Copilot) on a condition the agent
- * may be unable to change.
- */
+Block the stop once with `reason`; on the host's retry, release with the
+reason on stderr instead. Blocking again would only spend the host's
+continuation cap (eight on Claude Code and Copilot) on a condition the agent
+may be unable to change.
+*/
 function blockStopOnce(
   dependencies: CliDependencies,
   input: HookInput,
@@ -3899,15 +3868,15 @@ async function settled(run: Promise<unknown>): Promise<{ failure?: string }> {
 }
 
 /**
- * Give up on a gate that ran out of time: stop its analyzers, decide on what
- * is known, and end the process before the abandoned gate can write anything.
- *
- * Exits synchronously, straight after the decision is written: the gate is
- * still pending, and the analyzers dying under SIGTERM would hand it a round of
- * "analyzer failed" results to record as this turn's violations if the event
- * loop got another turn. The decision is a few hundred bytes, which a pipe
- * takes in one write.
- */
+Give up on a gate that ran out of time: stop its analyzers, decide on what
+is known, and end the process before the abandoned gate can write anything.
+
+Exits synchronously, straight after the decision is written: the gate is
+still pending, and the analyzers dying under SIGTERM would hand it a round of
+"analyzer failed" results to record as this turn's violations if the event
+loop got another turn. The decision is a few hundred bytes, which a pipe
+takes in one write.
+*/
 function abandonGate(
   dependencies: CliDependencies,
   input: HookInput,
@@ -3946,11 +3915,11 @@ function abandonGate(
 }
 
 /**
- * Why a commit gate ran out of time, as its deny says it: the lock it was
- * waiting on, which outranks all else; the phase it named (#317); or, with
- * neither, the machine. A named phase is advised on, not configured around:
- * the deadline is the developer's to raise.
- */
+Why a commit gate ran out of time, as its deny says it: the lock it was
+waiting on, which outranks all else; the phase it named (#317); or, with
+neither, the machine. A named phase is advised on, not configured around:
+the deadline is the developer's to raise.
+*/
 function deadlineReason(
   holding: string | undefined,
   phase: string | undefined,
@@ -3991,14 +3960,14 @@ The exit status of a process ended by SIGTERM: 128 plus the signal's number.
 const TERMINATED_EXIT_CODE = 143;
 
 /**
- * Run a hook gate so that a SIGTERM to this CLI stops its analyzers before it
- * ends. Node's default disposition dies on the spot, and `child.kill` reaches
- * one process, not its group: so when a delegating run's deadline SIGTERMs
- * the delegate (`delegateToTarget`), or a host kills a hook it gave up on,
- * the analyzers this process spawned would be orphaned, holding the
- * machine-wide lock for as long as they run. The listener is removed once
- * the gate has decided.
- */
+Run a hook gate so that a SIGTERM to this CLI stops its analyzers before it
+ends. Node's default disposition dies on the spot, and `child.kill` reaches
+one process, not its group: so when a delegating run's deadline SIGTERMs
+the delegate (`delegateToTarget`), or a host kills a hook it gave up on,
+the analyzers this process spawned would be orphaned, holding the
+machine-wide lock for as long as they run. The listener is removed once
+the gate has decided.
+*/
 async function terminable(
   dependencies: CliDependencies,
   gate: () => Promise<number>,
@@ -4015,25 +3984,25 @@ async function terminable(
 }
 
 /**
- * Run a hook-mode gate so that it always DECIDES -- when it crashes, and when
- * it runs out of time.
- *
- * Claude Code and Codex treat a hook that crashes as non-blocking, so a bug in
- * the gate -- or a git that could not be spawned -- was a silent pass. And
- * every host treats a hook TIMEOUT as fail-open, so a gate still running when
- * the host gave up on it had decided nothing; in the field such gates ran on
- * for up to twenty minutes, analyzers and all. The gate therefore gets its own
- * deadline (`hookDeadlineSeconds`, below the host timeout), and output from a
- * gate abandoned at that deadline is dropped so it cannot contradict the
- * decision already given.
- *
- * A Stop's deadline is the session root's, and it bounds every checkout the
- * Stop gates (#334): an edited worktree's own `hookDeadlineSeconds` is not
- * read, since the host's timeout is the session's and does not grow with
- * the number of worktrees.
- *
- * Stdin is read once here so the payload is still in hand on either path.
- */
+Run a hook-mode gate so that it always DECIDES -- when it crashes, and when
+it runs out of time.
+
+Claude Code and Codex treat a hook that crashes as non-blocking, so a bug in
+the gate -- or a git that could not be spawned -- was a silent pass. And
+every host treats a hook TIMEOUT as fail-open, so a gate still running when
+the host gave up on it had decided nothing; in the field such gates ran on
+for up to twenty minutes, analyzers and all. The gate therefore gets its own
+deadline (`hookDeadlineSeconds`, below the host timeout), and output from a
+gate abandoned at that deadline is dropped so it cannot contradict the
+decision already given.
+
+A Stop's deadline is the session root's, and it bounds every checkout the
+Stop gates (#334): an edited worktree's own `hookDeadlineSeconds` is not
+read, since the host's timeout is the session's and does not grow with
+the number of worktrees.
+
+Stdin is read once here so the payload is still in hand on either path.
+*/
 async function decidingHook(
   dependencies: CliDependencies,
   mode: 'pretooluse' | 'stop',
@@ -4104,9 +4073,9 @@ async function decidingHook(
 }
 
 /**
- * Hook commands that only maintain state or tidy formatting: with no trusted
- * install there is nothing useful for them to do, and nothing to enforce.
- */
+Hook commands that only maintain state or tidy formatting: with no trusted
+install there is nothing useful for them to do, and nothing to enforce.
+*/
 const SILENT_HOOK_COMMANDS: ReadonlySet<string | undefined> = new Set([
   'autofix',
   'session-start',
@@ -4127,50 +4096,47 @@ function installRemedy(dependencies: CliDependencies): string {
 }
 
 /**
- * What the install remedy adds in a checkout whose install also BUILDS its
- * fixer agents, or nothing.
- *
- * The remedy is shown to exactly the session that began before its checkout
- * was installed. Where the agents are generated by that install, such a
- * session cannot have loaded them -- Claude Code loads agents when a session
- * starts -- and the install will not change that: the files appear, and the
- * session still has no such agent type. So this is the one moment the fact
- * is known, and it is said here. Said only where it is true: a checkout that
- * commits its agents has a session that loaded them, and telling it to
- * restart would cost it its context for nothing.
- *
- * It reads the checkout and writes nothing. This runs in a copy of the CLI
- * the code does not trust, which is why there is no marker for a later gate
- * to read.
- */
+What the install remedy adds in a checkout whose install also BUILDS its
+fixer agents, or nothing.
+
+The remedy is shown to exactly the session that began before its checkout
+was installed. Where the agents are generated by that install, such a
+session cannot have loaded them -- Claude Code loads agents when a session
+starts -- and the install will not change that: the files appear, and the
+session still has no such agent type. So this is the one moment the fact
+is known, and it is said here. Said only where it is true: a checkout that
+commits its agents has a session that loaded them, and telling it to
+restart would cost it its context for nothing.
+
+It reads the checkout and writes nothing. This runs in a copy of the CLI
+the code does not trust, which is why there is no marker for a later gate
+to read.
+*/
 function newSessionNote(checkout: string): string {
   const unbuilt = unbuiltFixersOf(checkout);
-  if (unbuilt.length === 0) {
-    return '';
-  }
-  return (
-    ` Afterwards, start a new session: that install also builds this ` +
-    `checkout's fixer agents (${unbuilt.join(', ')}), and a session loads ` +
-    `its agents when it starts, so this one cannot spawn the fixer a gate ` +
-    `names.`
-  );
+  return unbuilt.length === 0
+    ? ''
+    : ` Afterwards, start a new session: that install also builds this ` +
+        `checkout's fixer agents (${unbuilt.join(', ')}), and a session loads ` +
+        `its agents when it starts, so this one cannot spawn the fixer a gate ` +
+        `names.`;
 }
 
 /**
- * A CLI resolved from outside the repository it is guarding: from an
- * ancestor's node_modules (a nested worktree with no install of its own), or a
- * linked install.
- *
- * Exit 1 used to answer every command, and the hosts read that two ways:
- * Claude Code and Codex treat it as a NON-blocking error, so every gate was
- * silently skipped -- a commit with the hook-skipping flag went through
- * ungated -- while Copilot treats a non-zero pre-tool exit as a DENY, so it
- * blocked every tool call, including the install that would have fixed it.
- * The one block every host honours is an explicit decision on stdout, so the
- * hook modes answer with one, on exactly the actions they guard, and stay out
- * of the way otherwise. Direct commands (verify, the git-hook rungs, CI) keep
- * exit 1, which already blocks there.
- */
+A CLI resolved from outside the repository it is guarding: from an
+ancestor's node_modules (a nested worktree with no install of its own), or a
+linked install.
+
+Exit 1 used to answer every command, and the hosts read that two ways:
+Claude Code and Codex treat it as a NON-blocking error, so every gate was
+silently skipped -- a commit with the hook-skipping flag went through
+ungated -- while Copilot treats a non-zero pre-tool exit as a DENY, so it
+blocked every tool call, including the install that would have fixed it.
+The one block every host honours is an explicit decision on stdout, so the
+hook modes answer with one, on exactly the actions they guard, and stay out
+of the way otherwise. Direct commands (verify, the git-hook rungs, CI) keep
+exit 1, which already blocks there.
+*/
 async function untrustedInstallCommand(
   command: string | undefined,
   rest: string[],
@@ -4211,10 +4177,10 @@ async function untrustedInstallCommand(
 }
 
 /**
- * `gate --mode=...`: one rung per mode. Split out of `runCommand`, whose
- * switch had crossed the complexity threshold once the hook modes gained
- * their own deciding wrapper.
- */
+`gate --mode=...`: one rung per mode. Split out of `runCommand`, whose
+switch had crossed the complexity threshold once the hook modes gained
+their own deciding wrapper.
+*/
 function gateCommand(
   dependencies: CliDependencies,
   rest: string[],
@@ -4245,13 +4211,13 @@ function gateCommand(
 }
 
 /**
- * `lock-status`: who holds the machine-wide mutation lock and how many wait,
- * looked at once. Always exits 0 -- it reports, it never gates.
- */
+`lock-status`: who holds the machine-wide mutation lock and how many wait,
+looked at once. Always exits 0 -- it reports, it never gates.
+*/
 /**
- * `mutation-fingerprint`: write the fingerprint sidecar CI uploads beside its
- * stryker report, so a `mutationCache.seedFrom` seed can be checked (#157).
- */
+`mutation-fingerprint`: write the fingerprint sidecar CI uploads beside its
+stryker report, so a `mutationCache.seedFrom` seed can be checked (#157).
+*/
 async function mutationFingerprintCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
@@ -4284,11 +4250,11 @@ async function lockStatusCommand(
 }
 
 /**
- * `stats` (#176): what the machine-wide run log says about the last
- * `--since` (7 days by default), for one `--project` (a clone, every lane
- * of it) or one `--repo` (a checkout's folder) or all, as text or
- * `--json`. The log sits beside the gate lock; a missing one reads as empty.
- */
+`stats` (#176): what the machine-wide run log says about the last
+`--since` (7 days by default), for one `--project` (a clone, every lane
+of it) or one `--repo` (a checkout's folder) or all, as text or
+`--json`. The log sits beside the gate lock; a missing one reads as empty.
+*/
 function statsCommand(dependencies: CliDependencies, rest: string[]): number {
   const since = flag(rest, 'since') ?? '7d';
   const sinceMs = parseSince(since);
@@ -4323,13 +4289,13 @@ function statsCommand(dependencies: CliDependencies, rest: string[]): number {
 }
 
 /**
- * `swift-mutate --request <file>`: the Swift mutation runner (GR-15), which
- * the `swift-mutate` analyzer starts as a process of its own so that it can
- * hold the machine's lock around it. The runner imports no `child_process`;
- * this hands it the CLI's `exec`, with every command in a process group of
- * its own: one that runs out of time is then stopped with an interrupt
- * first, and only an interrupted `swift test` stops its test helper.
- */
+`swift-mutate --request <file>`: the Swift mutation runner (GR-15), which
+the `swift-mutate` analyzer starts as a process of its own so that it can
+hold the machine's lock around it. The runner imports no `child_process`;
+this hands it the CLI's `exec`, with every command in a process group of
+its own: one that runs out of time is then stopped with an interrupt
+first, and only an interrupted `swift test` stops its test helper.
+*/
 function swiftMutateCommand(
   dependencies: CliDependencies,
   rest: string[],
@@ -4354,9 +4320,9 @@ type PlainCommand = (
 ) => number | Promise<number>;
 
 /**
- * `search`, `list` or `read` (#319) as a CLI command: run in the checkout the
- * cwd sits in, its answer printed as it is.
- */
+`search`, `list` or `read` (#319) as a CLI command: run in the checkout the
+cwd sits in, its answer printed as it is.
+*/
 function fixerReadCommand(
   run: (request: FixerReadRequest) => Promise<FixerReadResult>,
 ): PlainCommand {

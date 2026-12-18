@@ -1,20 +1,20 @@
 /**
- * Readies stryker's incremental cache for the run about to start (#156):
- * read it, check what it was measured under, keep only what this run may
- * reuse, and write that back — or delete it.
- *
- * This replaced `discardUnusableIncrementalCache`, which could only keep the
- * cache whole or delete it whole, and since #67 deleted it whenever a changed
- * test was newer than it — every re-ship of the normal gate loop. The rules
- * the rewrite applies live in `incremental-cache.ts` (what a verdict needs to
- * be kept) and `cache-fingerprint.ts` (what discards everything); this module
- * is the order they run in and the files they read.
- *
- * Deleting stays the fail-closed direction for every uncertainty, and it has
- * to be a real delete rather than "do not pass `--incremental`": a consumer's
- * `stryker.conf.json` may set `incremental: true` itself, and stryker then
- * reads whatever file is there.
- */
+Readies stryker's incremental cache for the run about to start (#156):
+read it, check what it was measured under, keep only what this run may
+reuse, and write that back — or delete it.
+
+This replaced `discardUnusableIncrementalCache`, which could only keep the
+cache whole or delete it whole, and since #67 deleted it whenever a changed
+test was newer than it — every re-ship of the normal gate loop. The rules
+the rewrite applies live in `incremental-cache.ts` (what a verdict needs to
+be kept) and `cache-fingerprint.ts` (what discards everything); this module
+is the order they run in and the files they read.
+
+Deleting stays the fail-closed direction for every uncertainty, and it has
+to be a real delete rather than "do not pass `--incremental`": a consumer's
+`stryker.conf.json` may set `incremental: true` itself, and stryker then
+reads whatever file is there.
+*/
 
 import path from 'node:path';
 
@@ -81,24 +81,24 @@ export interface CacheSeams {
   fileModifiedTime: (filePath: string) => Promise<number>;
   repoRoot: string;
   /**
-   * A seed for the files the local cache lacks, as one report's JSON, or
-   * `undefined` for none (#157, `mutationCache.seedFrom` — see
-   * `seed-cache.ts`, which checks it was measured under `fingerprint`).
-   * Absent when the project configures no seed.
-   */
+  A seed for the files the local cache lacks, as one report's JSON, or
+  `undefined` for none (#157, `mutationCache.seedFrom` — see
+  `seed-cache.ts`, which checks it was measured under `fingerprint`).
+  Absent when the project configures no seed.
+  */
   seed?: ((fingerprint: CacheFingerprint) => Promise<SeedFetch>) | undefined;
   /**
-   * The installed versions that can change a verdict (#177,
-   * `verdict-dependencies.ts`), or `undefined` when they cannot be read.
-   * Absent, or `undefined`, fingerprints the lockfiles instead.
-   */
+  The installed versions that can change a verdict (#177,
+  `verdict-dependencies.ts`), or `undefined` when they cannot be read.
+  Absent, or `undefined`, fingerprints the lockfiles instead.
+  */
   dependencyPins?: (() => Promise<readonly string[] | undefined>) | undefined;
   /**
-   * The tests, of those asked about, that import each changed test-support
-   * file (#197, `importing-tests.ts`), or `undefined` when that cannot be
-   * told. Absent, a changed support file discards everything, as it did
-   * before targeted support invalidation.
-   */
+  The tests, of those asked about, that import each changed test-support
+  file (#197, `importing-tests.ts`), or `undefined` when that cannot be
+  told. Absent, a changed support file discards everything, as it did
+  before targeted support invalidation.
+  */
   importersOf?: ImportersOf | undefined;
 }
 
@@ -137,11 +137,11 @@ export async function readOrEmpty(
 }
 
 /**
- * The installed `@stryker-mutator/core` version, found the way Node resolves
- * it — `node_modules` in the repo root or any ancestor, so a hoisted
- * workspace install is found too. Sequential on purpose: the nearest install
- * is the one stryker runs.
- */
+The installed `@stryker-mutator/core` version, found the way Node resolves
+it — `node_modules` in the repo root or any ancestor, so a hoisted
+workspace install is found too. Sequential on purpose: the nearest install
+is the one stryker runs.
+*/
 async function installedStrykerVersion(
   seams: ReadSeams,
 ): Promise<string | undefined> {
@@ -198,10 +198,10 @@ async function modifiedTime(
 }
 
 /**
- * The test files, of those `files` names, touched since the cache was
- * written — or that can no longer be stat-ed, which a deleted test cannot be.
- * An unreadable cache timestamp makes every one of them newer.
- */
+The test files, of those `files` names, touched since the cache was
+written — or that can no longer be stat-ed, which a deleted test cannot be.
+An unreadable cache timestamp makes every one of them newer.
+*/
 async function testsNewerThanCache(
   seams: CacheSeams,
   files: readonly string[],
@@ -229,18 +229,18 @@ async function testsNewerThanCache(
 }
 
 /**
- * The test files, of those a rule asks about, that changed since the cache
- * was measured.
- */
+The test files, of those a rule asks about, that changed since the cache
+was measured.
+*/
 type NewerThanCache = (files: readonly string[]) => Promise<string[]>;
 
 /**
- * `json` as a cache this run may weigh, cut to its files, or `undefined`.
- *
- * In order: the run must be able to tell a stale verdict (coverage); the
- * cache must parse; and cut to this run's files it must still show per-test
- * coverage. A changed test-support file is the invalidation rule's to judge.
- */
+`json` as a cache this run may weigh, cut to its files, or `undefined`.
+
+In order: the run must be able to tell a stale verdict (coverage); the
+cache must parse; and cut to this run's files it must still show per-test
+coverage. A changed test-support file is the invalidation rule's to judge.
+*/
 function admissible(json: string, run: CacheRun): IncrementalCache | undefined {
   if (!run.canThisRunReportCoverage) {
     return undefined;
@@ -254,22 +254,22 @@ function admissible(json: string, run: CacheRun): IncrementalCache | undefined {
 }
 
 /**
- * What a run's changed test-support files cost a cache whose tests are
- * `testFiles`: the tests whose kills they make untrusted, or why they make
- * every kill untrusted.
- */
+What a run's changed test-support files cost a cache whose tests are
+`testFiles`: the tests whose kills they make untrusted, or why they make
+every kill untrusted.
+*/
 type SupportImpact = { tests: ReadonlySet<string> } | { why: string };
 
 /**
- * Under `targeted` (#197): a changed support file costs the kills of the
- * tests that import it, directly or through other modules. Everything the
- * graph cannot vouch for discards the whole cache instead — a file wired to
- * every test without an import, a support file no test imports (it reaches
- * them some way the graph cannot see), and a graph that cannot be traced.
- *
- * The tests asked about are the cache's own, plus the spec files this run
- * changed: a helper only a new test imports is not imported by nothing.
- */
+Under `targeted` (#197): a changed support file costs the kills of the
+tests that import it, directly or through other modules. Everything the
+graph cannot vouch for discards the whole cache instead — a file wired to
+every test without an import, a support file no test imports (it reaches
+them some way the graph cannot see), and a graph that cannot be traced.
+
+The tests asked about are the cache's own, plus the spec files this run
+changed: a helper only a new test imports is not imported by nothing.
+*/
 async function supportImpact(
   seams: Pick<CacheSeams, 'importersOf'>,
   run: CacheRun,
@@ -373,11 +373,11 @@ async function trusted(
 }
 
 /**
- * What `prepareIncrementalCache` did, for the run log (#176): whether the
- * local cache was kept, absent or discarded, whether a seed was used,
- * refused, not needed, skipped (this run could not use one) or not
- * configured, and why a cache was discarded or a seed refused.
- */
+What `prepareIncrementalCache` did, for the run log (#176): whether the
+local cache was kept, absent or discarded, whether a seed was used,
+refused, not needed, skipped (this run could not use one) or not
+configured, and why a cache was discarded or a seed refused.
+*/
 export interface CacheOutcome {
   local: 'kept' | 'none' | 'discarded';
   seed: 'used' | 'refused' | 'not-needed' | 'skipped' | 'off';
@@ -411,10 +411,10 @@ function staleWhy(
 }
 
 /**
- * The local cache this run may reuse, and what became of it: written under
- * this run's fingerprint, admissible, and then the invalidation rule, with
- * "changed since" read off the cache file's timestamp.
- */
+The local cache this run may reuse, and what became of it: written under
+this run's fingerprint, admissible, and then the invalidation rule, with
+"changed since" read off the cache file's timestamp.
+*/
 async function reusableCache(
   seams: CacheSeams,
   run: CacheRun,
@@ -444,14 +444,14 @@ async function reusableCache(
 }
 
 /**
- * Why a seed could not be used at all, or `undefined` when it could. A run
- * that cannot report per-test coverage would discard one unread, and so
- * would one that changed a test-support file it cannot trace: one wired to
- * every test, one with no import graph to ask, or any under
- * `any-test-change` — which also discards a seed for any changed test.
- * Waiting on a download for it buys nothing. The reason names the cause,
- * not the file (#236).
- */
+Why a seed could not be used at all, or `undefined` when it could. A run
+that cannot report per-test coverage would discard one unread, and so
+would one that changed a test-support file it cannot trace: one wired to
+every test, one with no import graph to ask, or any under
+`any-test-change` — which also discards a seed for any changed test.
+Waiting on a download for it buys nothing. The reason names the cause,
+not the file (#236).
+*/
 function seedSkipReason(seams: CacheSeams, run: CacheRun): string | undefined {
   if (!run.canThisRunReportCoverage) {
     return 'this run cannot report per-test coverage';
@@ -473,11 +473,11 @@ function seedSkipReason(seams: CacheSeams, run: CacheRun): string | undefined {
 }
 
 /**
- * The invalidation rule applied to a seed cut to `missing`, judged by this
- * branch's changed files alone. Under `any-test-change` a changed test never
- * gets here (`canUseSeed`), so the seed is kept whole, as a local cache with
- * no newer test is.
- */
+The invalidation rule applied to a seed cut to `missing`, judged by this
+branch's changed files alone. Under `any-test-change` a changed test never
+gets here (`canUseSeed`), so the seed is kept whole, as a local cache with
+no newer test is.
+*/
 async function trustedSeed(
   seams: CacheSeams,
   run: CacheRun,
@@ -500,23 +500,23 @@ async function trustedSeed(
 }
 
 /**
- * The cache to write: the local one with a seed's entries added for the
- * in-scope files it lacks (#157), or `undefined` when nothing was seeded.
- *
- * Per file, on every run — a fresh worktree lacks every file, a new branch
- * in an old checkout lacks the files it touches, and a cache just discarded
- * lacks them all. Where both hold a file the local entry is kept. The seed
- * is fetched only when some in-scope file is missing, because the command
- * costs a download. (A file with no mutants never appears in a report, so
- * one in scope keeps asking.)
- *
- * The seed passes the rules a local cache does, with one difference: a
- * seeded kill is judged stale by this branch's changed files alone, since
- * the local cache's timestamp says nothing about when CI measured it. The
- * two are then merged with their test ids re-keyed (`mergeSeedInto`); a
- * seeded kill whose test no longer resolves after that is dropped, and a
- * merge that cannot vouch for itself leaves the local cache alone.
- */
+The cache to write: the local one with a seed's entries added for the
+in-scope files it lacks (#157), or `undefined` when nothing was seeded.
+
+Per file, on every run — a fresh worktree lacks every file, a new branch
+in an old checkout lacks the files it touches, and a cache just discarded
+lacks them all. Where both hold a file the local entry is kept. The seed
+is fetched only when some in-scope file is missing, because the command
+costs a download. (A file with no mutants never appears in a report, so
+one in scope keeps asking.)
+
+The seed passes the rules a local cache does, with one difference: a
+seeded kill is judged stale by this branch's changed files alone, since
+the local cache's timestamp says nothing about when CI measured it. The
+two are then merged with their test ids re-keyed (`mergeSeedInto`); a
+seeded kill whose test no longer resolves after that is dropped, and a
+merge that cannot vouch for itself leaves the local cache alone.
+*/
 async function withSeed(
   seams: CacheSeams,
   run: CacheRun,
@@ -600,10 +600,10 @@ async function writeOrRemove(
 type ReadSeams = Pick<CacheSeams, 'readFile' | 'repoRoot' | 'dependencyPins'>;
 
 /**
- * This checkout's fingerprint under `strykerConfig`, or `undefined` when no
- * installed stryker can be found — the value a cache measured here is
- * stamped with.
- */
+This checkout's fingerprint under `strykerConfig`, or `undefined` when no
+installed stryker can be found — the value a cache measured here is
+stamped with.
+*/
 async function checkoutFingerprint(
   seams: ReadSeams,
   strykerConfig: string,
@@ -620,13 +620,13 @@ async function checkoutFingerprint(
 }
 
 /**
- * Write this checkout's fingerprint sidecar, and return its path relative to
- * the repo, or `undefined` (writing nothing) when no installed stryker can be
- * found (#157, `guardrails mutation-fingerprint`).
- *
- * For CI, which runs stryker itself and so never passes through
- * `prepareIncrementalCache`: a seed is used only with this file beside it.
- */
+Write this checkout's fingerprint sidecar, and return its path relative to
+the repo, or `undefined` (writing nothing) when no installed stryker can be
+found (#157, `guardrails mutation-fingerprint`).
+
+For CI, which runs stryker itself and so never passes through
+`prepareIncrementalCache`: a seed is used only with this file beside it.
+*/
 export async function writeFingerprintSidecar(
   seams: ReadSeams & Pick<CacheSeams, 'writeFile'>,
   strykerConfig: string,

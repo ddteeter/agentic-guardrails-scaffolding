@@ -41,9 +41,9 @@ describe('packageOf', () => {
   });
 
   it('does not look above the stack root', () => {
-    const outside = manifestsIn('.', 'apps');
+    const hasManifestAboveRoot = manifestsIn('.', 'apps');
     expect(
-      packageOf('apps/ios/App/Main.swift', 'apps/ios', outside),
+      packageOf('apps/ios/App/Main.swift', 'apps/ios', hasManifestAboveRoot),
     ).toBeUndefined();
   });
 

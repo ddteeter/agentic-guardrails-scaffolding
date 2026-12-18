@@ -246,10 +246,10 @@ function callOf(
 }
 
 /**
- * The exit code of a call that answers without running anything: the locker
- * probe (`sh`), the holder lookup (`ps`) and the `lockf … true` busy probe.
- * `undefined` for the locked run itself.
- */
+The exit code of a call that answers without running anything: the locker
+probe (`sh`), the holder lookup (`ps`) and the `lockf … true` busy probe.
+`undefined` for the locked run itself.
+*/
 function probeCode(
   state: MachineState,
   command: string,
@@ -268,10 +268,10 @@ function probeCode(
 }
 
 /**
- * The locked run, as the shim does it: the exit code when it never gets to
- * run the command (75 timed out, 73 could not mark the start), or
- * `undefined` once it has marked the start and written the holder file.
- */
+The locked run, as the shim does it: the exit code when it never gets to
+run the command (75 timed out, 73 could not mark the start), or
+`undefined` once it has marked the start and written the holder file.
+*/
 function lockedRun(state: MachineState, args: string[]): number | undefined {
   if (state.timesOut === true) {
     return 75;
@@ -296,10 +296,10 @@ function lockedRun(state: MachineState, args: string[]): number | undefined {
 }
 
 /**
- * A machine with `lockf`. The lock is free or busy; the locked run either
- * times out (exit 75 and the shim never ran) or runs, as the shim does:
- * it marks the start, writes the holder file, and exits `commandCode`.
- */
+A machine with `lockf`. The lock is free or busy; the locked run either
+times out (exit 75 and the shim never ran) or runs, as the shim does:
+it marks the start, writes the holder file, and exits `commandCode`.
+*/
 function machine(state: MachineState) {
   const calls: Call[] = [];
   const exec: Exec = (command, args, options) => {
@@ -1076,9 +1076,9 @@ describe('lockCommand', () => {
 });
 
 /**
- * A free-lock machine where the first call `isPending` matches never settles,
- * so a test can stop the run there. `onReach` sees that call's args.
- */
+A free-lock machine where the first call `isPending` matches never settles,
+so a test can stop the run there. `onReach` sees that call's args.
+*/
 function pendingAt(
   isPending: (command: string, args: string[]) => boolean,
   onReach: (args: string[]) => void = ignore,

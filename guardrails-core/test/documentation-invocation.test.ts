@@ -1,15 +1,15 @@
 /**
- * The docs an adopter (or their agent) copies commands from must never say
- * `npx guardrails`. npx resolves a bin NAME, and this package's bin is
- * `guardrails-core`, so `npx guardrails` can never reach it: it falls through to
- * the registry and runs `guardrails@2.4.1`, an unrelated package owned by
- * someone else. That happened on 2026-11-07, from `docs/adoption.md`'s own ship
- * advice. The bin rename (see `package-exports.test.ts`) closed the hole in the
- * package; this closes it in the prose, which nothing checked before.
- *
- * Design docs under `docs/superpowers/` are history and may quote the bad
- * form to explain it, so they are not scanned.
- */
+The docs an adopter (or their agent) copies commands from must never say
+`npx guardrails`. npx resolves a bin NAME, and this package's bin is
+`guardrails-core`, so `npx guardrails` can never reach it: it falls through to
+the registry and runs `guardrails@2.4.1`, an unrelated package owned by
+someone else. That happened on 2026-11-07, from `docs/adoption.md`'s own ship
+advice. The bin rename (see `package-exports.test.ts`) closed the hole in the
+package; this closes it in the prose, which nothing checked before.
+
+Design docs under `docs/superpowers/` are history and may quote the bad
+form to explain it, so they are not scanned.
+*/
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 

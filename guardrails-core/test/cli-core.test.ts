@@ -88,18 +88,18 @@ import {
 import { linkWorktree } from './worktree-fixture.js';
 
 /**
- * Close the inheritance channel for CLAUDE_PROJECT_DIR, at module scope,
- * before anything runs.
- *
- * `sessionCwd` reads it through `dependencies.env ?? process.env`, and every
- * test injects an empty `env`. But the commit gate runs stryker from INSIDE a
- * Claude Code hook, whose environment carries CLAUDE_PROJECT_DIR pointing at the
- * real checkout. Stryker's workers inherit it, so a mutant that drops the
- * injected env made the stop-gate tests below verify -- and write fixture state
- * into -- the developer's real repository. That happened seven times while this
- * was being built, and once in a worktree a live check was running in. Scrubbing
- * it here holds because stryker never mutates test files.
- */
+Close the inheritance channel for CLAUDE_PROJECT_DIR, at module scope,
+before anything runs.
+
+`sessionCwd` reads it through `dependencies.env ?? process.env`, and every
+test injects an empty `env`. But the commit gate runs stryker from INSIDE a
+Claude Code hook, whose environment carries CLAUDE_PROJECT_DIR pointing at the
+real checkout. Stryker's workers inherit it, so a mutant that drops the
+injected env made the stop-gate tests below verify -- and write fixture state
+into -- the developer's real repository. That happened seven times while this
+was being built, and once in a worktree a live check was running in. Scrubbing
+it here holds because stryker never mutates test files.
+*/
 delete process.env.CLAUDE_PROJECT_DIR;
 
 let root: string;
@@ -167,7 +167,7 @@ function writeActiveViolations(
 }
 
 /** A repo whose commit gate blocks: one eslint error on a changed TS file.
- *  `enforcement` is written into the config the command will load. */
+`enforcement` is written into the config the command will load. */
 function blockingCommitDependencies(
   enforcement: 'warn' | 'block',
 ): CliDependencies {
@@ -629,10 +629,10 @@ describe('runCommand — gate stop', () => {
 });
 
 /** Canned exec for the pretooluse-gate tests: `merge-base` resolves to a sha,
- * `diff <sha>` returns the mapped diff text, everything else is empty. */
+`diff <sha>` returns the mapped diff text, everything else is empty. */
 /**
- * Records every tool the gate spawns, and answers the git it needs.
- */
+Records every tool the gate spawns, and answers the git it needs.
+*/
 function recordingExec(): { exec: Exec; spawned: string[] } {
   const spawned: string[] = [];
   const exec: Exec = (command, args) => {
@@ -652,9 +652,9 @@ function recordingExec(): { exec: Exec; spawned: string[] } {
 }
 
 /**
- * Which tools `gate --mode=<mode>` spawns, in a repo whose config has moved
- * stryker to the push rung.
- */
+Which tools `gate --mode=<mode>` spawns, in a repo whose config has moved
+stryker to the push rung.
+*/
 async function spawnedAt(mode: string): Promise<string[]> {
   writeFileSync(
     path.join(root, 'guardrails.config.json'),
@@ -691,14 +691,14 @@ function gitExec(map: Record<string, string>): Exec {
 }
 
 /**
- * This is the surface that actually consumes agent context. It already
- * emitted counts only, and told the agent to `run 'guardrails verify'` --
- * which dumps every violation into the transcript. On the reported adoption
- * that was 214 mutants worked through inline.
- *
- * Pointing at a manifest instead is the same trade the stop rung already
- * makes: the agent gets an instruction, not the dump.
- */
+This is the surface that actually consumes agent context. It already
+emitted counts only, and told the agent to `run 'guardrails verify'` --
+which dumps every violation into the transcript. On the reported adoption
+that was 214 mutants worked through inline.
+
+Pointing at a manifest instead is the same trade the stop rung already
+makes: the agent gets an instruction, not the dump.
+*/
 function denyReason(printed: unknown): string {
   const payload = printed as {
     permissionDecisionReason?: string;
@@ -708,7 +708,7 @@ function denyReason(printed: unknown): string {
 }
 
 /** Explicit 'block': the default 'warn' routes the deny to stderr rather
- *  than the stdout payload these tests read. */
+than the stdout payload these tests read. */
 function enforceBlock(): void {
   writeFileSync(
     path.join(root, 'guardrails.config.json'),
@@ -929,23 +929,23 @@ describe('runCommand — session lifecycle', () => {
 });
 
 /**
- * Every command but `init` and `install-hooks` computed `repoRoot` as
- * `input.cwd ?? deps.cwd` and trusted it. Measured on a scaffolded greenfield
- * repo, `gate --mode=stop` run from `src/` exited 0 with NO output while a live
- * TS2322 sat in the tree: at that root no `tsconfig.json`, `package.json` or
- * `guardrails.config.json` resolves, so every analyzer is `auto` + undeclared,
- * which is skip-in-silence. It also wrote a stray `src/.guardrails/` that the
- * root-anchored `.gitignore` pattern does not cover.
- *
- * `resolveRepoRoot` already existed, was tested, and was used by
- * `scaffold/detect.ts` -- which is exactly why `init` was the one command that
- * behaved from a subdirectory. These pin that the rest now agree with it.
- */
+Every command but `init` and `install-hooks` computed `repoRoot` as
+`input.cwd ?? deps.cwd` and trusted it. Measured on a scaffolded greenfield
+repo, `gate --mode=stop` run from `src/` exited 0 with NO output while a live
+TS2322 sat in the tree: at that root no `tsconfig.json`, `package.json` or
+`guardrails.config.json` resolves, so every analyzer is `auto` + undeclared,
+which is skip-in-silence. It also wrote a stray `src/.guardrails/` that the
+root-anchored `.gitignore` pattern does not cover.
+
+`resolveRepoRoot` already existed, was tested, and was used by
+`scaffold/detect.ts` -- which is exactly why `init` was the one command that
+behaved from a subdirectory. These pin that the rest now agree with it.
+*/
 /**
- * A subdirectory of a repository, with the root marked the way a LINKED
- * worktree marks it: `.git` as a file, not a directory. `findGitRoot` matches
- * it by plain existence for exactly that reason, so this shape covers both.
- */
+A subdirectory of a repository, with the root marked the way a LINKED
+worktree marks it: `.git` as a file, not a directory. `findGitRoot` matches
+it by plain existence for exactly that reason, so this shape covers both.
+*/
 function subdirectoryOf(repoRoot: string): string {
   writeFileSync(path.join(repoRoot, '.git'), 'gitdir: elsewhere\n');
   const nested = path.join(repoRoot, 'src');
@@ -1050,17 +1050,17 @@ describe('runCommand — unknown', () => {
 });
 
 /** git fake for install-hooks: `rev-parse --show-toplevel` always resolves to
- *  the fixture `root`, regardless of the cwd it is asked from -- which is
- *  exactly what lets a test prove the SECOND call (`git config`) used that
- *  resolved root rather than whatever cwd it was invoked with. `configResult`
- *  is what the `git config` call itself resolves to. */
+the fixture `root`, regardless of the cwd it is asked from -- which is
+exactly what lets a test prove the SECOND call (`git config`) used that
+resolved root rather than whatever cwd it was invoked with. `configResult`
+is what the `git config` call itself resolves to. */
 /**
- * `install-hooks` reads the repo through `detect`, so its fake git has to
- * answer everything `detect` asks: the toplevel, the base branch, and the
- * `core.hooksPath` already configured (`existingHooksPath`, '' for none).
- * Only the WRITE -- `git config core.hooksPath .githooks` -- gets
- * `configResult`.
- */
+`install-hooks` reads the repo through `detect`, so its fake git has to
+answer everything `detect` asks: the toplevel, the base branch, and the
+`core.hooksPath` already configured (`existingHooksPath`, '' for none).
+Only the WRITE -- `git config core.hooksPath .githooks` -- gets
+`configResult`.
+*/
 function installHooksExec(
   configResult: ExecResult,
   existingHooksPath = '',
@@ -1154,7 +1154,7 @@ function preToolUseStdin(toolName: unknown, command: unknown): string {
 }
 
 /** An exec whose branch diff always carries a suppression, so the gate DENIES
- *  whenever it actually runs — making "did the gate fire?" observable. */
+whenever it actually runs — making "did the gate fire?" observable. */
 function dirtyExec(): Exec {
   return gitExec({
     'merge-base': 'BASESHA\n',
@@ -1408,12 +1408,12 @@ describe('pretooluse gate trigger conditions', () => {
   });
 
   /**
-   * The first reading of quoted strings emptied every string it could not
-   * show to be a script. Each shape here was gated before that change and
-   * passed after it: a PLAIN commit, which still met the git hook, and lost
-   * this rung. A string is now emptied only where every program on the line
-   * can do nothing with it but read it.
-   */
+  The first reading of quoted strings emptied every string it could not
+  show to be a script. Each shape here was gated before that change and
+  passed after it: a PLAIN commit, which still met the git hook, and lost
+  this rung. A string is now emptied only where every program on the line
+  can do nothing with it but read it.
+  */
   it('keeps the PreToolUse rung for a commit inside a string that is run', async () => {
     for (const command of [
       // 1. A script piped or here-stringed to a shell.
@@ -1569,13 +1569,13 @@ describe('pretooluse gate trigger conditions', () => {
   });
 
   /**
-   * The owner's ruling on the hardening lane's sixth question (2026-11-27).
-   * `-n` is `git commit`'s short form of `--no-verify`, and the bypass check
-   * did not know it: a string emptied because it "named no bypass" could
-   * carry one. Checked against git itself: `-n`, `-nm`, `-an` and `-anm` all
-   * skip the pre-commit hook, and `-mn` does not -- that is `-m` with the
-   * message "n".
-   */
+  The owner's ruling on the hardening lane's sixth question (2026-11-27).
+  `-n` is `git commit`'s short form of `--no-verify`, and the bypass check
+  did not know it: a string emptied because it "named no bypass" could
+  carry one. Checked against git itself: `-n`, `-nm`, `-an` and `-anm` all
+  skip the pre-commit hook, and `-mn` does not -- that is `-m` with the
+  message "n".
+  */
   it('reads `git commit -n` as a hook bypass wherever it is written', async () => {
     for (const command of [
       'tmux send-keys "true; git commit -n -m x" Enter',
@@ -1734,14 +1734,14 @@ describe('pretooluse gate trigger conditions', () => {
   });
 
   /**
-   * Owner-approved (2026-11-27): the spellings GIT accepts, not the one the
-   * manual prints. Checked against git 2.43 in a throwaway repository whose
-   * hooks always fail: `--no-veri` and `--no-verif` skip the pre-commit and
-   * the pre-push hook alike (a long option may be cut to any unambiguous
-   * prefix), and `core.hooksPath` is honoured in any letter case, through
-   * `-c`, `--config-env` and the `GIT_CONFIG_*` variables. The check knew
-   * `--no-verify` and `hooksPath`, spelled exactly so.
-   */
+  Owner-approved (2026-11-27): the spellings GIT accepts, not the one the
+  manual prints. Checked against git 2.43 in a throwaway repository whose
+  hooks always fail: `--no-veri` and `--no-verif` skip the pre-commit and
+  the pre-push hook alike (a long option may be cut to any unambiguous
+  prefix), and `core.hooksPath` is honoured in any letter case, through
+  `-c`, `--config-env` and the `GIT_CONFIG_*` variables. The check knew
+  `--no-verify` and `hooksPath`, spelled exactly so.
+  */
   it('reads every prefix of --no-verify, and hooksPath in any case, as a bypass', async () => {
     for (const command of [
       'tmux send-keys "true; git commit --no-verif -m x" Enter',
@@ -1826,12 +1826,12 @@ describe('pretooluse gate trigger conditions', () => {
   });
 
   /**
-   * Owner-approved (2026-11-27). The gate fires on a git write in COMMAND
-   * POSITION, and a write that is not there was an accepted miss "because the
-   * git hooks still run". With a bypass on it they do not, so each of these
-   * landed with no check at either rung. A command that names a bypass and
-   * runs git at all is now gated wherever git stands.
-   */
+  Owner-approved (2026-11-27). The gate fires on a git write in COMMAND
+  POSITION, and a write that is not there was an accepted miss "because the
+  git hooks still run". With a bypass on it they do not, so each of these
+  landed with no check at either rung. A command that names a bypass and
+  runs git at all is now gated wherever git stands.
+  */
   it('gates a bypassing write wherever git stands in the command', async () => {
     for (const command of [
       // After a reserved word.
@@ -2201,14 +2201,14 @@ describe('cli-core wiring', () => {
 const OUTSIDE_PATH = path.join(tmpdir(), 'outside-the-repo.ts');
 
 /**
- * stdin payload for the scope-check hook, as the FIXER would send it.
- *
- * The agent fields are part of the default because the lock only ever applies
- * to a fixer: on the claude dialect a payload without `agentId` is the main
- * thread, which is deliberately never confined. A test that wants the main
- * thread, or a sibling subagent, says so explicitly rather than relying on
- * their absence.
- */
+stdin payload for the scope-check hook, as the FIXER would send it.
+
+The agent fields are part of the default because the lock only ever applies
+to a fixer: on the claude dialect a payload without `agentId` is the main
+thread, which is deliberately never confined. A test that wants the main
+thread, or a sibling subagent, says so explicitly rather than relying on
+their absence.
+*/
 function scopeStdin(toolName: unknown, filePath: unknown): string {
   // filePath rides in toolArgs.path (parseHookInput reads tool_input.file_path
   // / toolArgs.path), NOT at the top level.
@@ -3075,23 +3075,23 @@ describe('cli-core residual hardening', () => {
   });
 
   /**
-   * Every blocking mode routes to the commit gate, and each kills a distinct
-   * mutant on the routing chain:
-   *
-   * - `commit` -- `mode === 'commit'` -> false would fall through to the stop
-   *   gate and never block a dirty commit.
-   * - `push` -- the rung that catches what staged scope cannot: a commit
-   *   removing the test that killed a mutant in a file it does not touch.
-   * - `ci` -- CI must ask for the branch explicitly now that `commit` means
-   *   "staged", because nothing is staged in a CI checkout.
-   *
-   * Asserting the EXIT CODE, not the git argv: the stop gate also asks for a
-   * branch diff, so an argv assertion cannot tell "routed to the commit gate"
-   * from "fell through to the stop gate". Only the commit gate exits non-zero
-   * on a blocking finding. `enforcement: 'block'` because the default is
-   * 'warn' (see "gate --mode=commit enforcement" below) and these are about
-   * routing, not the enforcement policy.
-   */
+  Every blocking mode routes to the commit gate, and each kills a distinct
+  mutant on the routing chain:
+  
+  - `commit` -- `mode === 'commit'` -> false would fall through to the stop
+    gate and never block a dirty commit.
+  - `push` -- the rung that catches what staged scope cannot: a commit
+    removing the test that killed a mutant in a file it does not touch.
+  - `ci` -- CI must ask for the branch explicitly now that `commit` means
+    "staged", because nothing is staged in a CI checkout.
+  
+  Asserting the EXIT CODE, not the git argv: the stop gate also asks for a
+  branch diff, so an argv assertion cannot tell "routed to the commit gate"
+  from "fell through to the stop gate". Only the commit gate exits non-zero
+  on a blocking finding. `enforcement: 'block'` because the default is
+  'warn' (see "gate --mode=commit enforcement" below) and these are about
+  routing, not the enforcement policy.
+  */
   it.each(['commit', 'push', 'ci'])(
     'routes --mode=%s to the commit gate',
     async (mode) => {
@@ -3114,20 +3114,20 @@ describe('cli-core residual hardening', () => {
   );
 
   /**
-   * The mode→rung dispatch itself, which nothing else pins (#61).
-   *
-   * `commit-gate.test.ts` proves `runCommitGate` honours the `profile` it is
-   * GIVEN, and the routing cases above prove each mode reaches the commit gate
-   * at all — but neither sees which rung `runCommand` hands over. Collapsing
-   * this back to the pre-#61 shape
-   * (`if (mode === 'push' || mode === 'ci') return gateCommitCommand(deps,
-   * 'branch')`) leaves every other test green while silently restoring the bug
-   * the whole change exists to fix: an analyzer the consumer moved to `push`
-   * runs at `commit` again.
-   *
-   * Asserting on the SPAWN, because that is the observable difference — the
-   * exit code is the same either way here.
-   */
+  The mode→rung dispatch itself, which nothing else pins (#61).
+  
+  `commit-gate.test.ts` proves `runCommitGate` honours the `profile` it is
+  GIVEN, and the routing cases above prove each mode reaches the commit gate
+  at all — but neither sees which rung `runCommand` hands over. Collapsing
+  this back to the pre-#61 shape
+  (`if (mode === 'push' || mode === 'ci') return gateCommitCommand(deps,
+  'branch')`) leaves every other test green while silently restoring the bug
+  the whole change exists to fix: an analyzer the consumer moved to `push`
+  runs at `commit` again.
+  
+  Asserting on the SPAWN, because that is the observable difference — the
+  exit code is the same either way here.
+  */
   describe('the rung each gate mode runs at', () => {
     it('does not reach a push-rung analyzer through --mode=commit', async () => {
       expect(await spawnedAt('commit')).not.toContain('stryker');
@@ -3213,16 +3213,13 @@ describe('cli-core residual hardening', () => {
   });
 });
 
-/** Run the stop gate `times` times against a failing verify, returning the last
- *  stdout. Three runs cross the default recurrence threshold, which is the only
- *  condition under which the two dialects' payloads differ. */
-async function primeStopGate(
-  times: number,
-  dialectArguments: string[],
-): Promise<string> {
+/** Run the stop gate three times against a failing verify, returning the last
+stdout. Three runs cross the default recurrence threshold, which is the only
+condition under which the two dialects' payloads differ. */
+async function primeStopGate(dialectArguments: string[]): Promise<string> {
   const stdin = JSON.stringify({ cwd: root, sessionId: 'sid' });
   let last = '';
-  for (let run = 0; run < times; run += 1) {
+  for (let run = 0; run < 3; run += 1) {
     out.length = 0;
     await runCommand(
       'gate',
@@ -3265,11 +3262,11 @@ describe('cli-core final hardening', () => {
     // Kills the `dialect === 'copilot'` mutants and the dialect resolution
     // default. The two formatters are byte-identical UNTIL additionalContext is
     // present, which only happens on the run that crosses recurThreshold.
-    const copilot = await primeStopGate(3, ['--dialect=copilot']);
+    const copilot = await primeStopGate(['--dialect=copilot']);
     rmSync(stateDirectory(root), { recursive: true, force: true });
-    const codex = await primeStopGate(3, ['--dialect=codex']);
+    const codex = await primeStopGate(['--dialect=codex']);
     rmSync(stateDirectory(root), { recursive: true, force: true });
-    const claude = await primeStopGate(3, []);
+    const claude = await primeStopGate([]);
 
     expect(copilot).not.toBe('');
     expect(claude).not.toBe('');
@@ -3517,7 +3514,7 @@ describe('sanctioned suppressions reach the commit gate', () => {
 });
 
 /** git fake for sanctions-check: merge-base resolves, `git show` returns the
- *  base revision of the policy file. Records calls for argv/cwd assertions. */
+base revision of the policy file. Records calls for argv/cwd assertions. */
 function sanctionsExec(
   baseConfig: string | null,
   mergeBase: ExecResult = ok('BASESHA\n'),
@@ -3540,10 +3537,10 @@ function sanctionsExec(
 }
 
 /** Writes the policy file AND materializes the source each key names, so the
- *  count drift-guard sees a repo whose suppressions match what is declared.
- *  Fixture keys are real auditable lines for the same reason: a synthetic key
- *  no auditor could ever produce would make the drift-guard the thing under
- *  test in every unrelated case. */
+count drift-guard sees a repo whose suppressions match what is declared.
+Fixture keys are real auditable lines for the same reason: a synthetic key
+no auditor could ever produce would make the drift-guard the thing under
+test in every unrelated case. */
 function writeRepoConfig(sanctions: unknown[], files: unknown[] = []): void {
   writeFileSync(
     path.join(root, 'guardrails.config.json'),
@@ -3569,7 +3566,7 @@ function writeRepoConfig(sanctions: unknown[], files: unknown[] = []): void {
 }
 
 /** Each sanctioned key's declared count, summed over the entries naming it;
- *  an entry with no count counts once, and one with no key is skipped. */
+an entry with no count counts once, and one with no key is skipped. */
 function declaredCounts(sanctions: unknown[]): Map<string, number> {
   const declared = new Map<string, number>();
   for (const entry of sanctions as { key?: string; count?: number }[]) {
@@ -3583,7 +3580,7 @@ function declaredCounts(sanctions: unknown[]): Map<string, number> {
 }
 
 /** git fake where the base branch resolves ONLY as `origin/<branch>` (the CI
- *  checkout shape), or as nothing at all when `resolvable` is empty. */
+checkout shape), or as nothing at all when `resolvable` is empty. */
 function baseReferenceExec(resolvable: readonly string[]): {
   exec: Exec;
   calls: string[][];
@@ -3971,10 +3968,10 @@ function editedWorktreesAt(sessionRoot: string): string[] {
 
 describe('autofix records the worktrees the main thread edited (#334)', () => {
   /**
-   * The Stop gate anchors on the session root (#175), so a worktree the main
-   * thread edited itself would go unchecked. `autofix` runs after every
-   * landed Edit or Write, and records it.
-   */
+  The Stop gate anchors on the session root (#175), so a worktree the main
+  thread edited itself would go unchecked. `autofix` runs after every
+  landed Edit or Write, and records it.
+  */
   let lane: string;
 
   beforeEach(() => {
@@ -4121,7 +4118,7 @@ describe('gate --mode=commit enforcement', () => {
 });
 
 /** As blockingCommitDeps, plus the preToolUse hook payload that gets past the
- *  command's shell-tool + git-commit self-filter. */
+command's shell-tool + git-commit self-filter. */
 function blockingPreToolUseDependencies(
   enforcement: 'warn' | 'block',
 ): CliDependencies {
@@ -4204,11 +4201,11 @@ describe('gate --mode=pretooluse enforcement', () => {
 });
 
 /**
- * A repo whose commit gate raises `guardrails/clone-reshaped` (#287), plus a
- * no-console error that waits: a recorded group of `src/a.ts` and `src/b.ts`
- * whose `src/a.ts` copy git reports edited inside its span, and a dupes
- * report that no longer holds the group.
- */
+A repo whose commit gate raises `guardrails/clone-reshaped` (#287), plus a
+no-console error that waits: a recorded group of `src/a.ts` and `src/b.ts`
+whose `src/a.ts` copy git reports edited inside its span, and a dupes
+report that no longer holds the group.
+*/
 function reshapedCommitDependencies(
   enforcement: 'warn' | 'block',
   eslintMessages: readonly object[] = [
@@ -4512,9 +4509,9 @@ const unreadableDiffExec: Exec = (command, args) => {
 };
 
 /** `git merge-base` killed by a signal, exit 0 and empty stdout otherwise: the
- * unreadable-diff branch of `gate --mode=commit` and `--mode=pretooluse`
- * (#92). `enforcement` is threaded through like `blockingCommitDependencies`,
- * but this exercises the FAIL-CLOSED path, which is never softened by it. */
+unreadable-diff branch of `gate --mode=commit` and `--mode=pretooluse`
+(#92). `enforcement` is threaded through like `blockingCommitDependencies`,
+but this exercises the FAIL-CLOSED path, which is never softened by it. */
 function unreadableDiffDependencies(
   enforcement: 'warn' | 'block',
 ): CliDependencies {
@@ -4526,7 +4523,7 @@ function unreadableDiffDependencies(
 }
 
 /** As `unreadableDiffDependencies`, plus the preToolUse hook payload that gets
- *  past the command's shell-tool + git-commit self-filter. */
+past the command's shell-tool + git-commit self-filter. */
 function unreadableDiffPreToolUseDependencies(
   enforcement: 'warn' | 'block',
 ): CliDependencies {
@@ -4680,7 +4677,7 @@ describe('sanctions-check count drift-guard', () => {
 });
 
 /** A granted Stryker region in `m.ts`, with the source written by hand so the
- *  directives sit where the test means them to. */
+directives sit where the test means them to. */
 function writeMutationGrant(lines: readonly string[]): void {
   writeFileSync(
     path.join(root, 'guardrails.config.json'),
@@ -4794,9 +4791,9 @@ const ELSEWHERE_CLI = path.join(
 );
 
 /**
- * A guardrails-core under `nodeModules` that resolves the way the hook command
- * imports it, and the real path its `./cli` export lands on.
- */
+A guardrails-core under `nodeModules` that resolves the way the hook command
+imports it, and the real path its `./cli` export lands on.
+*/
 function writeOwnInstall(nodeModules: string): string {
   const packageRoot = path.join(nodeModules, 'guardrails-core');
   mkdirSync(path.join(packageRoot, 'dist'), { recursive: true });
@@ -4837,10 +4834,10 @@ describe('out-of-repo self-check', () => {
   });
 
   /**
-   * The dogfooding finding: in a fresh worktree `npx guardrails-core` ran an
-   * enclosing checkout's build, and the refusal said only "npm install" -- in
-   * a checkout that HAD its own install and lacked nothing but the bin link.
-   */
+  The dogfooding finding: in a fresh worktree `npx guardrails-core` ran an
+  enclosing checkout's build, and the refusal said only "npm install" -- in
+  a checkout that HAD its own install and lacked nothing but the bin link.
+  */
   it('says to install when this checkout has no guardrails-core', async () => {
     mkdirSync(path.join(root, '.git'));
 
@@ -5137,7 +5134,7 @@ const SUPPRESSED_LINE = 'const parsed = raw as unknown as Report;';
 const DERIVED_KEY = `a.ts|cast-any|${SUPPRESSED_LINE}`;
 
 /** A working tree holding one suppression, plus the diff `git diff HEAD`
- *  would report for it. */
+would report for it. */
 function writeSuppressedSource(): Exec {
   writeFileSync(path.join(root, 'a.ts'), `${SUPPRESSED_LINE}\n`);
   const diff = [
@@ -5506,11 +5503,11 @@ describe('runCommand — sanction (derive a grant, install nothing)', () => {
 });
 
 /**
- * #104: which ref a branch is verified against, per branch rather than per
- * repo. A stacked branch verified against `main` re-runs every analyzer over
- * its parent's whole diff — work that is already verified and already green in
- * the parent's own pull request.
- */
+#104: which ref a branch is verified against, per branch rather than per
+repo. A stacked branch verified against `main` re-runs every analyzer over
+its parent's whole diff — work that is already verified and already green in
+the parent's own pull request.
+*/
 const silentExec: Exec = () =>
   Promise.resolve({ stdout: '', stderr: '', code: 0 });
 
@@ -5541,9 +5538,9 @@ const ghAnswersParent = ghAnswering('feature/parent');
 const ghAnswersMain = ghAnswering('main');
 
 /**
- * #262: `ship --base` reaches the push gates through `GUARDRAILS_BASE`, which
- * a gate run with no flag takes as it would `--base`.
- */
+#262: `ship --base` reaches the push gates through `GUARDRAILS_BASE`, which
+a gate run with no flag takes as it would `--base`.
+*/
 function diffBase(calls: { command: string; args: string[] }[]): string[] {
   return (
     calls.find(
@@ -5750,16 +5747,17 @@ describe('verify --base', () => {
 });
 
 /**
- * #106: `session-start` says when the vendored guidance has rotted.
- *
- * `init --plan` always computed this; nothing ran it, so a repo could run
- * six-week-old guidance while `src/guidance.ts` pointed its agents at that
- * exact file.
- */
+#106: `session-start` says when the vendored guidance has rotted.
+
+`init --plan` always computed this; nothing ran it, so a repo could run
+six-week-old guidance while `src/guidance.ts` pointed its agents at that
+exact file.
+*/
 describe('session-start guidance staleness', () => {
   const guidancePath = 'docs/guardrails/crushing-mutants.md';
 
-  const scaffoldedAs = (content: string): void => {
+  const scaffoldedAtOldVersion = (): void => {
+    const content = 'guidance as it was written at 0.1.0\n';
     mkdirSync(path.join(root, '.guardrails'), { recursive: true });
     writeFileSync(
       path.join(root, '.guardrails', 'scaffold.json'),
@@ -5773,7 +5771,7 @@ describe('session-start guidance staleness', () => {
   };
 
   it('warns that an unmodified vendored doc is behind the package', async () => {
-    scaffoldedAs('guidance as it was written at 0.1.0\n');
+    scaffoldedAtOldVersion();
     expect(await runCommand('session-start', [], dependencies({}))).toBe(0);
     const said = out.join('') + errors.join('');
     expect(said).toContain(guidancePath);
@@ -5783,7 +5781,7 @@ describe('session-start guidance staleness', () => {
   it('warns that an edited vendored doc will never be upgraded again', async () => {
     // The sharper half, and the one with no other warning anywhere: a single
     // edit opts the file out permanently.
-    scaffoldedAs('guidance as it was written at 0.1.0\n');
+    scaffoldedAtOldVersion();
     writeFileSync(path.join(root, guidancePath), 'edited by a helpful agent\n');
     expect(await runCommand('session-start', [], dependencies({}))).toBe(0);
     const said = out.join('') + errors.join('');
@@ -5794,7 +5792,7 @@ describe('session-start guidance staleness', () => {
     // The scaffold manifest and the vendored docs are named from the
     // repository's root; asked from below it, both read as absent and a
     // session opened there was told nothing.
-    scaffoldedAs('guidance as it was written at 0.1.0\n');
+    scaffoldedAtOldVersion();
     mkdirSync(path.join(root, '.git'));
     const below = path.join(root, 'packages', 'web');
     mkdirSync(below, { recursive: true });
@@ -5810,7 +5808,7 @@ describe('session-start guidance staleness', () => {
 
   it('still sweeps stale state when it has something to say', async () => {
     // The warning is additive; it must not displace what this rung is for.
-    scaffoldedAs('guidance as it was written at 0.1.0\n');
+    scaffoldedAtOldVersion();
     const stateDirectory = path.join(root, '.guardrails', 'state');
     mkdirSync(stateDirectory, { recursive: true });
     const stale = path.join(stateDirectory, 'ancient.json');
@@ -5822,10 +5820,10 @@ describe('session-start guidance staleness', () => {
 });
 
 /**
- * A checkout laid out like this repository: fixer agents written by hand under
- * `guardrails-plugin/agents/`, and `built` of them copied to `.claude/agents/`
- * as the build would.
- */
+A checkout laid out like this repository: fixer agents written by hand under
+`guardrails-plugin/agents/`, and `built` of them copied to `.claude/agents/`
+as the build would.
+*/
 function generatesFixerAgents(built: Record<string, string> = {}): void {
   const source = path.join(root, 'guardrails-plugin', 'agents');
   mkdirSync(source, { recursive: true });
@@ -5845,10 +5843,10 @@ const BOTH_FIXERS_BUILT = {
 };
 
 /**
- * Found dogfooding: `.claude/agents/` is generated by the build and Claude
- * Code loads agents when a session starts, so a session that began before the
- * first build was told to spawn an agent type it did not have.
- */
+Found dogfooding: `.claude/agents/` is generated by the build and Claude
+Code loads agents when a session starts, so a session that began before the
+first build was told to spawn an agent type it did not have.
+*/
 describe('session-start: fixer agents the build has not written', () => {
   it('says to build and start a new session when none are there', async () => {
     generatesFixerAgents();
@@ -5926,18 +5924,18 @@ describe('session-start: fixer agents the build has not written', () => {
 /**
 The note a pointer carries when the fixer it names has no definition here.
 */
-const noDefinitionFor = (fixer: string, manifest: string): string =>
-  ` NOTE: this checkout has no definition for ${fixer} ` +
-  `(.claude/agents/${fixer}.md is missing: \`npm run build\` generates it, ` +
+const noFixerDefinitionFor = (manifest: string): string =>
+  ' NOTE: this checkout has no definition for guardrail-fixer ' +
+  `(.claude/agents/guardrail-fixer.md is missing: \`npm run build\` generates it, ` +
   'and a session loads its agents when it starts). If you cannot spawn it, ' +
   `read .guardrails/state/${manifest}.last.json and resolve the violations ` +
   'yourself; then build and start a new session.';
 
 /**
- * A commit blocked by `rules`, one finding each on `src/foo.ts`. The eslint
- * adapter passes a rule id through untouched, which is all the pointer
- * reads; the `dupes` analyzer's own output is `fallow-adapter.test.ts`'s.
- */
+A commit blocked by `rules`, one finding each on `src/foo.ts`. The eslint
+adapter passes a rule id through untouched, which is all the pointer
+reads; the `dupes` analyzer's own output is `fallow-adapter.test.ts`'s.
+*/
 function blockedBy(...rules: string[]): CliDependencies {
   return blockedUnder('block', rules);
 }
@@ -6697,7 +6695,7 @@ describe('a gate that names a fixer this checkout has not built', () => {
     const reason = await blockedStopReason();
     expect(reason).toContain(
       `Then try to stop again.${DEFAULT_STOP_NOTE}` +
-        noDefinitionFor('guardrail-fixer', 'default'),
+        noFixerDefinitionFor('default'),
     );
     expect(reason.endsWith('start a new session.')).toBe(true);
   });
@@ -6722,7 +6720,7 @@ describe('a gate that names a fixer this checkout has not built', () => {
     generatesFixerAgents();
     const reason = await deniedCommitReason();
     expect(reason).toContain(
-      `then commit again.${noDefinitionFor('guardrail-fixer', 'nosession-commit')}`,
+      `then commit again.${noFixerDefinitionFor('nosession-commit')}`,
     );
     expect(reason.endsWith('start a new session.')).toBe(true);
   });
@@ -6740,10 +6738,10 @@ describe('a gate that names a fixer this checkout has not built', () => {
   });
 
   /**
-   * "Do NOT spawn a fixer yet ... wait for that one to
-   * report" and "resolve the violations yourself" cannot both be said: the
-   * second sends the agent into files the first says a fixer is editing.
-   */
+  "Do NOT spawn a fixer yet ... wait for that one to
+  report" and "resolve the violations yourself" cannot both be said: the
+  second sends the agent into files the first says a fixer is editing.
+  */
   it('does not tell a denied commit to resolve them itself while it is told to wait', async () => {
     generatesFixerAgents();
     const directory = stateDirectory(root);
@@ -6790,7 +6788,7 @@ describe('a gate that names a fixer this checkout has not built', () => {
       blockingCommitDependencies('block'),
     );
     expect(errors.at(-1)).toBe(
-      `guardrails:${noDefinitionFor('guardrail-fixer', 'nosession-commit')}\n`,
+      `guardrails:${noFixerDefinitionFor('nosession-commit')}\n`,
     );
   });
 
@@ -6806,10 +6804,10 @@ describe('a gate that names a fixer this checkout has not built', () => {
   });
 });
 
-function fixerEdit(filePath: string, cwd = root): string {
+function fixerEdit(filePath: string): string {
   return JSON.stringify({
     session_id: 'sid',
-    cwd,
+    cwd: root,
     tool_name: 'Edit',
     tool_input: { file_path: filePath },
     agent_id: 'fixer',
@@ -7004,11 +7002,11 @@ describe('scope-check refuses a fixer edit that adds a suppression (#77)', () =>
 });
 
 /**
- * Dependencies for a CLI resolved from an ANCESTOR's node_modules -- the
- * nested-worktree case: Claude Code puts subagent worktrees under
- * .claude/worktrees/ inside the project, a fresh worktree has no install, and
- * Node's resolution walks up to the parent checkout's copy.
- */
+Dependencies for a CLI resolved from an ANCESTOR's node_modules -- the
+nested-worktree case: Claude Code puts subagent worktrees under
+.claude/worktrees/ inside the project, a fresh worktree has no install, and
+Node's resolution walks up to the parent checkout's copy.
+*/
 function ancestorInstall(stdin = ''): CliDependencies {
   mkdirSync(path.join(root, '.git'), { recursive: true });
   return dependencies({
@@ -7023,12 +7021,11 @@ function ancestorInstall(stdin = ''): CliDependencies {
   });
 }
 
-function shellStdin(command: string, extra: Record<string, unknown> = {}) {
+function shellStdin(command: string) {
   return JSON.stringify({
     cwd: root,
     tool_name: 'Bash',
     tool_input: { command },
-    ...extra,
   });
 }
 
@@ -7048,13 +7045,13 @@ async function installRemedyOnCommit(): Promise<string> {
 }
 
 /**
- * The owner's ruling on the hardening lane's fourth question (2026-11-27):
- * message only. This refusal is shown to exactly the session that began
- * before its checkout was installed, which in a checkout that BUILDS its
- * fixer agents is a session that cannot have loaded them. So it says to start
- * a new one -- and writes nothing: a copy of the CLI the code does not trust
- * leaves no marker behind for a later gate to read.
- */
+The owner's ruling on the hardening lane's fourth question (2026-11-27):
+message only. This refusal is shown to exactly the session that began
+before its checkout was installed, which in a checkout that BUILDS its
+fixer agents is a session that cannot have loaded them. So it says to start
+a new one -- and writes nothing: a copy of the CLI the code does not trust
+leaves no marker behind for a later gate to read.
+*/
 describe('the install remedy, where the install also builds the fixer agents', () => {
   const NEW_SESSION =
     ' Afterwards, start a new session: that install also builds this ' +
@@ -7263,10 +7260,10 @@ const exploding: Exec = () => Promise.reject(new Error('git exploded'));
 
 describe('a gate that throws still decides', () => {
   /**
-   * Claude Code and Codex treat a crashed hook as non-blocking, so before this
-   * a bug in the gate was a silent pass. The decision is made explicitly
-   * instead, carrying the error so the cause is visible.
-   */
+  Claude Code and Codex treat a crashed hook as non-blocking, so before this
+  a bug in the gate was a silent pass. The decision is made explicitly
+  instead, carrying the error so the cause is visible.
+  */
   it('denies the git write it could not check', async () => {
     const code = await runCommand(
       'gate',
@@ -7322,12 +7319,12 @@ function hasDecisionsIn(checkout: string): boolean {
 
 describe('session-scoped rungs anchor on the session root (CLAUDE_PROJECT_DIR)', () => {
   /**
-   * The Stop payload's `cwd` follows the agent's shell: probed live, after a
-   * `cd` into a nested worktree the payload named the worktree while
-   * CLAUDE_PROJECT_DIR still named the launch root. In the dialed.run adoption
-   * about 150 coordinator Stop runs verified -- and sent fixers into -- lane
-   * worktrees other agents were mid-way through.
-   */
+  The Stop payload's `cwd` follows the agent's shell: probed live, after a
+  `cd` into a nested worktree the payload named the worktree while
+  CLAUDE_PROJECT_DIR still named the launch root. In the dialed.run adoption
+  about 150 coordinator Stop runs verified -- and sent fixers into -- lane
+  worktrees other agents were mid-way through.
+  */
   let nested: string;
 
   beforeEach(() => {
@@ -7412,10 +7409,10 @@ describe('session-scoped rungs anchor on the session root (CLAUDE_PROJECT_DIR)',
 });
 
 /**
- * An exec under which every checkout in `failing` has one eslint error on a
- * changed `src/foo.ts`, and every other checkout is clean. Checkouts are
- * compared by real path, since a recorded worktree is.
- */
+An exec under which every checkout in `failing` has one eslint error on a
+changed `src/foo.ts`, and every other checkout is clean. Checkouts are
+compared by real path, since a recorded worktree is.
+*/
 function failingIn(failing: readonly string[]): Exec {
   const real = new Set(failing.map((checkout) => realpathSync(checkout)));
   return (command, args, options) => {
@@ -7544,16 +7541,16 @@ describe('the Stop gate also checks the worktrees the main thread edited (#334)'
 
   it('gates the worktrees in order, and stops at the first that blocks', async () => {
     recordEdit(lane, sibling);
-    const [first, second] = [lane, sibling].toSorted((left, right) =>
+    const [first = '', second = ''] = [lane, sibling].toSorted((left, right) =>
       left.localeCompare(right),
     );
 
     const printed = await stopAtSessionRoot(failingIn([lane, sibling]));
 
     expect(blockReasonOf(printed)).toContain(
-      `written to ${path.join(first ?? '', SID_STOP_MANIFEST)}`,
+      `written to ${path.join(first, SID_STOP_MANIFEST)}`,
     );
-    expect(hasDecisionsIn(second ?? '')).toBe(false);
+    expect(hasDecisionsIn(second)).toBe(false);
   });
 
   it('ends the turn when every checkout is clean', async () => {
@@ -7784,11 +7781,11 @@ function loggedRows() {
 
 describe('hook gates finish before the host gives up on them', () => {
   /**
-   * Every host treats a hook timeout as fail-open, so a gate still running
-   * when the host's timeout fires has decided nothing -- and in the field such
-   * gates ran on for up to twenty minutes, analyzers and all. The CLI now
-   * keeps its own, shorter deadline.
-   */
+  Every host treats a hook timeout as fail-open, so a gate still running
+  when the host's timeout fires has decided nothing -- and in the field such
+  gates ran on for up to twenty minutes, analyzers and all. The CLI now
+  keeps its own, shorter deadline.
+  */
 
   let terminated: number;
   let exitCodes: number[];
@@ -7805,8 +7802,7 @@ describe('hook gates finish before the host gives up on them', () => {
 
   function deadlined(
     stdin: string,
-    exec: Exec = hanging,
-    env: NodeJS.ProcessEnv = {},
+    { exec = hanging, env = {} }: { exec?: Exec; env?: NodeJS.ProcessEnv } = {},
   ): CliDependencies {
     return dependencies({
       exec,
@@ -7913,7 +7909,9 @@ describe('hook gates finish before the host gives up on them', () => {
     await runCommand(
       'gate',
       ['--mode=stop'],
-      deadlined(JSON.stringify({ session_id: 'sid', cwd: root }), late),
+      deadlined(JSON.stringify({ session_id: 'sid', cwd: root }), {
+        exec: late,
+      }),
     );
     expect(exitCodes).toEqual([0]);
     release(undefined);
@@ -7965,7 +7963,7 @@ describe('hook gates finish before the host gives up on them', () => {
     await runCommand(
       'gate',
       ['--mode=stop'],
-      deadlined(JSON.stringify({ cwd: root }), terminatedMidGate),
+      deadlined(JSON.stringify({ cwd: root }), { exec: terminatedMidGate }),
     );
 
     expect(added[0]).toBe(1);
@@ -8013,8 +8011,8 @@ describe('hook gates finish before the host gives up on them', () => {
       await runCommand(
         'gate',
         ['--mode=stop'],
-        deadlined(JSON.stringify({ cwd: elsewhere }), hanging, {
-          CLAUDE_PROJECT_DIR: root,
+        deadlined(JSON.stringify({ cwd: elsewhere }), {
+          env: { CLAUDE_PROJECT_DIR: root },
         }),
       );
 
@@ -8025,8 +8023,8 @@ describe('hook gates finish before the host gives up on them', () => {
       await runCommand(
         'gate',
         ['--mode=pretooluse'],
-        deadlined(shellStdin('git commit -m x'), hanging, {
-          CLAUDE_PROJECT_DIR: elsewhere,
+        deadlined(shellStdin('git commit -m x'), {
+          env: { CLAUDE_PROJECT_DIR: elsewhere },
         }),
       );
 
@@ -8052,8 +8050,9 @@ describe('hook gates finish before the host gives up on them', () => {
     await runCommand(
       'gate',
       ['--mode=stop'],
-      deadlined(JSON.stringify({ session_id: 'sid', cwd: root }), hangsInLane, {
-        CLAUDE_PROJECT_DIR: root,
+      deadlined(JSON.stringify({ session_id: 'sid', cwd: root }), {
+        exec: hangsInLane,
+        env: { CLAUDE_PROJECT_DIR: root },
       }),
     );
 
@@ -8067,7 +8066,9 @@ describe('hook gates finish before the host gives up on them', () => {
       await runCommand(
         'gate',
         ['--mode=stop'],
-        deadlined(JSON.stringify({ cwd: root }), () => Promise.resolve(ok(''))),
+        deadlined(JSON.stringify({ cwd: root }), {
+          exec: () => Promise.resolve(ok('')),
+        }),
       );
 
       expect(vi.getTimerCount()).toBe(0);
@@ -8080,7 +8081,9 @@ describe('hook gates finish before the host gives up on them', () => {
     await runCommand(
       'gate',
       ['--mode=stop'],
-      deadlined(JSON.stringify({ cwd: root }), () => Promise.resolve(ok(''))),
+      deadlined(JSON.stringify({ cwd: root }), {
+        exec: () => Promise.resolve(ok('')),
+      }),
     );
 
     expect(terminated).toBe(0);
@@ -8110,8 +8113,8 @@ describe('hook gates finish before the host gives up on them', () => {
       await runCommand(
         'gate',
         ['--mode=pretooluse'],
-        deadlined(shellStdin('git commit -m x'), hanging, {
-          GUARDRAILS_HOOK_DEADLINE: String(Date.now() + 2050),
+        deadlined(shellStdin('git commit -m x'), {
+          env: { GUARDRAILS_HOOK_DEADLINE: String(Date.now() + 2050) },
         }),
       );
 
@@ -8121,7 +8124,7 @@ describe('hook gates finish before the host gives up on them', () => {
     it('names the phase it ran out of time in, and does not blame the machine', async () => {
       eslintOnlyWithDeadline();
       await runCommand('gate', ['--mode=pretooluse'], {
-        ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+        ...deadlined(shellStdin('git commit -m x'), { exec: hangingAtEslint }),
         startedAt: Date.now() - 59_000,
       });
 
@@ -8137,7 +8140,7 @@ describe('hook gates finish before the host gives up on them', () => {
     it('says it was waiting for the lock, whatever phase it was in', async () => {
       eslintOnlyWithDeadline();
       await runCommand('gate', ['--mode=pretooluse'], {
-        ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+        ...deadlined(shellStdin('git commit -m x'), { exec: hangingAtEslint }),
         startedAt: Date.now() - 59_000,
         lockWait: () => 'app (push) is mutating',
       });
@@ -8161,7 +8164,9 @@ describe('hook gates finish before the host gives up on them', () => {
 
       it('at the commit rung, with the phase it was in', async () => {
         await runCommand('gate', ['--mode=pretooluse'], {
-          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+          ...deadlined(shellStdin('git commit -m x'), {
+            exec: hangingAtEslint,
+          }),
           startedAt: Date.now() - 59_000,
         });
 
@@ -8177,10 +8182,9 @@ describe('hook gates finish before the host gives up on them', () => {
 
       it('at the stop rung', async () => {
         await runCommand('gate', ['--mode=stop'], {
-          ...deadlined(
-            JSON.stringify({ cwd: root, session_id: 'sid' }),
-            hangingAtEslint,
-          ),
+          ...deadlined(JSON.stringify({ cwd: root, session_id: 'sid' }), {
+            exec: hangingAtEslint,
+          }),
           startedAt: Date.now() - 59_000,
         });
 
@@ -8195,8 +8199,9 @@ describe('hook gates finish before the host gives up on them', () => {
 
       it('names the ship from the hook’s own environment', async () => {
         await runCommand('gate', ['--mode=pretooluse'], {
-          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint, {
-            GUARDRAILS_SHIP_ID: 'ship-9',
+          ...deadlined(shellStdin('git commit -m x'), {
+            exec: hangingAtEslint,
+            env: { GUARDRAILS_SHIP_ID: 'ship-9' },
           }),
           startedAt: Date.now() - 59_000,
         });
@@ -8209,7 +8214,9 @@ describe('hook gates finish before the host gives up on them', () => {
       it('says so on stderr when the row cannot be written', async () => {
         mkdirSync(runLogPath(path.join(root, 'gate.lock')));
         await runCommand('gate', ['--mode=pretooluse'], {
-          ...deadlined(shellStdin('git commit -m x'), hangingAtEslint),
+          ...deadlined(shellStdin('git commit -m x'), {
+            exec: hangingAtEslint,
+          }),
           startedAt: Date.now() - 59_000,
         });
 
@@ -8294,9 +8301,9 @@ function changedExec(changed: string): Exec {
 }
 
 /**
- * `changedExec`, on a machine with `lockf` whose lock never frees: every
- * locked stryker run times out.
- */
+`changedExec`, on a machine with `lockf` whose lock never frees: every
+locked stryker run times out.
+*/
 function lockHeldExec(changed: string): Exec {
   const inner = changedExec(changed);
   return (command, args, options) => {
@@ -8358,12 +8365,12 @@ describe('gate --mode=push: a push that never gets the mutation lock', () => {
 });
 
 /**
- * The dogfooding finding behind this block: with the mutation lock busy, a
- * commit that had two real errors was reported as "9 violation(s)" and all
- * nine were handed to a fixer, seven of them `guardrails/mutation-deferred`
- * warnings whose own text is "Nothing to do". A pointer counts, and a manifest
- * holds, what blocks.
- */
+The dogfooding finding behind this block: with the mutation lock busy, a
+commit that had two real errors was reported as "9 violation(s)" and all
+nine were handed to a fixer, seven of them `guardrails/mutation-deferred`
+warnings whose own text is "Nothing to do". A pointer counts, and a manifest
+holds, what blocks.
+*/
 /**
 One eslint error on `src/feature.ts`, and a lock that never frees.
 */
@@ -8447,11 +8454,12 @@ function manifestOf(id: string): Violation[] {
 }
 
 /**
- * `changedExec`, on a machine with `lockf` whose lock is free: each stryker
- * run's `timeoutMs` is pushed onto `budgets`, and it writes no report.
- */
-function freeLockExec(changed: string, budgets: (number | undefined)[]): Exec {
-  const inner = changedExec(changed);
+`changedExec` for `src/feature.ts`, on a machine with `lockf` whose lock is
+free: each stryker run's `timeoutMs` is pushed onto `budgets`, and it writes
+no report.
+*/
+function freeLockExec(budgets: (number | undefined)[]): Exec {
+  const inner = changedExec('src/feature.ts');
   return (command, args, options) => {
     if (command === 'sh') {
       return Promise.resolve({
@@ -8514,10 +8522,7 @@ describe('the PreToolUse commit gate gives stryker a budget (#317)', () => {
   it('stops stryker its stop grace and twenty seconds before the deadline', async () => {
     const budgets: (number | undefined)[] = [];
     // 240s from a start 100s ago, less 10s of grace and 20s after stryker.
-    await commitStartedAt(
-      freeLockExec('src/feature.ts', budgets),
-      Date.now() - 100_000,
-    );
+    await commitStartedAt(freeLockExec(budgets), Date.now() - 100_000);
     expect(budgets).toHaveLength(1);
     expect(budgets[0]).toBeGreaterThan(105_000);
     expect(budgets[0]).toBeLessThanOrEqual(110_000);
@@ -8528,7 +8533,7 @@ describe('the PreToolUse commit gate gives stryker a budget (#317)', () => {
     await runCommand(
       'gate',
       ['--mode=commit'],
-      dependencies({ exec: freeLockExec('src/feature.ts', budgets) }),
+      dependencies({ exec: freeLockExec(budgets) }),
     );
     expect(budgets).toEqual([undefined]);
   });
@@ -8536,10 +8541,7 @@ describe('the PreToolUse commit gate gives stryker a budget (#317)', () => {
   it('allows a commit whose budget ran out, saying mutation was deferred for it', async () => {
     const budgets: (number | undefined)[] = [];
     // The budget ended 10s ago; the deadline is 20s off.
-    await commitStartedAt(
-      freeLockExec('src/feature.ts', budgets),
-      Date.now() - 220_000,
-    );
+    await commitStartedAt(freeLockExec(budgets), Date.now() - 220_000);
     expect(budgets).toEqual([]);
     const printed = JSON.parse(out.join('')) as {
       hookSpecificOutput: { additionalContext: string };
@@ -8703,10 +8705,10 @@ describe('a blocked commit while the mutation lock is busy', () => {
   });
 
   /**
-   * A warning is in neither the manifest nor the count,
-   * and a blocked PreToolUse prints nothing but its pointer, so an advisory
-   * raised on a blocked iteration was seen by nobody.
-   */
+  A warning is in neither the manifest nor the count,
+  and a blocked PreToolUse prints nothing but its pointer, so an advisory
+  raised on a blocked iteration was seen by nobody.
+  */
   it('says in the deny how many warnings did not block, and which rules', async () => {
     configureBusyLockRepo({});
     expect(await commitThroughBash(busyLockWithAnError())).toContain(
@@ -8797,10 +8799,10 @@ describe('a blocked commit while the mutation lock is busy', () => {
 });
 
 /**
- * `changedExec` over `changed`, where `git ls-files --modified` gives each of
- * `modified` in turn (the commit rung asks before its analyzers run and again
- * after), the branch diff is `diff`, and eslint reports `eslintJson`.
- */
+`changedExec` over `changed`, where `git ls-files --modified` gives each of
+`modified` in turn (the commit rung asks before its analyzers run and again
+after), the branch diff is `diff`, and eslint reports `eslintJson`.
+*/
 function partlyStagedExec(
   changed: string,
   modified: readonly string[],
@@ -8878,12 +8880,12 @@ const HOOK_ORDER_NOTE =
   'file is refused here, before its add runs.';
 
 /**
- * A partly staged file is about the index, which no fixer can touch, so a
- * block for it alone sent the agent to a dead end: "spawn the guardrail-fixer"
- * at both commit surfaces. And at the PreToolUse one the agent's own
- * `git add <file> && git commit` meets it, because that hook judges the index
- * before the command's add runs. The way out is a separate `git add`.
- */
+A partly staged file is about the index, which no fixer can touch, so a
+block for it alone sent the agent to a dead end: "spawn the guardrail-fixer"
+at both commit surfaces. And at the PreToolUse one the agent's own
+`git add <file> && git commit` meets it, because that hook judges the index
+before the command's add runs. The way out is a separate `git add`.
+*/
 describe('a commit refused for a partly staged file (guardrails/staged-differs)', () => {
   beforeEach(() => {
     vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));
@@ -9044,9 +9046,9 @@ describe('a commit refused for a partly staged file (guardrails/staged-differs)'
 });
 
 /**
- * A machine with `lockf`, whose lock is busy or free, and whose `ps` lists
- * lockf 400 holding the lock for stryker 500 with `waiting` others queued.
- */
+A machine with `lockf`, whose lock is busy or free, and whose `ps` lists
+lockf 400 holding the lock for stryker 500 with `waiting` others queued.
+*/
 function lockStatusExec(lock: string, isBusy: boolean, waiting: number): Exec {
   const ps = [
     `400 300 lockf -k -s -t 10800 ${lock} stryker run`,
@@ -9167,10 +9169,10 @@ describe('gate-lock is gone with the shell lock', () => {
 });
 
 /**
- * `dirtyExec`, plus a git that names `hookPath` as the effective pre-push hook.
- * The gate DENIES whenever it runs, so "did pretooluse pre-run the push?" is
- * observable as a deny.
- */
+`dirtyExec`, plus a git that names `hookPath` as the effective pre-push hook.
+The gate DENIES whenever it runs, so "did pretooluse pre-run the push?" is
+observable as a deny.
+*/
 function hookedExec(hookPath: string, code = 0): Exec {
   const dirty = dirtyExec();
   return (command, args, options) =>
@@ -9945,9 +9947,9 @@ describe('runCommand — ship', () => {
 });
 
 /**
- * Run the pretooluse gate on `command`, with the hook payload naming
- * `payloadCwd` and every exec call recorded.
- */
+Run the pretooluse gate on `command`, with the hook payload naming
+`payloadCwd` and every exec call recorded.
+*/
 async function gateIn(
   command: string,
   payloadCwd: string,
@@ -10064,9 +10066,9 @@ describe('pretooluse gates the repository the git write lands in (#123)', () => 
 });
 
 /**
- * A stub guardrails-core CLI: it answers every call with a deny naming the
- * marker it was given, the payload cwd it read, and its arguments.
- */
+A stub guardrails-core CLI: it answers every call with a deny naming the
+marker it was given, the payload cwd it read, and its arguments.
+*/
 const STUB_CLI = [
   "let input = '';",
   'for await (const chunk of process.stdin) input += chunk;',
@@ -10142,8 +10144,10 @@ describe('pretooluse delegates a write in another repository to its install (#12
 
   async function gateFromRoot(
     command: string,
-    reply: ExecResult = DELEGATE_REPLY,
-    over: Partial<CliDependencies> = {},
+    {
+      reply = DELEGATE_REPLY,
+      over = {},
+    }: { reply?: ExecResult; over?: Partial<CliDependencies> } = {},
   ): Promise<Call[]> {
     const calls: Call[] = [];
     const dirty = dirtyExec();
@@ -10179,11 +10183,9 @@ describe('pretooluse delegates a write in another repository to its install (#12
   it('spawns the target install with the marker, the deadline and the rewritten payload, and relays it', async () => {
     const other = otherRepo({ adopted: true, installed: true });
     const startedAt = Date.now();
-    const calls = await gateFromRoot(
-      `cd ${other} && git commit -m x`,
-      undefined,
-      { startedAt },
-    );
+    const calls = await gateFromRoot(`cd ${other} && git commit -m x`, {
+      over: { startedAt },
+    });
     expect(calls).toEqual([
       {
         command: process.execPath,
@@ -10223,8 +10225,8 @@ describe('pretooluse delegates a write in another repository to its install (#12
 
   it('gates the marker root in-process, without parsing or delegating', async () => {
     const other = otherRepo({ adopted: true, installed: true });
-    const calls = await gateFromRoot('cd "$X" && git commit -m x', undefined, {
-      env: { GUARDRAILS_PRETOOLUSE_TARGET: other },
+    const calls = await gateFromRoot('cd "$X" && git commit -m x', {
+      over: { env: { GUARDRAILS_PRETOOLUSE_TARGET: other } },
     });
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.some((call) => call.command === process.execPath)).toBe(false);
@@ -10252,7 +10254,7 @@ describe('pretooluse delegates a write in another repository to its install (#12
     'denies the write when the delegate %s',
     async (_case, reply: ExecResult, exit) => {
       const other = otherRepo({ adopted: true, installed: true });
-      await gateFromRoot(`cd ${other} && git commit -m x`, reply);
+      await gateFromRoot(`cd ${other} && git commit -m x`, { reply });
       const reason = denyReason(JSON.parse(out.join('')));
       expect(reason).toContain('failed before it could decide');
       expect(reason).toContain(`${other} ${exit} boom)`);
@@ -10329,11 +10331,11 @@ function configureCacheFixture(analyzers: Record<string, unknown>): void {
 }
 
 /**
- * `mutationCache.invalidation` from `guardrails.config.json` reaches every
- * command that runs stryker. `mutation-cache-wiring.test.ts` pins the gates'
- * half; this is the config-to-gate half, where a key read but never passed on
- * would leave every consumer on the default without a word.
- */
+`mutationCache.invalidation` from `guardrails.config.json` reaches every
+command that runs stryker. `mutation-cache-wiring.test.ts` pins the gates'
+half; this is the config-to-gate half, where a key read but never passed on
+would leave every consumer on the default without a word.
+*/
 describe('mutationCache.invalidation reaches stryker from the config', () => {
   it.each([['commit'], ['push']])('through gate --mode=%s', async (mode) => {
     configureCacheFixture({ stryker: 'required' });
@@ -10380,11 +10382,11 @@ function configureSupportFixture(analyzers: Record<string, unknown>): void {
 }
 
 /**
- * `mutationCache.maxTracedModules` from `guardrails.config.json` reaches
- * every command that runs stryker (#197). Under the default cap the fixture's
- * helper change costs one kill and keeps the other; a cap of one module
- * cannot trace it, so the cache goes.
- */
+`mutationCache.maxTracedModules` from `guardrails.config.json` reaches
+every command that runs stryker (#197). Under the default cap the fixture's
+helper change costs one kill and keeps the other; a cap of one module
+cannot trace it, so the cache goes.
+*/
 describe('mutationCache.maxTracedModules reaches stryker from the config', () => {
   it.each([['commit'], ['push']])('through gate --mode=%s', async (mode) => {
     configureSupportFixture({ stryker: 'required' });
@@ -10418,11 +10420,11 @@ describe('mutationCache.maxTracedModules reaches stryker from the config', () =>
 });
 
 /**
- * `mutationCache.runtimeModules` from `guardrails.config.json` reaches every
- * command that runs stryker (#265). The fixture's bar test imports
- * `cloudflare:workers`, which resolves to no file: unlisted, the helper
- * change cannot be traced and the cache goes; listed, bar's kill is kept.
- */
+`mutationCache.runtimeModules` from `guardrails.config.json` reaches every
+command that runs stryker (#265). The fixture's bar test imports
+`cloudflare:workers`, which resolves to no file: unlisted, the helper
+change cannot be traced and the cache goes; listed, bar's kill is kept.
+*/
 describe.each<[string, string[], number]>([
   ['unlisted, the cache goes', [], -1],
   ['listed, the untouched kill stays', ['cloudflare:workers'], 1],
@@ -10480,11 +10482,11 @@ describe.each<[string, string[], number]>([
 );
 
 /**
- * `mutationTimeouts.retestLimit` from `guardrails.config.json` reaches every
- * command that runs stryker (#202). The fixture's run leaves one timeout no
- * test is named as killing: re-tested by default, a second stryker run; left
- * alone at a limit of 0.
- */
+`mutationTimeouts.retestLimit` from `guardrails.config.json` reaches every
+command that runs stryker (#202). The fixture's run leaves one timeout no
+test is named as killing: re-tested by default, a second stryker run; left
+alone at a limit of 0.
+*/
 describe.each<[string, Record<string, unknown>, number]>([
   ['re-tests by default', {}, 2],
   ['re-tests nothing at a limit of 0', { retestLimit: 0 }, 1],
@@ -10556,14 +10558,14 @@ function configureNoRetest(fixture: { warm?: boolean } = {}): void {
 }
 
 /**
- * `--retest-all` lifts `mutationTimeouts.retestLimit` for one run (#254): at
- * a configured limit of 0 the fixture's timeout is still re-tested, a second
- * stryker run. It is refused on the rungs that do not measure the branch.
- */
+`--retest-all` lifts `mutationTimeouts.retestLimit` for one run (#254): at
+a configured limit of 0 the fixture's timeout is still re-tested, a second
+stryker run. It is refused on the rungs that do not measure the branch.
+*/
 /**
- * On a cold cache the push, ci and verify runs re-test every timeout, and the
- * limit does not apply, 0 included (#379). The fixture has no cache.
- */
+On a cold cache the push, ci and verify runs re-test every timeout, and the
+limit does not apply, 0 included (#379). The fixture has no cache.
+*/
 describe('a cold run re-tests every timeout, whatever the limit (#379)', () => {
   it.each<[string, string[]]>([
     ['gate', ['--mode=push']],
@@ -10660,11 +10662,11 @@ function configureRangeFixture(analyzers: Record<string, unknown>): void {
 }
 
 /**
- * `mutationScope` from `guardrails.config.json` reaches every command that
- * runs stryker. `mutation-scope-wiring.test.ts` pins the gates' half; this is
- * the config-to-gate half. The fixture's default is a ranged run, so a key
- * dropped on the way mutates `src/big.ts:145-155` instead of the whole file.
- */
+`mutationScope` from `guardrails.config.json` reaches every command that
+runs stryker. `mutation-scope-wiring.test.ts` pins the gates' half; this is
+the config-to-gate half. The fixture's default is a ranged run, so a key
+dropped on the way mutates `src/big.ts:145-155` instead of the whole file.
+*/
 describe('mutationScope reaches stryker from the config', () => {
   it.each([['commit'], ['push']])('through gate --mode=%s', async (mode) => {
     configureRangeFixture({ stryker: 'required' });
@@ -10705,10 +10707,10 @@ function configureSeedFixture(analyzers: Record<string, unknown>): void {
 }
 
 /**
- * `mutationCache.seedFrom` from `guardrails.config.json` reaches every command
- * that runs stryker (#157): the fixture's fresh worktree ends up with the
- * seeded kill only if the command was run.
- */
+`mutationCache.seedFrom` from `guardrails.config.json` reaches every command
+that runs stryker (#157): the fixture's fresh worktree ends up with the
+seeded kill only if the command was run.
+*/
 describe('mutationCache.seedFrom reaches stryker from the config', () => {
   it.each([['commit'], ['push']])('through gate --mode=%s', async (mode) => {
     configureSeedFixture({ stryker: 'required' });
@@ -10767,10 +10769,10 @@ describe('mutationCache.seedFrom reaches stryker from the config', () => {
 });
 
 /**
- * `mutation-fingerprint` writes the sidecar CI uploads beside its report
- * (#157): CI runs stryker itself, so nothing else there writes one, and a
- * seed without one is discarded.
- */
+`mutation-fingerprint` writes the sidecar CI uploads beside its report
+(#157): CI runs stryker itself, so nothing else there writes one, and a
+seed without one is discarded.
+*/
 function sidecarPath(): string {
   return path.join(root, 'reports', 'stryker-incremental.fingerprint.json');
 }
@@ -10890,9 +10892,9 @@ describe('command dispatch', () => {
 });
 
 /**
- * `stats` (#176) reads the run log beside the gate lock `GUARDRAILS_GATE_LOCK`
- * names: always set here, so no test reads the developer's real log.
- */
+`stats` (#176) reads the run log beside the gate lock `GUARDRAILS_GATE_LOCK`
+names: always set here, so no test reads the developer's real log.
+*/
 function lockEnvironment(): Record<string, string> {
   return { GUARDRAILS_GATE_LOCK: path.join(root, 'gate.lock') };
 }
@@ -11127,9 +11129,9 @@ describe('runCommand — ship with ship.labelGatedChecks (#264)', () => {
 });
 
 /**
- * A git and sh where the tree fingerprints as `tree1`, every command passes
- * unless `failing` names it, and every call is recorded.
- */
+A git and sh where the tree fingerprints as `tree1`, every command passes
+unless `failing` names it, and every call is recorded.
+*/
 function preflightExec(
   calls: string[],
   failing: Record<string, ExecResult> = {},
@@ -11644,9 +11646,9 @@ async function lineCheck(
 }
 
 /**
- * What a scope-check call said, and the refusal rows it left: `said` is
- * `capability-lock` for that denial, else the raw output.
- */
+What a scope-check call said, and the refusal rows it left: `said` is
+`capability-lock` for that denial, else the raw output.
+*/
 function verdict(output: string): { said: string; rows: string[] } {
   return {
     said:
@@ -12095,9 +12097,9 @@ describe('scope-check honours the fixerTools grant (#319)', () => {
 });
 
 /**
- * The identity a host reports for a fixer it loaded from a plugin: the type
- * namespaced by the plugin (or its marketplace) as `<namespace>:<agent>`.
- */
+The identity a host reports for a fixer it loaded from a plugin: the type
+namespaced by the plugin (or its marketplace) as `<namespace>:<agent>`.
+*/
 function namespaced(agentType: string): Readonly<Record<string, string>> {
   return { agent_id: 'plugin-fixer', agent_type: agentType };
 }
@@ -12252,9 +12254,9 @@ describe('the commit gate stands down for a shell-locked caller (#287)', () => {
   let commands: string[];
 
   /**
-   * Run the PreToolUse gate on one shell call, against a repo whose commit
-   * gate would block, recording every command the gate spawns.
-   */
+  Run the PreToolUse gate on one shell call, against a repo whose commit
+  gate would block, recording every command the gate spawns.
+  */
   async function gateOn(
     command: string,
     identity: Readonly<Record<string, string>> = FIXER_IDENTITY,
@@ -12370,9 +12372,9 @@ describe('the commit gate stands down for a shell-locked caller (#287)', () => {
 });
 
 /**
- * Run the PreToolUse gate on one shell call under `dialect`, against a repo
- * whose commit gate would block, and return what it printed and spawned.
- */
+Run the PreToolUse gate on one shell call under `dialect`, against a repo
+whose commit gate would block, and return what it printed and spawned.
+*/
 async function gateOnRead(
   command: string,
   dialect: 'claude' | 'copilot',
@@ -12460,9 +12462,9 @@ describe('runCommand — fixer-check (#287)', () => {
   let calls: string[];
 
   /**
-   * An exec that records every call. eslint reports `no-console` on
-   * `src/foo.ts` when `isDirty`; every other tool answers clean.
-   */
+  An exec that records every call. eslint reports `no-console` on
+  `src/foo.ts` when `isDirty`; every other tool answers clean.
+  */
   function fixerExec(isDirty: boolean): Exec {
     const eslint = JSON.stringify([
       {
@@ -12776,11 +12778,11 @@ describe('runCommand — fixer-check (#287)', () => {
 });
 
 /**
- * #287: the pointer that orders a spawn prints the one line the fixer may
- * run, and that line is one scope-check allows for the same block. Both come
- * from `manifestPointerPath` and `fixerCheckLine`; this is the guard that
- * they have not drifted apart.
- */
+#287: the pointer that orders a spawn prints the one line the fixer may
+run, and that line is one scope-check allows for the same block. Both come
+from `manifestPointerPath` and `fixerCheckLine`; this is the guard that
+they have not drifted apart.
+*/
 describe('runCommand — search, list and read (#319)', () => {
   let calls: string[][];
 
@@ -13044,9 +13046,11 @@ function write(file: string, text = 'export const x = 1;\n'): void {
 
 async function created(
   file: string,
-  content = 'export const s = 1;\n',
 ): Promise<{ said: string; rows: string[] }> {
-  return grantVerdict('Write', { file_path: inRoot(file), content });
+  return grantVerdict('Write', {
+    file_path: inRoot(file),
+    content: 'export const s = 1;\n',
+  });
 }
 
 async function createdSaid(file: string): Promise<string> {
@@ -14109,12 +14113,12 @@ function isOneCapabilityRow(): boolean {
 
 describe('a fixer runs the absolute check line of a sibling worktree (#334, #364)', () => {
   /**
-   * A pointer hands over a sibling worktree's manifest by its absolute path,
-   * and the fixer runs the line from the session's checkout. git's nested
-   * list never names a sibling, and only a main thread's edits are recorded,
-   * so the line nominates the worktree it names (#364): a linked worktree of
-   * this repository, whose open loop of this session must still match.
-   */
+  A pointer hands over a sibling worktree's manifest by its absolute path,
+  and the fixer runs the line from the session's checkout. git's nested
+  list never names a sibling, and only a main thread's edits are recorded,
+  so the line nominates the worktree it names (#364): a linked worktree of
+  this repository, whose open loop of this session must still match.
+  */
   let sibling: string;
 
   beforeEach(() => {
@@ -14246,13 +14250,13 @@ describe('a fixer runs the absolute check line of a sibling worktree (#334, #364
 
 describe('a lane’s fixer checks and reports from a sibling worktree (#364)', () => {
   /**
-   * The issue, end to end. A lane is a subagent, so its calls and its fixer's
-   * carry the session's cwd, the main checkout, while it commits into a
-   * sibling worktree. The commit pointer names the sibling's manifest
-   * absolutely (#349); the fixer's line must be allowed from the main
-   * checkout, and mark the lease reported, or the lane's next commit is
-   * refused with "still working" for the idle window.
-   */
+  The issue, end to end. A lane is a subagent, so its calls and its fixer's
+  carry the session's cwd, the main checkout, while it commits into a
+  sibling worktree. The commit pointer names the sibling's manifest
+  absolutely (#349); the fixer's line must be allowed from the main
+  checkout, and mark the lease reported, or the lane's next commit is
+  refused with "still working" for the idle window.
+  */
   let sibling: string;
 
   const LANE = { agent_id: 'lane', agent_type: 'general-purpose' };
@@ -14292,11 +14296,11 @@ describe('a lane’s fixer checks and reports from a sibling worktree (#364)', (
   }
 
   /**
-   * The reason the lane's commit into the sibling is denied with. The main
-   * checkout's hook hands a write in another checkout to that checkout's
-   * install (#123), so this is the run it delegates to: the sibling's
-   * install, the payload cwd rewritten to the sibling, and the marker set.
-   */
+  The reason the lane's commit into the sibling is denied with. The main
+  checkout's hook hands a write in another checkout to that checkout's
+  install (#123), so this is the run it delegates to: the sibling's
+  install, the payload cwd rewritten to the sibling, and the marker set.
+  */
   async function laneCommitReason(ruleId: string): Promise<string> {
     out.length = 0;
     await runCommand(
@@ -14427,9 +14431,15 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
   async function hookSaid(
     command: string,
     hook: readonly string[],
-    exec: Exec = worktreeExec(),
-    toolName = 'Bash',
-    identity: Readonly<Record<string, string>> = REFACTORER,
+    {
+      exec = worktreeExec(),
+      toolName = 'Bash',
+      identity = REFACTORER,
+    }: {
+      exec?: Exec;
+      toolName?: string;
+      identity?: Readonly<Record<string, string>>;
+    } = {},
   ): Promise<string> {
     out.length = 0;
     const [name, ...rest] = hook;
@@ -14489,11 +14499,9 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
 
   it('denies the line of a worktree git does not list', async () => {
     openLoop('sid-commit');
-    const output = await hookSaid(
-      nestedLine('sid-commit'),
-      SCOPE_CHECK,
-      worktreeExec(`worktree ${root}\nHEAD a\n`),
-    );
+    const output = await hookSaid(nestedLine('sid-commit'), SCOPE_CHECK, {
+      exec: worktreeExec(`worktree ${root}\nHEAD a\n`),
+    });
     expect(isLockDenial(output)).toBe(true);
   });
 
@@ -14505,11 +14513,9 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
       const line =
         'npx --no-install guardrails-core fixer-check ' +
         path.join(stateDirectory(elsewhere), 'sid-commit.last.json');
-      const output = await hookSaid(
-        line,
-        SCOPE_CHECK,
-        worktreeExec(`worktree ${root}\n\nworktree ${elsewhere}\n`),
-      );
+      const output = await hookSaid(line, SCOPE_CHECK, {
+        exec: worktreeExec(`worktree ${root}\n\nworktree ${elsewhere}\n`),
+      });
       expect(isLockDenial(output)).toBe(true);
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
@@ -14553,11 +14559,9 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     saveLeases(stateDirectory(other), [lease]);
     const listing = `worktree ${root}\n\nworktree ${nested}\n\nworktree ${other}\n`;
     expect(
-      await hookSaid(
-        nestedLine('sid-commit'),
-        SCOPE_CHECK,
-        worktreeExec(listing),
-      ),
+      await hookSaid(nestedLine('sid-commit'), SCOPE_CHECK, {
+        exec: worktreeExec(listing),
+      }),
     ).toBe('');
     expect(loadLeases(stateDirectory(nested))[0]?.isReported).toBe(true);
     expect(loadLeases(stateDirectory(other))).toEqual([lease]);
@@ -14585,12 +14589,9 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     ).toBe(true);
     expect(
       isLockDenial(
-        await hookSaid(
-          nestedLine('sid-commit'),
-          SCOPE_CHECK,
-          worktreeExec(),
-          'mcp__x__run',
-        ),
+        await hookSaid(nestedLine('sid-commit'), SCOPE_CHECK, {
+          toolName: 'mcp__x__run',
+        }),
       ),
     ).toBe(true);
     expect(calls).not.toContain('git worktree list --porcelain');
@@ -14816,9 +14817,7 @@ describe('a refactorer runs its check line from the parent checkout (#287, decis
     async (_label, hook) => {
       const line = passedLine(await delegatedReason()) ?? '';
 
-      expect(await hookSaid(line, hook, worktreeExec(), 'Bash', FIXER)).toBe(
-        '',
-      );
+      expect(await hookSaid(line, hook, { identity: FIXER })).toBe('');
     },
   );
 

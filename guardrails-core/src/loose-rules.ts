@@ -1,24 +1,24 @@
 /**
- * Loose-rule classification (§2.3). A "loose" rule is one where a check only
- * loosely pins the fix — a *green* result is easily far from a *good* one — so
- * it must route to the thorough fixer from attempt 1 rather than let the bottom
- * tier find the cheapest green path. This is a **safety** mechanism, so the
- * default classification of well-known tool rules ships in core (generic
- * knowledge, not house policy); a repo extends it via `looseRules` in
- * `guardrails.config.json`.
- *
- * The classification asks one question of a rule, and it is not "which
- * analyzer produced this": it is **can the obvious mechanical fix be wrong?**
- * The analyzer-category sets below (test integrity, architecture, mutation,
- * dead code, duplication) are the cases where the answer is usually yes, but
- * they are a proxy, not the question --
- * `BEHAVIOUR_CHANGING_FIX_RULE_NAMES` holds the members that the proxy misses.
- *
- * Surfaced by the dogfooding live proof: `vitest/expect-expect` /
- * `sonarjs/no-trivial-assertions` ran at the fast tier, which added a trivial
- * (constant-folded) assertion that tripped the next rule and churned until
- * escalation. These are textbook loose rules.
- */
+Loose-rule classification (§2.3). A "loose" rule is one where a check only
+loosely pins the fix — a *green* result is easily far from a *good* one — so
+it must route to the thorough fixer from attempt 1 rather than let the bottom
+tier find the cheapest green path. This is a **safety** mechanism, so the
+default classification of well-known tool rules ships in core (generic
+knowledge, not house policy); a repo extends it via `looseRules` in
+`guardrails.config.json`.
+
+The classification asks one question of a rule, and it is not "which
+analyzer produced this": it is **can the obvious mechanical fix be wrong?**
+The analyzer-category sets below (test integrity, architecture, mutation,
+dead code, duplication) are the cases where the answer is usually yes, but
+they are a proxy, not the question --
+`BEHAVIOUR_CHANGING_FIX_RULE_NAMES` holds the members that the proxy misses.
+
+Surfaced by the dogfooding live proof: `vitest/expect-expect` /
+`sonarjs/no-trivial-assertions` ran at the fast tier, which added a trivial
+(constant-folded) assertion that tripped the next rule and churned until
+escalation. These are textbook loose rules.
+*/
 
 import { DUPLICATION_RULE } from './violation.js';
 
@@ -38,39 +38,39 @@ const LOOSE_RULE_NAMES = new Set([
 ]);
 
 /**
- * Rule *names* whose obvious mechanical fix is a **behaviour change**.
- *
- * The classes above are named for what the analyzer CHECKS (test integrity,
- * architecture, mutation, dead code). This one is named for what the FIX does,
- * because that is the property routing actually turns on: a plain style rule
- * can still be a rule where the cheapest green edit silently changes what the
- * code accepts at runtime, and the analyzer's category says nothing about it.
- *
- * Measured member: `unicorn/no-null`. The bottom tier rewrote a nullable
- * column's guard `x == null` (null AND undefined) to `x === undefined` (one of
- * them), which satisfies the rule, passes lint, and leaves the guard
- * unreachable for exactly the value it existed to catch. The thorough tier,
- * handed the same rule on the same line, wrote `typeof x !== 'number'` --
- * green, and also correct.
- *
- * The other two share the shape: both fire on what the CHECKER believes the
- * type to be, and their mechanical fix (delete the condition; rewrite
- * `x === false` to `!x`) is only equivalent while that belief holds. At a
- * trust boundary -- parsed JSON, a database row, an env var -- the declared
- * type is an assertion rather than a fact, and the "unnecessary" check being
- * deleted is the one thing standing between a lie and a runtime error. (See
- * the `boundary-validation` guidance for why no lint rule can tell the two
- * apart.)
- *
- * Deliberately NOT here: `unicorn/no-await-expression-member`. Its obvious fix
- * -- bind the awaited value to a local, then read the member -- preserves
- * behaviour except when the member access sits in a conditionally-evaluated
- * subexpression (`a && (await b()).c`), where hoisting makes the await
- * unconditional; and its shipped autofix only rewrites the declarator form
- * into destructuring, which cannot change behaviour at all. Loose-classing
- * costs a more expensive model on EVERY occurrence, and this is a frequent
- * rule with a rare failure. Revisit it if one is ever measured.
- */
+Rule *names* whose obvious mechanical fix is a **behaviour change**.
+
+The classes above are named for what the analyzer CHECKS (test integrity,
+architecture, mutation, dead code). This one is named for what the FIX does,
+because that is the property routing actually turns on: a plain style rule
+can still be a rule where the cheapest green edit silently changes what the
+code accepts at runtime, and the analyzer's category says nothing about it.
+
+Measured member: `unicorn/no-null`. The bottom tier rewrote a nullable
+column's guard `x == null` (null AND undefined) to `x === undefined` (one of
+them), which satisfies the rule, passes lint, and leaves the guard
+unreachable for exactly the value it existed to catch. The thorough tier,
+handed the same rule on the same line, wrote `typeof x !== 'number'` --
+green, and also correct.
+
+The other two share the shape: both fire on what the CHECKER believes the
+type to be, and their mechanical fix (delete the condition; rewrite
+`x === false` to `!x`) is only equivalent while that belief holds. At a
+trust boundary -- parsed JSON, a database row, an env var -- the declared
+type is an assertion rather than a fact, and the "unnecessary" check being
+deleted is the one thing standing between a lie and a runtime error. (See
+the `boundary-validation` guidance for why no lint rule can tell the two
+apart.)
+
+Deliberately NOT here: `unicorn/no-await-expression-member`. Its obvious fix
+-- bind the awaited value to a local, then read the member -- preserves
+behaviour except when the member access sits in a conditionally-evaluated
+subexpression (`a && (await b()).c`), where hoisting makes the await
+unconditional; and its shipped autofix only rewrites the declarator form
+into destructuring, which cannot change behaviour at all. Loose-classing
+costs a more expensive model on EVERY occurrence, and this is a frequent
+rule with a rare failure. Revisit it if one is ever measured.
+*/
 const BEHAVIOUR_CHANGING_FIX_RULE_NAMES = new Set([
   'no-null',
   'no-unnecessary-condition',
@@ -85,6 +85,13 @@ const BEHAVIOUR_CHANGING_FIX_RULE_NAMES = new Set([
   // `xs.indexOf(v)` for `$.inArray(v, xs)`, throw on the null or undefined
   // jQuery answered with '' or -1.
   'prefer-native-jquery-alternative',
+  // unicorn 80 widened it to `x ?? d` / `x || d` reads. Its fix is a
+  // suggestion that makes the fallback a default, and a default applies to
+  // `undefined` alone: `??` also caught `null`, `||` every falsy value. The
+  // rule's docs say so. Typed linting skips what the types admit, which is
+  // the `no-unnecessary-condition` shape above: at a trust boundary the type
+  // is the claim. Not measured in a fixer run yet; classed by the question.
+  'prefer-default-parameters',
   // SwiftLint (GR-07). Each fires on code that says "this cannot fail", and
   // the cheapest green edit decides what happens when it does: `x!` to
   // `x ?? 0`, `try!` to `try?` (the error is swallowed), `as!` to `as?`
@@ -139,16 +146,16 @@ Cross-cutting patterns (e.g. Java tools embed the tool name in the id).
 const LOOSE_PATTERNS = [/archunit/i, /\bpitest\b/i, /\bdescartes\b/i];
 
 /**
- * The bare rule name: `no-console` from `eslint/no-console`, and `TS2322`
- * unchanged.
- *
- * Branchless on purpose. The guard this replaced (`slash === -1 ? ruleId :
- * ...`) had an unkillable mutant in it: `lastIndexOf` answers -1 when there is
- * no slash, and `slice(-1 + 1)` is `slice(0)`, which is the whole string -- so
- * removing the guard changes no output for any input. Deleting the branch is
- * the honest fix; a suppression would have been recording that we could not
- * tell the difference.
- */
+The bare rule name: `no-console` from `eslint/no-console`, and `TS2322`
+unchanged.
+
+Branchless on purpose. The guard this replaced (`slash === -1 ? ruleId :
+...`) had an unkillable mutant in it: `lastIndexOf` answers -1 when there is
+no slash, and `slice(-1 + 1)` is `slice(0)`, which is the whole string -- so
+removing the guard changes no output for any input. Deleting the branch is
+the honest fix; a suppression would have been recording that we could not
+tell the difference.
+*/
 function ruleName(ruleId: string): string {
   return ruleId.slice(ruleId.lastIndexOf('/') + 1);
 }
@@ -166,24 +173,24 @@ export function isBuiltinLoose(ruleId: string): boolean {
 }
 
 /**
- * Is this a structural finding: one whose fix removes a copy rather than
- * edits a line (#287)? Such a finding goes to the structural fixer, which may
- * delete the copy and add a shared module; the line-level fixers may do
- * neither.
- *
- * fallow's clone group only. Swift's `jscpd/code-duplication` is not one: the
- * evidence check that tells a removed copy from a reshaped one reads fallow's
- * clone record, so a jscpd clone stays with the thorough fixer. Not
- * repo-configurable yet.
- */
+Is this a structural finding: one whose fix removes a copy rather than
+edits a line (#287)? Such a finding goes to the structural fixer, which may
+delete the copy and add a shared module; the line-level fixers may do
+neither.
+
+fallow's clone group only. Swift's `jscpd/code-duplication` is not one: the
+evidence check that tells a removed copy from a reshaped one reads fallow's
+clone record, so a jscpd clone stays with the thorough fixer. Not
+repo-configurable yet.
+*/
 export function isStructural(ruleId: string): boolean {
   return ruleId === DUPLICATION_RULE;
 }
 
 /**
- * Build the gate's `isLoose` predicate: the built-in default OR-ed with the
- * repo's own exact rule-ids from `looseRules`.
- */
+Build the gate's `isLoose` predicate: the built-in default OR-ed with the
+repo's own exact rule-ids from `looseRules`.
+*/
 export function makeIsLoose(
   repoLooseRules: readonly string[],
 ): (violation: { ruleId: string }) => boolean {

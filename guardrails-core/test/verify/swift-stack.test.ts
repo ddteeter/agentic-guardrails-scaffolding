@@ -1,9 +1,9 @@
 /**
- * `runVerify` over a Swift stack (GR-07): the real Swift pack and its real
- * runners, with the tools' answers taken from the recordings and the disk
- * and environment supplied through the pack's seams, so nothing here needs
- * a toolchain.
- */
+`runVerify` over a Swift stack (GR-07): the real Swift pack and its real
+runners, with the tools' answers taken from the recordings and the disk
+and environment supplied through the pack's seams, so nothing here needs
+a toolchain.
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -134,7 +134,7 @@ async function verify(
     profile: run.profile ?? 'stop',
     readSource: noSource,
     declaredProviders: new Set<string>(),
-    packs: [swiftPack(swiftAnalyzers(SEAMS), SEAMS)],
+    packs: [swiftPack(swiftAnalyzers({ seams: SEAMS }), SEAMS)],
     stacks: run.stacks,
     ...(run.analyzers !== undefined && { analyzers: run.analyzers }),
   });

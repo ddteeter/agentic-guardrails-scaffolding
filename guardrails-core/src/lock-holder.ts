@@ -1,15 +1,15 @@
 /**
- * Who holds the mutation lock, how far along it is, and how many wait behind
- * it (spec: docs/superpowers/specs/2026-11-01-mutation-lock-design.md).
- *
- * The holder file only LABELS the lock. The advisory lock in
- * `mutation-lock.ts` stays the one authority on who may run: a file that is
- * missing, unreadable, or left behind by a dead pid reads as "no holder
- * known", and the caller words that as "another checkout".
- *
- * Everything here is pure. The file read, the liveness check and the `ps`
- * call are the caller's, so the decisions can be proved without any of them.
- */
+Who holds the mutation lock, how far along it is, and how many wait behind
+it (spec: docs/superpowers/specs/2026-11-01-mutation-lock-design.md).
+
+The holder file only LABELS the lock. The advisory lock in
+`mutation-lock.ts` stays the one authority on who may run: a file that is
+missing, unreadable, or left behind by a dead pid reads as "no holder
+known", and the caller words that as "another checkout".
+
+Everything here is pure. The file read, the liveness check and the `ps`
+call are the caller's, so the decisions can be proved without any of them.
+*/
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,18 +32,18 @@ before stryker has reported anything.
 type HolderPhase = 'starting' | 'dry-run' | 'mutating';
 
 /**
- * The mutant counts, as the plugin has seen them so far. `tested` and `total`
- * both include `reused`: the mutants whose result came from the incremental
- * cache rather than a run.
- */
+The mutant counts, as the plugin has seen them so far. `tested` and `total`
+both include `reused`: the mutants whose result came from the incremental
+cache rather than a run.
+*/
 type HolderCounts = Record<'tested' | 'total' | 'reused' | 'survived', number>;
 
 /**
- * The contents of `<lock>.holder.json`, written by the stryker progress
- * plugin running inside the holder. Times are epoch milliseconds; `repo` is
- * shown by its basename; `pid` is the stryker process, whose parent is the
- * locker holding the lock; `mutatingSince` is when the plan was ready.
- */
+The contents of `<lock>.holder.json`, written by the stryker progress
+plugin running inside the holder. Times are epoch milliseconds; `repo` is
+shown by its basename; `pid` is the stryker process, whose parent is the
+locker holding the lock; `mutatingSince` is when the plan was ready.
+*/
 export type Holder = HolderCounts & {
   repo: string;
   rung: Rung;
@@ -54,11 +54,11 @@ export type Holder = HolderCounts & {
 };
 
 /**
- * The holder file as a `guardrails lock -- <cmd>` run writes it (#201): from
- * the process that holds the lock, which then becomes the command, so `pid`
- * is the command's. `command` is its program's basename only. The file also
- * carries the run's token, which only the run that wrote it reads.
- */
+The holder file as a `guardrails lock -- <cmd>` run writes it (#201): from
+the process that holds the lock, which then becomes the command, so `pid`
+is the command's. `command` is its program's basename only. The file also
+carries the run's token, which only the run that wrote it reads.
+*/
 export interface LockCommandHolder {
   kind: 'lock';
   repo: string;
@@ -80,10 +80,10 @@ The reporter name the progress plugin registers, and `--reporters` asks for.
 export const PROGRESS_REPORTER = 'guardrails-progress';
 
 /**
- * What the progress plugin reads to know it runs for the lock's holder: the
- * holder file beside `lockPath`, the rung, and the repo. Set only on the run
- * that holds the lock, so a plugin that finds them is the holder.
- */
+What the progress plugin reads to know it runs for the lock's holder: the
+holder file beside `lockPath`, the rung, and the repo. Set only on the run
+that holds the lock, so a plugin that finds them is the holder.
+*/
 export function holderEnvironment(
   lockPath: string,
   rung: Rung,
@@ -98,19 +98,19 @@ export function holderEnvironment(
 }
 
 /**
- * Where the progress plugin leaves its run summary (#176): in the repo's
- * `reports/`, beside stryker's own report, for the gate to read after the
- * run.
- */
+Where the progress plugin leaves its run summary (#176): in the repo's
+`reports/`, beside stryker's own report, for the gate to read after the
+run.
+*/
 export function runSummaryPath(repoRoot: string): string {
   return path.join(repoRoot, 'reports', 'guardrails-run.json');
 }
 
 /**
- * When a locked stryker run reached each point, epoch milliseconds, and its
- * plan's counts. `startedAt` is when stryker started, which is when the lock
- * was taken; `planReadyAt` ends the dry run; `reportReadyAt` ends mutation.
- */
+When a locked stryker run reached each point, epoch milliseconds, and its
+plan's counts. `startedAt` is when stryker started, which is when the lock
+was taken; `planReadyAt` ends the dry run; `reportReadyAt` ends mutation.
+*/
 export interface RunSummary {
   startedAt: number;
   planReadyAt?: number | undefined;
@@ -136,9 +136,9 @@ export interface RunSummary {
 }
 
 /**
- * One file's wall-clock timeouts, and the first and last line they start on:
- * many in a narrow span are likely one cause.
- */
+One file's wall-clock timeouts, and the first and last line they start on:
+many in a narrow span are likely one cause.
+*/
 export interface TimeoutFile {
   /**
   Relative to the repo.
@@ -150,18 +150,18 @@ export interface TimeoutFile {
 }
 
 /**
- * What a run's timeouts cost (#236), counting only the mutants stryker ran.
- *
- * A **wall-clock** Timeout is one stryker's timer stopped; stryker restarts
- * the test runner process after each. A **hit-limit** one ran its own code
- * past the limit the dry run set, and is returned as an ordinary result.
- *
- * `budgetMs` adds up the timeout stryker gave each wall-clock Timeout: its
- * `timeoutFactor × netTime + timeoutMS + the dry run's overhead`. A mutant's
- * **gap** is the time from the result before it (or the plan) to its own: at
- * concurrency 1 that is what it cost, restart included; above it, results
- * interleave and a gap says little about one mutant.
- */
+What a run's timeouts cost (#236), counting only the mutants stryker ran.
+
+A **wall-clock** Timeout is one stryker's timer stopped; stryker restarts
+the test runner process after each. A **hit-limit** one ran its own code
+past the limit the dry run set, and is returned as an ordinary result.
+
+`budgetMs` adds up the timeout stryker gave each wall-clock Timeout: its
+`timeoutFactor × netTime + timeoutMS + the dry run's overhead`. A mutant's
+**gap** is the time from the result before it (or the plan) to its own: at
+concurrency 1 that is what it cost, restart included; above it, results
+interleave and a gap says little about one mutant.
+*/
 export interface TimeoutCosts {
   wallClock: number;
   hitLimit: number;
@@ -178,9 +178,9 @@ export interface TimeoutCosts {
 }
 
 /**
- * What stryker resolved for this run -- defaults, config and command line
- * alike -- and what its dry run measured.
- */
+What stryker resolved for this run -- defaults, config and command line
+alike -- and what its dry run measured.
+*/
 export interface TimeoutSettings {
   timeoutMS?: number;
   timeoutFactor?: number;
@@ -211,9 +211,9 @@ function timeoutFileOf(value: unknown): TimeoutFile[] {
 }
 
 /**
- * Timeout costs with every count there, or `undefined`. Bad file entries go.
- * The run log reads its copy of them with this too.
- */
+Timeout costs with every count there, or `undefined`. Bad file entries go.
+The run log reads its copy of them with this too.
+*/
 export function timeoutCostsOf(value: unknown): TimeoutCosts | undefined {
   if (!isRecord(value)) {
     return undefined;
@@ -242,9 +242,9 @@ export function timeoutCostsOf(value: unknown): TimeoutCosts | undefined {
 }
 
 /**
- * The settings in `value` that are numbers, or `undefined` for none: the
- * same reader takes stryker's options in the plugin and the summary here.
- */
+The settings in `value` that are numbers, or `undefined` for none: the
+same reader takes stryker's options in the plugin and the summary here.
+*/
 export function timeoutSettingsOf(value: unknown): TimeoutSettings | undefined {
   if (!isRecord(value)) {
     return undefined;
@@ -285,11 +285,11 @@ export function parseRunSummary(text: string): RunSummary | undefined {
 }
 
 /**
- * The built progress plugin beside the module at `moduleUrl`, or `undefined`
- * when there is none. Stryker loads it by path, so it must be a file; from
- * `dist/` it is a sibling of the bundle running this, and from `src/` (tests,
- * a checkout before its build) there is none and the run simply goes without.
- */
+The built progress plugin beside the module at `moduleUrl`, or `undefined`
+when there is none. Stryker loads it by path, so it must be a file; from
+`dist/` it is a sibling of the bundle running this, and from `src/` (tests,
+a checkout before its build) there is none and the run simply goes without.
+*/
 export function progressPluginBeside(
   moduleUrl: string,
   isFile: (filePath: string) => boolean = existsSync,
@@ -301,22 +301,19 @@ export function progressPluginBeside(
 }
 
 /**
- * The holder named in `filePath`, or `undefined` when no holder is known: the
- * file is missing or garbage, or its pid is no longer alive (a stale file
- * left behind by a holder that was killed). Production passes
- * `readJsonFile`; missing and malformed files both arrive as `parsed:
- * undefined`.
- */
+The holder named in `filePath`, or `undefined` when no holder is known: the
+file is missing or garbage, or its pid is no longer alive (a stale file
+left behind by a holder that was killed). Production passes
+`readJsonFile`; missing and malformed files both arrive as `parsed:
+undefined`.
+*/
 export function readHolder(
   filePath: string,
   readJson: (filePath: string) => JsonFileResult,
   isAlive: (pid: number) => boolean,
 ): Holder | LockCommandHolder | undefined {
   const holder = toAnyHolder(readJson(filePath).parsed);
-  if (holder === undefined || !isAlive(holder.pid)) {
-    return undefined;
-  }
-  return holder;
+  return holder === undefined || !isAlive(holder.pid) ? undefined : holder;
 }
 
 const PHASES: ReadonlySet<unknown> = new Set<HolderPhase>([
@@ -335,9 +332,9 @@ function isCount(value: unknown): value is number {
 }
 
 /**
- * A holder of either kind: `kind: 'lock'` for a `guardrails lock` run, and no
- * `kind` for the stryker progress plugin's, which predates the field.
- */
+A holder of either kind: `kind: 'lock'` for a `guardrails lock` run, and no
+`kind` for the stryker progress plugin's, which predates the field.
+*/
 function toAnyHolder(value: unknown): Holder | LockCommandHolder | undefined {
   if (!isRecord(value)) {
     return undefined;
@@ -352,25 +349,19 @@ function toLockCommandHolder(
   value: Record<string, unknown>,
 ): LockCommandHolder | undefined {
   const { repo, pid, startedAt, command } = value;
-  if (
-    typeof repo !== 'string' ||
-    typeof command !== 'string' ||
-    !isCount(pid) ||
-    !isCount(startedAt)
-  ) {
-    return undefined;
-  }
-  return { kind: 'lock', repo, pid, startedAt, command };
+  return typeof repo === 'string' &&
+    typeof command === 'string' &&
+    isCount(pid) &&
+    isCount(startedAt)
+    ? { kind: 'lock', repo, pid, startedAt, command }
+    : undefined;
 }
 
 /**
- * Field by field, so the result is a `Holder` because every field was
- * checked -- not because a cast said so -- and unknown fields are dropped.
- */
-function toHolder(value: unknown): Holder | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
+Field by field, so the result is a `Holder` because every field was
+checked -- not because a cast said so -- and unknown fields are dropped.
+*/
+function toHolder(value: Record<string, unknown>): Holder | undefined {
   const { repo, rung, pid, startedAt, phase, tested, total, reused, survived } =
     value;
   const { mutatingSince } = value;
@@ -403,10 +394,10 @@ function toHolder(value: unknown): Holder | undefined {
 }
 
 /**
- * One line naming the holder and its progress, e.g.
- * `dialed-163 (push) is mutating, 62% (160/258), ~4m left`. The time-left
- * clause appears only once there is a rate to estimate from.
- */
+One line naming the holder and its progress, e.g.
+`dialed-163 (push) is mutating, 62% (160/258), ~4m left`. The time-left
+clause appears only once there is a rate to estimate from.
+*/
 export function describeHolder(
   holder: Holder | LockCommandHolder,
   now: number,
@@ -437,10 +428,10 @@ const MS_PER_MINUTE = 60_000;
 const MINUTES_PER_HOUR = 60;
 
 /**
- * The rate since `mutatingSince`, applied to the mutants remaining. Reused
- * mutants arrive all at once when the plan is ready, so they are left out of
- * the rate -- counting them would make an incremental run look fast.
- */
+The rate since `mutatingSince`, applied to the mutants remaining. Reused
+mutants arrive all at once when the plan is ready, so they are left out of
+the rate -- counting them would make an incremental run look fast.
+*/
 function timeLeft(holder: Holder, now: number): string | undefined {
   const { mutatingSince } = holder;
   const run = holder.tested - holder.reused;
@@ -451,10 +442,7 @@ function timeLeft(holder: Holder, now: number): string | undefined {
   const minutes = Math.round(
     ((holder.total - holder.tested) * perMutant) / MS_PER_MINUTE,
   );
-  if (minutes < 1) {
-    return '<1m left';
-  }
-  return `~${hoursAndMinutes(minutes)} left`;
+  return minutes < 1 ? '<1m left' : `~${hoursAndMinutes(minutes)} left`;
 }
 
 /**
@@ -487,25 +475,24 @@ function parsePs(psOutput: string): PsLine[] {
     const [pidText = '', ppidText = '', ...words] = line.trim().split(/\s+/);
     const pid = Number(pidText);
     const ppid = Number(ppidText);
-    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) {
-      return [];
-    }
-    return [{ pid, ppid, command: words.join(' ') }];
+    return Number.isSafeInteger(pid) && Number.isSafeInteger(ppid)
+      ? { pid, ppid, command: words.join(' ') }
+      : [];
   });
 }
 
 const LOCKERS: ReadonlySet<string> = new Set(['lockf', 'flock']);
 
 /**
- * Is this `ps` line a locker on `lockPath` that is, or could be, holding a
- * stryker run? The lock path must be a whole argv word, so a lock whose path
- * merely starts with this one is not counted, and a zero-wait probe (`… true`)
- * is not a queued run.
- */
+Is this `ps` line a locker on `lockPath` that is, or could be, holding a
+stryker run? The lock path must be a whole argv word, so a lock whose path
+merely starts with this one is not counted, and a zero-wait probe (`… true`)
+is not a queued run.
+*/
 function isLockerOn(command: string, lockPath: string): boolean {
-  const [program] = command.split(' ', 1);
+  const [program = ''] = command.split(' ', 1);
   return (
-    LOCKERS.has(path.basename(program ?? '')) &&
+    LOCKERS.has(path.basename(program)) &&
     command.includes(` ${lockPath} `) &&
     !command.endsWith(' true')
   );
@@ -533,12 +520,12 @@ export interface LockQueue {
 }
 
 /**
- * The queue for `lockPath`, from `ps -Ao pid=,ppid=,command=`, as `selfPid`
- * sees it. Every party is a `lockf`/`flock` process with the lock path in its
- * argv. The one HOLDING it is the one with a child -- a waiting locker has not
- * started its command yet -- which needs no holder file, so it reads a lock
- * held by any gate, old or new. A locker whose parent is `selfPid` is ours.
- */
+The queue for `lockPath`, from `ps -Ao pid=,ppid=,command=`, as `selfPid`
+sees it. Every party is a `lockf`/`flock` process with the lock path in its
+argv. The one HOLDING it is the one with a child -- a waiting locker has not
+started its command yet -- which needs no holder file, so it reads a lock
+held by any gate, old or new. A locker whose parent is `selfPid` is ours.
+*/
 export function lockQueue(
   psOutput: string,
   lockPath: string,

@@ -1,34 +1,34 @@
 /**
- * Drift guard for the mutation RUNNER, not for its output text.
- *
- * `stryker-banner.test.ts` proves we still read stryker's instrumenter banner
- * correctly. This one proves something the banner cannot: that the configured
- * test runner still KILLS a mutant a test genuinely catches.
- *
- * The failure this exists for is silent and inverted. On vitest 5,
- * `@stryker-mutator/vitest-runner`'s per-test filter matches nothing
- * (stryker-js#6210 — vitest changed `testNamePattern` to join the name chain
- * with `' > '`), so every mutant run executes zero tests and every covered
- * mutant comes back `Survived`. The mutation gate then MANUFACTURES violations
- * instead of missing them, and no other test in this repo notices, because
- * every one of them feeds the adapter a hand-written report.
- *
- * So this runs REAL stryker through the vitest runner — the one
- * `adopting-guardrails` tells consumers to use — over code whose single test
- * kills every mutant, and asserts we read kills back. It is the only test here
- * that would have failed on a `vitest@5` bump, and it is deliberately slow.
- *
- * The fixture is written to a temp directory at run time rather than checked in
- * next to this file, for the same reason the banner guard does it: a fixture
- * inside the repository gets copied into stryker's sandbox when the repo runs
- * its OWN mutation pass, and the nested run cannot resolve a test runner plugin
- * from there. `node_modules` is symlinked in so vitest and the runner plugin
- * resolve normally.
- *
- * Both halves of the assertion matter. `unrunSurvivedMutants` catches the
- * broken-runner shape; `parseStrykerJson` returning `[]` catches a runner that
- * reported nothing at all, which would satisfy the first check vacuously.
- */
+Drift guard for the mutation RUNNER, not for its output text.
+
+`stryker-banner.test.ts` proves we still read stryker's instrumenter banner
+correctly. This one proves something the banner cannot: that the configured
+test runner still KILLS a mutant a test genuinely catches.
+
+The failure this exists for is silent and inverted. On vitest 5,
+`@stryker-mutator/vitest-runner`'s per-test filter matches nothing
+(stryker-js#6210 — vitest changed `testNamePattern` to join the name chain
+with `' > '`), so every mutant run executes zero tests and every covered
+mutant comes back `Survived`. The mutation gate then MANUFACTURES violations
+instead of missing them, and no other test in this repo notices, because
+every one of them feeds the adapter a hand-written report.
+
+So this runs REAL stryker through the vitest runner — the one
+`adopting-guardrails` tells consumers to use — over code whose single test
+kills every mutant, and asserts we read kills back. It is the only test here
+that would have failed on a `vitest@5` bump, and it is deliberately slow.
+
+The fixture is written to a temp directory at run time rather than checked in
+next to this file, for the same reason the banner guard does it: a fixture
+inside the repository gets copied into stryker's sandbox when the repo runs
+its OWN mutation pass, and the nested run cannot resolve a test runner plugin
+from there. `node_modules` is symlinked in so vitest and the runner plugin
+resolve normally.
+
+Both halves of the assertion matter. `unrunSurvivedMutants` catches the
+broken-runner shape; `parseStrykerJson` returning `[]` catches a runner that
+reported nothing at all, which would satisfy the first check vacuously.
+*/
 
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
@@ -65,7 +65,7 @@ const builtPlugin = path.resolve(
 );
 
 /** How stryker names the mutated file in its report — relative to the run's
- *  cwd, which is the fixture directory. */
+cwd, which is the fixture directory. */
 const MUTATED = ['src/tier.ts'];
 
 const TIER_SOURCE = `export function tier(spend: number): string {
@@ -80,8 +80,8 @@ const TIER_SOURCE = `export function tier(spend: number): string {
 `;
 
 /** Asserts both sides of every boundary, so every mutant stryker generates on
- *  `tier` is genuinely killable. A weaker test here would make the guard pass
- *  for the wrong reason. */
+`tier` is genuinely killable. A weaker test here would make the guard pass
+for the wrong reason. */
 const TIER_TEST = `import { describe, expect, it } from 'vitest';
 
 import { tier } from './src/tier.js';

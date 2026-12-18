@@ -1,8 +1,8 @@
 /**
- * `fixer-check` (#287): a fixer re-runs the checks behind its manifest and
- * reads what is still there and what is new, with nothing written and no
- * mutation testing. Every test runs on a fake `Exec`; no real tool is needed.
- */
+`fixer-check` (#287): a fixer re-runs the checks behind its manifest and
+reads what is still there and what is new, with nothing written and no
+mutation testing. Every test runs on a fake `Exec`; no real tool is needed.
+*/
 
 import {
   mkdirSync,
@@ -107,10 +107,10 @@ function gitAnswer(tools: Tools, args: readonly string[]): string {
 }
 
 /**
- * A project with no references: what `tsc --showConfig` answers after a
- * clean run. Without it a clean tsc reads as a failed one (decision 19 made
- * that visible).
- */
+A project with no references: what `tsc --showConfig` answers after a
+clean run. Without it a clean tsc reads as a failed one (decision 19 made
+that visible).
+*/
 const SHOWN_CONFIG = JSON.stringify({ compilerOptions: {} });
 
 /**
@@ -197,10 +197,10 @@ interface Run {
 }
 
 /**
- * The packs `runVerify` defaults to, without the TypeScript pack's test
- * runner: these tests are about the analyzers, and the covering tests (#338)
- * have their own describe, on a stub pack.
- */
+The packs `runVerify` defaults to, without the TypeScript pack's test
+runner: these tests are about the analyzers, and the covering tests (#338)
+have their own describe, on a stub pack.
+*/
 function packsWithoutTests(): StackPack<Analyzer>[] {
   return stackPacks().map((pack) => {
     const copy = { ...pack };
@@ -895,9 +895,9 @@ describe('the clone evidence check', () => {
 });
 
 /**
- * What the refactorer added under the add-only grant (#287), as the loop's
- * record beside the manifest holds it.
- */
+What the refactorer added under the add-only grant (#287), as the loop's
+record beside the manifest holds it.
+*/
 function recordAdditions(additions: {
   created?: string[];
   addedTo?: string[];
@@ -1133,9 +1133,9 @@ describe('an analyzer that did not report (#287, decision 19)', () => {
 
 interface TestingPackOptions {
   /**
-   * The tests that import each source file. Absent: there is no import graph
-   * to ask (no TypeScript), so no file's tests are worked out.
-   */
+  The tests that import each source file. Absent: there is no import graph
+  to ask (no TypeScript), so no file's tests are worked out.
+  */
   graph?: Readonly<Record<string, readonly string[]>>;
   /**
   Files whose tests are not worked out, though there is a graph.
@@ -1168,10 +1168,10 @@ interface TestingPack {
 }
 
 /**
- * A pack with one analyzer (eslint, which finds nothing) and a test runner
- * that records what it was asked to run. A file is a test when its name has
- * `.test.` in it.
- */
+A pack with one analyzer (eslint, which finds nothing) and a test runner
+that records what it was asked to run. A file is a test when its name has
+`.test.` in it.
+*/
 function testingPack(options: TestingPackOptions = {}): TestingPack {
   const runs: TestingPack['runs'] = [];
   const bound: StackContext[] = [];

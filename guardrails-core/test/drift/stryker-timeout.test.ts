@@ -1,29 +1,29 @@
 /**
- * Settles #180: does the push gate score a stryker `Timeout` as a survivor?
- *
- * It does not. A `Timeout` is a detected mutant — stryker's own score counts
- * it with the killed ones — and the adapter's failing statuses are `Survived`
- * and `NoCoverage` only. This test holds that against REAL stryker rather than
- * a hand-written report, because the belief that timeouts block came from
- * real gate runs, and a hand-written report cannot show what stryker writes
- * for a mutant that hangs.
- *
- * The fixture's loop has an `UpdateOperator` mutant (`index++` → `index--`)
- * that never ends, so stryker can only time it out. The branch changes the
- * file without touching the loop, and the gate judges it at the push rung
- * twice:
- *
- * - **cold**, with no cache and no seed, so stryker measures the timeout;
- * - **seeded**, from a report stryker wrote on `main` (the way CI's report
- *   reaches a lane through `mutationCache.seedFrom`), so the timeout verdict
- *   is reused, not re-measured.
- *
- * Both must report nothing, and both reports must hold the `Timeout`, so the
- * test cannot pass on a run whose loop mutant was never generated.
- *
- * Fixture written to a temp directory at run time, and skipped under this
- * repo's own mutation pass, for the reasons `stryker-runner.test.ts` gives.
- */
+Settles #180: does the push gate score a stryker `Timeout` as a survivor?
+
+It does not. A `Timeout` is a detected mutant — stryker's own score counts
+it with the killed ones — and the adapter's failing statuses are `Survived`
+and `NoCoverage` only. This test holds that against REAL stryker rather than
+a hand-written report, because the belief that timeouts block came from
+real gate runs, and a hand-written report cannot show what stryker writes
+for a mutant that hangs.
+
+The fixture's loop has an `UpdateOperator` mutant (`index++` → `index--`)
+that never ends, so stryker can only time it out. The branch changes the
+file without touching the loop, and the gate judges it at the push rung
+twice:
+
+- **cold**, with no cache and no seed, so stryker measures the timeout;
+- **seeded**, from a report stryker wrote on `main` (the way CI's report
+  reaches a lane through `mutationCache.seedFrom`), so the timeout verdict
+  is reused, not re-measured.
+
+Both must report nothing, and both reports must hold the `Timeout`, so the
+test cannot pass on a run whose loop mutant was never generated.
+
+Fixture written to a temp directory at run time, and skipped under this
+repo's own mutation pass, for the reasons `stryker-runner.test.ts` gives.
+*/
 
 import {
   cpSync,
@@ -83,9 +83,9 @@ const FIXTURE_MANIFEST = {
 };
 
 /**
- * A short `timeoutMS`, so the hanging mutant costs seconds, not the
- * default's tens of them.
- */
+A short `timeoutMS`, so the hanging mutant costs seconds, not the
+default's tens of them.
+*/
 const STRYKER_CONFIG = {
   testRunner: 'vitest',
   plugins: ['@stryker-mutator/vitest-runner'],
@@ -118,9 +118,9 @@ const ONLY_STRYKER = {
 } as const;
 
 /** Inherited GIT_* variables are stripped: under a git hook they point at the
- *  REAL repository, and this fixture's git calls would read or write it. The
- *  caller's own variables are kept: the seed command needs
- *  `GUARDRAILS_SEED_DIR`. */
+REAL repository, and this fixture's git calls would read or write it. The
+caller's own variables are kept: the seed command needs
+`GUARDRAILS_SEED_DIR`. */
 function cleanEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
@@ -191,8 +191,11 @@ function mutantsOf(reportJson: string, file: string): ReportedMutant[] {
   return report.files[file]?.mutants ?? [];
 }
 
-function statusesOf(reportJson: string, file: string): string[] {
-  return mutantsOf(reportJson, file).map((mutant) => mutant.status);
+/**
+The statuses of `src/count.ts`'s mutants in a report.
+*/
+function countStatusesOf(reportJson: string): string[] {
+  return mutantsOf(reportJson, 'src/count.ts').map((mutant) => mutant.status);
 }
 
 function readReport(directory: string): Promise<string> {
@@ -203,7 +206,7 @@ function readReport(directory: string): Promise<string> {
 }
 
 /** The push rung's analyzer, over the whole file so the untouched loop is
- *  judged (line ranges would scope it out). */
+judged (line ranges would scope it out). */
 function pushGate(
   directory: string,
   extra: Partial<Parameters<typeof runVerify>[0]> = {},
@@ -226,14 +229,14 @@ function pushGate(
 }
 
 /** Runs stryker on `main`, as CI does, and returns a directory holding its
- *  report and fingerprint sidecar: what a seed command copies. */
+report and fingerprint sidecar: what a seed command copies. */
 async function seedFromMain(directory: string): Promise<string> {
   await run(directory, path.join(binDirectory, 'stryker'), 'run');
   const seedDirectory = mkdtempSync(
     path.join(tmpdir(), 'guardrails-stryker-timeout-seed-'),
   );
   const mainReport = await readReport(directory);
-  expect(statusesOf(mainReport, 'src/count.ts')).toContain('Timeout');
+  expect(countStatusesOf(mainReport)).toContain('Timeout');
   writeFileSync(path.join(seedDirectory, 'mutation.json'), mainReport);
   const sidecar = await writeMutationFingerprint(directory, exec, []);
   expect(sidecar).toBeDefined();
@@ -318,20 +321,18 @@ describeUnlessMutating(here)(
       const seeded = await seededPushGate(directory, seedDirectory);
       expect(seeded.progress).toContain('seeded the mutation cache from 1');
       expect(seeded.violations).toEqual([]);
-      expect(statusesOf(await readReport(directory), 'src/count.ts')).toContain(
-        'Timeout',
-      );
+      expect(countStatusesOf(await readReport(directory))).toContain('Timeout');
     }, 600_000);
   },
 );
 
 /**
- * #177: a seed survives what cannot change a verdict, through the real gate.
- * The branch adds a `mutate` entry for another module, changes the reporters,
- * adds a formatter devDependency and writes a lockfile -- each of which threw
- * every seed away when the fingerprint hashed the whole config and lockfile.
- * A change to an option that judges mutants still does.
- */
+#177: a seed survives what cannot change a verdict, through the real gate.
+The branch adds a `mutate` entry for another module, changes the reporters,
+adds a formatter devDependency and writes a lockfile -- each of which threw
+every seed away when the fingerprint hashed the whole config and lockfile.
+A change to an option that judges mutants still does.
+*/
 describeUnlessMutating(here)('drift-guard: the seed fingerprint (#177)', () => {
   it('keeps the seed across changes that cannot change a verdict', async () => {
     const directory = await buildFixture();
@@ -363,9 +364,9 @@ describeUnlessMutating(here)('drift-guard: the seed fingerprint (#177)', () => {
 });
 
 /**
- * A module only `settle.ts` calls, kept out of `mutate`: its loop spins on
- * the clock and runs no mutant, so nothing but stryker's timer can stop it.
- */
+A module only `settle.ts` calls, kept out of `mutate`: its loop spins on
+the clock and runs no mutant, so nothing but stryker's timer can stop it.
+*/
 const SPIN_SOURCE = `export function spinFor(milliseconds: number): number {
   const until = Date.now() + milliseconds;
   while (Date.now() < until) {
@@ -376,10 +377,10 @@ const SPIN_SOURCE = `export function spinFor(milliseconds: number): number {
 `;
 
 /**
- * Its one hanging mutant is `Math.min` → `Math.max`: a 60-second spin that
- * evaluates no mutant while it spins, so stryker's hit counter never trips
- * and only the wall clock times it out -- the kind of Timeout #202 re-tests.
- */
+Its one hanging mutant is `Math.min` → `Math.max`: a 60-second spin that
+evaluates no mutant while it spins, so stryker's hit counter never trips
+and only the wall clock times it out -- the kind of Timeout #202 re-tests.
+*/
 const SETTLE_SOURCE = `import { spinFor } from './spin.js';
 
 export function settle(budget: number): number {
@@ -412,9 +413,9 @@ async function settleBranch(directory: string): Promise<void> {
 }
 
 /**
- * #202 against real stryker: a wall-clock Timeout that really hangs is
- * re-tested once, alone, times out again, and stays a kill.
- */
+#202 against real stryker: a wall-clock Timeout that really hangs is
+re-tested once, alone, times out again, and stays a kill.
+*/
 describeUnlessMutating(here)(
   'drift-guard: a wall-clock Timeout is re-tested (#202)',
   () => {
@@ -505,11 +506,11 @@ const builtPlugin = path.resolve(
 );
 
 /**
- * Three functions whose `Math.min` → `Math.max` mutant spins for a minute on
- * the clock, evaluating no mutant while it spins, so only stryker's wall
- * clock can stop it: three wall-clock Timeouts. Every other mutant here dies
- * fast. `spin.ts` is not mutated.
- */
+Three functions whose `Math.min` → `Math.max` mutant spins for a minute on
+the clock, evaluating no mutant while it spins, so only stryker's wall
+clock can stop it: three wall-clock Timeouts. Every other mutant here dies
+fast. `spin.ts` is not mutated.
+*/
 const HANG_SOURCE = `import { spinFor } from './spin.js';
 
 export function first(budget: number): number {
@@ -555,24 +556,24 @@ describe('hang', () => {
 `;
 
 /**
- * Where each of stryker's test-runner processes records itself, as it loads
- * the fixture's vitest config.
- *
- * A restart is counted as a runner process beyond the first, not as the line
- * stryker's timeout decorator logs ("Timeout expired, restarting the
- * process"): that line is debug-level only, and at debug level
- * `@stryker-mutator/vitest-runner` 10.1.1 crashes on vitest 5 before any test
- * runs, `JSON.stringify`-ing a vitest config that is circular there
- * (stryker-js#6272). A restart is a new process, and every runner process
- * loads the vitest config, so the count is the same fact.
- */
+Where each of stryker's test-runner processes records itself, as it loads
+the fixture's vitest config.
+
+A restart is counted as a runner process beyond the first, not as the line
+stryker's timeout decorator logs ("Timeout expired, restarting the
+process"): that line is debug-level only, and at debug level
+`@stryker-mutator/vitest-runner` 10.1.1 crashes on vitest 5 before any test
+runs, `JSON.stringify`-ing a vitest config that is circular there
+(stryker-js#6272). A restart is a new process, and every runner process
+loads the vitest config, so the count is the same fact.
+*/
 const RUNNER_STARTS = 'runner-starts.log';
 
 /**
- * The fixture's vitest config, with one line appended to `startsLog` per
- * process that loads it. The path is absolute because stryker runs the
- * config from a sandbox copy of the fixture.
- */
+The fixture's vitest config, with one line appended to `startsLog` per
+process that loads it. The path is absolute because stryker runs the
+config from a sandbox copy of the fixture.
+*/
 function countingVitestConfig(startsLog: string): string {
   return (
     `import { appendFileSync } from 'node:fs';\n` +
@@ -593,9 +594,9 @@ interface MeasuredRun {
 }
 
 /**
- * Real stryker over `directory` at concurrency 1, with the built plugin
- * loaded as a locked gate loads it, and its runner processes counted.
- */
+Real stryker over `directory` at concurrency 1, with the built plugin
+loaded as a locked gate loads it, and its runner processes counted.
+*/
 async function measuredRun(directory: string): Promise<MeasuredRun> {
   expect(
     existsSync(builtPlugin),
@@ -645,12 +646,12 @@ async function measuredRun(directory: string): Promise<MeasuredRun> {
 }
 
 /**
- * #236 against real stryker: what a wall-clock Timeout costs, against the
- * budget stryker gave it, and whether stryker restarts its test runner after
- * one. Pins the Stryker internals the run log's timeout figures rest on: the
- * budget formula, the restart, and that a hit-limit Timeout
- * restarts nothing.
- */
+#236 against real stryker: what a wall-clock Timeout costs, against the
+budget stryker gave it, and whether stryker restarts its test runner after
+one. Pins the Stryker internals the run log's timeout figures rest on: the
+budget formula, the restart, and that a hit-limit Timeout
+restarts nothing.
+*/
 describeUnlessMutating(here)(
   'drift-guard: what a stryker Timeout costs (#236)',
   () => {

@@ -47,12 +47,12 @@ interface RecordedCall {
 /**
 A fake git that also records exactly what it was called with, and where.
 */
-function recordingFakeExec(overrides: Record<string, ExecResult> = {}): {
+function recordingFakeExec(): {
   exec: Exec;
   calls: RecordedCall[];
 } {
   const calls: RecordedCall[] = [];
-  const behavior = fakeExec(overrides);
+  const behavior = fakeExec();
   const exec: Exec = (command, args, options) => {
     calls.push({ command, args, cwd: options?.cwd });
     return behavior(command, args, options);
@@ -142,14 +142,14 @@ describe('detect', () => {
   });
 
   /**
-   * `guardrails.config.json` is SEED-ONCE: once it exists, `--analyzers` can
-   * no longer change it, `--force` included. But the flag still drove the
-   * decisions derived from it, so a re-run with `--analyzers=stryker=required`
-   * seeded `.dependency-cruiser.cjs` -- for an analyzer the real config says
-   * is `off`. Combined with "orphan files are never removed", that leaves a
-   * config in the consumer's repo for a tool that never runs, permanently.
-   * Once the file exists, the file is the authority.
-   */
+  `guardrails.config.json` is SEED-ONCE: once it exists, `--analyzers` can
+  no longer change it, `--force` included. But the flag still drove the
+  decisions derived from it, so a re-run with `--analyzers=stryker=required`
+  seeded `.dependency-cruiser.cjs` -- for an analyzer the real config says
+  is `off`. Combined with "orphan files are never removed", that leaves a
+  config in the consumer's repo for a tool that never runs, permanently.
+  Once the file exists, the file is the authority.
+  */
   it('reads the analyzer policy out of an existing guardrails.config.json', async () => {
     const result = await facts({
       '/repo/guardrails.config.json': {

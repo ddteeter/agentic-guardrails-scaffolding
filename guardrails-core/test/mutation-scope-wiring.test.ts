@@ -1,11 +1,11 @@
 /**
- * `mutationScope` reaches stryker through both gates.
- *
- * The planner itself is tested in `verify/mutate-ranges.test.ts`; this pins
- * the wiring, which regresses silently — the key would parse, be forwarded
- * nowhere, and every gate would quietly run the default. The CLI's half is in
- * `cli-core.test.ts`.
- */
+`mutationScope` reaches stryker through both gates.
+
+The planner itself is tested in `verify/mutate-ranges.test.ts`; this pins
+the wiring, which regresses silently — the key would parse, be forwarded
+nowhere, and every gate would quietly run the default. The CLI's half is in
+`cli-core.test.ts`.
+*/
 import {
   mkdirSync,
   mkdtempSync,
@@ -91,9 +91,9 @@ describe.each<[string, MutationScopeSettings | undefined, string]>([
 });
 
 /**
- * `src/big.ts` with its changed line 150 inside a function (lines 140–160),
- * and this repo's typescript installed where the gate looks for a repo's own.
- */
+`src/big.ts` with its changed line 150 inside a function (lines 140–160),
+and this repo's typescript installed where the gate looks for a repo's own.
+*/
 function writeFunctionFixture(): void {
   const lines = 'const a = 1;\n'.repeat(300).split('\n');
   lines.splice(

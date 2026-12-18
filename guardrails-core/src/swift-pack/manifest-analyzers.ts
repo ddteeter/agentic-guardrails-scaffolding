@@ -1,9 +1,9 @@
 /**
- * The analyzers that judge a package by its manifest (GR-08):
- * `swift-settings`, `spm-lock` and `swift-imports`. Each is handed the
- * packages the run covers and a way to read a manifest, and returns what it
- * found; how a manifest is dumped, memoised and failed is the caller's.
- */
+The analyzers that judge a package by its manifest (GR-08):
+`swift-settings`, `spm-lock` and `swift-imports`. Each is handed the
+packages the run covers and a way to read a manifest, and returns what it
+found; how a manifest is dumped, memoised and failed is the caller's.
+*/
 
 import path from 'node:path';
 
@@ -51,9 +51,9 @@ export interface PackageRun {
 }
 
 /**
- * A local dependency that is not in the repository: its manifest, and so
- * its binary targets, plugins, flags and settings, are read by no rule.
- */
+A local dependency that is not in the repository: its manifest, and so
+its binary targets, plugins, flags and settings, are read by no rule.
+*/
 function outsideViolation(directory: string, dependency: string): Violation {
   return {
     ruleId: 'spm-lock/outside-repository',
@@ -79,14 +79,14 @@ interface Judgment {
 }
 
 /**
- * `judge`, over each covered package's manifest in turn, and then over
- * every local package those depend on (`.package(path:)`), their own
- * dependencies included, each once. A local dependency is built with the
- * package whether or not the change touched it and wherever in the
- * repository it lies, so its binary targets, plugins and settings are the
- * package's own. A manifest that could not be read contributes the
- * violations that say so.
- */
+`judge`, over each covered package's manifest in turn, and then over
+every local package those depend on (`.package(path:)`), their own
+dependencies included, each once. A local dependency is built with the
+package whether or not the change touched it and wherever in the
+repository it lies, so its binary targets, plugins and settings are the
+package's own. A manifest that could not be read contributes the
+violations that say so.
+*/
 async function overManifests(
   run: PackageRun,
   { judge, outside }: Judgment,
@@ -203,10 +203,10 @@ function rulesUnread(file: string, problems: readonly string[]): Violation {
 }
 
 /**
- * One target's imports, read from its sources, with the modules its
- * manifest lets it import: each dependency it declares, and the targets of
- * every product it declares.
- */
+One target's imports, read from its sources, with the modules its
+manifest lets it import: each dependency it declares, and the targets of
+every product it declares.
+*/
 function importsOfTarget(
   run: ImportsRun,
   directory: string,
@@ -232,9 +232,9 @@ function importsOfTarget(
 }
 
 /**
- * `swift-imports` over the covered packages. A stack with no rules file
- * holds its imports to nothing; one whose rules cannot be read fails.
- */
+`swift-imports` over the covered packages. A stack with no rules file
+holds its imports to nothing; one whose rules cannot be read fails.
+*/
 export async function swiftImportsOver(run: ImportsRun): Promise<Violation[]> {
   const text = run.readFile(path.join(run.repoRoot, run.rulesFile));
   if (text === undefined) {

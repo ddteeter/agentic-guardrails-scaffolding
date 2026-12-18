@@ -1,10 +1,10 @@
 /**
- * The boundary of the Swift mutation runner (GR-14), as this repository's
- * own dependency-cruiser config states it. The runner is built so that it
- * can be lifted out into its own project; these two rules are what keep that
- * true, so their patterns are held here against the paths they must and
- * must not match. (`npm run depcruise` is what applies them to the graph.)
- */
+The boundary of the Swift mutation runner (GR-14), as this repository's
+own dependency-cruiser config states it. The runner is built so that it
+can be lifted out into its own project; these two rules are what keep that
+true, so their patterns are held here against the paths they must and
+must not match. (`npm run depcruise` is what applies them to the graph.)
+*/
 
 import { createRequire } from 'node:module';
 import path from 'node:path';

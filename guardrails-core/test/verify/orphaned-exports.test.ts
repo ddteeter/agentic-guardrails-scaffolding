@@ -1,7 +1,7 @@
 /**
- * `orphanedExportSpans` (#196): the declarations of the exports a change may
- * have stopped calling, so their now-uncovered mutants are in range.
- */
+`orphanedExportSpans` (#196): the declarations of the exports a change may
+have stopped calling, so their now-uncovered mutants are in range.
+*/
 
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';

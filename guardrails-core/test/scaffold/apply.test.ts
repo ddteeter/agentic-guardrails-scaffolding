@@ -22,10 +22,10 @@ import {
 
 const REPO_ROOT = '/repo';
 /** The version `applyScaffold` is told to stamp into the manifest -- most
- *  tests here don't care about its value, only that it flows through.
- *  Deliberately distinct from the '1.2.3' some tests seed as a PRE-EXISTING
- *  manifest version, so a test that asserts the manifest ends up holding
- *  VERSION actually proves the new value overwrote the old one. */
+tests here don't care about its value, only that it flows through.
+Deliberately distinct from the '1.2.3' some tests seed as a PRE-EXISTING
+manifest version, so a test that asserts the manifest ends up holding
+VERSION actually proves the new value overwrote the old one. */
 const VERSION = '9.9.9';
 
 function fullPath(repoRelativePath: string): string {
@@ -76,9 +76,9 @@ function planOf(...actions: PlannedAction[]): ScaffoldPlan {
 }
 
 /** Reads a harness's files map back into a repo-relative `current` record,
- * exactly what a real `detect()` would hand `planScaffold` -- used so a
- * "re-plan" step exercises the real `planScaffold`, not a hand-written
- * belief about what it would return. */
+exactly what a real `detect()` would hand `planScaffold` -- used so a
+"re-plan" step exercises the real `planScaffold`, not a hand-written
+belief about what it would return. */
 function currentFilesFrom(
   files: ReadonlyMap<string, string>,
 ): Record<string, string> {

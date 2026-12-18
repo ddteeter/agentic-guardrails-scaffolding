@@ -1,11 +1,11 @@
 /**
- * Persistence layer for session tally, recurrence counter, and the violations
- * manifest. All state lives under the repo's `.guardrails/state/` so
- * recurrence data is per-repo and (for teams) committable.
- *
- * Every read is defensive: missing or corrupt files degrade to an empty
- * default rather than throwing, so a mangled state file never bricks a turn.
- */
+Persistence layer for session tally, recurrence counter, and the violations
+manifest. All state lives under the repo's `.guardrails/state/` so
+recurrence data is per-repo and (for teams) committable.
+
+Every read is defensive: missing or corrupt files degrade to an empty
+default rather than throwing, so a mangled state file never bricks a turn.
+*/
 
 import {
   appendFileSync,
@@ -48,11 +48,11 @@ export function manifestFile(directory: string, sessionId: string): string {
 }
 
 /**
- * The checkout whose state directory holds the manifest at the ABSOLUTE path
- * `manifestPath`, or `undefined` when the path is relative or is not a
- * manifest in a state directory (#364). The inverse of
- * `manifestFile(stateDirectory(root), id)`, so it names exactly one checkout.
- */
+The checkout whose state directory holds the manifest at the ABSOLUTE path
+`manifestPath`, or `undefined` when the path is relative or is not a
+manifest in a state directory (#364). The inverse of
+`manifestFile(stateDirectory(root), id)`, so it names exactly one checkout.
+*/
 export function checkoutOfManifest(manifestPath: string): string | undefined {
   const directory = path.dirname(manifestPath);
   const checkout = path.dirname(path.dirname(directory));
@@ -64,22 +64,22 @@ export function checkoutOfManifest(manifestPath: string): string | undefined {
 }
 
 /**
- * The manifest's path as a pointer prints it: relative to the checkout whose
- * state directory holds it. The scope-check hook builds the one shell line a
- * fixer may run from this same function (#287), so the line a pointer hands
- * out and the line the hook allows cannot drift apart.
- */
+The manifest's path as a pointer prints it: relative to the checkout whose
+state directory holds it. The scope-check hook builds the one shell line a
+fixer may run from this same function (#287), so the line a pointer hands
+out and the line the hook allows cannot drift apart.
+*/
 export function manifestPointerPath(repoRoot: string, id: string): string {
   return path.relative(repoRoot, manifestFile(stateDirectory(repoRoot), id));
 }
 
 /**
- * The manifest's path as a pointer prints it, wherever that pointer is read
- * (#349). Relative to its checkout when read from that checkout; absolute when
- * read from another one -- a session root committing in a nested worktree --
- * where the relative form names the session root's own manifest of the same
- * id, which can be a stale one from an earlier loop.
- */
+The manifest's path as a pointer prints it, wherever that pointer is read
+(#349). Relative to its checkout when read from that checkout; absolute when
+read from another one -- a session root committing in a nested worktree --
+where the relative form names the session root's own manifest of the same
+id, which can be a stale one from an earlier loop.
+*/
 export function printedManifestPath(
   repoRoot: string,
   id: string,
@@ -93,21 +93,21 @@ export function printedManifestPath(
 const AGENT_IDENTITY_SUFFIX = '.identity.json';
 
 /**
- * The clone record a gate keeps beside a manifest (`<manifestId>.clones.json`,
- * see `clone-check.ts`). Not a session, so a sweep removes a stale one
- * without reporting it as a swept session.
- */
+The clone record a gate keeps beside a manifest (`<manifestId>.clones.json`,
+see `clone-check.ts`). Not a session, so a sweep removes a stale one
+without reporting it as a swept session.
+*/
 export const CLONE_RECORD_SUFFIX = '.clones.json';
 
 /**
- * Whether this session's host has been seen reporting agent identity on a tool
- * call -- see `isFixerCaller` in `cli-core.ts`, which is the only reader.
- *
- * Codex's main thread sends no agent fields, and neither did any Codex call
- * before it learned to report subagent identity. The payloads are otherwise
- * identical, so the only proof that a session's Codex is new enough to read a
- * missing `agent_id` as "main thread" is having seen one present.
- */
+Whether this session's host has been seen reporting agent identity on a tool
+call -- see `isFixerCaller` in `cli-core.ts`, which is the only reader.
+
+Codex's main thread sends no agent fields, and neither did any Codex call
+before it learned to report subagent identity. The payloads are otherwise
+identical, so the only proof that a session's Codex is new enough to read a
+missing `agent_id` as "main thread" is having seen one present.
+*/
 function agentIdentityFile(directory: string, sessionId: string): string {
   return path.join(directory, `${sessionId}${AGENT_IDENTITY_SUFFIX}`);
 }
@@ -127,10 +127,10 @@ export function isAgentIdentityReported(
 }
 
 /**
- * The structural loop a gate keeps beside a manifest
- * (`<manifestId>.structural.json`, see `structural-routing.ts`). Not a
- * session, so a sweep removes a stale one without reporting it.
- */
+The structural loop a gate keeps beside a manifest
+(`<manifestId>.structural.json`, see `structural-routing.ts`). Not a
+session, so a sweep removes a stale one without reporting it.
+*/
 const STRUCTURAL_LOOP_SUFFIX = '.structural.json';
 
 function structuralLoopFile(directory: string, id: string): string {
@@ -169,11 +169,11 @@ export function saveStructuralLoop(
 }
 
 /**
- * What the refactorer added outside its manifest in one loop, under the
- * add-only grant (#287): the files it created and the existing files it
- * inserted lines into, repo-relative with `/`. A closed record is kept for
- * the report after its loop ends, and grants nothing.
- */
+What the refactorer added outside its manifest in one loop, under the
+add-only grant (#287): the files it created and the existing files it
+inserted lines into, repo-relative with `/`. A closed record is kept for
+the report after its loop ends, and grants nothing.
+*/
 export interface LoopAdditions {
   created: string[];
   addedTo: string[];
@@ -181,9 +181,9 @@ export interface LoopAdditions {
 }
 
 /**
- * The record kept beside a manifest (`<manifestId>.added.json`). Not a
- * session, so a sweep removes a stale one without reporting it.
- */
+The record kept beside a manifest (`<manifestId>.added.json`). Not a
+session, so a sweep removes a stale one without reporting it.
+*/
 const LOOP_ADDITIONS_SUFFIX = '.added.json';
 
 function loopAdditionsFile(directory: string, id: string): string {
@@ -197,9 +197,9 @@ function isStringList(value: unknown): value is string[] {
 }
 
 /**
- * What reading a loop's record found: the record, none at all, or a file
- * that may exist and cannot be trusted.
- */
+What reading a loop's record found: the record, none at all, or a file
+that may exist and cannot be trusted.
+*/
 export type LoopAdditionsRead =
   | { kind: 'record'; record: LoopAdditions }
   | { kind: 'absent' }
@@ -210,14 +210,14 @@ function isNoEntry(error: unknown): boolean {
 }
 
 /**
- * The record kept beside manifest `id`.
- *
- * Unlike every other reader here, a malformed file is NOT read as empty: the
- * record counts what the grant has already spent, so an empty read would
- * refund it. Only a missing file (or state directory) is `absent`; a file
- * that cannot be read, parsed or validated, or a state path that is not a
- * directory, is `unreadable`, and the grant denies.
- */
+The record kept beside manifest `id`.
+
+Unlike every other reader here, a malformed file is NOT read as empty: the
+record counts what the grant has already spent, so an empty read would
+refund it. Only a missing file (or state directory) is `absent`; a file
+that cannot be read, parsed or validated, or a state path that is not a
+directory, is `unreadable`, and the grant denies.
+*/
 export function loadLoopAdditions(
   directory: string,
   id: string,
@@ -252,9 +252,9 @@ export function saveLoopAdditions(
 }
 
 /**
- * Every loop record in `directory`, by manifest id, for `guardrails report`;
- * none when the directory cannot be listed.
- */
+Every loop record in `directory`, by manifest id, for `guardrails report`;
+none when the directory cannot be listed.
+*/
 export function listLoopAdditions(
   directory: string,
 ): { id: string; read: LoopAdditionsRead }[] {
@@ -272,12 +272,12 @@ export function listLoopAdditions(
 }
 
 /**
- * The linked worktrees a Claude Code main thread edited this session (#334),
- * kept at the session root as `<sessionId>.worktrees.json`: a sorted array of
- * absolute worktree roots. The Stop gate checks each of them beside the
- * session root. Not a session, so a sweep removes a stale one without
- * reporting it.
- */
+The linked worktrees a Claude Code main thread edited this session (#334),
+kept at the session root as `<sessionId>.worktrees.json`: a sorted array of
+absolute worktree roots. The Stop gate checks each of them beside the
+session root. Not a session, so a sweep removes a stale one without
+reporting it.
+*/
 const EDITED_WORKTREES_SUFFIX = '.worktrees.json';
 
 function editedWorktreesFile(directory: string, sessionId: string): string {
@@ -319,10 +319,10 @@ export function saveEditedWorktrees(
 const CLEAN_TREE_FILE = 'clean-tree.json';
 
 /**
- * The fingerprint of the last tree a Stop gate verified clean (see
- * `tree-fingerprint.ts`). Repo-level rather than per-session: verify is a
- * function of the tree, not of who is asking.
- */
+The fingerprint of the last tree a Stop gate verified clean (see
+`tree-fingerprint.ts`). Repo-level rather than per-session: verify is a
+function of the tree, not of who is asking.
+*/
 function cleanTreeFile(directory: string): string {
   return path.join(directory, CLEAN_TREE_FILE);
 }
@@ -339,14 +339,14 @@ export function saveCleanTree(directory: string, fingerprint: string): void {
 }
 
 /**
- * The last tree the PUSH rung passed, and the base ref it was checked against.
- *
- * The push gate is the slowest thing an agent runs -- it carries the branch-wide
- * analyzers, mutation testing included -- and a push retried after a rejected
- * ref, a dropped connection or a lock timeout re-checked a tree that had
- * already passed. The base is stored beside the fingerprint, not only inside
- * it: the fingerprint carries the merge-base SHA, which two base refs can share.
- */
+The last tree the PUSH rung passed, and the base ref it was checked against.
+
+The push gate is the slowest thing an agent runs -- it carries the branch-wide
+analyzers, mutation testing included -- and a push retried after a rejected
+ref, a dropped connection or a lock timeout re-checked a tree that had
+already passed. The base is stored beside the fingerprint, not only inside
+it: the fingerprint carries the merge-base SHA, which two base refs can share.
+*/
 export interface PushPass {
   fingerprint: string;
   base: string;
@@ -372,12 +372,12 @@ export function savePushPass(directory: string, pass: PushPass): void {
 }
 
 /**
- * The last tree `ship.preflight` passed on (#243), so the pre-push hook and a
- * retried ship skip commands that already passed on it. Keyed by the working
- * tree and the package version, with no base unlike `PushPass` (#263), plus a
- * hash of the command list and the Node version that ran it: a changed list,
- * or a new Node, has not been checked.
- */
+The last tree `ship.preflight` passed on (#243), so the pre-push hook and a
+retried ship skip commands that already passed on it. Keyed by the working
+tree and the package version, with no base unlike `PushPass` (#263), plus a
+hash of the command list and the Node version that ran it: a changed list,
+or a new Node, has not been checked.
+*/
 export interface PreflightPass {
   fingerprint: string;
   commands: string;
@@ -416,10 +416,10 @@ export function savePreflightPass(
 const SHIP_STATUS_FILE = 'ship-status.json';
 
 /**
- * Where `guardrails ship` writes its outcome by default. Shared rather than
- * per-session: a ship is of the branch, and the agent that reads it is often
- * not the one that started it.
- */
+Where `guardrails ship` writes its outcome by default. Shared rather than
+per-session: a ship is of the branch, and the agent that reads it is often
+not the one that started it.
+*/
 export function shipStatusFile(directory: string): string {
   return path.join(directory, SHIP_STATUS_FILE);
 }
@@ -429,13 +429,13 @@ export function recurrenceFile(directory: string): string {
 }
 
 /** Is this path a directory that exists?
- *
- *  `throwIfNoEntry: false` rather than a try/catch: a missing path answers
- *  `undefined` instead of throwing, so the "not there" and "not a directory"
- *  cases fall out of one expression. A catch here would carry an unkillable
- *  mutant — emptying it reaches the implicit `undefined` return, which is
- *  falsy exactly like the `false` it would have returned — and this is a
- *  guard, so it should not need a suppression to prove it works. */
+
+`throwIfNoEntry: false` rather than a try/catch: a missing path answers
+`undefined` instead of throwing, so the "not there" and "not a directory"
+cases fall out of one expression. A catch here would carry an unkillable
+mutant — emptying it reaches the implicit `undefined` return, which is
+falsy exactly like the `false` it would have returned — and this is a
+guard, so it should not need a suppression to prove it works. */
 function isDirectory(candidate: string): boolean {
   return statSync(candidate, { throwIfNoEntry: false })?.isDirectory() === true;
 }
@@ -456,30 +456,30 @@ function isBaseReferenceEntry(value: unknown): value is BaseReferenceEntry {
 }
 
 /**
- * The per-branch base-ref memo (#104), for `repoRoot`.
- *
- * Entries are validated one at a time, for the same reason the lease store
- * does it: one tampered entry must not discard every remembered base and send
- * every branch back to the host on its next turn. A missing or corrupt file
- * reads as no memory at all, which costs one host call and nothing else.
- *
- * **The write is skipped when `repoRoot` is not a directory.** Not merely when
- * it does not exist: a `repoRoot` that resolves to a regular FILE passes an
- * existence check, and `writeJson`'s `mkdirSync(..., { recursive: true })`
- * then throws `ENOTDIR` on an ancestor segment. Nothing between here and
- * `resolveEffectiveBase`'s caller catches that, so the stop and pretooluse
- * rungs — whose whole contract is to answer a hook quietly — would abort with
- * a generic error on every turn. A memo must not be able to do that. Unlike the
- * violations manifest or the lease file — where the state IS the product and
- * creating its directory is the job — this is an optimisation, and "could not
- * write" is a complete answer. The guard is not hypothetical: `repoRoot`
- * comes from `git rev-parse --show-toplevel`, and a caller whose git does not
- * answer with a real path (a test fake, a wrapper, a corrupted checkout) would
- * otherwise have `mkdirSync(..., { recursive: true })` fabricate the whole
- * tree from whatever string it got. That happened here, in this repo's own
- * suite, and left directories named after an eslint JSON report in the working
- * tree.
- */
+The per-branch base-ref memo (#104), for `repoRoot`.
+
+Entries are validated one at a time, for the same reason the lease store
+does it: one tampered entry must not discard every remembered base and send
+every branch back to the host on its next turn. A missing or corrupt file
+reads as no memory at all, which costs one host call and nothing else.
+
+**The write is skipped when `repoRoot` is not a directory.** Not merely when
+it does not exist: a `repoRoot` that resolves to a regular FILE passes an
+existence check, and `writeJson`'s `mkdirSync(..., { recursive: true })`
+then throws `ENOTDIR` on an ancestor segment. Nothing between here and
+`resolveEffectiveBase`'s caller catches that, so the stop and pretooluse
+rungs — whose whole contract is to answer a hook quietly — would abort with
+a generic error on every turn. A memo must not be able to do that. Unlike the
+violations manifest or the lease file — where the state IS the product and
+creating its directory is the job — this is an optimisation, and "could not
+write" is a complete answer. The guard is not hypothetical: `repoRoot`
+comes from `git rev-parse --show-toplevel`, and a caller whose git does not
+answer with a real path (a test fake, a wrapper, a corrupted checkout) would
+otherwise have `mkdirSync(..., { recursive: true })` fabricate the whole
+tree from whatever string it got. That happened here, in this repo's own
+suite, and left directories named after an eslint JSON report in the working
+tree.
+*/
 export function baseReferenceCache(repoRoot: string): BaseReferenceCache {
   const directory = stateDirectory(repoRoot);
   return {
@@ -508,32 +508,32 @@ export function baseReferenceCache(repoRoot: string): BaseReferenceCache {
 }
 
 /**
- * The live file-level claims, shared by every rung and every session (#76).
- *
- * One file rather than one per manifest, because the question it answers is
- * cross-cutting: "is any fixer anywhere already holding these files?". A
- * per-manifest file would have to be enumerated and parsed on every gate
- * firing to answer it, and would leave one claim readable while another is
- * half-written.
- *
- * Best-effort under concurrency, deliberately. Two gates blocking in the same
- * millisecond can lose one claim to the other's read-modify-write; the cost of
- * that is one missed wait, which is the behaviour before this existed. Taking a
- * real lock here would mean a lock that can wedge the loop, which is strictly
- * worse than the race it would prevent.
- */
+The live file-level claims, shared by every rung and every session (#76).
+
+One file rather than one per manifest, because the question it answers is
+cross-cutting: "is any fixer anywhere already holding these files?". A
+per-manifest file would have to be enumerated and parsed on every gate
+firing to answer it, and would leave one claim readable while another is
+half-written.
+
+Best-effort under concurrency, deliberately. Two gates blocking in the same
+millisecond can lose one claim to the other's read-modify-write; the cost of
+that is one missed wait, which is the behaviour before this existed. Taking a
+real lock here would mean a lock that can wedge the loop, which is strictly
+worse than the race it would prevent.
+*/
 export function leasesFile(directory: string): string {
   return path.join(directory, 'leases.json');
 }
 
 /**
- * Every well-formed live claim.
- *
- * Entries are validated one by one rather than the file as a whole: this file
- * is written by several short-lived processes, and losing every live claim to
- * one half-written entry would silently turn the guard off at exactly the
- * moment several gates are firing.
- */
+Every well-formed live claim.
+
+Entries are validated one by one rather than the file as a whole: this file
+is written by several short-lived processes, and losing every live claim to
+one half-written entry would silently turn the guard off at exactly the
+moment several gates are firing.
+*/
 export function loadLeases(directory: string): FixerLease[] {
   const raw = readJson(leasesFile(directory));
   return Array.isArray(raw) ? raw.filter((entry) => isFixerLease(entry)) : [];
@@ -612,7 +612,7 @@ export function loadSession(
     attempts,
     // Backward-compatible with state written before terminal escalation was
     // tracked: an absent flag means no escalation is armed.
-    escalated: typeof escalated === 'boolean' ? escalated : false,
+    escalated: typeof escalated === 'boolean' && escalated,
     ruleCounts: numberRecord(ruleCounts),
     corrected: corrected.filter((entry) => typeof entry === 'string'),
     // Spread rather than an unconditional key so an absent digest stays ABSENT
@@ -697,18 +697,18 @@ export function readViolations(
 }
 
 /**
- * The durable decision log (#83).
- *
- * `.jsonl`, not `.json`, for two reasons that both matter here: appending one
- * line is atomic enough for a file several processes write to and nobody reads
- * concurrently, and the extension keeps it out of `sweepStale`, which collects
- * every `*.json` in this directory that is not the recurrence counter. The log
- * exists precisely to outlive the sessions it describes, so being swept would
- * defeat it.
- *
- * Gitignored with the rest of `state/*`: it is one repo's own measurements, not
- * a shared artifact, and it grows by roughly one short line per gate firing.
- */
+The durable decision log (#83).
+
+`.jsonl`, not `.json`, for two reasons that both matter here: appending one
+line is atomic enough for a file several processes write to and nobody reads
+concurrently, and the extension keeps it out of `sweepStale`, which collects
+every `*.json` in this directory that is not the recurrence counter. The log
+exists precisely to outlive the sessions it describes, so being swept would
+defeat it.
+
+Gitignored with the rest of `state/*`: it is one repo's own measurements, not
+a shared artifact, and it grows by roughly one short line per gate firing.
+*/
 export function decisionsFile(directory: string): string {
   return path.join(directory, 'decisions.jsonl');
 }
@@ -726,20 +726,20 @@ export function appendDecision(directory: string, entry: DecisionRecord): void {
 }
 
 /**
- * Every well-formed row of a `.jsonl` log, oldest first.
- *
- * Defensive line by line rather than for the file as a whole: one row is
- * written by a process that may be killed mid-write, and losing the entire
- * history to a single truncated line would make the log less trustworthy than
- * no log at all.
- *
- * There is deliberately no separate "skip blank lines" guard: `JSON.parse` on
- * an empty or whitespace-only line always throws, which the catch below
- * already handles by leaving `parsed` undefined -- the guard below rejects
- * that the same way it rejects any other malformed line, so a dedicated
- * early-continue would be a second path to the one answer, untestable by
- * construction (the pattern `verify/npm-peers-adapter.ts` also uses).
- */
+Every well-formed row of a `.jsonl` log, oldest first.
+
+Defensive line by line rather than for the file as a whole: one row is
+written by a process that may be killed mid-write, and losing the entire
+history to a single truncated line would make the log less trustworthy than
+no log at all.
+
+There is deliberately no separate "skip blank lines" guard: `JSON.parse` on
+an empty or whitespace-only line always throws, which the catch below
+already handles by leaving `parsed` undefined -- the guard below rejects
+that the same way it rejects any other malformed line, so a dedicated
+early-continue would be a second path to the one answer, untestable by
+construction (the pattern `verify/npm-peers-adapter.ts` also uses).
+*/
 function readJsonLines<Row>(
   file: string,
   isRow: (value: unknown) => value is Row,
@@ -771,11 +771,11 @@ export function readDecisions(directory: string): DecisionRecord[] {
 }
 
 /**
- * The scope-check hook's refusal log (#287): one row per denied fixer call.
- * `.jsonl` for the decision log's reasons -- appends are atomic enough, and
- * the extension keeps it out of `sweepStale`, since the log exists to outlive
- * the sessions it describes.
- */
+The scope-check hook's refusal log (#287): one row per denied fixer call.
+`.jsonl` for the decision log's reasons -- appends are atomic enough, and
+the extension keeps it out of `sweepStale`, since the log exists to outlive
+the sessions it describes.
+*/
 export function refusalsFile(directory: string): string {
   return path.join(directory, 'refusals.jsonl');
 }
@@ -789,15 +789,15 @@ export function readRefusals(directory: string): RefusalRecord[] {
 }
 
 /**
- * The `.json` files in the state directory that belong to NO session, and so
- * must survive a sweep that collects stale sessions.
- *
- * `recurrence.json` is the cross-session memory; `leases.json` is the live
- * cross-rung file claims, which expire on their own TTL (`LEASE_TTL_MS`) and
- * are rewritten on every gate firing. Sweeping either would also push its
- * filename into the swept-SESSION list this function returns, which the caller
- * reports as sessions it cleaned up.
- */
+The `.json` files in the state directory that belong to NO session, and so
+must survive a sweep that collects stale sessions.
+
+`recurrence.json` is the cross-session memory; `leases.json` is the live
+cross-rung file claims, which expire on their own TTL (`LEASE_TTL_MS`) and
+are rewritten on every gate firing. Sweeping either would also push its
+filename into the swept-SESSION list this function returns, which the caller
+reports as sessions it cleaned up.
+*/
 const SHARED_STATE_FILES: ReadonlySet<string> = new Set([
   'recurrence.json',
   'leases.json',
@@ -808,9 +808,9 @@ const SHARED_STATE_FILES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The per-manifest files a sweep removes without reporting them as swept
- * sessions: the manifest itself and what is kept beside it.
- */
+The per-manifest files a sweep removes without reporting them as swept
+sessions: the manifest itself and what is kept beside it.
+*/
 const NOT_A_SESSION: readonly string[] = [
   '.last.json',
   AGENT_IDENTITY_SUFFIX,
@@ -821,10 +821,10 @@ const NOT_A_SESSION: readonly string[] = [
 ];
 
 /**
- * Delete session tallies + manifests whose backing file is older than
- * `maxAgeMs` relative to `now`. Returns the deleted tally filenames.
- * Called at SessionStart to keep the state dir from accumulating stale runs.
- */
+Delete session tallies + manifests whose backing file is older than
+`maxAgeMs` relative to `now`. Returns the deleted tally filenames.
+Called at SessionStart to keep the state dir from accumulating stale runs.
+*/
 export function sweepStale(
   directory: string,
   maxAgeMs: number,
@@ -859,14 +859,16 @@ export function sweepStale(
     catch {
       continue;
     }
-    if (now - mtimeMs > maxAgeMs) {
-      // Another session can sweep the same entry after our stat. `force`
-      // makes that ordinary race an idempotent delete rather than an ENOENT
-      // that bricks SessionStart.
-      removeFile(file, { force: true });
-      if (NOT_A_SESSION.every((suffix) => !name.endsWith(suffix))) {
-        deleted.push(name);
-      }
+    if (now - mtimeMs <= maxAgeMs) {
+      continue;
+    }
+
+    // Another session can sweep the same entry after our stat. `force`
+    // makes that ordinary race an idempotent delete rather than an ENOENT
+    // that bricks SessionStart.
+    removeFile(file, { force: true });
+    if (NOT_A_SESSION.every((suffix) => !name.endsWith(suffix))) {
+      deleted.push(name);
     }
   }
   return deleted;

@@ -1,9 +1,9 @@
 /**
- * The `swift-mutate` analyzer's own logic (GR-15): which files it hands the
- * runner, the request it writes, and what it makes of each way the run can
- * end. The runner is a launch that answers; the table's wiring of the lock,
- * the manifest and the diff is in `swift-mutate-wiring.test.ts`.
- */
+The `swift-mutate` analyzer's own logic (GR-15): which files it hands the
+runner, the request it writes, and what it makes of each way the run can
+end. The runner is a launch that answers; the table's wiring of the lock,
+the manifest and the diff is in `swift-mutate-wiring.test.ts`.
+*/
 
 import process from 'node:process';
 

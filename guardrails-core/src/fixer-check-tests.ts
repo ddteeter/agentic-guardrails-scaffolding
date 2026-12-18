@@ -1,17 +1,17 @@
 /**
- * The tests `fixer-check` runs (#338): those covering the files the check
- * judges, so a fixer sees a test its edit broke in its own loop rather than
- * after a clean report.
- *
- * "The files the fixer changed" are the files the check already judges: the
- * manifest's, and the files the open loop created or added to. A test file
- * among them runs itself; any other file's covering tests are worked out
- * now, by the commit rung's own lookup (`pack.coveringTests`), so a test
- * file the loop created is found. The tests `fixerCheck.alwaysRun` names
- * run too, for what the import graph cannot see. Each stack's tests run
- * through its pack's runner; a stack whose pack has none runs nothing and is
- * not mentioned.
- */
+The tests `fixer-check` runs (#338): those covering the files the check
+judges, so a fixer sees a test its edit broke in its own loop rather than
+after a clean report.
+
+"The files the fixer changed" are the files the check already judges: the
+manifest's, and the files the open loop created or added to. A test file
+among them runs itself; any other file's covering tests are worked out
+now, by the commit rung's own lookup (`pack.coveringTests`), so a test
+file the loop created is found. The tests `fixerCheck.alwaysRun` names
+run too, for what the import graph cannot see. Each stack's tests run
+through its pack's runner; a stack whose pack has none runs nothing and is
+not mentioned.
+*/
 
 import path from 'node:path';
 
@@ -25,16 +25,16 @@ import type {
 import { implicitStacks, packOf, stackOf } from './packs/stacks.js';
 
 /**
- * How long the tests may run. They run alongside the analyzers, so the
- * check takes about as long as the slower of the two, which keeps it under
- * Claude Code's 120-second Bash default on an unloaded machine (#343).
- */
+How long the tests may run. They run alongside the analyzers, so the
+check takes about as long as the slower of the two, which keeps it under
+Claude Code's 120-second Bash default on an unloaded machine (#343).
+*/
 const TEST_RUN_BUDGET_MS = 75_000;
 
 /**
- * The most test files one check runs. Past it the run would outlast its
- * budget and say nothing, so none are run and the check says why.
- */
+The most test files one check runs. Past it the run would outlast its
+budget and say nothing, so none are run and the check says why.
+*/
 const MAX_TEST_FILES_RUN = 40;
 
 interface CoveringTestsInput {
@@ -118,10 +118,10 @@ function addTestsOf(entry: StackTests, file: string): void {
 }
 
 /**
- * The test files to run for `input.files` and for `always`, grouped by the
- * stack that owns each, for the stacks whose pack has a runner. Each stack's
- * lookup is bound once, and reads nothing until it is first asked.
- */
+The test files to run for `input.files` and for `always`, grouped by the
+stack that owns each, for the stacks whose pack has a runner. Each stack's
+lookup is bound once, and reads nothing until it is first asked.
+*/
 function testsByStack(
   input: CoveringTestsInput,
   always: readonly string[],
@@ -152,10 +152,10 @@ function testsByStack(
 }
 
 /**
- * The repository's files each `alwaysRun` glob matches, and the globs that
- * match none. The repository is listed as git sees it (tracked, and
- * untracked but not ignored), and only when there is a glob to match.
- */
+The repository's files each `alwaysRun` glob matches, and the globs that
+match none. The repository is listed as git sees it (tracked, and
+untracked but not ignored), and only when there is a glob to match.
+*/
 async function alwaysRunFiles(
   input: CoveringTestsInput,
 ): Promise<{ files: string[]; unmatched: string[] }> {
@@ -175,9 +175,9 @@ async function alwaysRunFiles(
 }
 
 /**
- * Why nothing ran, when the lookup found no test file at all, naming any
- * `alwaysRun` glob that matched nothing.
- */
+Why nothing ran, when the lookup found no test file at all, naming any
+`alwaysRun` glob that matched nothing.
+*/
 function nothingFound(
   entries: readonly StackTests[],
   unmatched: readonly string[],
@@ -208,10 +208,10 @@ function addOutcome(part: TestsPart, outcome: TestRun): void {
 }
 
 /**
- * Run the tests covering `input.files`, each stack's through its own pack.
- * `undefined` when no file belongs to a stack whose pack runs tests, which
- * the report does not mention.
- */
+Run the tests covering `input.files`, each stack's through its own pack.
+`undefined` when no file belongs to a stack whose pack runs tests, which
+the report does not mention.
+*/
 export async function runCoveringTests(
   input: CoveringTestsInput,
 ): Promise<TestsPart | undefined> {

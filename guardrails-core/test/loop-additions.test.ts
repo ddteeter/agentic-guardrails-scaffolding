@@ -1,7 +1,7 @@
 /**
- * The life of a fix loop's record of what it added (#287): when a gate
- * starts one, closes one, and what a blocking pointer says about it.
- */
+The life of a fix loop's record of what it added (#287): when a gate
+starts one, closes one, and what a blocking pointer says about it.
+*/
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

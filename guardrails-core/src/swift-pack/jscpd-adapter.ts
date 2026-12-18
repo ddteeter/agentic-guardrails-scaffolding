@@ -1,23 +1,23 @@
 /**
- * jscpd adapter (`swift-dupes`): the JSON report jscpd writes with
- * `-a -r json` into violations.
- *
- * The report is a list of clone PAIRS, never groups: four copies of one
- * function are three pairs off the first, and a pair the others imply is
- * left out. A fixer shown one pair of four copies would merge two and
- * leave two, so pairs that share a fragment are joined into one group here
- * and every member names all the others.
- *
- * Scoping is the TypeScript `dupes` analyzer's rule (see
- * `verify/fallow-adapter.ts`): the whole stack is scanned, a group is kept
- * when the change touches one of its members, and a kept group reports
- * every member, changed or not.
- *
- * A pair that cannot be read makes the whole report unreadable. The runner
- * names every scanned file itself, so a side with no place in the
- * repository means the report is not in the shape this was written
- * against, and what could still be read of it is not a verdict.
- */
+jscpd adapter (`swift-dupes`): the JSON report jscpd writes with
+`-a -r json` into violations.
+
+The report is a list of clone PAIRS, never groups: four copies of one
+function are three pairs off the first, and a pair the others imply is
+left out. A fixer shown one pair of four copies would merge two and
+leave two, so pairs that share a fragment are joined into one group here
+and every member names all the others.
+
+Scoping is the TypeScript `dupes` analyzer's rule (see
+`verify/fallow-adapter.ts`): the whole stack is scanned, a group is kept
+when the change touches one of its members, and a kept group reports
+every member, changed or not.
+
+A pair that cannot be read makes the whole report unreadable. The runner
+names every scanned file itself, so a side with no place in the
+repository means the report is not in the shape this was written
+against, and what could still be read of it is not a verdict.
+*/
 
 import { isOverlapping } from '../clone-evidence.js';
 import { isRecord } from '../is-record.js';
@@ -88,9 +88,9 @@ function byPlace(left: Fragment, right: Fragment): number {
 }
 
 /**
- * `fragments` with every run of overlapping ones made one: the token pass
- * and the structural pass each report a function, a line apart.
- */
+`fragments` with every run of overlapping ones made one: the token pass
+and the structural pass each report a function, a line apart.
+*/
 function merged(fragments: readonly Fragment[]): Fragment[] {
   const members: Fragment[] = [];
   for (const fragment of fragments.toSorted(byPlace)) {
@@ -111,9 +111,9 @@ function isTouching(group: Group, pair: Group): boolean {
 }
 
 /**
- * The groups the pairs make: a pair joins every group one of its sides
- * overlaps a member of, and those groups become one.
- */
+The groups the pairs make: a pair joins every group one of its sides
+overlaps a member of, and those groups become one.
+*/
 function groupsOf(pairs: readonly Group[]): Group[] {
   let groups: Group[] = [];
   for (const pair of pairs) {
@@ -144,11 +144,11 @@ function violationsOf(group: Group): Violation[] {
 }
 
 /**
- * What a run wrote: whether it is a report at all, and a violation for
- * every member of each clone group that has a member in `scope.changed`
- * (repo-relative paths). `scope.roots` is every absolute form the
- * repository root takes, which the report's paths are read against.
- */
+What a run wrote: whether it is a report at all, and a violation for
+every member of each clone group that has a member in `scope.changed`
+(repo-relative paths). `scope.roots` is every absolute form the
+repository root takes, which the report's paths are read against.
+*/
 export function parseJscpdReport(
   text: string,
   scope: { roots: readonly string[]; changed: ReadonlySet<string> },

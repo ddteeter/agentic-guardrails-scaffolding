@@ -1,9 +1,9 @@
 /**
- * A Swift stack's mutation scope (GR-09): the `.swift` files that match one
- * of its `mutate` globs and none of its `mutateExclude` globs. These are
- * the files held to the mutation bar, and to the coverage floor until the
- * mutation runner gates the stack. A stack with no `mutate` has no scope.
- */
+A Swift stack's mutation scope (GR-09): the `.swift` files that match one
+of its `mutate` globs and none of its `mutateExclude` globs. These are
+the files held to the mutation bar, and to the coverage floor until the
+mutation runner gates the stack. A stack with no `mutate` has no scope.
+*/
 
 import path from 'node:path';
 

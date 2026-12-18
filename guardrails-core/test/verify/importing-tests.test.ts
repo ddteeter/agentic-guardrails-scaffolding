@@ -1,9 +1,9 @@
 /**
- * Which cached tests import a changed test-support file (#197), directly or
- * through other modules. The mutation cache drops the kills those tests vouch
- * for and keeps the rest, so every answer here that could be short is
- * `undefined` instead — refuse everything — rather than a smaller set.
- */
+Which cached tests import a changed test-support file (#197), directly or
+through other modules. The mutation cache drops the kills those tests vouch
+for and keeps the rest, so every answer here that could be short is
+`undefined` instead — refuse everything — rather than a smaller set.
+*/
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,9 +20,9 @@ import {
 } from '../../src/verify/importing-tests.js';
 
 /**
- * A graph source over `graph` (module → the modules it imports), counting
- * reads. A module missing from `graph` cannot be read.
- */
+A graph source over `graph` (module → the modules it imports), counting
+reads. A module missing from `graph` cannot be read.
+*/
 function source(
   graph: Record<string, readonly string[] | 'untraceable'>,
   maxModules = 100,

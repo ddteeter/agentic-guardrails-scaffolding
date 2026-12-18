@@ -5,18 +5,18 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Contract guard for the fixer agents' prompts.
- *
- * Issue #77: over a week of one adoption, `guardrails/added-suppression` fired
- * ten times and every one was a fixer writing a `// Stryker disable` during the
- * fix loop; a separate run resolved nine of thirteen duplication findings with
- * self-authored `fallow-ignore-next-line` comments. The auditor caught all of
- * it — but catching it converts a violation the FIXER was meant to resolve into
- * a config grant only the main agent can write, which is the opposite of what
- * the loop is for. The prompt said not to suppress; it did not say what to do
- * instead. These assertions pin the positive half of that contract, because a
- * prompt has no other regression test.
- */
+Contract guard for the fixer agents' prompts.
+
+Issue #77: over a week of one adoption, `guardrails/added-suppression` fired
+ten times and every one was a fixer writing a `// Stryker disable` during the
+fix loop; a separate run resolved nine of thirteen duplication findings with
+self-authored `fallow-ignore-next-line` comments. The auditor caught all of
+it — but catching it converts a violation the FIXER was meant to resolve into
+a config grant only the main agent can write, which is the opposite of what
+the loop is for. The prompt said not to suppress; it did not say what to do
+instead. These assertions pin the positive half of that contract, because a
+prompt has no other regression test.
+*/
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoDirectory = path.resolve(here, '../..');
 const agentsDirectory = path.join(repoDirectory, 'guardrails-plugin', 'agents');
@@ -26,9 +26,9 @@ function agentSource(name: string): string {
 }
 
 /**
- * A prompt's paragraphs, each on one line, so a phrase wrapped across lines
- * still matches.
- */
+A prompt's paragraphs, each on one line, so a phrase wrapped across lines
+still matches.
+*/
 function paragraphs(source: string): string[] {
   return source
     .split(/\n\s*\n/)
@@ -41,12 +41,12 @@ Text about clone findings: a clone, a duplicated block, a copy.
 const CLONE_TEXT = /\bclones?\b|duplicat/i;
 
 /**
- * What the fast fixer's prompt has to say, and why each phrase is load-bearing.
- * The directive is named literally because the generic word "suppression"
- * demonstrably did not cover it for the agent: every observed mutant breach
- * wrote this exact comment form. The clone half of the contract moved to the
- * refactorer with the clone findings (#287, PR 3a).
- */
+What the fast fixer's prompt has to say, and why each phrase is load-bearing.
+The directive is named literally because the generic word "suppression"
+demonstrably did not cover it for the agent: every observed mutant breach
+wrote this exact comment form. The clone half of the contract moved to the
+refactorer with the clone findings (#287, PR 3a).
+*/
 const FAST_FIXER_CONTRACT: readonly (readonly [string, string])[] = [
   ['reports a mutant it cannot kill', 'reported, never suppressed'],
   ['names the directive those breaches actually wrote', 'Stryker disable'],
@@ -107,18 +107,18 @@ describe('fixer agents — report-never-silence contract', () => {
 });
 
 /**
- * What the fast fixer's prompt has to say about a rule whose mechanical fix
- * changes behaviour, and why.
- *
- * Issue #78, suggestion (2). Two fixers were handed the identical
- * `unicorn/no-null` finding on a nullable database column: one wrote
- * `=== undefined`, which satisfies the rule and leaves the guard unreachable
- * for the `null` it existed to catch; the other wrote a `typeof` narrowing,
- * which is green AND correct. Routing the rule to the better model (#84) does
- * not by itself name the right edit — the prompt is the only place the two
- * runs differed, so it has to carry the worked example and, more importantly,
- * the question the example exists to teach.
- */
+What the fast fixer's prompt has to say about a rule whose mechanical fix
+changes behaviour, and why.
+
+Issue #78, suggestion (2). Two fixers were handed the identical
+`unicorn/no-null` finding on a nullable database column: one wrote
+`=== undefined`, which satisfies the rule and leaves the guard unreachable
+for the `null` it existed to catch; the other wrote a `typeof` narrowing,
+which is green AND correct. Routing the rule to the better model (#84) does
+not by itself name the right edit — the prompt is the only place the two
+runs differed, so it has to carry the worked example and, more importantly,
+the question the example exists to teach.
+*/
 const BEHAVIOUR_CHANGING_FIX_CONTRACT: readonly (readonly [string, string])[] =
   [
     ['names the measured rule', 'unicorn/no-null'],
@@ -163,20 +163,20 @@ describe('fixer agents — behaviour-changing-fix contract', () => {
 });
 
 /**
- * What the fixers' prompts have to say about project rule files the host
- * attaches mid-run, and why.
- *
- * A consumer moved most of its CLAUDE.md into path-scoped
- * `.claude/rules/*.md`, which Claude Code attaches to a Read/Edit result when
- * the touched file matches. Measured with headless haiku runs: the main session
- * and a general-purpose subagent both followed the attached rule; the fast
- * fixer saw it, called it text that "came in the tool output, not from my
- * instructions", and ignored it. So every rule the repo moved out of the root
- * CLAUDE.md stopped reaching the one agent that edits under the gate. The
- * prompt has to grant those files standing explicitly — while keeping the
- * files being fixed as data, and the scope-lock and hard constraints above
- * any rule.
- */
+What the fixers' prompts have to say about project rule files the host
+attaches mid-run, and why.
+
+A consumer moved most of its CLAUDE.md into path-scoped
+`.claude/rules/*.md`, which Claude Code attaches to a Read/Edit result when
+the touched file matches. Measured with headless haiku runs: the main session
+and a general-purpose subagent both followed the attached rule; the fast
+fixer saw it, called it text that "came in the tool output, not from my
+instructions", and ignored it. So every rule the repo moved out of the root
+CLAUDE.md stopped reaching the one agent that edits under the gate. The
+prompt has to grant those files standing explicitly — while keeping the
+files being fixed as data, and the scope-lock and hard constraints above
+any rule.
+*/
 const PROJECT_RULES_CONTRACT: readonly (readonly [string, string])[] = [
   ['names the Claude Code rule files', '.claude/rules/'],
   ['names subdirectory instruction files', 'subdirectory'],
@@ -200,13 +200,13 @@ describe('fixer agents — project-rules contract', () => {
 });
 
 /**
- * What the fast fixer's prompt has to say about its one shell command (#287).
- *
- * The fixer may run `fixer-check` on its own manifest and nothing else. The
- * hook enforces the "nothing else"; the prompt is what keeps the fixer from
- * spending its attempt fighting the hook, from waiting on a check its runtime
- * cannot run, and from reading an empty report as the end of the loop.
- */
+What the fast fixer's prompt has to say about its one shell command (#287).
+
+The fixer may run `fixer-check` on its own manifest and nothing else. The
+hook enforces the "nothing else"; the prompt is what keeps the fixer from
+spending its attempt fighting the hook, from waiting on a check its runtime
+cannot run, and from reading an empty report as the end of the loop.
+*/
 const FIXER_CHECK_CONTRACT: readonly (readonly [string, string])[] = [
   [
     'names the command',
@@ -256,15 +256,15 @@ describe('fixer agents — fixer-check contract (#287)', () => {
 });
 
 /**
- * What the fixers' prompts have to say about the read-only commands (#319).
- *
- * A live Codex run found a locked fixer that could not read a file at all:
- * Codex has no file tool, and the lock denied every shell command but
- * `fixer-check`. The three commands are its reader and every shell host's
- * search. Copilot's fixer has no shell, so its prompt names its `search`
- * tool and does not teach the commands (decision 9); the build drops the
- * shell hosts' text from its copy.
- */
+What the fixers' prompts have to say about the read-only commands (#319).
+
+A live Codex run found a locked fixer that could not read a file at all:
+Codex has no file tool, and the lock denied every shell command but
+`fixer-check`. The three commands are its reader and every shell host's
+search. Copilot's fixer has no shell, so its prompt names its `search`
+tool and does not teach the commands (decision 9); the build drops the
+shell hosts' text from its copy.
+*/
 const READ_COMMAND_LINES = [
   "npx --no-install guardrails-core search '<regex>' [path]",
   "npx --no-install guardrails-core list ['<glob>']",
@@ -354,11 +354,11 @@ describe('fixer agents — read commands (#319)', () => {
 });
 
 /**
- * What the structural fixer's prompt has to say, one phrase per row of the
- * spec's table (#287, PR 3). The refactorer's job inverts two of the fixers'
- * rules -- it must delete the copy, and it must run its check -- so each
- * inversion, and each limit that did not move, is pinned here.
- */
+What the structural fixer's prompt has to say, one phrase per row of the
+spec's table (#287, PR 3). The refactorer's job inverts two of the fixers'
+rules -- it must delete the copy, and it must run its check -- so each
+inversion, and each limit that did not move, is pinned here.
+*/
 const REFACTORER_CONTRACT: readonly (readonly [string, string])[] = [
   ['states the goal', 'Remove the repetition'],
   ['names the guidance its violation carries', 'removing-duplication'],
@@ -403,12 +403,12 @@ const REFACTORER_CONTRACT: readonly (readonly [string, string])[] = [
 ];
 
 /**
- * What the refactorer's prompt says about the add-only grant (#287, PR 3b),
- * matched across line wraps. Outside the manifest the scope-lock lets it
- * create up to three files and insert lines, and denies the rest with a
- * sentence that says to hand back, so the prompt states the same three
- * rules, and the report names what the grant let it touch.
- */
+What the refactorer's prompt says about the add-only grant (#287, PR 3b),
+matched across line wraps. Outside the manifest the scope-lock lets it
+create up to three files and insert lines, and denies the rest with a
+sentence that says to hand back, so the prompt states the same three
+rules, and the report names what the grant let it touch.
+*/
 const GRANT_CONTRACT: readonly (readonly [string, string])[] = [
   ['caps the files it creates', 'up to 3 new source or test files'],
   ['allows inserted lines', 'Insert lines into an existing file'],
@@ -473,13 +473,13 @@ describe('guardrail-refactorer — the structural fixer’s contract (#287)', ()
 });
 
 /**
- * The check line is the signal that a fixer has stopped (decision 22): a
- * fixer-attributed `fixer-check` call marks the session's leases reported,
- * and both gates stand down while a lease reads as working (decisions 29–31).
- * A fixer that hands back without it holds the gates for up to five minutes,
- * so every prompt says to run it last, hand-back or not. Copilot reports no
- * identity, so its copies do not claim the line does that there.
- */
+The check line is the signal that a fixer has stopped (decision 22): a
+fixer-attributed `fixer-check` call marks the session's leases reported,
+and both gates stand down while a lease reads as working (decisions 29–31).
+A fixer that hands back without it holds the gates for up to five minutes,
+so every prompt says to run it last, hand-back or not. Copilot reports no
+identity, so its copies do not claim the line does that there.
+*/
 const STOPPED_SIGNAL =
   'Run your check line last even when you hand back; it is what tells the ' +
   'gate you have stopped.';
@@ -511,11 +511,11 @@ describe('fixer agents — the check line says the fixer stopped (#287, decision
 });
 
 /**
- * What an absolute manifest path tells a line-level fixer (#349). A commit
- * refused from another checkout names its manifest absolutely, so the fixer
- * may run in one checkout while its manifest and files are in another. Said
- * on every host, since the commit pointer is the same on each.
- */
+What an absolute manifest path tells a line-level fixer (#349). A commit
+refused from another checkout names its manifest absolutely, so the fixer
+may run in one checkout while its manifest and files are in another. Said
+on every host, since the commit pointer is the same on each.
+*/
 const ABSOLUTE_MANIFEST =
   'A manifest path that starts at `/` names the checkout the manifest is in';
 
@@ -559,12 +559,12 @@ describe('fixer agents — an absolute manifest path (#349)', () => {
 });
 
 /**
- * What the Claude fixers are told of the Stop gate's absolute manifest
- * (#334): the session root's Stop gate hands over an edited worktree's
- * manifest that way. Only Claude Code's Stop gate checks edited worktrees,
- * so this sentence is Claude's alone; the path's meaning is every host's
- * (#349, above).
- */
+What the Claude fixers are told of the Stop gate's absolute manifest
+(#334): the session root's Stop gate hands over an edited worktree's
+manifest that way. Only Claude Code's Stop gate checks edited worktrees,
+so this sentence is Claude's alone; the path's meaning is every host's
+(#349, above).
+*/
 const STOP_ABSOLUTE_MANIFEST =
   "The main agent's Stop gate names a manifest by its full path too";
 
@@ -597,12 +597,12 @@ describe('fixer agents — the Stop gate’s absolute manifest (#334)', () => {
 });
 
 /**
- * What every fixer's prompt has to say about the tests its check line runs
- * (#338). The check reported clean while the repository's own tests were
- * red; it now runs the tests covering what it judges, and the prompt says
- * what each line means: a failing test is the fixer's to fix when its own
- * edit broke it, and a hand-back naming the test when it may not edit it.
- */
+What every fixer's prompt has to say about the tests its check line runs
+(#338). The check reported clean while the repository's own tests were
+red; it now runs the tests covering what it judges, and the prompt says
+what each line means: a failing test is the fixer's to fix when its own
+edit broke it, and a hand-back naming the test when it may not edit it.
+*/
 const TESTS_CONTRACT: readonly (readonly [string, string])[] = [
   ['says the check runs the tests', 'The check also runs the tests that cover'],
   ['names the always-run tests', 'fixerCheck.alwaysRun'],

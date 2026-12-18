@@ -1,12 +1,12 @@
 /**
- * What a rung's dry runs and mutant runs did, for `guardrails stats` (#200):
- * the dry run's share of the lock time held, how many tests a gate ran, and
- * the mutants stryker ran by mutator and status -- so time can be read
- * against the number and kind of mutants.
- *
- * Read from the run-log rows' `dryRunMs`, `lock.heldMs`, `dryRunCounts` and
- * `mutantRuns`. Counts and stryker's mutator names only.
- */
+What a rung's dry runs and mutant runs did, for `guardrails stats` (#200):
+the dry run's share of the lock time held, how many tests a gate ran, and
+the mutants stryker ran by mutator and status -- so time can be read
+against the number and kind of mutants.
+
+Read from the run-log rows' `dryRunMs`, `lock.heldMs`, `dryRunCounts` and
+`mutantRuns`. Counts and stryker's mutator names only.
+*/
 import type { MutantRuns } from './mutant-work.js';
 import type { GateRow } from './run-log.js';
 
@@ -59,11 +59,13 @@ function shareOf(rows: readonly GateRow[]): WorkSummary['share'] {
     const dryRunMs = stryker?.dryRunMs;
     // No lock holds nothing, and a run that held nothing has no share.
     const heldMs = lock?.heldMs ?? 0;
-    if (dryRunMs !== undefined && heldMs > 0) {
-      share.dryRunMs += dryRunMs;
-      share.heldMs += heldMs;
-      share.runs += 1;
+    if (dryRunMs === undefined || heldMs <= 0) {
+      continue;
     }
+
+    share.dryRunMs += dryRunMs;
+    share.heldMs += heldMs;
+    share.runs += 1;
   }
   return share.runs === 0 ? undefined : share;
 }

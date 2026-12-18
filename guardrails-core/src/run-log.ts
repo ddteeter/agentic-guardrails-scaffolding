@@ -1,13 +1,13 @@
 /**
- * The machine-wide log of gate and ship runs (#176): one JSON line per run,
- * beside the gate lock, so every checkout on the machine writes to one file
- * and `guardrails stats` can read a whole wave's timings back.
- *
- * Writing never throws: a gate or a ship must not fail over its own
- * bookkeeping, so `appendRun` answers an error for the caller to print.
- * Reading is defensive line by line, as the decision log's is: a writer may
- * be killed mid-line, and one bad line must not cost the history.
- */
+The machine-wide log of gate and ship runs (#176): one JSON line per run,
+beside the gate lock, so every checkout on the machine writes to one file
+and `guardrails stats` can read a whole wave's timings back.
+
+Writing never throws: a gate or a ship must not fail over its own
+bookkeeping, so `appendRun` answers an error for the caller to print.
+Reading is defensive line by line, as the decision log's is: a writer may
+be killed mid-line, and one bad line must not cost the history.
+*/
 import { appendFileSync } from 'node:fs';
 import { freemem, loadavg } from 'node:os';
 
@@ -203,10 +203,10 @@ export interface AnalyzersPart {
 }
 
 /**
- * What a gate's clone evidence check (#287) found, counted (#296): recorded
- * groups no longer reported and given a verdict, `clone-reshaped` findings
- * raised, and those released.
- */
+What a gate's clone evidence check (#287) found, counted (#296): recorded
+groups no longer reported and given a verdict, `clone-reshaped` findings
+raised, and those released.
+*/
 export interface ClonesPart {
   judged: number;
   reshaped: number;
@@ -259,10 +259,10 @@ export interface ShipRow extends RowBase {
 }
 
 /**
- * A `guardrails lock -- <cmd>` run (#201). `command` is the program's
- * basename and `commandHash` the sha256 of the whole argv, so the log names
- * what held the lock without recording an argument's value.
- */
+A `guardrails lock -- <cmd>` run (#201). `command` is the program's
+basename and `commandHash` the sha256 of the whole argv, so the log names
+what held the lock without recording an argument's value.
+*/
 export interface LockRow extends RowBase {
   kind: 'lock';
   command: string;
@@ -283,9 +283,9 @@ export interface LockRow extends RowBase {
 export type RunRow = GateRow | ShipRow | LockRow;
 
 /**
- * The project a row belongs to: its recorded one, or -- for a row written
- * before projects were -- its folder name, the best the row can say.
- */
+The project a row belongs to: its recorded one, or -- for a row written
+before projects were -- its folder name, the best the row can say.
+*/
 export function projectOf(row: RunRow): string {
   return row.project ?? row.repo;
 }
@@ -332,10 +332,10 @@ export function runLogPath(lockPath: string): string {
 }
 
 /**
- * Append `row` as one line, or answer why it could not be. One `appendFile`
- * call writes the whole line with `O_APPEND`, so rows from concurrent gates
- * do not interleave on a local filesystem.
- */
+Append `row` as one line, or answer why it could not be. One `appendFile`
+call writes the whole line with `O_APPEND`, so rows from concurrent gates
+do not interleave on a local filesystem.
+*/
 export function appendRun(file: string, row: RunRow): string | undefined {
   try {
     appendFileSync(file, `${JSON.stringify(row)}\n`);
@@ -372,10 +372,10 @@ type Required<Spec extends Record<string, FieldKind>> = {
 };
 
 /**
- * The fields `spec` names, each of its kind, or `undefined` when `value` is
- * not an object or any of them is missing or of another kind. The one place
- * a row's required fields are checked.
- */
+The fields `spec` names, each of its kind, or `undefined` when `value` is
+not an object or any of them is missing or of another kind. The one place
+a row's required fields are checked.
+*/
 function required<Spec extends Record<string, FieldKind>>(
   value: unknown,
   spec: Spec,
@@ -504,9 +504,9 @@ function strykerOf(value: unknown): StrykerPart | undefined {
 }
 
 /**
- * The fields every row has, or `undefined` when one is missing. Optional
- * parts that are malformed are dropped, not the row.
- */
+The fields every row has, or `undefined` when one is missing. Optional
+parts that are malformed are dropped, not the row.
+*/
 function baseOf(fields: Fields): RowBase | undefined {
   const repo = stringOf(fields, 'repo');
   const startedAt = stringOf(fields, 'startedAt');
@@ -666,12 +666,11 @@ export function parseRuns(text: string): RunRow[] {
 `value` without its undefined fields, at any depth, as JSON would leave it.
 */
 function withoutUndefined(value: unknown): unknown {
-  if (!isRecord(value)) {
-    return value;
-  }
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([, field]) => field !== undefined)
-      .map(([key, field]) => [key, withoutUndefined(field)]),
-  );
+  return isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value)
+          .filter(([, field]) => field !== undefined)
+          .map(([key, field]) => [key, withoutUndefined(field)]),
+      )
+    : value;
 }

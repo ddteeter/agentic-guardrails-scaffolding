@@ -12,7 +12,15 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest';
 
 import {
   loadCloneRecord,
@@ -144,11 +152,11 @@ function stopOver(eslintJson: () => string): StopGateOptions {
 }
 
 /**
- * The owner's ruling on the hardening lane's fifth question (2026-11-27): the
- * Stop rung gets the commit rung's rule. A warning is printed for whoever is
- * reading; it is not counted in the pointer, not handed to a fixer, and not
- * tallied as a mistake that keeps recurring.
- */
+The owner's ruling on the hardening lane's fifth question (2026-11-27): the
+Stop rung gets the commit rung's rule. A warning is printed for whoever is
+reading; it is not counted in the pointer, not handed to a fixer, and not
+tallied as a mistake that keeps recurring.
+*/
 describe('runStopGate: a pointer counts, and a fixer is handed, what blocks', () => {
   it('counts the error and not the warnings beside it', async () => {
     const { decision } = await runStopGate(stopOver(eslintErrorAndWarnings));
@@ -235,10 +243,10 @@ function absoluteManifest(): string {
 
 describe('runStopGate names its manifest by its absolute path on request (#334)', () => {
   /**
-   * The session root's Stop gate also checks a worktree its main thread
-   * edited. The pointer is read in the session root, so a path relative to
-   * the worktree would name the wrong file.
-   */
+  The session root's Stop gate also checks a worktree its main thread
+  edited. The pointer is read in the session root, so a path relative to
+  the worktree would name the wrong file.
+  */
   it('names the absolute manifest, and an absolute fixer-check line', async () => {
     const result = await runStopGate({
       ...stopOver(eslintErrorAndWarnings),
@@ -279,11 +287,11 @@ describe('runStopGate names its manifest by its absolute path on request (#334)'
 
 describe('runStopGate', () => {
   /**
-   * #83: the caller, not `decideGate`, writes the decision log — the engine is
-   * shared with the commit gate and has to stay a pure function over its input.
-   * This is the write that turns "the gate decided something" into a fact an
-   * adopter can count later.
-   */
+  #83: the caller, not `decideGate`, writes the decision log — the engine is
+  shared with the commit gate and has to stay a pure function over its input.
+  This is the write that turns "the gate decided something" into a fact an
+  adopter can count later.
+  */
   it('appends one decision-log row per firing', async () => {
     const exec = makeExec((line) => {
       if (line.includes('--name-only')) return ok('src/foo.ts');
@@ -386,10 +394,7 @@ describe('runStopGate', () => {
       path.join(directory, 'sid.pre-fix.json'),
       JSON.stringify([{}, 42, 'src/a.ts|eslint-disable|x']),
     );
-    const exec = makeExec((line) => {
-      if (line.includes('--name-only')) return ok('');
-      return ok('');
-    });
+    const exec = makeExec(() => ok(''));
     const { decision } = await runStopGate(options(exec));
     expect(decision.outcome).toBe('clean');
   });
@@ -521,10 +526,7 @@ describe('runStopGate', () => {
   });
 
   it('exits clean when verify finds nothing and resets attempts', async () => {
-    const exec = makeExec((line) => {
-      if (line.includes('--name-only')) return ok('');
-      return ok('');
-    });
+    const exec = makeExec(() => ok(''));
     const { decision } = await runStopGate(options(exec));
     expect(decision.outcome).toBe('clean');
     expect(decision.block).toBe(false);
@@ -606,8 +608,8 @@ Exec that reports a clean verify but a working diff carrying a suppression.
 */
 function suppressionExec(): Exec {
   return makeExec((line) => {
-    if (line.includes('--name-only')) return ok('');
-    if (line.includes('--others')) return ok('');
+    if (line.includes('--name-only') || line.includes('--others'))
+      return ok('');
     if (line.includes('diff') && line.includes('HEAD')) return ok(SNEAKY_DIFF);
     return ok('');
   });
@@ -624,19 +626,19 @@ function snapshotPath(): string {
 }
 
 /**
- * The module docstring states the invariant: "at the first delegation of a fix
- * loop we snapshot the suppressions already present in the working diff; every
- * subsequent cycle flags only suppressions absent from that baseline -- i.e.
- * the ones the fixer added". The implementation broke it on exactly the cycle
- * where no fixer has run, because the findings were computed against a
- * baseline that did not exist yet. Everything already in the diff -- the main
- * agent's own deliberate `eslint-disable`, a `.skip`, a `@ts-expect-error` --
- * was reported as `Fixer added a forbidden ...`, blocked the turn, and asked
- * for a fixer to be spawned against a manifest naming a change no fixer made.
- * The retry then passed anyway, because the delegate had by then written the
- * snapshot that forgave it. One wasted subagent round-trip, and a pointer to
- * the wrong culprit, per deliberate suppression.
- */
+The module docstring states the invariant: "at the first delegation of a fix
+loop we snapshot the suppressions already present in the working diff; every
+subsequent cycle flags only suppressions absent from that baseline -- i.e.
+the ones the fixer added". The implementation broke it on exactly the cycle
+where no fixer has run, because the findings were computed against a
+baseline that did not exist yet. Everything already in the diff -- the main
+agent's own deliberate `eslint-disable`, a `.skip`, a `@ts-expect-error` --
+was reported as `Fixer added a forbidden ...`, blocked the turn, and asked
+for a fixer to be spawned against a manifest naming a change no fixer made.
+The retry then passed anyway, because the delegate had by then written the
+snapshot that forgave it. One wasted subagent round-trip, and a pointer to
+the wrong culprit, per deliberate suppression.
+*/
 describe('runStopGate — no fixer has run yet', () => {
   it('does not attribute a pre-existing suppression to the fixer', async () => {
     const { decision, auditFindings } = await runStopGate(
@@ -692,9 +694,9 @@ describe('runStopGate — no fixer has run yet', () => {
 });
 
 /**
- * Once a fix loop IS open, the same finding is real and must block -- this is
- * the behaviour the change above must not cost us.
- */
+Once a fix loop IS open, the same finding is real and must block -- this is
+the behaviour the change above must not cost us.
+*/
 describe('runStopGate — a fix loop is open', () => {
   it('flags a suppression absent from the baseline', async () => {
     writeSnapshot(JSON.stringify([]));
@@ -760,15 +762,15 @@ function execKilling(command: string, signal: NodeJS.Signals): Exec {
 }
 
 /**
- * A `git diff HEAD` that never finished is the auditor's fail-open (#87).
- *
- * The auditor's whole job is to notice a suppression that appeared while a
- * fixer had the manifest, and its only input is this diff. A killed git call
- * reports exit 0 with empty stdout (see `ExecResult.signal`), so the gate used
- * to hand `auditDiff` an empty string, get nothing back, and let the turn end
- * -- byte-for-byte the same as a turn in which nothing was suppressed. "No
- * changes" and "could not look" must not be the same answer.
- */
+A `git diff HEAD` that never finished is the auditor's fail-open (#87).
+
+The auditor's whole job is to notice a suppression that appeared while a
+fixer had the manifest, and its only input is this diff. A killed git call
+reports exit 0 with empty stdout (see `ExecResult.signal`), so the gate used
+to hand `auditDiff` an empty string, get nothing back, and let the turn end
+-- byte-for-byte the same as a turn in which nothing was suppressed. "No
+changes" and "could not look" must not be the same answer.
+*/
 describe('runStopGate — the working diff could not be read', () => {
   it('blocks instead of auditing the empty diff a killed `git diff HEAD` leaves', async () => {
     // A fix loop is open, so a readable diff carrying a suppression would be
@@ -931,10 +933,7 @@ describe('runStopGate mutation-hardening', () => {
     await runStopGate(options(failing));
     expect(existsSync(snapshotPath())).toBe(true);
 
-    const clean = makeExec((line) => {
-      if (line.includes('--name-only')) return ok('');
-      return ok('');
-    });
+    const clean = makeExec(() => ok(''));
     await runStopGate(options(clean));
     expect(existsSync(snapshotPath())).toBe(false);
   });
@@ -980,8 +979,7 @@ describe('runStopGate mutation-hardening', () => {
     // runStopGate's verifyOptions: with eslint turned off, its command must
     // never be spawned even though the turn touched a TypeScript file.
     const { exec, calls } = recordingExec((line) => {
-      if (line.includes('--name-only')) return ok('src/foo.ts');
-      return ok('');
+      return ok(line.includes('--name-only') ? 'src/foo.ts' : '');
     });
     await runStopGate({ ...options(exec), analyzers: { eslint: 'off' } });
     expect(calls.some((call) => call.line.includes('eslint'))).toBe(false);
@@ -994,8 +992,7 @@ describe('runStopGate mutation-hardening', () => {
     // built-in floor is 'commit', so without the override reaching `runVerify`
     // it would never spawn at the per-turn stop gate at all.
     const { exec, calls } = recordingExec((line) => {
-      if (line.includes('--name-only')) return ok('src/foo.ts');
-      return ok('');
+      return ok(line.includes('--name-only') ? 'src/foo.ts' : '');
     });
     await runStopGate({
       ...options(exec),
@@ -1173,9 +1170,9 @@ describe('manifest guidance', () => {
 });
 
 /**
- * Block on one violation in `src/foo.ts`, with `testText` as the only test
- * file, and return what the manifest says about `src/foo.ts`.
- */
+Block on one violation in `src/foo.ts`, with `testText` as the only test
+file, and return what the manifest says about `src/foo.ts`.
+*/
 async function manifestForFoo(
   testText: string,
   { withTypescript }: { withTypescript: boolean },
@@ -1271,7 +1268,7 @@ describe('stopHookReason', () => {
 });
 
 /** A repo stuck on the same eslint finding: every run reports it, so nothing
- *  the fixer could have done shows up between attempts. */
+the fixer could have done shows up between attempts. */
 function stuckExec(): Exec {
   return makeExec((line) => {
     if (line.includes('--name-only')) return ok('src/foo.ts');
@@ -1286,13 +1283,13 @@ function stuckExec(): Exec {
 
 describe('runStopGate: the unchanged-retry message, across processes', () => {
   /**
-   * The regression guard for the defect review found in #47. The
-   * unchanged-retry check compares against a digest of the PREVIOUS block, and
-   * every Stop-hook fire is a fresh CLI process — so the whole mechanism runs
-   * through `saveSession`/`loadSession` on disk. `gate-decision.test.ts` drives
-   * the decision twice in memory and cannot see a field that fails to survive
-   * that round-trip; this exercises the real store, which is where the bug was.
-   */
+  The regression guard for the defect review found in #47. The
+  unchanged-retry check compares against a digest of the PREVIOUS block, and
+  every Stop-hook fire is a fresh CLI process — so the whole mechanism runs
+  through `saveSession`/`loadSession` on disk. `gate-decision.test.ts` drives
+  the decision twice in memory and cannot see a field that fails to survive
+  that round-trip; this exercises the real store, which is where the bug was.
+  */
   it('tells the second block to WAIT rather than spawn another fixer', async () => {
     const exec = stuckExec();
 
@@ -1318,7 +1315,7 @@ describe('runStopGate: the unchanged-retry message, across processes', () => {
 });
 
 /** A diff over a generated file: three generator-emitted casts, plus one
- *  finding of a DIFFERENT kind that no `cast-any` grant may cover. */
+finding of a DIFFERENT kind that no `cast-any` grant may cover. */
 const generatedDiff = [
   'diff --git a/src/routeTree.gen.ts b/src/routeTree.gen.ts',
   '--- a/src/routeTree.gen.ts',
@@ -1385,8 +1382,7 @@ describe('runCommitGate — the branch diff could not be read', () => {
     // is checked through the same `killedGitCall` helper as the other two --
     // this pins that the check fires there too, not just on its two siblings.
     const exec = makeExec((line) => {
-      if (line.startsWith('git merge-base')) return killedBy('SIGTERM');
-      return ok('');
+      return line.startsWith('git merge-base') ? killedBy('SIGTERM') : ok('');
     });
     const result = await runCommitGate(commitOptions(exec));
     expect(result.blocked).toBe(true);
@@ -1465,18 +1461,17 @@ describe('runCommitGate: path-scoped sanctions for generated files', () => {
 });
 
 /**
- * The laborious classes (#49) reach the commit rung with no delegation path:
- * the terse-pointer → fixer loop exists only at `stop`, so knip,
- * dependency-cruiser and stryker violations blocked with no manifest and no
- * pointer. Surviving mutants are the most labour-intensive class in the pack
- * and were the one class with no fixer — on the reported adoption the main
- * agent worked through 214 of them inline.
- */
+The laborious classes (#49) reach the commit rung with no delegation path:
+the terse-pointer → fixer loop exists only at `stop`, so knip,
+dependency-cruiser and stryker violations blocked with no manifest and no
+pointer. Surviving mutants are the most labour-intensive class in the pack
+and were the one class with no fixer — on the reported adoption the main
+agent worked through 214 of them inline.
+*/
 function blockingExec(): Exec {
   return makeExec((line) => {
     if (line.includes('--name-only')) return ok('src/foo.ts');
-    if (line.includes('--others')) return ok('');
-    if (line.includes('diff')) return ok('');
+    if (line.includes('--others') || line.includes('diff')) return ok('');
     if (line.includes('eslint')) return ok(eslintError());
     if (line.includes('--showConfig'))
       return ok(JSON.stringify({ files: ['src/foo.ts'] }));
@@ -1489,7 +1484,7 @@ function leases(): FixerLease[] {
 }
 
 /** The claims file as it was actually WRITTEN, before `loadLeases` filters it.
- *  Some settle bugs are only visible here — see the release test. */
+Some settle bugs are only visible here — see the release test. */
 function readLeasesFile(): unknown {
   return JSON.parse(readFileSync(leasesFile(stateDirectory(root)), 'utf8'));
 }
@@ -1565,11 +1560,7 @@ describe('runCommitGate: delegation for the laborious classes', () => {
 
   it('closes the loop once the next commit passes', async () => {
     await runCommitGate(blockedOptions());
-    const clean = makeExec((line) => {
-      if (line.includes('--name-only')) return ok('');
-      if (line.includes('--others')) return ok('');
-      return ok('');
-    });
+    const clean = makeExec(() => ok(''));
     await runCommitGate({ ...blockedOptions(), exec: clean });
 
     expect(collectManifestScope(stateDirectory(root), 'sid').active).toBe(
@@ -1580,11 +1571,7 @@ describe('runCommitGate: delegation for the laborious classes', () => {
   it('writes nothing and names nobody when the gate passes', async () => {
     // A clean commit must not leave a stale manifest behind for the next
     // block to be read against.
-    const clean = makeExec((line) => {
-      if (line.includes('--name-only')) return ok('');
-      if (line.includes('--others')) return ok('');
-      return ok('');
-    });
+    const clean = makeExec(() => ok(''));
     const result = await runCommitGate({ ...blockedOptions(), exec: clean });
 
     expect(result.blocked).toBe(false);
@@ -1667,11 +1654,11 @@ describe('runCommitGate: delegation for the laborious classes', () => {
 });
 
 /**
- * The cross-rung collision (#76). The two rungs write different manifests and
- * name fixers independently, so the unchanged-digest guard — which asks "is a
- * fixer already running on THIS manifest" — never sees it. Observed as real
- * damage: two fixers in one file, one removing imports the other's code used.
- */
+The cross-rung collision (#76). The two rungs write different manifests and
+name fixers independently, so the unchanged-digest guard — which asks "is a
+fixer already running on THIS manifest" — never sees it. Observed as real
+damage: two fixers in one file, one removing imports the other's code used.
+*/
 describe('fixer leases across the two rungs', () => {
   it('claims the files a commit-rung block hands to a fixer', async () => {
     await runCommitGate(blockedOptions());
@@ -1694,11 +1681,7 @@ describe('fixer leases across the two rungs', () => {
   it('releases the claim when the commit gate passes', async () => {
     // The fix loop that claim belonged to is over; holding it would make the
     // next Stop gate wait for a fixer that has nothing left to do.
-    const clean = makeExec((line) => {
-      if (line.includes('--name-only')) return ok('');
-      if (line.includes('--others')) return ok('');
-      return ok('');
-    });
+    const clean = makeExec(() => ok(''));
     await runCommitGate(blockedOptions());
     await runCommitGate({ ...blockedOptions(), exec: clean });
 
@@ -1715,11 +1698,7 @@ describe('fixer leases across the two rungs', () => {
   it('writes no claims file at all when nothing is ever claimed', async () => {
     // A repo whose gates pass must not accumulate state for claims that were
     // never taken: the settle step returns early rather than writing `[]`.
-    const clean = makeExec((line) => {
-      if (line.includes('--name-only')) return ok('');
-      if (line.includes('--others')) return ok('');
-      return ok('');
-    });
+    const clean = makeExec(() => ok(''));
     await runStopGate(options(clean));
 
     expect(existsSync(leasesFile(stateDirectory(root)))).toBe(false);
@@ -1772,11 +1751,7 @@ describe('fixer leases across the two rungs', () => {
   });
 
   it('releases the Stop claim when the turn goes clean', async () => {
-    const clean = makeExec((line) => {
-      if (line.includes('--name-only')) return ok('');
-      if (line.includes('--others')) return ok('');
-      return ok('');
-    });
+    const clean = makeExec(() => ok(''));
     await runStopGate(options(blockingExec()));
     await runStopGate(options(clean));
 
@@ -1801,8 +1776,7 @@ describe('fixer leases across the two rungs', () => {
     // keeping.
     const elsewhere = makeExec((line) => {
       if (line.includes('--name-only')) return ok('src/other.ts');
-      if (line.includes('--others')) return ok('');
-      if (line.includes('diff')) return ok('');
+      if (line.includes('--others') || line.includes('diff')) return ok('');
       if (line.includes('eslint'))
         return ok(
           JSON.stringify([
@@ -1839,13 +1813,13 @@ describe('fixer leases across the two rungs', () => {
 });
 
 /**
- * #216. `.husky/pre-commit` runs the commit gate with no hook payload, so its
- * block belongs to no session and nobody is known to have spawned the fixer it
- * names. It used to claim the files anyway. The session's next commit through
- * the PreToolUse gate then read that claim as a fixer at work and said "wait
- * for it to report" -- for a fixer that did not exist, or after the agent had
- * fixed the findings itself. The only way through was to delete the manifest.
- */
+#216. `.husky/pre-commit` runs the commit gate with no hook payload, so its
+block belongs to no session and nobody is known to have spawned the fixer it
+names. It used to claim the files anyway. The session's next commit through
+the PreToolUse gate then read that claim as a fixer at work and said "wait
+for it to report" -- for a fixer that did not exist, or after the agent had
+fixed the findings itself. The only way through was to delete the manifest.
+*/
 async function hookBlocks(): Promise<void> {
   const { sessionId: _omitted, ...noSession } = blockedOptions();
   await runCommitGate(noSession);
@@ -1900,10 +1874,10 @@ describe('a commit gate run with no session claims no files (#216)', () => {
 });
 
 /**
- * A clean repo whose fingerprint is whatever `tree.current` holds, counting
- * every eslint spawn. `rev-parse --git-path index` names a file that does
- * not exist, so the fingerprint starts from an empty throwaway index.
- */
+A clean repo whose fingerprint is whatever `tree.current` holds, counting
+every eslint spawn. `rev-parse --git-path index` names a file that does
+not exist, so the fingerprint starts from an empty throwaway index.
+*/
 function fingerprinted(tree: {
   current: string;
   failing?: boolean;
@@ -1922,9 +1896,11 @@ function fingerprinted(tree: {
       eslintRuns += 1;
       return ok(tree.violating === true ? eslintError() : '[]');
     }
-    if (line.includes('--showConfig'))
-      return ok(JSON.stringify({ files: ['src/foo.ts'] }));
-    return ok('');
+    return ok(
+      line.includes('--showConfig')
+        ? JSON.stringify({ files: ['src/foo.ts'] })
+        : '',
+    );
   });
   return { exec, eslintRuns: () => eslintRuns };
 }
@@ -2019,10 +1995,10 @@ describe('runStopGate: an unchanged tree is not re-verified', () => {
 });
 
 /**
- * A repo for the push rung whose fingerprint and merge-base are whatever
- * `tree` holds, counting every eslint spawn. Both base candidates resolve, so
- * the ref the memo records is the configured name itself.
- */
+A repo for the push rung whose fingerprint and merge-base are whatever
+`tree` holds, counting every eslint spawn. Both base candidates resolve, so
+the ref the memo records is the configured name itself.
+*/
 function pushRepo(tree: {
   current: string;
   mergeBase?: string;
@@ -2037,15 +2013,17 @@ function pushRepo(tree: {
       eslintRuns += 1;
       return ok(tree.violating === true ? eslintError() : '[]');
     }
-    if (line.includes('--showConfig'))
-      return ok(JSON.stringify({ files: ['src/foo.ts'] }));
-    return ok('');
+    return ok(
+      line.includes('--showConfig')
+        ? JSON.stringify({ files: ['src/foo.ts'] })
+        : '',
+    );
   });
   return { exec, eslintRuns: () => eslintRuns };
 }
 
 /** `pushRepo`'s git answers: what `tree` holds, or `undefined` for a line
- *  that is not one of its git calls. */
+that is not one of its git calls. */
 function pushRepoGit(
   line: string,
   tree: { current: string; mergeBase?: string; failing?: boolean },
@@ -2249,9 +2227,9 @@ describe('runCommitGate: the push rung remembers a tree it passed', () => {
 });
 
 /**
- * A recorded group of `src/a.ts` and `src/b.ts`, lines 1 to 3, as the Stop
- * gate keeps it under session `sid` (#287).
- */
+A recorded group of `src/a.ts` and `src/b.ts`, lines 1 to 3, as the Stop
+gate keeps it under session `sid` (#287).
+*/
 const RECORDED_GROUP: RecordedGroup = {
   lineCount: 3,
   isReported: false,
@@ -2262,11 +2240,11 @@ const RECORDED_GROUP: RecordedGroup = {
 };
 
 /**
- * A Stop gate that runs `dupes` (moved to this rung) over a repo whose
- * changed file is `src/foo.ts`. Git answers `hashes` for `hash-object`, and
- * reports `src/a.ts` edited inside its span from blob OLD to NEW; fallow
- * reports `groups`; eslint reports one error when `isViolating`.
- */
+A Stop gate that runs `dupes` (moved to this rung) over a repo whose
+changed file is `src/foo.ts`. Git answers `hashes` for `hash-object`, and
+reports `src/a.ts` edited inside its span from blob OLD to NEW; fallow
+reports `groups`; eslint reports one error when `isViolating`.
+*/
 function cloneStop(scenario: {
   hashes: Record<string, string>;
   groups: readonly object[];
@@ -2414,11 +2392,11 @@ describe('runStopGate: the clone record, where dupes runs at this rung (#287)', 
 });
 
 /**
- * A turn with one reshaped clone and one other blocking finding (#287
- * review): the first Stop hands the clone to the main agent and holds the
- * other finding back, and the retry decides on what is actually left rather
- * than releasing it.
- */
+A turn with one reshaped clone and one other blocking finding (#287
+review): the first Stop hands the clone to the main agent and holds the
+other finding back, and the retry decides on what is actually left rather
+than releasing it.
+*/
 describe('runStopGate: findings held behind a clone-reshaped escalation (#287)', () => {
   const reshapedTurn = {
     hashes: { 'src/a.ts': 'NEW', 'src/b.ts': 'SAME' },
@@ -2461,7 +2439,9 @@ describe('runStopGate: findings held behind a clone-reshaped escalation (#287)',
   });
 
   it('releases an untouched clone on the retry and still blocks on the held-back finding', async () => {
-    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const stderr: MockInstance<typeof process.stderr.write> = vi
+      .spyOn(process.stderr, 'write')
+      .mockReturnValue(true);
     seedCloneRecord();
     await runStopGate(cloneStop(reshapedTurn));
 
@@ -2520,10 +2500,10 @@ function ranTools(
 }
 
 /**
- * The Stop rung's clone-evidence paths still write the run-log row #284 gave
- * every turn, saying what it checked: the reshape escalation and the clean
- * turn that clears the record return through arms #284 never saw (#287).
- */
+The Stop rung's clone-evidence paths still write the run-log row #284 gave
+every turn, saying what it checked: the reshape escalation and the clean
+turn that clears the record return through arms #284 never saw (#287).
+*/
 describe('runStopGate: the run-log row on the clone-evidence paths (#287)', () => {
   it('writes the reshape escalation as a block that ran its analyzers', async () => {
     seedCloneRecord();
@@ -2629,9 +2609,9 @@ function claims(): string[][] {
 }
 
 /**
- * #287, step 7: at Stop a duplication finding goes to the refactorer first,
- * and the manifest, the marker, the claim and the loop state follow the plan.
- */
+#287, step 7: at Stop a duplication finding goes to the refactorer first,
+and the manifest, the marker, the claim and the loop state follow the plan.
+*/
 /**
 What the refactorer added under the grant in the first Stop's loop.
 */
@@ -2939,8 +2919,7 @@ A gate that finds one eslint error, in `file`.
 function errorIn(file: string): Exec {
   return makeExec((line) => {
     if (line.includes('--name-only')) return ok(file);
-    if (line.includes('--others')) return ok('');
-    if (line.includes('diff')) return ok('');
+    if (line.includes('--others') || line.includes('diff')) return ok('');
     if (line.includes('eslint'))
       return ok(
         JSON.stringify([
@@ -2959,10 +2938,10 @@ function errorIn(file: string): Exec {
 }
 
 /**
- * #287, decisions 29 and 30: while a fixer of this session is in flight the
- * Stop rung lets the turn end and moves nothing, so a turn that ends mid-fix
- * cannot re-ladder, release or close the loop under its own fixer.
- */
+#287, decisions 29 and 30: while a fixer of this session is in flight the
+Stop rung lets the turn end and moves nothing, so a turn that ends mid-fix
+cannot re-ladder, release or close the loop under its own fixer.
+*/
 describe('runStopGate stands down while a fixer of this session is in flight (decision 29)', () => {
   it('lets the turn end, runs nothing and moves nothing while the host lists a fixer', async () => {
     await runStopGate(options(blockingExec()));
@@ -3178,11 +3157,11 @@ function stopRows(): ReturnType<typeof readDecisions> {
 }
 
 /**
- * #348: a Stop where the host lists no fixer in flight, on a lease no fixer
- * has stamped since the last block, is a pointer never acted on. It is
- * re-issued uncharged, and a deferral to another rung's fixer is charged
- * nothing either.
- */
+#348: a Stop where the host lists no fixer in flight, on a lease no fixer
+has stamped since the last block, is a pointer never acted on. It is
+re-issued uncharged, and a deferral to another rung's fixer is charged
+nothing either.
+*/
 describe('runStopGate: a block no fixer acted on is not charged (#348)', () => {
   const noneListed = { listed: [] };
 

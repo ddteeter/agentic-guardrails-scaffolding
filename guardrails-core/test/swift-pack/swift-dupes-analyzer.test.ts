@@ -1,8 +1,8 @@
 /**
- * `swift-dupes`: what the runner spawns, which files it names, and what it
- * makes of jscpd's answer. jscpd is faked here; the real one is run by
- * `test/drift/swift-dupes-runner.test.ts`.
- */
+`swift-dupes`: what the runner spawns, which files it names, and what it
+makes of jscpd's answer. jscpd is faked here; the real one is run by
+`test/drift/swift-dupes-runner.test.ts`.
+*/
 
 import { describe, expect, it } from 'vitest';
 
@@ -45,9 +45,9 @@ function listed(...files: string[]): Answer {
 }
 
 /**
- * A machine with jscpd at its pin. `git` and `scan` are what `git ls-files`
- * and the scan answer; `version` is what `jscpd --version` does.
- */
+A machine with jscpd at its pin. `git` and `scan` are what `git ls-files`
+and the scan answer; `version` is what `jscpd --version` does.
+*/
 function machine(
   answers: { git?: Answer; scan?: Answer; version?: Answer } = {},
 ): { exec: Exec; calls: Call[]; ran: () => string[] } {
@@ -87,10 +87,10 @@ function report(...duplicates: unknown[]): string {
 const PAIR = report(pair('ios/Sources/A.swift', 'ios/Sources/B.swift'));
 
 /**
- * A repository at `/repo` (really `/private/repo`) in which every file is
- * on disk but those in `missing`, and whose scan leaves `written` as its
- * report.
- */
+A repository at `/repo` (really `/private/repo`) in which every file is
+on disk but those in `missing`, and whose scan leaves `written` as its
+report.
+*/
 function seams(
   written: string | undefined,
   missing: readonly string[] = [],
@@ -109,8 +109,9 @@ function seams(
 }
 
 function analyzer(given: SwiftSeams = seams(PAIR)): SwiftAnalyzer {
-  const found = swiftAnalyzers(given, undefined, {
-    withScratch: (use) => use('/scratch'),
+  const found = swiftAnalyzers({
+    seams: given,
+    scratch: { withScratch: (use) => use('/scratch') },
   }).find((candidate) => candidate.tool === 'swift-dupes');
   if (found === undefined) {
     throw new Error('no Swift analyzer is named swift-dupes');
@@ -131,14 +132,17 @@ const LIST =
 
 function run(
   given: { exec: Exec },
-  files: string[] = CHANGED,
-  options: { stack?: StackConfig; seams?: SwiftSeams } = {},
+  {
+    files = CHANGED,
+    stack: stackConfig = stack(),
+    seams,
+  }: { files?: string[]; stack?: StackConfig; seams?: SwiftSeams } = {},
 ) {
-  return analyzer(options.seams).run(
+  return analyzer(seams).run(
     { exec: given.exec, repoRoot: '/repo' },
     asIs,
     files,
-    options.stack ?? stack(),
+    stackConfig,
   );
 }
 
@@ -200,7 +204,7 @@ describe('swift-dupes', () => {
   it('needs no Xcode: a stack whose developer directory is missing is scanned all the same', async () => {
     const box = machine();
 
-    const violations = await run(box, CHANGED, {
+    const violations = await run(box, {
       stack: stack({ developerDir: '/Applications/Xcode-gone.app/Dev' }),
     });
 
@@ -211,7 +215,7 @@ describe('swift-dupes', () => {
   });
 
   it('reports only a group the change touches', async () => {
-    const violations = await run(machine(), ['ios/Sources/C.swift']);
+    const violations = await run(machine(), { files: ['ios/Sources/C.swift'] });
 
     expect(violations).toStrictEqual([]);
   });
@@ -220,7 +224,9 @@ describe('swift-dupes', () => {
     const box = machine();
 
     expect(
-      await run(box, ['ios/.swiftlint.yml', 'ios/Sources/B.swiftinterface']),
+      await run(box, {
+        files: ['ios/.swiftlint.yml', 'ios/Sources/B.swiftinterface'],
+      }),
     ).toStrictEqual([]);
     expect(box.calls).toStrictEqual([]);
   });
@@ -305,7 +311,7 @@ describe('swift-dupes', () => {
         ),
       });
 
-      await run(box, CHANGED, {
+      await run(box, {
         stack: stack({
           exclude: ['ios/Vendor/**'],
           // A file is left out by any one of them, not only by all.
@@ -350,7 +356,8 @@ describe('swift-dupes', () => {
         git: listed('Sources/A.swift', 'Sources/B.swift', 'Gen/C.swift'),
       });
 
-      await run(box, ['Sources/B.swift'], {
+      await run(box, {
+        files: ['Sources/B.swift'],
         stack: stack({ root: '.', dupesExclude: ['Gen/**'] }),
       });
 
@@ -371,7 +378,9 @@ describe('swift-dupes', () => {
         git: listed('ios/Package.swift', 'ios/Sources/A.swift'),
       });
 
-      expect(await run(box, ['ios/Package.swift'])).toStrictEqual([]);
+      expect(await run(box, { files: ['ios/Package.swift'] })).toStrictEqual(
+        [],
+      );
       expect(box.ran()).toStrictEqual(['jscpd --version', LIST]);
     });
 
@@ -397,7 +406,7 @@ describe('swift-dupes', () => {
 
   describe('what the scan left', () => {
     it('fails the run when there is no report, whatever the exit code', async () => {
-      const clean = await run(machine(), CHANGED, {
+      const clean = await run(machine(), {
         seams: seams(undefined),
       });
       expect(
@@ -413,14 +422,13 @@ describe('swift-dupes', () => {
         machine({
           scan: { code: 1, stderr: 'Error: path does not exist: X.swift' },
         }),
-        CHANGED,
         { seams: seams(undefined) },
       );
       expect(failed[0]?.message).toContain('path does not exist: X.swift');
     });
 
     it('fails the run when the report is not one', async () => {
-      const [violation, ...rest] = await run(machine(), CHANGED, {
+      const [violation, ...rest] = await run(machine(), {
         seams: seams('{"statistics":{}}'),
       });
 
@@ -455,7 +463,6 @@ describe('swift-dupes', () => {
     it('leaves a scan that could not be started to the orchestrator', async () => {
       const violations = await run(
         machine({ scan: { code: 1, spawnFailed: true } }),
-        CHANGED,
         { seams: seams(undefined) },
       );
 
@@ -463,9 +470,9 @@ describe('swift-dupes', () => {
     });
 
     it('is clean when the report holds no clone', async () => {
-      expect(
-        await run(machine(), CHANGED, { seams: seams(report()) }),
-      ).toStrictEqual([]);
+      expect(await run(machine(), { seams: seams(report()) })).toStrictEqual(
+        [],
+      );
     });
   });
 });

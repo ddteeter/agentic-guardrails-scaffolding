@@ -1,19 +1,19 @@
 /**
- * Drift guard for the `eslint-inline-config` signature (#367), against the
- * installed ESLint rather than a reading of its docs.
- *
- * The auditor decides from a line's text whether ESLint will treat a block
- * comment as rule config. That is a claim about ESLint's comment parser,
- * which the auditor does not call, so an ESLint upgrade that honours a new
- * spelling, or stops honouring one, would leave every other test green. Each
- * row here says what ESLint does with one source and what the auditor
- * reports for it, and both halves are checked against the real tools.
- *
- * Two rows are deliberate disagreements, pinned so that neither can change
- * unnoticed: a severity-only comment that weakens nothing but is flagged (every
- * rule-config comment is), and a comment whose label sits on the line after
- * the opener, which ESLint honours and the single-line lexer cannot see.
- */
+Drift guard for the `eslint-inline-config` signature (#367), against the
+installed ESLint rather than a reading of its docs.
+
+The auditor decides from a line's text whether ESLint will treat a block
+comment as rule config. That is a claim about ESLint's comment parser,
+which the auditor does not call, so an ESLint upgrade that honours a new
+spelling, or stops honouring one, would leave every other test green. Each
+row here says what ESLint does with one source and what the auditor
+reports for it, and both halves are checked against the real tools.
+
+Two rows are deliberate disagreements, pinned so that neither can change
+unnoticed: a severity-only comment that weakens nothing but is flagged (every
+rule-config comment is), and a comment whose label sits on the line after
+the opener, which ESLint honours and the single-line lexer cannot see.
+*/
 
 import { Linter } from 'eslint';
 import { expect, it } from 'vitest';
@@ -24,9 +24,9 @@ import { describeUnlessMutating } from './under-mutation.js';
 const here = import.meta.dirname;
 
 /**
- * Code that breaks both configured rules once each: `no-debugger`, and
- * `max-params` at its configured limit of one parameter.
- */
+Code that breaks both configured rules once each: `no-debugger`, and
+`max-params` at its configured limit of one parameter.
+*/
 const OFFENDING = 'debugger;\nexport function f(a, b) { return a + b; }';
 
 const CONFIG: Linter.Config[] = [

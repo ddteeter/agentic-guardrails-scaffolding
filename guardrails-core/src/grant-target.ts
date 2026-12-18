@@ -1,15 +1,15 @@
 /**
- * May the refactorer add to this path outside its manifest (#287)? Pure: the
- * scope-check hook gathers the facts from disk and asks.
- *
- * The add-only grant lets the structural fixer create a shared module and
- * insert lines into existing files. Some paths must stay out of reach however
- * small the change, because a line added there changes what every tool or
- * every import sees: tool configs, setup files, mocks, type declarations, and
- * a new file that would shadow how an existing import resolves. Every list
- * here fails closed (decision 10): a module that merely looks like a config
- * goes back to the main agent.
- */
+May the refactorer add to this path outside its manifest (#287)? Pure: the
+scope-check hook gathers the facts from disk and asks.
+
+The add-only grant lets the structural fixer create a shared module and
+insert lines into existing files. Some paths must stay out of reach however
+small the change, because a line added there changes what every tool or
+every import sees: tool configs, setup files, mocks, type declarations, and
+a new file that would shadow how an existing import resolves. Every list
+here fails closed (decision 10): a module that merely looks like a config
+goes back to the main agent.
+*/
 
 import path from 'node:path';
 
@@ -53,9 +53,9 @@ A dot-word after the first that marks a tool's config: `app.config.ts`.
 const CONFIG_WORDS: ReadonlySet<string> = new Set(['config', 'conf', 'rc']);
 
 /**
- * Tools that read a bare `<tool>.<ext>` file as their config, so `knip.ts` is
- * one even with no `config` in its name.
- */
+Tools that read a bare `<tool>.<ext>` file as their config, so `knip.ts` is
+one even with no `config` in its name.
+*/
 const TOOL_STEMS: ReadonlySet<string> = new Set([
   'babel',
   'commitlint',
@@ -87,11 +87,11 @@ const TOOL_STEMS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Extensions that count as one kind (decision 33): a file with JSX in it is
- * the same language as one without. Every other extension is its own kind,
- * since `.mts`, `.cts`, `.mjs` and `.cjs` change module semantics, and
- * TypeScript and JavaScript stay apart.
- */
+Extensions that count as one kind (decision 33): a file with JSX in it is
+the same language as one without. Every other extension is its own kind,
+since `.mts`, `.cts`, `.mjs` and `.cjs` change module semantics, and
+TypeScript and JavaScript stay apart.
+*/
 const EXTENSION_KINDS: ReadonlyMap<string, string> = new Map([
   ['.tsx', '.ts'],
   ['.jsx', '.js'],
@@ -122,9 +122,9 @@ function segmentProblem(segments: readonly string[]): string | undefined {
 }
 
 /**
- * `file` is lowercased; `original` keeps its case, which the setup-name check
- * reads words from (`setupRoutes.ts`).
- */
+`file` is lowercased; `original` keeps its case, which the setup-name check
+reads words from (`setupRoutes.ts`).
+*/
 function kindProblem(
   file: string,
   original: string,
@@ -150,22 +150,19 @@ function kindProblem(
 function configProblem(file: string, original: string): string | undefined {
   const name = path.posix.basename(file);
   const [stem = '', ...words] = name.split('.');
-  if (
-    isConfigFile(file) ||
+  return isConfigFile(file) ||
     isWiredToEveryTest(original) ||
     words.some((word) => CONFIG_WORDS.has(word)) ||
     TOOL_STEMS.has(stem)
-  ) {
-    return `${name} reads as a config or setup file`;
-  }
-  return undefined;
+    ? `${name} reads as a config or setup file`
+    : undefined;
 }
 
 /**
- * A new file that would change how an existing import resolves: a sibling
- * with its stem (`a.ts` beside a new `a.tsx`, or a directory `a`), or an
- * `index` whose directory's name is also a file beside that directory.
- */
+A new file that would change how an existing import resolves: a sibling
+with its stem (`a.ts` beside a new `a.tsx`, or a directory `a`), or an
+`index` whose directory's name is also a file beside that directory.
+*/
 function shadowProblem(
   file: string,
   siblingNames: readonly string[],
@@ -192,10 +189,10 @@ function shadowProblem(
 }
 
 /**
- * The reason the grant may not add to `target`, or `undefined` when it may.
- * All comparisons are lowercased: macOS and Windows resolve a path in any
- * case to the same file.
- */
+The reason the grant may not add to `target`, or `undefined` when it may.
+All comparisons are lowercased: macOS and Windows resolve a path in any
+case to the same file.
+*/
 export function grantTargetProblem(
   target: GrantTarget,
   manifestExtensions: ReadonlySet<string>,
@@ -205,12 +202,11 @@ export function grantTargetProblem(
   const problem =
     segmentProblem(segments) ??
     kindProblem(file, target.relativePath, manifestExtensions);
-  if (problem !== undefined || target.isExisting) {
-    return problem;
-  }
-  return shadowProblem(
-    file,
-    target.siblingNames.map((entry) => entry.toLowerCase()),
-    target.parentNames.map((entry) => entry.toLowerCase()),
-  );
+  return problem !== undefined || target.isExisting
+    ? problem
+    : shadowProblem(
+        file,
+        target.siblingNames.map((entry) => entry.toLowerCase()),
+        target.parentNames.map((entry) => entry.toLowerCase()),
+      );
 }

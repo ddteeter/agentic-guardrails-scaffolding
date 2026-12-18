@@ -254,9 +254,9 @@ const SHA1 = 'a'.repeat(40);
 const SHA256 = 'b'.repeat(64);
 
 /**
- * A git that resolves `resolvable` refs and answers `merge-base` with
- * `mergeBase`, recording each merge-base call's arguments.
- */
+A git that resolves `resolvable` refs and answers `merge-base` with
+`mergeBase`, recording each merge-base call's arguments.
+*/
 function diffBaseExec(
   resolvable: readonly string[],
   mergeBase: ExecResult,
@@ -372,11 +372,11 @@ describe('resolveDiffBase', () => {
 });
 
 /**
- * Every rejection case below is paired with a worktree that MUST be kept.
- * Asserting `[]` alone would pass even against a parser that accepted the bad
- * input and then dropped it for some unrelated reason -- the kept entry is
- * what proves the parser is still working at all.
- */
+Every rejection case below is paired with a worktree that MUST be kept.
+Asserting `[]` alone would pass even against a parser that accepted the bad
+input and then dropped it for some unrelated reason -- the kept entry is
+what proves the parser is still working at all.
+*/
 const KEPT = 'worktree /repo/.claude/worktrees/feature';
 const KEPT_RESULT = ['.claude/worktrees/feature'];
 
@@ -500,14 +500,14 @@ describe('isInsideNestedWorktree', () => {
 });
 
 /**
- * Parseable output holding exactly one nested worktree.
- *
- * Every failure case below feeds git this SAME stdout on purpose. A blank
- * stdout would make `[]` the right answer either way -- the happy path
- * produces `[]` for it too -- so the assertion could not tell a working guard
- * from a broken one. Pairing the failure with output that WOULD parse means a
- * guard that stops short-circuiting emits `['wt']` and the test fails.
- */
+Parseable output holding exactly one nested worktree.
+
+Every failure case below feeds git this SAME stdout on purpose. A blank
+stdout would make `[]` the right answer either way -- the happy path
+produces `[]` for it too -- so the assertion could not tell a working guard
+from a broken one. Pairing the failure with output that WOULD parse means a
+guard that stops short-circuiting emits `['wt']` and the test fails.
+*/
 const NESTED_PORCELAIN = 'worktree /repo\n\nworktree /repo/wt\n';
 
 interface WorktreeCall {

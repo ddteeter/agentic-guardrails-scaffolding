@@ -1,11 +1,11 @@
 /**
- * The Swift mutation runner against the real toolchain (`npm run
- * test:swift-live`; GR-15): `guardrails swift-mutate --request <file>`
- * through the CLI's own command and `spawnExec`, over two tiny packages on
- * disk. What the unit tests script, this runs: a sandbox that mirrors a
- * package and its local dependency, an incremental build per mutant, and a
- * hanging mutant whose test helper has to be stopped.
- */
+The Swift mutation runner against the real toolchain (`npm run
+test:swift-live`; GR-15): `guardrails swift-mutate --request <file>`
+through the CLI's own command and `spawnExec`, over two tiny packages on
+disk. What the unit tests script, this runs: a sandbox that mirrors a
+package and its local dependency, an incremental build per mutant, and a
+hanging mutant whose test helper has to be stopped.
+*/
 
 import {
   existsSync,
@@ -24,7 +24,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runCommand } from '../../src/cli-core.js';
 import {
   nodeMutationSeams,
-  nodeSwiftSeams,
   swiftAnalyzers,
 } from '../../src/swift-pack/analyzers.js';
 import { spawnExec } from '../../src/exec.js';
@@ -306,10 +305,12 @@ describe('the swift-mutate analyzer, through the built CLI', () => {
   });
 
   it('writes the request from the real manifest, runs the runner as its own process, and reports the one survivor', async () => {
-    const analyzer = swiftAnalyzers(nodeSwiftSeams, {
-      ...nodeMutationSeams,
-      // The suite runs from source, which has no CLI beside it.
-      runner: () => ({ command: process.execPath, args: [builtCli] }),
+    const analyzer = swiftAnalyzers({
+      mutation: {
+        ...nodeMutationSeams,
+        // The suite runs from source, which has no CLI beside it.
+        runner: () => ({ command: process.execPath, args: [builtCli] }),
+      },
     }).find((candidate) => candidate.tool === 'swift-mutate');
 
     const violations = await analyzer?.run(

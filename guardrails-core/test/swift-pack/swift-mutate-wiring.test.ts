@@ -1,10 +1,10 @@
 /**
- * `swift-mutate` in the Swift analyzer table (GR-15): what the table hands
- * the analyzer. The manifest comes from the run's own `dump-package`, the
- * changed lines from the diff the changed-file list comes from, and the
- * runner is this Node and guardrails-core's CLI, started under the
- * machine's lock from the repository root.
- */
+`swift-mutate` in the Swift analyzer table (GR-15): what the table hands
+the analyzer. The manifest comes from the run's own `dump-package`, the
+changed lines from the diff the changed-file list comes from, and the
+runner is this Node and guardrails-core's CLI, started under the
+machine's lock from the repository root.
+*/
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -180,7 +180,7 @@ function world(given: Given = {}) {
         : { command: '/usr/bin/node', args: ['/pkg/dist/cli.mjs'] };
     },
   };
-  const analyzer = swiftAnalyzers(seams, mutation).find(
+  const analyzer = swiftAnalyzers({ seams, mutation }).find(
     (candidate) => candidate.tool === 'swift-mutate',
   );
   if (analyzer === undefined) {

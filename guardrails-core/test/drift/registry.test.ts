@@ -39,17 +39,17 @@ const depcruiseValidatorUrl = pathToFileURL(
 ).href;
 
 /**
- * knip probe: run real knip against the fixture, collect issue-type keys.
- *
- * This relies on a knip output invariant: every issue object carries the FULL
- * set of issue-type keys (all present, empty arrays for types with no finding) —
- * NOT only the types that fired. That's why the fixture only needs to trigger a
- * single issue type (one unused `export`) to expose all nine `knownIds` as keys;
- * verified against knip 6.27.0, which emits 13 keys on a single-`exports` issue.
- * If a future knip drops empty keys, this probe would report the untriggered
- * types as "missing" and the drift test would fail — which is the correct signal
- * to revisit (extend the fixture to organically trigger each asserted type).
- */
+knip probe: run real knip against the fixture, collect issue-type keys.
+
+This relies on a knip output invariant: every issue object carries the FULL
+set of issue-type keys (all present, empty arrays for types with no finding) —
+NOT only the types that fired. That's why the fixture only needs to trigger a
+single issue type (one unused `export`) to expose all nine `knownIds` as keys;
+verified against knip 6.27.0, which emits 13 keys on a single-`exports` issue.
+If a future knip drops empty keys, this probe would report the untriggered
+types as "missing" and the drift test would fail — which is the correct signal
+to revisit (extend the fixture to organically trigger each asserted type).
+*/
 async function knipIssueTypes(): Promise<Set<string>> {
   const { stdout } = await spawnExec(knipBin, ['--reporter', 'json'], {
     cwd: knipFixture,
@@ -92,16 +92,16 @@ async function eslintRuleIds(): Promise<Set<string>> {
 }
 
 /**
- * dependency-cruiser probe: the rule-condition keywords and severity values our
- * `.dependency-cruiser.cjs` + depcruise-adapter depend on. Rule *names* are ours
- * (authored in the config), so they are NOT the drift target — what UPSTREAM owns
- * and can rename on upgrade is the condition vocabulary. DC 18 ships no consumable
- * JSON schema, but its config validator uses `additionalProperties: false`, so a
- * minimal config using a keyword validates ONLY while DC still accepts that keyword.
- * (Imports DC's internal validator by computed path — DC exposes no public API for
- * this; if a future DC moves the file, this import fails, which is itself a correct
- * "revisit on upgrade" drift signal.)
- */
+dependency-cruiser probe: the rule-condition keywords and severity values our
+`.dependency-cruiser.cjs` + depcruise-adapter depend on. Rule *names* are ours
+(authored in the config), so they are NOT the drift target — what UPSTREAM owns
+and can rename on upgrade is the condition vocabulary. DC 18 ships no consumable
+JSON schema, but its config validator uses `additionalProperties: false`, so a
+minimal config using a keyword validates ONLY while DC still accepts that keyword.
+(Imports DC's internal validator by computed path — DC exposes no public API for
+this; if a future DC moves the file, this import fails, which is itself a correct
+"revisit on upgrade" drift signal.)
+*/
 async function depcruiseVocabulary(): Promise<Set<string>> {
   const { default: validate } = (await import(depcruiseValidatorUrl)) as {
     default: (config: unknown) => boolean;
@@ -169,12 +169,12 @@ async function depcruiseVocabulary(): Promise<Set<string>> {
 }
 
 /**
- * stryker probe: the MutantStatus enum the stryker adapter classifies on
- * (stryker-adapter.ts keys on `status`, emitting only on 'Survived' and treating
- * 'Killed'/'Timeout'/'NoCoverage' as non-violations). The enum is upstream-owned
- * and read from the schema package's PUBLIC subpath export — no fixture, no
- * internal-file bypass. `mutatorName` is free-form (not an enum) so it's not a probe target.
- */
+stryker probe: the MutantStatus enum the stryker adapter classifies on
+(stryker-adapter.ts keys on `status`, emitting only on 'Survived' and treating
+'Killed'/'Timeout'/'NoCoverage' as non-violations). The enum is upstream-owned
+and read from the schema package's PUBLIC subpath export — no fixture, no
+internal-file bypass. `mutatorName` is free-form (not an enum) so it's not a probe target.
+*/
 async function strykerStatuses(): Promise<Set<string>> {
   const schemaPath = createRequire(import.meta.url).resolve(
     'mutation-testing-report-schema/mutation-testing-report-schema.json',
@@ -202,17 +202,17 @@ async function strykerStatuses(): Promise<Set<string>> {
 }
 
 /**
- * fallow probe: the rule ids the fallow adapter emits. fallow publishes an
- * `issue-registry.json` in its own package -- a machine-readable catalogue of
- * every issue type it can report, with the `rule_id` string verbatim -- so the
- * probe reads upstream's own declaration rather than parsing a report. No
- * fixture and no internal-file bypass, like the stryker schema probe above.
- *
- * `license` is read alongside the id on purpose: fallow gates some issue types
- * behind a paid licence, and a rule that still EXISTS but has moved behind one
- * would fail silently in an adopter's repo (fallow reports nothing, the gate
- * reads clean). Only ids fallow still ships as `free` count as present.
- */
+fallow probe: the rule ids the fallow adapter emits. fallow publishes an
+`issue-registry.json` in its own package -- a machine-readable catalogue of
+every issue type it can report, with the `rule_id` string verbatim -- so the
+probe reads upstream's own declaration rather than parsing a report. No
+fixture and no internal-file bypass, like the stryker schema probe above.
+
+`license` is read alongside the id on purpose: fallow gates some issue types
+behind a paid licence, and a rule that still EXISTS but has moved behind one
+would fail silently in an adopter's repo (fallow reports nothing, the gate
+reads clean). Only ids fallow still ships as `free` count as present.
+*/
 async function fallowRuleIds(): Promise<Set<string>> {
   const registryPath = createRequire(import.meta.url).resolve(
     'fallow/issue-registry.json',
@@ -272,6 +272,7 @@ const entries: DriftEntry[] = [
       '@typescript-eslint/no-unnecessary-boolean-literal-compare',
       '@typescript-eslint/no-unsafe-enum-assignment',
       'sonarjs/prefer-native-jquery-alternative',
+      'unicorn/prefer-default-parameters',
     ],
     probe: eslintRuleIds,
     hint: 'a loose rule id in guardrails-core/src/loose-rules.ts no longer exists in its plugin — reconcile after the tool upgrade',

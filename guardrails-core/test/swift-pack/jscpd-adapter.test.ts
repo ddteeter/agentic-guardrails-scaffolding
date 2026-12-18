@@ -1,9 +1,9 @@
 /**
- * The jscpd adapter (`swift-dupes`): a report of clone PAIRS, as jscpd
- * 5.4.3 writes it with `-a -r json`, into one violation per member of each
- * clone group that the change touches. The shapes here are the ones the
- * real tool wrote; `test/drift/swift-dupes-runner.test.ts` holds it to them.
- */
+The jscpd adapter (`swift-dupes`): a report of clone PAIRS, as jscpd
+5.4.3 writes it with `-a -r json`, into one violation per member of each
+clone group that the change touches. The shapes here are the ones the
+real tool wrote; `test/drift/swift-dupes-runner.test.ts` holds it to them.
+*/
 
 import { describe, expect, it } from 'vitest';
 

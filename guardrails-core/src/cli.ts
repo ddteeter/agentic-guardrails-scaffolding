@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * The `guardrails` CLI entry — the single command every runtime calls (§2).
- * Pure Node, no bash, so one command string works on macOS/Linux/Windows and in
- * both hook dialects. This file only wires real process I/O to `runCommand`;
- * all command logic lives in the tested `cli-core.ts`.
- */
+The `guardrails` CLI entry — the single command every runtime calls (§2).
+Pure Node, no bash, so one command string works on macOS/Linux/Windows and in
+both hook dialects. This file only wires real process I/O to `runCommand`;
+all command logic lives in the tested `cli-core.ts`.
+*/
 
 import process from 'node:process';
 

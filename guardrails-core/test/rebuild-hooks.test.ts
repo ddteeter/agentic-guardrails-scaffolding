@@ -1,15 +1,15 @@
 /**
- * This repo's own hooks run `guardrails-core/dist`, which is gitignored and
- * rebuilt only by `npm install` or `npm run build`. Twice now a pull brought a
- * gate fix that the gate then did not have, because nothing rebuilt `dist/`
- * (plan.md: "The hooks in this checkout run a stale `dist/`"). The husky
- * post-merge / post-checkout / post-rewrite hooks close that, and these tests
- * drive them through REAL git operations, so what is under test is what git
- * actually passes them -- not what its documentation suggests it passes.
- *
- * `npm` is a stub first on PATH that logs each call, so "did it build" is a
- * line count and nothing here runs a real build.
- */
+This repo's own hooks run `guardrails-core/dist`, which is gitignored and
+rebuilt only by `npm install` or `npm run build`. Twice now a pull brought a
+gate fix that the gate then did not have, because nothing rebuilt `dist/`
+(plan.md: "The hooks in this checkout run a stale `dist/`"). The husky
+post-merge / post-checkout / post-rewrite hooks close that, and these tests
+drive them through REAL git operations, so what is under test is what git
+actually passes them -- not what its documentation suggests it passes.
+
+`npm` is a stub first on PATH that logs each call, so "did it build" is a
+line count and nothing here runs a real build.
+*/
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -88,12 +88,11 @@ function commitChange(relative: string, message: string): void {
 How many times the hooks ran `npm run build` so far.
 */
 function builds(): number {
-  if (!existsSync(npmLog)) {
-    return 0;
-  }
-  return readFileSync(npmLog, 'utf8')
-    .split('\n')
-    .filter((line) => line === 'run build').length;
+  return existsSync(npmLog)
+    ? readFileSync(npmLog, 'utf8')
+        .split('\n')
+        .filter((line) => line === 'run build').length
+    : 0;
 }
 
 beforeEach(() => {

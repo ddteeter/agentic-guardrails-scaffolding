@@ -1,33 +1,33 @@
 /**
- * Fetching a seed for stryker's incremental cache (#157,
- * `mutationCache.seedFrom`).
- *
- * A fresh worktree has no cache, so its first mutation run is cold — even
- * when CI has just measured nearly every mutant on the base branch. A
- * consumer that keeps CI's report somewhere fetchable names a shell command;
- * this runs it with `GUARDRAILS_SEED_DIR` pointing at an empty temporary
- * directory, and merges whatever reports land there (`mergeReports`, which
- * handles a sharded run).
- *
- * What to fetch and from where is entirely the consumer's: nothing here
- * knows about GitHub, artifacts or `gh` (docs/adoption.md has a sample). And
- * nothing here decides which verdicts to TRUST — the caller runs the seed
- * through the same rewrite every cache gets, so a seed can only spare a
- * mutant the targeted rule would have spared locally.
- *
- * What this does check is that the seed was measured under THIS checkout:
- * every report must land with its fingerprint sidecar beside it
- * (`<name>.fingerprint.json` next to `<name>.json`, as CI uploads them), every
- * sidecar must agree — a sharded run writes one per shard — and they must
- * match the caller's fingerprint. A seed measured under another stryker,
- * config or lockfile is the same hazard `cache-fingerprint.ts` discards a
- * local cache for.
- *
- * Every failure is a cold run for the files the seed would have covered,
- * never a gate failure: the seed is an optimisation, and a flaky download
- * must not block a push. Each says why on one line, so a consumer whose
- * seeding silently stopped working can see it.
- */
+Fetching a seed for stryker's incremental cache (#157,
+`mutationCache.seedFrom`).
+
+A fresh worktree has no cache, so its first mutation run is cold — even
+when CI has just measured nearly every mutant on the base branch. A
+consumer that keeps CI's report somewhere fetchable names a shell command;
+this runs it with `GUARDRAILS_SEED_DIR` pointing at an empty temporary
+directory, and merges whatever reports land there (`mergeReports`, which
+handles a sharded run).
+
+What to fetch and from where is entirely the consumer's: nothing here
+knows about GitHub, artifacts or `gh` (docs/adoption.md has a sample). And
+nothing here decides which verdicts to TRUST — the caller runs the seed
+through the same rewrite every cache gets, so a seed can only spare a
+mutant the targeted rule would have spared locally.
+
+What this does check is that the seed was measured under THIS checkout:
+every report must land with its fingerprint sidecar beside it
+(`<name>.fingerprint.json` next to `<name>.json`, as CI uploads them), every
+sidecar must agree — a sharded run writes one per shard — and they must
+match the caller's fingerprint. A seed measured under another stryker,
+config or lockfile is the same hazard `cache-fingerprint.ts` discards a
+local cache for.
+
+Every failure is a cold run for the files the seed would have covered,
+never a gate failure: the seed is an optimisation, and a flaky download
+must not block a push. Each says why on one line, so a consumer whose
+seeding silently stopped working can see it.
+*/
 
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -71,9 +71,9 @@ export interface SeedSeams {
 }
 
 /**
- * The real filesystem and environment behind `fetchSeed`; `exec`, the repo
- * and where the one line goes come from the caller.
- */
+The real filesystem and environment behind `fetchSeed`; `exec`, the repo
+and where the one line goes come from the caller.
+*/
 export function nodeSeedSeams(
   base: Pick<SeedSeams, 'exec' | 'repoRoot' | 'warn'>,
 ): SeedSeams {
@@ -90,9 +90,9 @@ export function nodeSeedSeams(
 }
 
 /**
- * Why the command's run gave no seed, or `undefined` when it exited cleanly.
- * The timeout comes first: it is also a signal, and the less useful reading.
- */
+Why the command's run gave no seed, or `undefined` when it exited cleanly.
+The timeout comes first: it is also a signal, and the less useful reading.
+*/
 function commandFailure(
   result: ExecResult,
   settings: SeedSettings,
@@ -126,9 +126,9 @@ function sidecarOf(report: string): string {
 }
 
 /**
- * Why the reports' sidecars rule the seed out, or `undefined` when every
- * report has one and all of them match `current`.
- */
+Why the reports' sidecars rule the seed out, or `undefined` when every
+report has one and all of them match `current`.
+*/
 async function fingerprintFailure(
   seams: SeedSeams,
   directory: string,
@@ -231,11 +231,11 @@ function messageOf(error: unknown): string {
 }
 
 /**
- * The seed `settings.command` fetched, as one cache's JSON, or `undefined` —
- * a cold run for the files it would have covered. `current` is this
- * checkout's fingerprint, which the seed's must match. Says which on one line
- * through `seams.warn`, either way.
- */
+The seed `settings.command` fetched, as one cache's JSON, or `undefined` —
+a cold run for the files it would have covered. `current` is this
+checkout's fingerprint, which the seed's must match. Says which on one line
+through `seams.warn`, either way.
+*/
 export async function fetchSeed(
   seams: SeedSeams,
   settings: SeedSettings,
@@ -246,10 +246,10 @@ export async function fetchSeed(
 }
 
 /**
- * A seed, or why there is none (#176): what `fetchSeed` answers, with the
- * reason a seed was refused kept as data for the run log. Says which on one
- * line through `seams.warn`, as `fetchSeed` does.
- */
+A seed, or why there is none (#176): what `fetchSeed` answers, with the
+reason a seed was refused kept as data for the run log. Says which on one
+line through `seams.warn`, as `fetchSeed` does.
+*/
 export async function fetchSeedOutcome(
   seams: SeedSeams,
   settings: SeedSettings,

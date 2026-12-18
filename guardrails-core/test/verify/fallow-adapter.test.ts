@@ -7,10 +7,10 @@ import {
 } from '../../src/verify/fallow-adapter.js';
 
 /**
- * A minimal `fallow dupes --format json` envelope. Only the fields the adapter
- * reads are modelled; the real report carries `stats`, `next_steps` and a
- * `fragment` per instance, all deliberately ignored (see the adapter header).
- */
+A minimal `fallow dupes --format json` envelope. Only the fields the adapter
+reads are modelled; the real report carries `stats`, `next_steps` and a
+`fragment` per instance, all deliberately ignored (see the adapter header).
+*/
 function report(
   groups: {
     instances: { file: string; start_line: number; end_line?: number }[];
@@ -426,11 +426,11 @@ describe('parseFallowCloneGroups', () => {
 });
 
 /**
- * A minimal `fallow health --complexity --format json` envelope. Only the
- * fields the adapter reads are modelled, plus `severity` and `actions` so the
- * fixture looks like what fallow actually prints; `vital_signs`,
- * `large_functions` and `next_steps` are deliberately ignored.
- */
+A minimal `fallow health --complexity --format json` envelope. Only the
+fields the adapter reads are modelled, plus `severity` and `actions` so the
+fixture looks like what fallow actually prints; `vital_signs`,
+`large_functions` and `next_steps` are deliberately ignored.
+*/
 function healthReport(
   findings: {
     path: string;

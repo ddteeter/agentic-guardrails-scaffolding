@@ -1,23 +1,23 @@
 /**
- * `swift-settings` (GR-08): the strict compiler settings stay strict.
- *
- * Read from the manifest (`dump-package`), not from the text of
- * `Package.swift`, so a setting applied through a shared constant, a loop
- * or a helper function counts, and one that is only mentioned does not.
- * Every finding is against the package's `Package.swift` and names the
- * target.
- */
+`swift-settings` (GR-08): the strict compiler settings stay strict.
+
+Read from the manifest (`dump-package`), not from the text of
+`Package.swift`, so a setting applied through a shared constant, a loop
+or a helper function counts, and one that is only mentioned does not.
+Every finding is against the package's `Package.swift` and names the
+target.
+*/
 
 import { CONFIG_FILE_NAME } from '../config.js';
 import type { Violation } from '../violation.js';
 import type { ManifestTarget, PackageManifest } from './manifest.js';
 
 /**
- * What every Swift target must carry unless the stack's `requiredSettings`
- * says otherwise: warnings as errors, strict memory safety and the five
- * upcoming features. (The language mode is checked on its own, because it
- * has a default.)
- */
+What every Swift target must carry unless the stack's `requiredSettings`
+says otherwise: warnings as errors, strict memory safety and the five
+upcoming features. (The language mode is checked on its own, because it
+has a default.)
+*/
 export const DEFAULT_REQUIRED_SETTINGS: readonly string[] = [
   'treatAllWarnings(error)',
   'strictMemorySafety',
@@ -57,12 +57,12 @@ function violation(rule: string, file: string, message: string): Violation {
 const MODE_SETTING = 'swiftLanguageMode(';
 
 /**
- * The language mode a target builds in, and where that comes from: its own
- * `swiftLanguageMode`; else the newest of the modes the package declares
- * for all its targets (`swiftLanguageModes`), which is the one SwiftPM
- * builds in; else the default of the manifest's tools version. A mode that
- * cannot be read is `NaN`, which is at least no mode at all.
- */
+The language mode a target builds in, and where that comes from: its own
+`swiftLanguageMode`; else the newest of the modes the package declares
+for all its targets (`swiftLanguageModes`), which is the one SwiftPM
+builds in; else the default of the manifest's tools version. A mode that
+cannot be read is `NaN`, which is at least no mode at all.
+*/
 function languageModeOf(
   target: ManifestTarget,
   { toolsMajor, languageModes }: PackageManifest,
@@ -127,9 +127,9 @@ function isDowngrade(setting: string): boolean {
 }
 
 /**
- * What `manifest`'s Swift targets are short of: the language mode, each
- * setting of `required` a target lacks, and each downgrade it carries.
- */
+What `manifest`'s Swift targets are short of: the language mode, each
+setting of `required` a target lacks, and each downgrade it carries.
+*/
 export function settingsViolations(
   manifest: PackageManifest,
   manifestFile: string,

@@ -1,12 +1,12 @@
 /**
- * What the gate in this process is doing now (#317), for the deny a hook
- * deadline gives: a gate abandoned while it ran eslint, or mutated twelve
- * files, says so, rather than blaming the machine.
- *
- * Module state, as `pendingWait` is in `mutation-lock.ts`: one gate per hook
- * process, and the phases are set several modules deep, where nothing else
- * reaches the deadline. `decidingHook` clears it when a hook starts.
- */
+What the gate in this process is doing now (#317), for the deny a hook
+deadline gives: a gate abandoned while it ran eslint, or mutated twelve
+files, says so, rather than blaming the machine.
+
+Module state, as `pendingWait` is in `mutation-lock.ts`: one gate per hook
+process, and the phases are set several modules deep, where nothing else
+reaches the deadline. `decidingHook` clears it when a hook starts.
+*/
 const current = new Map<'phase', string>();
 
 /**

@@ -1,16 +1,16 @@
 /**
- * knip adapter: maps `knip --reporter json` output into `Violation[]`.
- *
- * knip reports whole-graph dead code grouped by file. Each issue object carries
- * a fixed set of issue-type keys; this adapter maps the ten uniform
- * `{ name, line?, col? }`-shaped types. The four nested/non-uniform types
- * (`duplicates`, `enumMembers`, `namespaceMembers`, `catalog`) are intentionally
- * not mapped in this first cut — a documented follow-up.
- *
- * Every knip violation is `fixable: false`: knip's own `--fix` DELETES code, and
- * dead-code removal is a maybe-live judgment, never a silent autofix. knip emits
- * repo-relative paths already, so no `path.relative` is applied.
- */
+knip adapter: maps `knip --reporter json` output into `Violation[]`.
+
+knip reports whole-graph dead code grouped by file. Each issue object carries
+a fixed set of issue-type keys; this adapter maps the ten uniform
+`{ name, line?, col? }`-shaped types. The four nested/non-uniform types
+(`duplicates`, `enumMembers`, `namespaceMembers`, `catalog`) are intentionally
+not mapped in this first cut — a documented follow-up.
+
+Every knip violation is `fixable: false`: knip's own `--fix` DELETES code, and
+dead-code removal is a maybe-live judgment, never a silent autofix. knip emits
+repo-relative paths already, so no `path.relative` is applied.
+*/
 
 import { parseJsonText } from '../json-file.js';
 import { isArrayOfRecords, isRecord } from './report-shape.js';
@@ -100,8 +100,7 @@ function violationsForIssue(issue: KnipIssue): Violation[] {
 
 export function parseKnipJson(stdout: string, _repoRoot: string): Violation[] {
   const { parsed } = parseJsonText(stdout);
-  if (!isKnipReport(parsed)) {
-    return [];
-  }
-  return parsed.issues.flatMap((issue) => violationsForIssue(issue));
+  return isKnipReport(parsed)
+    ? parsed.issues.flatMap((issue) => violationsForIssue(issue))
+    : [];
 }

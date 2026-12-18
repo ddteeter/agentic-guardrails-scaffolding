@@ -1,12 +1,12 @@
 /**
- * ast-grep adapter (GR-07): `ast-grep scan --json=stream` into violations.
- *
- * One JSON object per line. `file` is relative to the working directory,
- * which is the stack root; `range.start.line` is 0-based. Only `error`
- * blocks; `warning`, `info` and `hint` advise (a stale `ast-grep-ignore` is
- * reported as `unused-suppression` at `hint`). The stream's order varies
- * from run to run (recorded), so findings are sorted.
- */
+ast-grep adapter (GR-07): `ast-grep scan --json=stream` into violations.
+
+One JSON object per line. `file` is relative to the working directory,
+which is the stack root; `range.start.line` is 0-based. Only `error`
+blocks; `warning`, `info` and `hint` advise (a stale `ast-grep-ignore` is
+reported as `unused-suppression` at `hint`). The stream's order varies
+from run to run (recorded), so findings are sorted.
+*/
 
 import path from 'node:path';
 

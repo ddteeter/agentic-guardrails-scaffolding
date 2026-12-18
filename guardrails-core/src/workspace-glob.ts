@@ -1,12 +1,12 @@
 /**
- * The npm **workspace** glob subset — deliberately not a glob library.
- *
- * Workspace declarations use a small, well-known vocabulary (`packages/*`,
- * occasionally `packages/**`, rarely a `!` exclusion), so this implements
- * exactly that and declines everything else. Declining is safe: the caller
- * falls back to nearest-ancestor resolution, which still attributes the file.
- * Guessing is not — a wrong match silently corrupts recurrence memory.
- */
+The npm **workspace** glob subset — deliberately not a glob library.
+
+Workspace declarations use a small, well-known vocabulary (`packages/*`,
+occasionally `packages/**`, rarely a `!` exclusion), so this implements
+exactly that and declines everything else. Declining is safe: the caller
+falls back to nearest-ancestor resolution, which still attributes the file.
+Guessing is not — a wrong match silently corrupts recurrence memory.
+*/
 
 /**
 Syntax we do not implement: braces, character classes, `?`, extglobs.
@@ -32,13 +32,12 @@ function escapeLiteral(text: string): string {
 `*` matches within one segment; `**` spans segments.
 */
 function segmentToPattern(segment: string): string {
-  if (segment === '**') {
-    return '.*';
-  }
-  return segment
-    .split('*')
-    .map((part) => escapeLiteral(part))
-    .join('[^/]*');
+  return segment === '**'
+    ? '.*'
+    : segment
+        .split('*')
+        .map((part) => escapeLiteral(part))
+        .join('[^/]*');
 }
 
 export function parseWorkspaceGlob(glob: string): ParsedGlob | undefined {

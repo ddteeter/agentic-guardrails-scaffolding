@@ -1,14 +1,14 @@
 /**
- * A repo whose stryker cache tells `targeted` and `any-test-change` apart, for
- * the tests that pin `mutationCache.invalidation`'s wiring.
- *
- * The cache holds one kill by `test/foo.test.ts`, a test the branch changed
- * but BEFORE the cache was written. `targeted` drops that kill (the test
- * changed at all); `any-test-change` keeps it (nothing is newer than the
- * cache). Its sidecar and installed stryker match, so nothing else discards
- * it. Stryker itself is faked by the callers, so the cache on disk afterwards
- * is exactly what the gate prepared.
- */
+A repo whose stryker cache tells `targeted` and `any-test-change` apart, for
+the tests that pin `mutationCache.invalidation`'s wiring.
+
+The cache holds one kill by `test/foo.test.ts`, a test the branch changed
+but BEFORE the cache was written. `targeted` drops that kill (the test
+changed at all); `any-test-change` keeps it (nothing is newer than the
+cache). Its sidecar and installed stryker match, so nothing else discards
+it. Stryker itself is faked by the callers, so the cache on disk afterwards
+is exactly what the gate prepared.
+*/
 import {
   existsSync,
   mkdirSync,
@@ -105,10 +105,9 @@ export function keptKills(root: string): number {
   const cache =
     existsSync(cachePath) &&
     parseIncrementalCache(readFileSync(cachePath, 'utf8'));
-  if (cache === false) {
-    return -1;
-  }
-  return cache?.files.get('src/foo.ts')?.mutants.length ?? -1;
+  return cache === false
+    ? -1
+    : (cache?.files.get('src/foo.ts')?.mutants.length ?? -1);
 }
 
 /**
@@ -117,10 +116,10 @@ The `mutationCache.seedFrom` command the seeding fixture answers to.
 export const SEED_COMMAND = 'fetch-ci-reports';
 
 /**
- * The cache fixture as a FRESH worktree sees it (#157): everything in place
- * but the cache itself, so a gate that seeds writes one and a gate that does
- * not leaves none.
- */
+The cache fixture as a FRESH worktree sees it (#157): everything in place
+but the cache itself, so a gate that seeds writes one and a gate that does
+not leaves none.
+*/
 export function writeSeedFixture(root: string): void {
   writeCacheFixture(root);
   rmSync(path.join(root, 'reports', 'stryker-incremental.json'));
@@ -130,10 +129,10 @@ export function writeSeedFixture(root: string): void {
 }
 
 /**
- * The CI report the fake `seedFrom` command "downloads": one kill of
- * `src/foo.ts`, by a test in a file the fixture's branch did NOT change — so
- * the targeted rule keeps it, and a seeded gate leaves one kill.
- */
+The CI report the fake `seedFrom` command "downloads": one kill of
+`src/foo.ts`, by a test in a file the fixture's branch did NOT change — so
+the targeted rule keeps it, and a seeded gate leaves one kill.
+*/
 const SEED_REPORT = JSON.stringify({
   files: {
     'src/foo.ts': {
@@ -153,12 +152,12 @@ const SEED_REPORT = JSON.stringify({
 });
 
 /**
- * An `Exec` that answers the gate's `git diff --name-only` with the fixture's
- * change set, and plays a `seedFrom` command: `sh -c SEED_COMMAND` writes the
- * CI report, and the fingerprint CI uploads beside it, into
- * `$GUARDRAILS_SEED_DIR`. Anything else, stryker included,
- * does nothing.
- */
+An `Exec` that answers the gate's `git diff --name-only` with the fixture's
+change set, and plays a `seedFrom` command: `sh -c SEED_COMMAND` writes the
+CI report, and the fingerprint CI uploads beside it, into
+`$GUARDRAILS_SEED_DIR`. Anything else, stryker included,
+does nothing.
+*/
 export const seedFixtureExec: Exec = (command, args, options) => {
   const seedDirectory = options?.env?.GUARDRAILS_SEED_DIR;
   if (
@@ -180,9 +179,9 @@ export const seedFixtureExec: Exec = (command, args, options) => {
 };
 
 /**
- * The support-change fixture's change set (#197): both mutated files and a
- * helper only `test/foo.test.ts` imports. No test file changed.
- */
+The support-change fixture's change set (#197): both mutated files and a
+helper only `test/foo.test.ts` imports. No test file changed.
+*/
 export const SUPPORT_CHANGED_FILES =
   'src/foo.ts\nsrc/bar.ts\ntest/helpers.ts\n';
 
@@ -202,13 +201,13 @@ function killedBy(test: string): unknown {
 }
 
 /**
- * The cache fixture with a second mutated file and a second test (#197):
- * `src/foo.ts` killed by `test/foo.test.ts`, which imports `test/helpers.ts`,
- * and `src/bar.ts` killed by `test/bar.test.ts`, which imports nothing. The
- * repo's TypeScript is this one's, linked in, so the gate traces the graph
- * with a real resolver. A gate that traces it drops foo's kill and keeps
- * bar's; one that cannot discards both.
- */
+The cache fixture with a second mutated file and a second test (#197):
+`src/foo.ts` killed by `test/foo.test.ts`, which imports `test/helpers.ts`,
+and `src/bar.ts` killed by `test/bar.test.ts`, which imports nothing. The
+repo's TypeScript is this one's, linked in, so the gate traces the graph
+with a real resolver. A gate that traces it drops foo's kill and keeps
+bar's; one that cannot discards both.
+*/
 export function writeSupportFixture(root: string): void {
   writeCacheFixture(root);
   const at = (...parts: string[]) => path.join(root, ...parts);

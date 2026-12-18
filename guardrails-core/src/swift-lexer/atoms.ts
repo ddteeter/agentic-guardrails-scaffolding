@@ -45,17 +45,17 @@ The characters of an operator that may stand before a regex literal.
 const PREFIX_OPERATOR_CHARACTERS = '-=+!*%<>&|^~?';
 
 /**
- * True when a `/` at `index` is where Swift looks for a regex literal: it
- * is not bound on its left. Either whitespace, the start of the line or an
- * opening `(`, `[`, `{`, `,`, `;`, `:` is directly before it, or a run of
- * operator characters is, with one of those before the run (a prefix
- * operator, as in `!/x/`).
- *
- * Measured with Swift 6.3.3: which token came before does not matter. A
- * regex after `in`, `case` or `try` is one, and so is a `/x/` after an
- * operand and a space, where the code then does not compile. A `/` directly
- * after its operand (`x!/2/y`, `a/b/c`) is an operator.
- */
+True when a `/` at `index` is where Swift looks for a regex literal: it
+is not bound on its left. Either whitespace, the start of the line or an
+opening `(`, `[`, `{`, `,`, `;`, `:` is directly before it, or a run of
+operator characters is, with one of those before the run (a prefix
+operator, as in `!/x/`).
+
+Measured with Swift 6.3.3: which token came before does not matter. A
+regex after `in`, `case` or `try` is one, and so is a `/x/` after an
+operand and a space, where the code then does not compile. A `/` directly
+after its operand (`x!/2/y`, `a/b/c`) is an operator.
+*/
 function isUnboundOnLeft(text: string, index: number): boolean {
   let at = index;
   while (at > 0 && PREFIX_OPERATOR_CHARACTERS.includes(text.charAt(at - 1))) {
@@ -65,10 +65,10 @@ function isUnboundOnLeft(text: string, index: number): boolean {
 }
 
 /**
- * The body of a regex with each escape and each `[...]` class, whose
- * characters are not its syntax, replaced by a `_`. A class ends at its
- * first `]` that is not escaped.
- */
+The body of a regex with each escape and each `[...]` class, whose
+characters are not its syntax, replaced by a `_`. A class ends at its
+first `]` that is not escaped.
+*/
 function withoutOpaqueParts(body: string): string {
   let visible = '';
   let isEscaped = false;
@@ -92,11 +92,11 @@ function withoutOpaqueParts(body: string): string {
 }
 
 /**
- * Swift's two further tests of a `/.../`, both measured: it does not end in
- * a space or a tab, and no `)` in it closes a parenthesis opened before it,
- * which is what keeps `f(1, /) + g(2, /)` two operators. An escape and a
- * class are opaque to both.
- */
+Swift's two further tests of a `/.../`, both measured: it does not end in
+a space or a tab, and no `)` in it closes a parenthesis opened before it,
+which is what keeps `f(1, /) + g(2, /)` two operators. An escape and a
+class are opaque to both.
+*/
 function hasRegexShape(literal: string): boolean {
   const body = withoutOpaqueParts(literal.slice(1, -1));
   if (body.endsWith(' ') || body.endsWith('\t')) {
@@ -168,10 +168,10 @@ function operatorPattern(): RegExp {
 }
 
 /**
- * An operator, cut before a `/` in it that starts a regex literal: the
- * operator characters before a regex are a prefix operator of their own
- * (`!/x/`), which maximal munch would otherwise run into the regex.
- */
+An operator, cut before a `/` in it that starts a regex literal: the
+operator characters before a regex are a prefix operator of their own
+(`!/x/`), which maximal munch would otherwise run into the regex.
+*/
 function operatorBeforeRegex(
   text: string,
   index: number,

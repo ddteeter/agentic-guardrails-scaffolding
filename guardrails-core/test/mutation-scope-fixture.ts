@@ -1,9 +1,9 @@
 /**
- * A repo with one line changed in a 300-line file, for the tests that pin
- * `mutationScope`'s wiring. Stryker is faked by `rangeFixtureExec`, which
- * records the `--mutate` argument the gate handed it, so a test can tell a
- * ranged run (`src/big.ts:145-155`) from a whole-file one (`src/big.ts`).
- */
+A repo with one line changed in a 300-line file, for the tests that pin
+`mutationScope`'s wiring. Stryker is faked by `rangeFixtureExec`, which
+records the `--mutate` argument the gate handed it, so a test can tell a
+ranged run (`src/big.ts:145-155`) from a whole-file one (`src/big.ts`).
+*/
 import { writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 

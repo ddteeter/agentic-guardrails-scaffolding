@@ -1,31 +1,31 @@
 /**
- * Deriving the sanction for a false clone, WITHOUT installing it (#365).
- *
- * `sanction-proposal.ts` derives from a suppression already in the source. A
- * clone's suppression has not been written yet, so there was nothing for it
- * to find: `sanction --from=<clone manifest>` said "no suppression in scope
- * needs a grant", and whoever sanctioned a false clone worked out by hand
- * which line the directive goes on, its key and its count.
- *
- * Each of those is derived here from fallow's current report and the
- * auditor's own lexer:
- *
- * - **The line.** fallow's `fallow-ignore-next-line code-duplication` covers
- *   the one line below it, so the directive goes directly above the
- *   instance's reported start line. That can be a field inside an interface
- *   rather than its declaration, and one line off the directive hides
- *   nothing and is reported stale, which fails `fallow --fail-on-issues`.
- * - **The key and count.** Every bare directive in one file shares one key,
- *   so they are read off the source as it WOULD be, with the directive
- *   inserted, through `auditSource` and `findingKey`. A second directive in a
- *   file that already holds one is a raise of that entry's count.
- * - **How many.** A group of N instances is gone once N-1 of them carry a
- *   directive. A placement annotates every instance but one; the suggested
- *   one leaves bare the last instance fallow lists.
- *
- * Pure on purpose: `cli-core.ts` runs fallow and reads the manifest, and this
- * module takes what they return. Like `sanction-proposal.ts`, it never writes.
- */
+Deriving the sanction for a false clone, WITHOUT installing it (#365).
+
+`sanction-proposal.ts` derives from a suppression already in the source. A
+clone's suppression has not been written yet, so there was nothing for it
+to find: `sanction --from=<clone manifest>` said "no suppression in scope
+needs a grant", and whoever sanctioned a false clone worked out by hand
+which line the directive goes on, its key and its count.
+
+Each of those is derived here from fallow's current report and the
+auditor's own lexer:
+
+- **The line.** fallow's `fallow-ignore-next-line code-duplication` covers
+  the one line below it, so the directive goes directly above the
+  instance's reported start line. That can be a field inside an interface
+  rather than its declaration, and one line off the directive hides
+  nothing and is reported stale, which fails `fallow --fail-on-issues`.
+- **The key and count.** Every bare directive in one file shares one key,
+  so they are read off the source as it WOULD be, with the directive
+  inserted, through `auditSource` and `findingKey`. A second directive in a
+  file that already holds one is a raise of that entry's count.
+- **How many.** A group of N instances is gone once N-1 of them carry a
+  directive. A placement annotates every instance but one; the suggested
+  one leaves bare the last instance fallow lists.
+
+Pure on purpose: `cli-core.ts` runs fallow and reads the manifest, and this
+module takes what they return. Like `sanction-proposal.ts`, it never writes.
+*/
 
 import { auditSource, findingKey } from './audit.js';
 import type { CloneGroup, CloneSpan } from './clone-evidence.js';
@@ -84,10 +84,10 @@ function indentOf(text: string): string {
 }
 
 /**
- * `source` with the directive inserted directly above each of `lines`
- * (1-based, in the original numbering), bottom-up so that every earlier line
- * number still names its line.
- */
+`source` with the directive inserted directly above each of `lines`
+(1-based, in the original numbering), bottom-up so that every earlier line
+number still names its line.
+*/
 export function withDirectives(
   source: string,
   lines: readonly number[],
@@ -113,11 +113,11 @@ interface DerivedEntry {
 }
 
 /**
- * The keys the auditor gives the directives inserted above `lines`, each
- * with its occurrences in the file as it would be. The auditor reads a
- * leading directive on any line, so this is the key `sanctions-check` will
- * re-derive, wherever the line sits.
- */
+The keys the auditor gives the directives inserted above `lines`, each
+with its occurrences in the file as it would be. The auditor reads a
+leading directive on any line, so this is the key `sanctions-check` will
+re-derive, wherever the line sits.
+*/
 export function entriesFor(
   file: string,
   source: string,
@@ -141,13 +141,13 @@ export function entriesFor(
 }
 
 /**
- * Where the directive for a clone instance starting at `line` goes, or why it
- * cannot go there.
- *
- * Refused under another suppression: inserted between the two, that one
- * would cover ours instead of its code; inserted above it, ours would cover
- * it and hide nothing (measured on fallow 3.54).
- */
+Where the directive for a clone instance starting at `line` goes, or why it
+cannot go there.
+
+Refused under another suppression: inserted between the two, that one
+would cover ours instead of its code; inserted above it, ours would cover
+it and hide nothing (measured on fallow 3.54).
+*/
 export function directiveFor(
   file: string,
   source: string,
@@ -198,10 +198,10 @@ function isStartedBy(group: CloneGroup, site: Violation): boolean {
 }
 
 /**
- * The current groups a manifest names: one of their instances starts at a
- * duplication violation's file and line, the rule `clone-check.ts` records
- * by. A site no group starts at is listed as missing rather than guessed.
- */
+The current groups a manifest names: one of their instances starts at a
+duplication violation's file and line, the rule `clone-check.ts` records
+by. A site no group starts at is listed as missing rather than guessed.
+*/
 export function namedGroups(
   violations: readonly Violation[],
   current: readonly CloneGroup[],
@@ -227,11 +227,11 @@ function reshapedCount(violations: readonly Violation[]): number {
 }
 
 /**
- * The derivation for violations that name no clone to look up: no groups,
- * no missing sites, only the `clone-reshaped` redirect. `sanction` takes it
- * without running fallow, for the working diff and for a manifest with no
- * duplication finding.
- */
+The derivation for violations that name no clone to look up: no groups,
+no missing sites, only the `clone-reshaped` redirect. `sanction` takes it
+without running fallow, for the working diff and for a manifest with no
+duplication finding.
+*/
 export function withoutCloneReport(
   violations: readonly Violation[],
 ): CloneDerivation {
@@ -279,9 +279,9 @@ interface CloneProposal {
   placements: Placement[];
   blocked: BlockedAnchor[];
   /**
-   * The directives an earlier group's suggestion adds that already clear
-   * this group; empty unless they do, and then there are no placements.
-   */
+  The directives an earlier group's suggestion adds that already clear
+  this group; empty unless they do, and then there are no placements.
+  */
   coveredBy: OpenAnchor[];
 }
 
@@ -307,10 +307,10 @@ function anchorFor(
 }
 
 /**
- * The keyed entry each file of a placement needs. A file an earlier group's
- * suggestion also adds to is counted with those directives too, so the entry
- * printed last for a file is the one that holds.
- */
+The keyed entry each file of a placement needs. A file an earlier group's
+suggestion also adds to is counted with those directives too, so the entry
+printed last for a file is the one that holds.
+*/
 function grantsFor(
   anchors: readonly OpenAnchor[],
   earlier: readonly OpenAnchor[],
@@ -335,9 +335,9 @@ function grantsFor(
 }
 
 /**
- * Whether a directive above `anchor` removes `instance`: fallow's next-line
- * marker removes every instance whose span holds the line below it.
- */
+Whether a directive above `anchor` removes `instance`: fallow's next-line
+marker removes every instance whose span holds the line below it.
+*/
 function isTouching(instance: CloneSpan, anchor: OpenAnchor): boolean {
   return (
     instance.file === anchor.file &&
@@ -360,10 +360,10 @@ function hiddenBy(
 }
 
 /**
- * The earlier suggested directives that already clear `group`, which they
- * do when they leave at most one of its instances bare. Empty when they do
- * not.
- */
+The earlier suggested directives that already clear `group`, which they
+do when they leave at most one of its instances bare. Empty when they do
+not.
+*/
 function coveringOf(
   group: CloneGroup,
   earlier: readonly OpenAnchor[],
@@ -371,10 +371,11 @@ function coveringOf(
   const bare = group.instances.filter((instance) =>
     earlier.every((anchor) => !isTouching(instance, anchor)),
   );
-  if (bare.length > 1) return [];
-  return earlier.filter((anchor) =>
-    group.instances.some((instance) => isTouching(instance, anchor)),
-  );
+  return bare.length > 1
+    ? []
+    : earlier.filter((anchor) =>
+        group.instances.some((instance) => isTouching(instance, anchor)),
+      );
 }
 
 function isOpen(anchor: Anchor): anchor is OpenAnchor {
@@ -404,18 +405,18 @@ function proposalFor(
       chosen: anchors.filter((_, other) => other !== index),
     }))
     .toReversed()
-    .flatMap(({ bare, chosen }) => {
-      const open = chosen.filter((anchor) => isOpen(anchor));
-      if (open.length < chosen.length) return [];
-      return [
-        {
-          bare,
-          anchors: open,
-          grants: grantsFor(open, earlier, context),
-          alsoHides: hiddenBy(open, group, current),
-        },
-      ];
-    });
+    .map(({ bare, chosen }) => ({
+      bare,
+      open: chosen.filter((anchor) => isOpen(anchor)),
+      count: chosen.length,
+    }))
+    .filter(({ open, count }) => open.length === count)
+    .map(({ bare, open }) => ({
+      bare,
+      anchors: open,
+      grants: grantsFor(open, earlier, context),
+      alsoHides: hiddenBy(open, group, current),
+    }));
   return {
     group,
     placements,
@@ -425,14 +426,14 @@ function proposalFor(
 }
 
 /**
- * One proposal per named group, each listing every placement that needs no
- * blocked line, the suggested one first. `current` is the whole report, for
- * the neighbor clones a directive would also hide.
- *
- * Groups are read in order, as if each earlier suggestion were applied:
- * fallow reports overlapping groups, and one directive on a copy they share
- * clears them all (#365's live check found two such groups on `gate.ts`).
- */
+One proposal per named group, each listing every placement that needs no
+blocked line, the suggested one first. `current` is the whole report, for
+the neighbor clones a directive would also hide.
+
+Groups are read in order, as if each earlier suggestion were applied:
+fallow reports overlapping groups, and one directive on a copy they share
+clears them all (#365's live check found two such groups on `gate.ts`).
+*/
 export function proposeCloneSanctions(
   named: NamedGroups,
   current: readonly CloneGroup[],
@@ -574,9 +575,9 @@ function cloneBody(derivation: CloneDerivation): string[] {
 }
 
 /**
- * The whole report: the suppressions, then the clone groups, then one ask, or
- * "Nothing to derive" when neither proposes anything.
- */
+The whole report: the suppressions, then the clone groups, then one ask, or
+"Nothing to derive" when neither proposes anything.
+*/
 export function formatSanctionReport(
   suppressions: SanctionDerivation,
   clones: CloneDerivation,

@@ -1,8 +1,8 @@
 /**
- * The CLI's side of stacks (GR-02, GR-03): `guardrails.config.json` `stacks`
- * reaching `verify`, the gates and `autofix`, the `--stack` flag, and what
- * a dropped entry costs.
- */
+The CLI's side of stacks (GR-02, GR-03): `guardrails.config.json` `stacks`
+reaching `verify`, the gates and `autofix`, the `--stack` flag, and what
+a dropped entry costs.
+*/
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
