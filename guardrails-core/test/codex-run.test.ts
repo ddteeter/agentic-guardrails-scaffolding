@@ -13,26 +13,20 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { WebSocketServer } from 'ws';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
 import { runCommand } from '../src/cli-core.js';
-import type { ExecResult } from '../src/exec.js';
+import type { Exec, ExecResult } from '../src/exec.js';
 
 const threadId = '00000000-0000-4000-8000-000000000001';
 let cwd: string;
-let socket: string;
-let close: () => void;
-const calls: string[] = [];
-const turns: unknown[] = [];
-let status: string;
-let target: string;
-let isRefuse: boolean;
-let serverCwd: unknown;
-let reply: unknown;
 let extra: NodeJS.ProcessEnv;
-let isRejected: boolean;
-const requests: unknown[] = [];
+const ok = { code: 0, stdout: '', stderr: '' };
+const help = vi.fn((): Promise<ExecResult> =>
+  Promise.resolve({
+    ...ok,
+    stdout: 'codex queue --thread <THREAD> --message <TEXT>',
+  }),
+);
+const queue = vi.fn((): Promise<ExecResult> => Promise.resolve(ok));
 const runId = '12345678-1234-1234-1234-123456abcdef';
 const directoryName = '.guardrails/state/codex-runs';
 
@@ -51,8 +45,8 @@ function invoke(
   return runCommand('codex-run', args, {
     cwd,
     selfPath: path.join(cwd, 'node_modules/guardrails-core/dist/cli.mjs'),
-    env: { CODEX_THREAD_ID: id, GUARDRAILS_CODEX_SOCKET: socket, ...extra },
-    exec,
+    env: { CODEX_THREAD_ID: id, ...extra },
+    exec: dispatch,
     readStdin: () => Promise.resolve(''),
     stdout: (text) => {
       output += text;
@@ -62,153 +56,133 @@ function invoke(
     },
   });
 }
-beforeEach(async () => {
+
+const dispatch = vi.fn<Exec>((program, args) => {
+  if (program === 'codex') return args.includes('--help') ? help() : queue();
+  return exec();
+});
+beforeEach(() => {
   cwd = mkdtempSync(path.join(tmpdir(), 'wake-'));
-  socket = path.join(cwd, 'rpc');
-  calls.length = 0;
-  turns.length = 0;
   output = '';
   extra = {};
-  isRejected = false;
-  requests.length = 0;
-  status = 'idle';
-  serverCwd = cwd;
-  reply = 'turn1';
-  target = threadId;
-  isRefuse = false;
-  exec.mockClear();
-  const http = createServer();
-  const server = new WebSocketServer({ server: http });
-  close = () => {
-    server.close();
-    http.close();
-  };
-  server.on('connection', (client) =>
-    client.on('message', (data) => {
-      const { method, id, params } = JSON.parse(
-        Buffer.isBuffer(data) ? data.toString() : '',
-      );
-      requests.push(params);
-      calls.push(method);
-      if (isRejected) {
-        client.send(JSON.stringify({ id, error: { code: -1 } }));
-        return;
-      }
-      if (method === 'initialized') return;
-      if (method === 'turn/start') {
-        turns.push(params);
-        if (isRefuse) {
-          client.close();
-          return;
-        }
-      }
-      client.send('null');
-      client.send(JSON.stringify({ id: 55, error: { code: -1 } }));
-      client.send(
-        JSON.stringify({ id, method: 'ignored', error: { code: -1 } }),
-      );
-      client.send(
-        JSON.stringify({
-          id,
-          result: {
-            thread: { id: target, cwd: serverCwd, status: { type: status } },
-            turn: reply === undefined ? undefined : { id: reply },
-          },
-        }),
-      );
-    }),
-  );
-  http.listen(socket);
-  await once(http, 'listening');
+  vi.clearAllMocks();
 });
 afterEach(() => {
-  close();
   rmSync(cwd, { recursive: true, force: true });
 });
-it('probes ownership without running or waking', async () => {
+it('checks native queue support without enqueueing', async () => {
   expect(await invoke(['--check'])).toBe(0);
-  expect(output).toContain('thread is connected');
-  expect(requests).toEqual([
-    { clientInfo: { name: 'guardrails', version: '1' } },
-    {},
-    { threadId, includeTurns: false },
+  expect(dispatch.mock.calls).toEqual([
+    ['codex', ['queue', '--help'], { cwd, timeoutMs: 10_000 }],
   ]);
-  expect(calls).toEqual(['initialize', 'initialized', 'thread/read']);
-  expect(exec).not.toHaveBeenCalled();
+  expect(output).toContain('queue is available');
+  expect(queue).not.toHaveBeenCalled();
 });
-it.each(['notLoaded', 'systemError', 'unknown'])(
-  'rejects %s before running',
-  async (value) => {
-    status = value;
-    expect(await invoke()).toBe(2);
-    expect(exec).not.toHaveBeenCalled();
-    expect(turns).toEqual([]);
-  },
-);
-it('does not start a command without an originating thread or with the wrong one', async () => {
-  expect(await invoke(undefined, '')).toBe(2);
-  expect(output).toContain('Missing CODEX_THREAD_ID');
-  target = 'other';
+it('requires an inherited ID', async () => {
+  extra = { CODEX_THREAD_ID: undefined };
   expect(await invoke()).toBe(2);
-  expect(exec).not.toHaveBeenCalled();
+  expect(output).toContain('CODEX_THREAD_ID');
+  expect(dispatch).not.toHaveBeenCalled();
 });
-it('preserves argv and exit status, checks ownership twice and only sends a fixed receipt', async () => {
-  status = 'active';
+it('allows hexadecimal UUIDs from Codex', async () => {
+  expect(
+    await invoke(['--check'], '12345ABC-1234-1234-abcd-000000000000'),
+  ).toBe(0);
+});
+it.each([
+  '',
+  'session name',
+  '--help',
+  'x' + threadId,
+  threadId + 'x',
+  threadId.replace('0', 'z'),
+  threadId.replaceAll('-', '0'),
+])('refuses invalid thread %s', async (id) => {
+  expect(await invoke(undefined, id)).toBe(2);
+  expect(output).toContain('CODEX_THREAD_ID');
+  expect(dispatch).not.toHaveBeenCalled();
+});
+it.each([
+  { code: 1 },
+  { code: 2, stdout: '--thread --message' },
+  { signal: 'SIGTERM', stdout: '--thread --message' },
+  { stdout: '--thread' },
+  { stdout: '--message' },
+] as const)('fails closed on unsupported queue %j', async (result) => {
+  help.mockResolvedValueOnce({ ...ok, ...result });
+  expect(await invoke()).toBe(2);
+  expect(output).toContain('codex queue');
+  expect(dispatch).toHaveBeenCalledOnce();
+});
+it('preserves argv and queues one fixed message to the originating thread after failure', async () => {
+  extra = { GUARDRAILS_CODEX_RUN: runId };
   exec.mockResolvedValueOnce({
     code: 7,
     stdout: 'UNTRUSTED',
     stderr: 'SECRET',
   });
   expect(await invoke()).toBe(7);
-  expect(exec).toHaveBeenCalledWith(
-    'npm',
-    ['test', '--', 'two words'],
-    expect.objectContaining({ cwd }),
-  );
-  expect(calls.filter((m) => m === 'thread/read')).toHaveLength(2);
-  expect(turns).toEqual([
-    {
-      threadId,
-      input: [{ type: 'text', text: expect.stringContaining('exit 7') }],
-    },
-  ]);
-  expect(JSON.stringify(turns)).not.toMatch(/UNTRUSTED|SECRET|npm/);
-  expect(output).toContain('turn1');
-  expect(output).toContain('guardrails: result');
-  expect(output).not.toContain('SECRET');
-  expect(exec.mock.calls).toMatchObject([
+  expect(dispatch.mock.calls).toEqual([
+    ['codex', ['queue', '--help'], { cwd, timeoutMs: 10_000 }],
     [
       'npm',
-      expect.anything(),
+      ['test', '--', 'two words'],
       {
+        cwd,
         stream: { stdout: expect.any(Function), stderr: expect.any(Function) },
       },
     ],
+    [
+      'codex',
+      [
+        'queue',
+        '--thread',
+        threadId,
+        '--message',
+        expect.stringContaining('exit 7'),
+      ],
+      { cwd, timeoutMs: 10_000 },
+    ],
   ]);
-  const directory = path.join(cwd, '.guardrails/state/codex-runs');
-  const [file = ''] = readdirSync(directory);
+  const message = dispatch.mock.calls[2]?.[1][4];
+  expect(message).toContain(directoryName + '/' + runId + '.json');
+  expect(message).not.toMatch(/SECRET|UNTRUSTED|npm/);
+  expect(output).toContain('guardrails: result');
+  expect(output).toContain('queued');
+  expect(output).not.toContain('SECRET');
   expect(
-    JSON.parse(readFileSync(path.join(directory, file), 'utf8')),
-  ).toMatchObject({ code: 7, delivery: 'accepted', turnId: 'turn1' });
+    JSON.parse(
+      readFileSync(path.join(cwd, directoryName, runId + '.json'), 'utf8'),
+    ),
+  ).toEqual({ threadId, code: 7, delivery: 'queued' });
 });
-it('keeps the result and never resends after an ambiguous disconnect', async () => {
-  isRefuse = true;
-  expect(await invoke()).toBe(1);
-  expect(turns).toHaveLength(1);
-  const directory = path.join(cwd, '.guardrails/state/codex-runs');
-  const [file = ''] = readdirSync(directory);
-  expect(statSync(path.join(directory, file)).mode & 0o777).toBe(0o600);
-  expect(
-    JSON.parse(readFileSync(path.join(directory, file), 'utf8')),
-  ).toMatchObject({ code: 0, delivery: 'unconfirmed' });
-});
-it('does not resume an unloaded session after the command exits', async () => {
-  exec.mockImplementationOnce(() => {
-    status = 'notLoaded';
-    return Promise.resolve({ code: 0, stderr: '', stdout: '' });
-  });
-  expect(await invoke()).toBe(1);
-  expect(turns).toEqual([]);
+it.each([
+  { code: 1 },
+  { signal: 'SIGTERM' },
+  { timedOut: true, signal: 'SIGKILL' },
+] as const)(
+  'retains result without retrying a failed queue %j',
+  async (failure) => {
+    queue.mockResolvedValueOnce({
+      ...ok,
+      ...failure,
+      stderr: 'queue unavailable',
+    });
+    expect(await invoke()).toBe(1);
+    expect(queue).toHaveBeenCalledOnce();
+    expect(output).toContain('delivery unconfirmed');
+    const directory = path.join(cwd, directoryName);
+    const [file = ''] = readdirSync(directory);
+    expect(statSync(path.join(directory, file)).mode & 0o777).toBe(0o600);
+    expect(
+      JSON.parse(readFileSync(path.join(directory, file), 'utf8')),
+    ).toEqual({ threadId, code: 0, delivery: 'unconfirmed' });
+  },
+);
+it('preserves a nonzero exit on queue failure', async () => {
+  queue.mockResolvedValueOnce({ ...ok, code: 1 });
+  exec.mockResolvedValueOnce({ ...ok, code: 9 });
+  expect(await invoke()).toBe(9);
 });
 it('rejects missing command before connecting', async () => {
   expect(await invoke(['--'])).toBe(2);
@@ -216,14 +190,14 @@ it('rejects missing command before connecting', async () => {
   expect(await invoke(['--check', 'extra'])).toBe(2);
   expect(await invoke(['--background', '--check'])).toBe(2);
   expect(await invoke(['npm', 'test'])).toBe(2);
-  expect(calls).toEqual([]);
+  expect(dispatch).not.toHaveBeenCalled();
 });
 
 it('starts a detached worker with a private log only after preflight', async () => {
   const args = ['--background', '--', 'tool', 'two words'];
-  status = 'notLoaded';
+  help.mockResolvedValueOnce({ ...ok, code: 1 });
   expect(await invoke(args)).toBe(2);
-  status = 'idle';
+
   const folder = path.join(cwd, 'node_modules/guardrails-core/dist');
   mkdirSync(folder, { recursive: true });
   writeFileSync(
@@ -272,54 +246,9 @@ it('reports a killed command as failure', async () => {
     stderr: '',
   });
   expect(await invoke()).toBe(1);
-  expect(JSON.stringify(turns)).toContain('exit 1');
+  expect(JSON.stringify(dispatch.mock.calls)).toContain('exit 1');
 });
 
-it('rejects a different checkout even with the right thread', async () => {
-  serverCwd = tmpdir();
-  expect(await invoke()).toBe(2);
-  expect(exec).not.toHaveBeenCalled();
-  expect(output).toContain('checkout mismatch');
-});
-it('requires a turn ID before reporting acceptance', async () => {
-  reply = '';
-  expect(await invoke()).toBe(1);
-  expect(output).toContain('Missing Codex turn acknowledgment');
-  expect(turns).toHaveLength(1);
-});
-it('refuses a remote socket', async () => {
-  socket = 'wss://example.invalid';
-  expect(await invoke()).toBe(2);
-  expect(output).toContain('local absolute');
-  expect(exec).not.toHaveBeenCalled();
-});
-
-it.each(['relative', '/example/sock:port'])(
-  'rejects unsafe socket %s',
-  async (value) => {
-    socket = value;
-    expect(await invoke()).toBe(2);
-    expect(output).toContain('local absolute');
-  },
-);
-it('uses the default control socket under CODEX_HOME', async () => {
-  extra = { CODEX_HOME: cwd, GUARDRAILS_CODEX_SOCKET: undefined };
-  expect(await invoke()).toBe(2);
-  expect(output).toContain(
-    path.join(cwd, 'app-server-control', 'app-server-control.sock'),
-  );
-});
-it('handles RPC rejection', async () => {
-  isRejected = true;
-  expect(await invoke()).toBe(2);
-  expect(output).toContain('Codex rejected request 1');
-  expect(calls).toEqual(['initialize']);
-});
-it.each([undefined, 17])('refuses malformed turn %s', async (value) => {
-  reply = value;
-  expect(await invoke()).toBe(1);
-  expect(output).toContain('Missing Codex turn acknowledgment');
-});
 it('handles missing programs and preserves worker ID and receipt permissions', async () => {
   extra = { GUARDRAILS_CODEX_RUN: runId };
   exec.mockResolvedValueOnce({
@@ -349,15 +278,9 @@ it('reports a receipt update conflict without losing the acknowledgment or overw
   const file = path.join(folder, runId + '.json.tmp');
   writeFileSync(file, 'existing');
   expect(await invoke()).toBe(0);
-  expect(output).toContain('accepted, receipt update failed');
+  expect(output).toContain('queued, receipt update failed');
   expect(readFileSync(file, 'utf8')).toBe('existing');
-  expect(turns).toHaveLength(1);
-});
-
-it('rejects a malformed working directory before resolving paths', async () => {
-  serverCwd = 123;
-  expect(await invoke()).toBe(2);
-  expect(output).toContain('checkout mismatch');
+  expect(queue).toHaveBeenCalledOnce();
 });
 
 it('preserves an existing receipt and never sends its path as a new result', async () => {
@@ -368,5 +291,5 @@ it('preserves an existing receipt and never sends its path as a new result', asy
   writeFileSync(file, 'prior result');
   await expect(invoke()).rejects.toThrow(/EEXIST/);
   expect(readFileSync(file, 'utf8')).toBe('prior result');
-  expect(turns).toEqual([]);
+  expect(queue).not.toHaveBeenCalled();
 });

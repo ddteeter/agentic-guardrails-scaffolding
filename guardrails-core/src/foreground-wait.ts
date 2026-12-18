@@ -218,7 +218,7 @@ export function foregroundWait(
 
 /**
 The denial, in the lines an agent needs to change what it does. Claude Code
-wakes on exit. Codex can request a turn on a connected app server.
+wakes on exit. Codex can queue a message in the originating session.
 */
 export function foregroundWaitDenial(
   wait: string,
