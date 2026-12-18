@@ -149,6 +149,7 @@ export const STRYKER_SEED = `${JSON.stringify(
     testRunner: 'command',
     reporters: ['json'],
     incremental: true,
+    ignorePatterns: ['/.claude/worktrees'],
   },
   undefined,
   2,

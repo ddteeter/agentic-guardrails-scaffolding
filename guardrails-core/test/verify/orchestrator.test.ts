@@ -1961,6 +1961,101 @@ describe('runVerify analyzer invocation contract', () => {
     );
   });
 
+  it('reports changed TypeScript outside a non-referencing project, except transitive imports (#312)', async () => {
+    const { exec, calls } = fakeExec({
+      'tsc --noEmit --pretty false -p tsconfig.json': {
+        stdout: '',
+        stderr: '',
+        code: 0,
+      },
+      'tsc --showConfig -p tsconfig.json': {
+        stdout: JSON.stringify({ files: ['./index.ts', './src/foo.ts'] }),
+        stderr: '',
+        code: 0,
+      },
+      'tsc --listFilesOnly -p tsconfig.json': {
+        stdout: '/repo/index.ts\n/repo/src/foo.ts\n',
+        stderr: '',
+        code: 0,
+      },
+    });
+    const { violations } = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+    });
+    expect(violations.filter((entry) => entry.tool === 'tsc')).toEqual([
+      expect.objectContaining({
+        ruleId: 'guardrails/tsc-unchecked',
+        file: 'src/new.ts',
+        fixable: false,
+        severity: 'error',
+        message: expect.stringContaining('tsconfig.json'),
+      }),
+    ]);
+    expect(
+      calls.find((call) => call.args.includes('--listFilesOnly'))?.options?.cwd,
+    ).toBe('/repo');
+  });
+
+  it('uses the resolved file list without another tsc when it covers the whole change', async () => {
+    const { exec, calls } = fakeExec({
+      'tsc --noEmit --pretty false -p tsconfig.json': {
+        stdout: '',
+        stderr: '',
+        code: 0,
+      },
+      'tsc --showConfig -p tsconfig.json': {
+        stdout: JSON.stringify({ files: ['./src/foo.ts', './src/new.ts'] }),
+        stderr: '',
+        code: 0,
+      },
+    });
+    const { violations } = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+    });
+    expect(violations.filter((entry) => entry.tool === 'tsc')).toEqual([]);
+    expect(calls.some((call) => call.args.includes('--listFilesOnly'))).toBe(
+      false,
+    );
+  });
+
+  it.each([{ code: 1 }, { code: 0, signal: 'SIGTERM' as const }])(
+    'fails closed when tsc cannot list files omitted from the config %j',
+    async (result) => {
+      const { exec } = fakeExec({
+        'tsc --noEmit --pretty false -p tsconfig.json': {
+          stdout: '',
+          stderr: '',
+          code: 0,
+        },
+        'tsc --showConfig -p tsconfig.json': {
+          stdout: '{"files":[]}',
+          stderr: '',
+          code: 0,
+        },
+        'tsc --listFilesOnly -p tsconfig.json': {
+          stdout: '',
+          stderr: 'failed',
+          ...result,
+        },
+      });
+      const { violations } = await runVerify({
+        repoRoot: '/repo',
+        baseBranch: 'main',
+        exec,
+      });
+      expect(violations).toContainEqual(
+        expect.objectContaining({
+          ruleId: 'guardrails/analyzer-failed',
+          message: expect.stringContaining('listFilesOnly'),
+        }),
+      );
+    },
+  );
+
   it('checks referenced projects for a solution-style tsconfig', async () => {
     const { exec, calls } = fakeExec({
       'tsc --noEmit --pretty false -p tsconfig.json': {
@@ -2027,7 +2122,14 @@ describe('runVerify analyzer invocation contract', () => {
     );
   });
 
-  it.each(['null', '[]', '42', '"string"'])(
+  it.each([
+    'null',
+    '[]',
+    '42',
+    '"string"',
+    '{"files":["a.ts",7]}',
+    '{"files":false}',
+  ])(
     'fails closed when showConfig returns the valid JSON value %s',
     async (stdout) => {
       const { exec, calls } = fakeExec({

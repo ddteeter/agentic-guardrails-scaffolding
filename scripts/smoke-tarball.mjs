@@ -17,6 +17,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -139,6 +140,17 @@ console.log('smoke-tarball: OK — tarball installs and the CLI runs from it');
 // a solution-style root tsconfig. This is the combination the first adoption
 // actually hits, and neither a workspace test nor `init --plan` proves it.
 run('git', ['init', '-b', 'main'], fixture);
+function readHookPath() {
+  const result = spawnSync('git', ['config', '--get', 'core.hooksPath'], {
+    cwd: fixture,
+    encoding: 'utf8',
+  });
+  if (result.status === 1) return undefined;
+  if (result.status !== 0)
+    fail('cannot inspect the fixture hook path: ' + result.stderr);
+  return result.stdout.trim();
+}
+const inheritedHooks = readHookPath();
 run(
   'git',
   ['config', 'user.email', 'guardrails-smoke@example.invalid'],
@@ -234,13 +246,38 @@ if (reinstall.status !== 0) {
 }
 // ...and the point of that script is its side effect, not its exit code: it is
 // what puts a fresh clone or a teammate's checkout onto the commit gate.
-const hooksPath = run('git', ['config', '--get', 'core.hooksPath'], fixture);
-if (hooksPath.trim() !== '.githooks') {
+if (readHookPath() !== (inheritedHooks ?? '.githooks')) {
   fail(
-    `the prepare script ran but core.hooksPath is "${hooksPath.trim()}", not ` +
-      '".githooks" -- the commit gate is not installed',
+    'prepare did not install the default hooks or preserve the existing hook path',
   );
 }
+
+// Exercise a repo-owned chain even on a clean CI machine. Only the
+// disposable fixture gets this wrapper. Keep any inherited scanner first.
+const chain = '.git/smoke-hooks';
+mkdirSync(path.join(fixture, chain));
+const before =
+  inheritedHooks && inheritedHooks !== '.githooks'
+    ? run('git', ['config', '--path', '--get', 'core.hooksPath'], fixture)
+    : '.git/hooks';
+writeFileSync(path.join(fixture, '.git/smoke-original'), before.trim() + '\n');
+writeFileSync(
+  path.join(fixture, chain, 'pre-commit'),
+  [
+    '#!/bin/sh',
+    'set -eu',
+    'IFS= read -r previous < .git/smoke-original',
+    'if [ -x "$previous/pre-commit" ]; then "$previous/pre-commit" "$@"; fi',
+    'touch .git/smoke-chain-ran',
+    'exec sh .githooks/pre-commit "$@"',
+    '',
+  ].join('\n'),
+  { mode: 0o755 },
+);
+run('git', ['config', '--local', 'core.hooksPath', chain], fixture);
+run(guardrails, ['install-hooks'], fixture);
+if (readHookPath() !== chain)
+  fail('install-hooks replaced the foreign hook chain');
 console.log('smoke-tarball: OK — a scaffolded repo can still `npm ci`');
 
 const claudeSettings = readFileSync(
@@ -250,6 +287,29 @@ const claudeSettings = readFileSync(
 if (!claudeSettings.includes('scope-check')) {
   fail('scaffolded Claude settings omitted the fixer scope-lock hook');
 }
+// A root project that checks only its own config must not hide the error in
+// the nested source tree. Then restore the solution and require TS2322 itself.
+const project = path.join(fixture, 'tsconfig.json');
+const solution = readFileSync(project, 'utf8');
+const decoy = path.join(fixture, 'tool.config.ts');
+writeFileSync(decoy, 'export {};\n');
+writeFileSync(project, JSON.stringify({ files: ['./tool.config.ts'] }));
+const uncovered = spawnSync(guardrails, ['verify'], {
+  cwd: fixture,
+  encoding: 'utf8',
+});
+if (
+  uncovered.status !== 1 ||
+  !uncovered.stderr.includes('[guardrails/tsc-unchecked]') ||
+  !uncovered.stderr.includes('src/main.ts')
+) {
+  fail(
+    'verify missed a source file outside the configured project: ' +
+      uncovered.stderr,
+  );
+}
+writeFileSync(project, solution);
+unlinkSync(decoy);
 const failingVerify = spawnSync(guardrails, ['verify'], {
   cwd: fixture,
   encoding: 'utf8',
@@ -258,6 +318,22 @@ if (failingVerify.status === 0 || !failingVerify.stderr.includes('[TS2322]')) {
   fail(
     'solution-style tsconfig did not fail closed on a referenced-project type error. ' +
       `stdout:\n${failingVerify.stdout}\nstderr:\n${failingVerify.stderr}`,
+  );
+}
+
+run('git', ['add', '.'], fixture);
+const refused = spawnSync('git', ['commit', '-m', 'must reject TS2322'], {
+  cwd: fixture,
+  encoding: 'utf8',
+});
+if (
+  refused.status === 0 ||
+  !refused.stderr.includes('[TS2322]') ||
+  !existsSync(path.join(fixture, '.git/smoke-chain-ran'))
+) {
+  fail(
+    'the foreign hook and the generated gate must both run on a rejected commit: ' +
+      refused.stderr,
   );
 }
 

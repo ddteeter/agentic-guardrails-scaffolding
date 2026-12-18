@@ -60,6 +60,20 @@ function input(overrides: Partial<Parameters<typeof decideGate>[0]> = {}) {
 }
 
 describe('decideGate — clean', () => {
+  it('retains the session on a setup escalation and releases its retry', () => {
+    const session = { ...createSession(), attempts: 2 };
+    const initial = input({
+      session,
+      violations: [v({ ruleId: 'guardrails/tsc-unchecked' })],
+    });
+    const first = decideGate(initial);
+    expect(first.nextSession).toEqual({ ...session, escalated: true });
+    expect(
+      decideGate({ ...initial, session: first.nextSession, isRetry: true })
+        .outcome,
+    ).toBe('release');
+  });
+
   it('does not block and resets the attempt counter when there are no errors', () => {
     const decision = decideGate(
       input({

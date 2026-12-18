@@ -405,3 +405,25 @@ describe('isAssembledBypass: a bypass spelled through quotes or backslashes', ()
     expect(isAssembledBypass("git commit -m '-n'")).toBe(true);
   });
 });
+
+describe('read-only Git queries (#346)', () => {
+  it.each([
+    'git config --get core.hooksPath',
+    'git remote get-url origin && git config --get core.hooksPath',
+    'git -C ../other config --get core.hooksPath',
+    'git  config\t  --get  core.hooksPath',
+  ])('does not flag %s', (command) => {
+    expect(hasHookBypass(command)).toBe(false);
+  });
+  it.each([
+    'git config --get core.hooksPath && git push --no-verify',
+    'git config core.hooksPath .other',
+    'git config --get core.hooksPath $(git push --no-verify)',
+    'wrapper git config --get core.hooksPath',
+    'git config --get core.hooksPath\r--no-verify',
+    'git custom remote get-url origin && git config --get core.hooksPath',
+    'git remote get-url origin | cat && git config --get core.hooksPath',
+  ])('still checks %s', (command) => {
+    expect(hasHookBypass(command)).toBe(true);
+  });
+});

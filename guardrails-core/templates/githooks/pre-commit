@@ -1,4 +1,7 @@
 #!/bin/sh
+# Run extra tests that create Git repositories in a subshell, for example
+# (unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR && npm test)
+# Keep the original index environment for the commit gate itself.
 # Universal, tool-agnostic guardrail floor. Fires for ANY committer (human or
 # agent) that shells out to git, whatever tooling the repo otherwise uses.
 # Activate with:

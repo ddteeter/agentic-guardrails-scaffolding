@@ -152,6 +152,10 @@ export async function detectLocker(exec: Exec): Promise<Locker | undefined> {
 Where the lock lives, and how long each rung waits for it.
 */
 export interface MutationLock {
+  /**
+  Local verify uses the CI analyzer profile with the push lock policy.
+  */
+  waitAs?: 'push';
   path: string;
   config: MutationLockConfig;
 }
@@ -362,7 +366,7 @@ export async function runUnderLock(
   if (lock === undefined) {
     return runBare();
   }
-  const wait = waitFor(options.rung, lock.config);
+  const wait = waitFor(lock.waitAs ?? options.rung, lock.config);
   if (wait === undefined) {
     return runBare();
   }

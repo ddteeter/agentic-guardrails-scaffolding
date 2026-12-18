@@ -115,7 +115,7 @@ describe('consumer templates', () => {
     }
   });
 
-  it('carries all five Claude hook events', () => {
+  it('carries the Claude hook events including fixer lifecycle', () => {
     const raw: unknown = JSON.parse(
       readFileSync(
         path.join(templates, 'claude', 'settings.hooks.json'),
@@ -130,6 +130,8 @@ describe('consumer templates', () => {
       'SessionEnd',
       'SessionStart',
       'Stop',
+      'SubagentStart',
+      'SubagentStop',
     ]);
   });
 

@@ -52,20 +52,27 @@ the limit it names.
 const UNEXAMINED_PREFIX =
   'not re-tested alone: this run had more timed-out mutants than ' +
   'mutationTimeouts.retestLimit (';
+const FAILED_RETEST_REASON =
+  'not measured because the re-test produced no usable report';
 
 /**
 What an unexamined timeout's `statusReason` says, and so what its
 `stryker/timeout-unexamined` message says (`stryker-adapter.ts`).
 */
-export function unexaminedReason(limit: number): string {
-  return `${UNEXAMINED_PREFIX}${String(limit)})`;
+export function unexaminedReason(cause: number | 'failed'): string {
+  return cause === 'failed'
+    ? FAILED_RETEST_REASON
+    : `${UNEXAMINED_PREFIX}${String(cause)})`;
 }
 
 /**
 `unexaminedReason`'s text, whatever limit it names.
 */
 export function isUnexaminedReason(reason: unknown): boolean {
-  return typeof reason === 'string' && reason.startsWith(UNEXAMINED_PREFIX);
+  return (
+    reason === FAILED_RETEST_REASON ||
+    (typeof reason === 'string' && reason.startsWith(UNEXAMINED_PREFIX))
+  );
 }
 
 /**
@@ -567,20 +574,20 @@ function rewriteMutants(
 }
 
 /**
-The report's text with each keyed mutant's `statusReason` saying the cap
-left it unexamined (#254). Its status stays `Timeout`, so the adapter, not
+The report's text with each keyed mutant's `statusReason` saying why it
+was unexamined (#254, #391). Its status stays `Timeout`, so the adapter, not
 the status, decides what it counts as. A report that cannot be read is
 returned unchanged.
 */
 export function markUnexamined(
   reportJson: string,
   keys: ReadonlySet<string | undefined>,
-  limit: number,
+  cause: number | 'failed',
 ): string {
   const report = parseIncrementalCache(reportJson);
   return report === undefined
     ? reportJson
     : rewriteMutants(report, (key, raw) =>
-        keys.has(key) ? { ...raw, statusReason: unexaminedReason(limit) } : raw,
+        keys.has(key) ? { ...raw, statusReason: unexaminedReason(cause) } : raw,
       );
 }

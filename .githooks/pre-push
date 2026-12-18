@@ -1,4 +1,7 @@
 #!/bin/sh
+# Run extra tests that create Git repositories in a subshell, for example
+# (unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR && npm test)
+# Otherwise their Git commands can change this checkout's index or config.
 # The branch-wide rung of the tool-agnostic guardrail floor, and the companion
 # to `.githooks/pre-commit`.
 #

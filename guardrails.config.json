@@ -129,6 +129,10 @@
       "reason": "False clone of the #266 class, approved by the developer for #287 PR 3b (step 23). Adding backgroundTasks to HookInput made its run of optional payload fields match StrykerRecord's in verify/mutation-run.ts at 51 tokens against a minimum of 50: a hook payload and a mutation-run record, alike only in being lists of optional fields, with no logic to share and no reason to change together. The directive sits on the interface's first line. It also clears a later match of HookInput's fields: fallow's marker drops any clone whose span contains the next line, not only one that starts there. It costs clone detection on HookInput's declaration and its fields; a real future copy of them would not be reported. Remove it if #266 makes type-only clones advisory."
     },
     {
+      "key": "guardrails-core/src/sanction-proposal.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
+      "reason": "Developer-approved false clone (#266). SanctionProposal describes a proposed exemption for review. FixerLease tracks ownership and activity for concurrent fixers. Their field lists have similar syntax but share no behavior and change independently. Fallow will miss future duplication covering this declaration. Remove the directive and grant when the match disappears or type-only clones become advisory."
+    },
+    {
       "key": "guardrails-core/src/gate.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
       "reason": "False clone of the #266 class, approved by the developer for #254. Adding mutationTimeoutRetestAll to ForwardedVerifyOptions made its run of documented optional fields match StrykerPart in run-log.ts (46 lines): gate options forwarded to verify and a run-log record, alike only in being lists of optional fields, with no logic to share and no reason to change together. The directive sits on the clone's first line (analyzerRungs). It costs clone detection on that one declaration run; a real future copy of it would not be reported. Remove it if #266 makes type-only clones advisory."
     },

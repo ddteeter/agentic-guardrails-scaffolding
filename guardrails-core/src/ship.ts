@@ -35,6 +35,7 @@ import path from 'node:path';
 import process from 'node:process';
 
 import { BASE_ENVIRONMENT_VARIABLE } from './base-reference.js';
+import { pushTreeProblem } from './push-hook.js';
 import type { Exec, ExecResult } from './exec.js';
 import { isRecord } from './is-record.js';
 import { parseJsonText } from './json-file.js';
@@ -661,6 +662,35 @@ function gateEnvironment(options: ShipOptions): NodeJS.ProcessEnv {
 }
 
 /**
+Supply OpenSSH keepalives only when Git would use its default transport.
+*/
+async function pushEnvironment(
+  options: ShipOptions,
+): Promise<NodeJS.ProcessEnv> {
+  const env = gateEnvironment(options);
+  if (
+    env.GIT_SSH_COMMAND !== undefined ||
+    env.GIT_SSH !== undefined ||
+    env.GIT_SSH_VARIANT !== undefined
+  )
+    return env;
+  const configured = await options.exec(
+    'git',
+    ['config', '--get', 'core.sshCommand'],
+    { cwd: options.repoRoot },
+  );
+  if (
+    configured.code === 1 &&
+    configured.signal === undefined &&
+    configured.stderr === ''
+  ) {
+    env.GIT_SSH_COMMAND =
+      'ssh -o ServerAliveInterval=20 -o ServerAliveCountMax=30';
+  }
+  return env;
+}
+
+/**
 Run the push gate the way the pre-push hook does, from the repository
 root. It takes the machine-wide lock while no connection to the remote is
 open, which is the point (#204).
@@ -803,9 +833,12 @@ async function gateThenPush(
 ): Promise<Outcome | string[]> {
   const verdict =
     gateVerdict(await runPushGate(options)) ?? (await headMoved(options, sha));
-  return verdict === undefined
+  if (verdict !== undefined)
+    return withExistingPullRequest(options, branch, verdict);
+  const problem = await pushTreeProblem(options.exec, options.repoRoot);
+  return problem === undefined
     ? pushHead(options, branch, sha)
-    : withExistingPullRequest(options, branch, verdict);
+    : failure('preflight-failed', problem);
 }
 
 /**
@@ -856,10 +889,11 @@ async function pushHead(
   sha: string,
 ): Promise<Outcome | string[]> {
   const force = options.forceWithLease === true ? ['--force-with-lease'] : [];
+  const env = await pushEnvironment(options);
   const push = (): Promise<ExecResult> =>
     options.exec('git', ['push', ...force, '-u', 'origin', 'HEAD'], {
       cwd: options.repoRoot,
-      env: gateEnvironment(options),
+      env,
     });
   const first = await push();
   if (first.code !== 0) {
@@ -1730,36 +1764,11 @@ async function prechecks(
     return sha;
   }
   const based = await baseCheck(options, branch);
-  return Array.isArray(based)
-    ? { sha, warnings: [...based, ...(await treeWarnings(options))] }
-    : based;
-}
-
-/**
-The warning for a working tree that is not HEAD. The push gate checks the
-working tree, untracked files included, but git pushes HEAD, so a gate
-that passed did not check exactly what was pushed. A warning only: CI
-checks what was pushed.
-*/
-async function treeWarnings(options: ShipOptions): Promise<string[]> {
-  const status = await options.exec('git', ['status', '--porcelain'], {
-    cwd: options.repoRoot,
-  });
-  // A kill reports exit 0 with nothing printed, which reads as clean.
-  if (status.signal !== undefined || status.code !== 0) {
-    return [
-      'could not tell whether the working tree matches HEAD, which is what ' +
-        'was pushed after the gate checked the working tree',
-    ];
-  }
-  const paths = status.stdout.split('\n').filter((line) => line !== '');
-  return paths.length === 0
-    ? []
-    : [
-        `the working tree has ${String(paths.length)} uncommitted or ` +
-          'untracked path(s): the push gate checked the working tree, but ' +
-          'only HEAD was pushed',
-      ];
+  if (!Array.isArray(based)) return based;
+  const problem = await pushTreeProblem(options.exec, options.repoRoot);
+  return problem === undefined
+    ? { sha, warnings: based }
+    : failure('preflight-failed', problem);
 }
 
 /**

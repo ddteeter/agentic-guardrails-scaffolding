@@ -31,6 +31,15 @@ import {
 } from '../src/mutation-lock.js';
 import { parseRuns } from '../src/run-log.js';
 
+it('serializes coverage separately from the push gate', () => {
+  const hook = readFileSync('.husky/pre-push', 'utf8');
+  expect(
+    hook.split('\n').filter((line) => line.includes('npm run test:coverage')),
+  ).toEqual([
+    '(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR && node ./node_modules/guardrails-core/dist/cli.mjs lock -- npm run test:coverage)',
+  ]);
+});
+
 let directory: string;
 let lockPath: string;
 let startedFile: string;

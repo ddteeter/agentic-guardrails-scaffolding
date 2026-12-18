@@ -115,6 +115,7 @@ import {
   advisoryViolations,
   CLONE_RESHAPED_RULE,
   blockingViolations,
+  setupRemedy,
   STAGED_DIFFERS_RULE,
   type Violation,
 } from './violation.js';
@@ -363,6 +364,10 @@ export interface CommitGateOptions extends ForwardedVerifyOptions {
   and always at the git hook, which runs in the target and knows no session.
   */
   isPointerAbsolute?: boolean | undefined;
+  /**
+  A Codex fixer cannot read an independent repository's manifest.
+  */
+  isIndependentCheckout?: boolean;
 }
 
 /**
@@ -413,21 +418,14 @@ export type CommitGateResult = CommitGateCommon &
   );
 
 /**
-A block for the MAIN agent to resolve itself (#287): its manifest holds
-only `clone-reshaped` findings, or only structural duplication findings
-the refactorer left unchanged or this host offers no refactorer for.
-
-Never a fixer's: the honest exits reach past the files a scope-locked
-fixer may edit, and a false finding has no exit a fixer could take. So no
-scope-lock marker is open and no file claim is held while it is resolved,
-and the other findings wait for the next attempt: one actor at a time, and
-a restructure changes which line-level findings exist.
+The main agent owns structural hand-backs, changes outside the fixer's
+checkout, and setup repairs. No scope marker or claim stays open.
 */
-export interface CommitDirect {
-  /**
-  Which findings the manifest holds: `clone-reshaped` or structural ones.
-  */
-  kind: 'reshaped' | 'structural';
+type HandBackReason =
+  | { kind: 'reshaped' | 'structural' | 'independent' }
+  | { kind: 'setup'; remedy: string };
+
+export type CommitDirect = HandBackReason & {
   manifestPath: string;
   /**
   How many findings the manifest holds.
@@ -437,7 +435,7 @@ export interface CommitDirect {
   How many other blocking findings were held back for the next attempt.
   */
   waiting: number;
-}
+};
 
 /**
 Where a block's violations were written and who to spawn against them.
@@ -1715,6 +1713,17 @@ function blockedCommit(
   combined: readonly Violation[],
   base: BlockBase,
 ): CommitGateResult {
+  const remedy = setupRemedy(combined, options.sessionId !== undefined);
+  if (remedy !== undefined || options.isIndependentCheckout) {
+    return directBlock(
+      manifest,
+      base,
+      { entries: combined, held: [] },
+      remedy === undefined
+        ? { kind: 'independent' }
+        : { kind: 'setup', remedy },
+    );
+  }
   // Never written without a session, so a git hook's block reads none.
   const loop = loadStructuralLoop(manifest.directory, manifest.manifestId);
   const plan = planManifest({
@@ -1741,7 +1750,9 @@ function blockedCommit(
       stalled: loop?.digest === violationDigest(plan.entries),
     });
   }
-  return directBlock(manifest, base, plan);
+  return directBlock(manifest, base, plan, {
+    kind: plan.kind === 'reshaped' ? 'reshaped' : 'structural',
+  });
 }
 
 /**
@@ -1803,7 +1814,7 @@ function structuralBlock(
       plan,
       stalled: true,
     });
-    return directBlock(manifest, base, plan);
+    return directBlock(manifest, base, plan, { kind: 'structural' });
   }
   if (options.sessionId !== undefined) {
     saveStructuralLoop(manifest.directory, manifest.manifestId, {
@@ -1887,7 +1898,8 @@ this rung's file claim, since no fixer will be editing.
 function directBlock(
   manifest: BlockManifest,
   base: BlockBase,
-  plan: ManifestPlan,
+  plan: Pick<ManifestPlan, 'entries' | 'held'>,
+  reason: HandBackReason,
 ): CommitGateResult {
   const { directory, manifestId, manifestPath } = manifest;
   writeViolations(directory, manifestId, plan.entries);
@@ -1900,7 +1912,7 @@ function directBlock(
     ...base,
     blocked: true,
     direct: {
-      kind: plan.kind === 'reshaped' ? 'reshaped' : 'structural',
+      ...reason,
       manifestPath,
       count: plan.entries.length,
       waiting: plan.held.length,
@@ -1925,9 +1937,15 @@ function delegatedBlock(
 ): CommitGateResult {
   const { directory, manifestId, manifestPath } = manifest;
   writeViolations(directory, manifestId, route.entries);
-  const isLoopOpen = options.sessionId !== undefined;
+  // A partly staged file needs a human staging decision. The pointer
+  // names no fixer for an index-only block, so release any previous claim.
+  const isLoopOpen =
+    options.sessionId !== undefined &&
+    route.entries.some((entry) => entry.ruleId !== STAGED_DIFFERS_RULE);
   if (isLoopOpen) {
     writeFileSync(snapshotFile(directory, manifestId), '[]');
+  } else {
+    rmSync(snapshotFile(directory, manifestId), { force: true });
   }
   return {
     ...base,
@@ -1935,7 +1953,7 @@ function delegatedBlock(
     delegation: {
       manifestPath,
       fixerAgent: route.fixerAgent,
-      waitFor: route.waitFor ?? claimFiles(manifest, options, route),
+      waitFor: route.waitFor ?? claimFiles(manifest, isLoopOpen, route),
       isLoopOpen,
       checkPath:
         route.fixerAgent === options.config.structuralFixer
@@ -1961,7 +1979,7 @@ earlier version left under the hook's name.
 */
 function claimFiles(
   manifest: BlockManifest,
-  options: CommitGateOptions,
+  isLoopOpen: boolean,
   route: DelegationRoute,
 ): LeaseOverlap | undefined {
   const cycle = openLeaseCycle(
@@ -1970,10 +1988,7 @@ function claimFiles(
     manifest.manifestPath,
     route.entries,
   );
-  settleLeaseCycle(
-    cycle,
-    options.sessionId === undefined ? undefined : route.fixerAgent,
-  );
+  settleLeaseCycle(cycle, isLoopOpen ? route.fixerAgent : undefined);
   return cycle.overlap;
 }
 

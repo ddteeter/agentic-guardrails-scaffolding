@@ -36,7 +36,12 @@ import {
   type StopPlan,
   type StructuralLoop,
 } from './structural-routing.js';
-import { CLONE_RESHAPED_RULE, hasErrors, type Violation } from './violation.js';
+import {
+  CLONE_RESHAPED_RULE,
+  hasErrors,
+  setupRemedy,
+  type Violation,
+} from './violation.js';
 
 export interface GateConfig {
   maxAttempts: number;
@@ -862,9 +867,26 @@ retry after an escalation, then a manifest that goes straight to the main
 agent. `undefined` when neither applies.
 */
 function beforeTheLadder(input: GateInput): GateDecision | undefined {
-  return input.isRetry === true && input.session.escalated === true
-    ? releaseDecision(input)
-    : cloneReshapedDecision(input);
+  if (input.isRetry === true && input.session.escalated === true) {
+    return releaseDecision(input);
+  }
+  const remedy = setupRemedy(input.violations);
+  if (remedy !== undefined) {
+    return {
+      outcome: 'escalate',
+      block: true,
+      message: remedy + ' Then try to stop again.',
+      nextSession: { ...input.session, escalated: true },
+      nextRecurrence: input.recurrence,
+      nextStructuralLoop: input.structuralLoop,
+      log: logEntry({
+        outcome: 'escalate',
+        violations: input.violations,
+        attempt: input.session.attempts,
+      }),
+    };
+  }
+  return cloneReshapedDecision(input);
 }
 
 /**

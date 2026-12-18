@@ -623,6 +623,24 @@ describe('readTestCorpus', () => {
     ]);
   });
 
+  it('keeps nested Claude checkouts out of this checkout’s test budget', () => {
+    write('.claude/worktrees/other/test/foreign.test.ts', 'foreign');
+    write('.claude/hooks/local.test.ts', 'hook');
+    write('src/worktrees/local.test.ts', 'local');
+    write('test/mine.test.ts', 'mine');
+    const corpus = readTestCorpus(root, { maxFiles: 3, maxBytes: 100 });
+    expect(
+      corpus
+        .keys()
+        .toArray()
+        .toSorted((left, right) => left.localeCompare(right)),
+    ).toEqual([
+      '.claude/hooks/local.test.ts',
+      'src/worktrees/local.test.ts',
+      'test/mine.test.ts',
+    ]);
+  });
+
   it('never walks into node_modules', () => {
     // The difference between a walk and a hang: a dependency tree holds
     // hundreds of thousands of files, plenty of them named `*.test.ts`.

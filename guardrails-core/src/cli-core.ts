@@ -88,6 +88,7 @@ import {
   parseFallowCloneGroups,
 } from './verify/fallow-adapter.js';
 import { readJsonFile } from './json-file.js';
+import { isRecord } from './is-record.js';
 import {
   FIXER_CHECK_COMMAND,
   FIXER_LAUNCHER,
@@ -154,7 +155,11 @@ import {
 } from './hook-deadline.js';
 import { lockCommand } from './command-lock.js';
 import { commandTarget } from './command-target.js';
-import { isPushGatedByHook, PUSH_GATE_ARGS } from './push-hook.js';
+import {
+  isPushGatedByHook,
+  pushTreeProblem,
+  PUSH_GATE_ARGS,
+} from './push-hook.js';
 import {
   COMMAND_START,
   withoutQuotedHeredocBodies,
@@ -202,6 +207,7 @@ import {
   type FixerLease,
   findHonouredWait,
   type LeaseOverlap,
+  fixerEvent,
   withHeartbeat,
   withReport,
   withWait,
@@ -602,6 +608,8 @@ async function verifyCommand(
     baseBranch: base.base,
     exec: dependencies.exec,
     profile: 'ci',
+    // Local verify runs every CI analyzer but shares the developer's machine.
+    mutationLock: { ...machineLock(config.mutationLock), waitAs: 'push' },
     stack: flag(rest, 'stack'),
     resolveBin: binResolver(repoRoot),
     ...verifySettingsOf(config),
@@ -652,9 +660,12 @@ function warnAboutSilentSkips(
   }
 }
 
-async function autofixCommand(dependencies: CliDependencies): Promise<number> {
+async function autofixCommand(
+  dependencies: CliDependencies,
+  rest: string[],
+): Promise<number> {
   const { input, repoRoot } = await hookContext(dependencies);
-  recordSessionEdits(dependencies, input);
+  recordSessionEdits(dependencies, input, resolveDialect(rest));
   // No empty-list guard here: runAutofix filters to TypeScript files and returns
   // before spawning eslint when nothing is left, so a guard would only add a
   // branch whose two sides are indistinguishable through this function's one
@@ -670,17 +681,15 @@ async function autofixCommand(dependencies: CliDependencies): Promise<number> {
 }
 
 /**
-Record the linked worktrees a Claude Code main thread's landed edit sits in,
-at the session root, for its Stop gate to check (#334). Called from the
-PostToolUse `autofix` hook, which fires only after an edit has landed; a
-subagent's edit (`agent_id` present) and a host with no CLAUDE_PROJECT_DIR
-record nothing. A Bash-only edit fires no such hook, and is not seen.
+Record landed edits for the main thread, relative to the tool cwd. A
+shell-only edit fires no PostToolUse edit hook and is not seen here.
 */
 function recordSessionEdits(
   dependencies: CliDependencies,
   input: HookInput,
+  dialect: Dialect,
 ): void {
-  const sessionRoot = claudeSessionRoot(dependencies, input, 'claude');
+  const sessionRoot = mainSessionRoot(dependencies, input, dialect);
   if (sessionRoot === undefined) {
     return;
   }
@@ -704,10 +713,8 @@ session's own root in both cases. In the dialed.run adoption an
 orchestrating session's Stop gate verified -- and sent fixers into -- lane
 worktrees other agents were mid-way through, about 150 times.
 
-Only for Claude Code's main thread: a subagent (`agent_id` present) works in
-its own checkout, and Codex and Copilot expose no project root at all, so
-they keep the payload cwd. A CLAUDE_PROJECT_DIR outside any repository (a
-session launched in a home directory) is ignored rather than verified.
+Codex supplies the turn cwd. Copilot and subagents keep the payload cwd
+without picking up the main thread's list of edited checkouts.
 Tool-scoped rungs never use this: a lane agent's commit gate must check the
 lane's worktree.
 
@@ -720,25 +727,24 @@ function sessionCwd(
   input: HookInput,
   dialect: Dialect,
 ): string | undefined {
-  return claudeSessionRoot(dependencies, input, dialect) ?? input.cwd;
+  return mainSessionRoot(dependencies, input, dialect) ?? input.cwd;
 }
 
 /**
-The repository root of a Claude Code main thread's session, from
-CLAUDE_PROJECT_DIR; `undefined` for a subagent, for Codex and Copilot, and
-for a CLAUDE_PROJECT_DIR outside any repository. See `sessionCwd`.
+Only main threads that have an anchor may record or follow worktrees.
+Never let a Claude environment inherited by Codex redirect its hooks.
 */
-function claudeSessionRoot(
+function mainSessionRoot(
   dependencies: CliDependencies,
   input: HookInput,
   dialect: Dialect,
 ): string | undefined {
-  const projectDirectory = (dependencies.env ?? process.env).CLAUDE_PROJECT_DIR;
-  const isMainThread =
-    dialect === 'claude' &&
-    input.agentId === undefined &&
-    projectDirectory !== undefined;
-  return isMainThread ? findGitRoot(projectDirectory) : undefined;
+  if (dialect === 'copilot' || input.agentId !== undefined) return undefined;
+  const directory =
+    dialect === 'codex'
+      ? (input.cwd ?? dependencies.cwd)
+      : (dependencies.env ?? process.env).CLAUDE_PROJECT_DIR;
+  return directory === undefined ? undefined : findGitRoot(directory);
 }
 
 /**
@@ -819,14 +825,11 @@ function worktreeInstallRemedy(checkout: string): string {
 
 /**
 The checkouts a Stop gates, in order: the session root, then -- for a
-Claude Code main thread only -- each live worktree it edited that adopted
-guardrails, sorted. A subagent, Codex and Copilot gate the one checkout
-they always did.
+Claude Code or Codex main thread -- each live adopted worktree it edited.
 */
 function stopCheckouts(call: StopCall): string[] {
   const isMainThread =
-    claudeSessionRoot(call.dependencies, call.input, call.dialect) !==
-    undefined;
+    mainSessionRoot(call.dependencies, call.input, call.dialect) !== undefined;
   // A worktree with no config never adopted guardrails: there is nothing of
   // its own to check it against.
   const worktrees = isMainThread
@@ -939,11 +942,12 @@ function commitPointer(
   violations: readonly Violation[],
   findingCount: number,
   delegation: CommitDelegation,
+  hasLoopAdditions: boolean,
 ): string {
   const counts =
     `guardrails: ${blockingViolations(violations).length} violation(s), ` +
     `${findingCount} added suppression(s). `;
-  const index = indexRemedy(violations);
+  const index = indexRemedy(violations, hasLoopAdditions);
   // Ahead of the wait, too: a fixer holding the file changes nothing about
   // what is staged.
   if (isIndexOnly(violations, findingCount)) {
@@ -1017,6 +1021,11 @@ function directPointer(
   direct: CommitDirect,
   loopAdditions: string | undefined = '',
 ): string {
+  if (direct.kind === 'setup')
+    return `guardrails: ${direct.remedy} Then retry the commit.`;
+  if (direct.kind === 'independent') {
+    return `guardrails: This commit targets an independent repository. Read ${direct.manifestPath} yourself, resolve the findings there, then retry the commit. Do not delegate across repositories.`;
+  }
   const pointer =
     direct.kind === 'reshaped'
       ? cloneReshapedPointer(direct.count, direct.manifestPath)
@@ -1037,10 +1046,22 @@ cannot stage them, so "spawn the fixer" was a dead end for it. The way out
 is the agent's own `git add`, as a command of its own (see
 `HOOK_ORDER_NOTE`).
 */
-function indexRemedy(violations: readonly Violation[]): string {
+function indexRemedy(
+  violations: readonly Violation[],
+  hasLoopAdditions = false,
+): string {
   const files = violations
     .filter((violation) => violation.ruleId === STAGED_DIFFERS_RULE)
     .map((violation) => violation.file);
+  if (hasLoopAdditions && files.length > 0) {
+    return (
+      `Review the fix loop edits and any unstaged work (${STAGED_DIFFERS_RULE}): ` +
+      `${files.join(', ')}. Recheck the clone finding before staging. ` +
+      'This index check ran before the analyzers could confirm a hand-back. ' +
+      'If all changes belong in this commit, run ' +
+      `\`git add ${files.join(' ')}\` separately, then retry the commit.`
+    );
+  }
   return files.length === 0
     ? ''
     : `Staged with unstaged changes on disk (${STAGED_DIFFERS_RULE}): ` +
@@ -1179,6 +1200,15 @@ async function gateCommitCommand(
     return 2;
   }
   const { repoRoot, config, base } = context;
+  if (
+    profile === 'ci' &&
+    !isRecord(readJsonFile(path.join(repoRoot, CONFIG_FILE_NAME)).parsed)
+  ) {
+    dependencies.stderr(
+      'guardrails: CI requires a readable guardrails.config.json containing a JSON object.\n',
+    );
+    return 1;
+  }
   const {
     violations,
     findings,
@@ -1263,7 +1293,7 @@ async function gateCommitCommand(
   // Stop loop is deliberately never softened (see RepoConfig.enforcement). Under
   // `warn` the findings are still printed in full above — a zero exit must never
   // be mistakable for a clean gate, so it is stated outright.
-  if (config.enforcement === 'warn') {
+  if (profile !== 'ci' && config.enforcement === 'warn') {
     dependencies.stderr(NOT_BLOCKING_NOTE);
     return 0;
   }
@@ -1288,7 +1318,12 @@ function delegatedCommitReason(block: {
 }): string {
   const { violations, findingCount, delegation } = block;
   return (
-    commitPointer(violations, findingCount, delegation) +
+    commitPointer(
+      violations,
+      findingCount,
+      delegation,
+      block.loopAdditions !== undefined,
+    ) +
     (block.loopAdditions ?? '') +
     advisoryNote(advisoryViolations(violations)) +
     (isIndexOnly(violations, findingCount)
@@ -1604,12 +1639,25 @@ gates exactly that root: re-reading `cd ../x` from the rewritten cwd would
 land somewhere else.
 */
 const PRETOOLUSE_TARGET = 'GUARDRAILS_PRETOOLUSE_TARGET';
+const INDEPENDENT_CHECKOUT = 'GUARDRAILS_INDEPENDENT_CHECKOUT';
 
 /**
 Where this CLI was resolved from, as a filesystem path.
 */
 function selfLocation(dependencies: CliDependencies): string {
   return dependencies.selfPath ?? fileURLToPath(import.meta.url);
+}
+
+/**
+Node resolves the loaded CLI physically. A hook or manifest can still
+name the checkout through a symlink, such as /var on macOS. Comparing
+those spellings literally made fixer-check delegate to itself forever.
+Keep the supplied spellings for diagnostics and command arguments.
+*/
+function isCheckoutCli(repoRoot: string, cli: string): boolean {
+  return existsSync(cli)
+    ? isWithinRepo(realDirectory(repoRoot), realpathSync(cli))
+    : isWithinRepo(repoRoot, cli);
 }
 
 /**
@@ -1697,6 +1745,11 @@ async function delegateToTarget(
       env: {
         ...(dependencies.env ?? process.env),
         [PRETOOLUSE_TARGET]: repoRoot,
+        ...(dialect === 'codex' &&
+          !isLinkedWorktreeOf(
+            repoRoot,
+            findGitRoot(dependencies.cwd) ?? dependencies.cwd,
+          ) && { [INDEPENDENT_CHECKOUT]: repoRoot }),
         // The delegate decides inside this run's deadline, not a fresh one
         // of its own, which this run's would cut short (#317).
         [HOOK_DEADLINE_VARIABLE]: String(deadline),
@@ -1739,7 +1792,7 @@ async function gateRoot(
   const repoRoot = await writeRepoRoot(dependencies, input, dialect);
   if (
     repoRoot === undefined ||
-    isWithinRepo(repoRoot, selfLocation(dependencies))
+    isCheckoutCli(repoRoot, selfLocation(dependencies))
   ) {
     return repoRoot;
   }
@@ -1828,6 +1881,8 @@ async function gatePreToolUseCommand(
     // scope every agent commit re-mutated the whole branch -- untracked
     // files included -- until it outgrew the hook deadline.
     changedScope: writeScope(shellCall(input)),
+    isIndependentCheckout:
+      (dependencies.env ?? process.env)[INDEPENDENT_CHECKOUT] === repoRoot,
     isPointerAbsolute: isTargetElsewhere(
       dependencies,
       input,
@@ -2545,7 +2600,7 @@ async function fixerCheckCommand(
     dependencies.stderr(`guardrails: ${named.refusal}\n`);
     return 2;
   }
-  if (!isWithinRepo(repoRoot, selfLocation(dependencies))) {
+  if (!isCheckoutCli(repoRoot, selfLocation(dependencies))) {
     return delegateFixerCheck(dependencies, repoRoot, rest);
   }
   const config = loadConfig(repoRoot);
@@ -3329,6 +3384,32 @@ function didRefuseAddedSuppressions(context: RefusalContext): boolean {
   return true;
 }
 
+function fixerLifecycle(isStart: boolean): PlainCommand {
+  return async (dependencies, rest) => {
+    const input = parseHookInput(await dependencies.readStdin());
+    const { sessionId, agentId, agentType } = input;
+    if (sessionId && agentId && agentType && isFixerType(agentType)) {
+      const dialect = resolveDialect(rest);
+      const root = await commandRepoRoot(
+        dependencies,
+        sessionCwd(dependencies, input, dialect),
+      );
+      isAbsenceMainThread(input, dialect, stateDirectory(root), sessionId);
+      const role = agentType.slice(agentType.lastIndexOf(':') + 1);
+      for (const checkout of [root, ...liveEditedWorktrees(root, sessionId)]) {
+        const directory = stateDirectory(checkout);
+        const leases = loadLeases(directory);
+        const next = leases.map((lease) =>
+          fixerEvent(lease, sessionId, role, agentId, isStart),
+        );
+        if (next.some((lease, index) => lease !== leases[index]))
+          saveLeases(directory, next);
+      }
+    }
+    return 0;
+  };
+}
+
 /**
 End the session's state: in each live worktree its main thread edited
 (#334), then at the session root, whose own deletion takes the record of
@@ -3336,12 +3417,13 @@ those worktrees with it.
 */
 async function sessionEndCommand(
   dependencies: CliDependencies,
+  rest: string[],
 ): Promise<number> {
   const input = parseHookInput(await dependencies.readStdin());
   const sessionId = input.sessionId ?? 'default';
   const repoRoot = await commandRepoRoot(
     dependencies,
-    sessionCwd(dependencies, input, 'claude'),
+    sessionCwd(dependencies, input, resolveDialect(rest)),
   );
   for (const worktree of liveEditedWorktrees(repoRoot, sessionId)) {
     deleteSession(stateDirectory(worktree), sessionId);
@@ -3642,7 +3724,7 @@ cwd" and reject the hoisted-subpackage layout the walk exists to support.
 function outsideRepoMessage(dependencies: CliDependencies): string | undefined {
   const selfPath = selfLocation(dependencies);
   const repoRoot = findGitRoot(dependencies.cwd);
-  return repoRoot === undefined || isWithinRepo(repoRoot, selfPath)
+  return repoRoot === undefined || isCheckoutCli(repoRoot, selfPath)
     ? undefined
     : `guardrails: resolved from ${selfPath}, which is outside ` +
         `${repoRoot}. This happens when guardrails-core comes from an ` +
@@ -3906,10 +3988,9 @@ function abandonGate(
       dialect,
     );
   } else {
-    dependencies.stderr(
-      `guardrails: the stop gate did not finish within ${seconds}s, so this ` +
-        `turn was not checked. The commit and push gates still apply.\n`,
-    );
+    const reason = `guardrails: the stop gate did not finish within ${seconds}s, so this turn was not checked. The commit and push gates still apply.`;
+    if (dialect === 'codex') blockStopOnce(dependencies, input, reason);
+    else dependencies.stderr(reason + '\n');
   }
   stopAnalyzers(dependencies, 0);
 }
@@ -3987,10 +4068,9 @@ async function terminable(
 Run a hook-mode gate so that it always DECIDES -- when it crashes, and when
 it runs out of time.
 
-Claude Code and Codex treat a hook that crashes as non-blocking, so a bug in
-the gate -- or a git that could not be spawned -- was a silent pass. And
-every host treats a hook TIMEOUT as fail-open, so a gate still running when
-the host gave up on it had decided nothing; in the field such gates ran on
+On hosts without a blocking failure policy a crash or timeout is a
+silent pass. Even on Codex with onFailure set to block, send a useful
+reason before the host gives up. In the field such gates ran on
 for up to twenty minutes, analyzers and all. The gate therefore gets its own
 deadline (`hookDeadlineSeconds`, below the host timeout), and output from a
 gate abandoned at that deadline is dropped so it cannot contradict the
@@ -4080,6 +4160,8 @@ const SILENT_HOOK_COMMANDS: ReadonlySet<string | undefined> = new Set([
   'autofix',
   'session-start',
   'session-end',
+  'fixer-start',
+  'fixer-end',
 ]);
 
 /**
@@ -4166,6 +4248,7 @@ async function untrustedInstallCommand(
     recordSessionEdits(
       dependencies,
       parseHookInput(await dependencies.readStdin()),
+      resolveDialect(rest),
     );
     return 0;
   }
@@ -4181,14 +4264,14 @@ async function untrustedInstallCommand(
 switch had crossed the complexity threshold once the hook modes gained
 their own deciding wrapper.
 */
-function gateCommand(
+async function gateCommand(
   dependencies: CliDependencies,
   rest: string[],
 ): Promise<number> {
   const mode = flag(rest, 'mode');
   if (mode !== 'push' && mode !== 'ci' && rest.includes(RETEST_ALL_FLAG)) {
     dependencies.stderr(RETEST_ALL_SCOPE);
-    return Promise.resolve(2);
+    return 2;
   }
   if (mode === 'commit') {
     return gateCommitCommand(dependencies, 'staged', 'commit', rest);
@@ -4199,6 +4282,11 @@ function gateCommand(
   // an analyzer a consumer moved to `push` must run there, and `ci` sits
   // above it so `verify`'s twin never checks less (#61).
   if (mode === 'push') {
+    const problem = await pushTreeProblem(dependencies.exec, dependencies.cwd);
+    if (problem !== undefined) {
+      dependencies.stderr('guardrails: ' + problem + '\n');
+      return 1;
+    }
     return gateCommitCommand(dependencies, 'branch', 'push', rest);
   }
   if (mode === 'ci') {
@@ -4348,6 +4436,8 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['sanctions-check', sanctionsCheckCommand],
   ['report', reportCommand],
   ['session-end', sessionEndCommand],
+  ['fixer-start', fixerLifecycle(true)],
+  ['fixer-end', fixerLifecycle(false)],
   ['install-hooks', installHooksCommand],
   ['lock-status', lockStatusCommand],
   ['mutation-fingerprint', mutationFingerprintCommand],

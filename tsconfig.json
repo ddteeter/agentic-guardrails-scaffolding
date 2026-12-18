@@ -8,5 +8,12 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["*.config.ts", "scripts/**/*.ts"]
+  // Stop, commit and fixer-check use this project directly (#312).
+  "include": [
+    "*.config.ts",
+    "scripts/**/*.ts",
+    "guardrails-core/src/**/*.ts",
+    "guardrails-core/test/**/*.ts"
+  ],
+  "exclude": ["guardrails-core/test/drift/knip-fixture/**"]
 }
