@@ -153,6 +153,7 @@ import {
   hookDeadline,
   mutationBudgetEnd,
 } from './hook-deadline.js';
+import { codexRun } from './codex-run.js';
 import { lockCommand } from './command-lock.js';
 import { commandTarget } from './command-target.js';
 import {
@@ -4441,6 +4442,7 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['install-hooks', installHooksCommand],
   ['lock-status', lockStatusCommand],
   ['mutation-fingerprint', mutationFingerprintCommand],
+  ['codex-run', codexRun],
   ['lock', lockCommand],
   ['preflight', preflightCommand],
   ['swift-mutate', swiftMutateCommand],
@@ -4516,6 +4518,7 @@ export async function runCommand(
           '  search <regex> [path] | list [glob] | read <file> [from] [to]\n' +
           `  ${SHIP_USAGE}\n` +
           '  preflight [--mode=hook]\n' +
+          '  codex-run --check | [--background] -- <cmd> [args…]\n' +
           '  lock [--timeout=<seconds>] -- <cmd> [args…]\n' +
           '  lock-status | mutation-fingerprint\n' +
           '  stats [--since=7d|24h|90m] [--project=<name>] [--repo=<folder>] [--json]\n' +

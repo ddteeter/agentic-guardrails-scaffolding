@@ -157,6 +157,13 @@ function hasRealCall(text: string, pattern: RegExp): boolean {
     .some(([, argumentText = '']) => !HELP_ARGUMENT.test(argumentText));
 }
 
+// Expose the child of a foreground wrapper to the normal checks. Replacing
+// a background prefix with ':' keeps argv out of command position while
+// leaving subsequent shell commands visible.
+const CODEX_RUN = new RegExp(
+  String.raw`(${AT_COMMAND})(?:npx[ \t]+guardrails-core|guardrails-core|node[ \t]+(?:[^\s;&|]+/)?cli\.mjs)[ \t]+codex-run[ \t]+(?:(--background)[ \t]+)?--[ \t]+`,
+  'g',
+);
 function longSleep(text: string, limitSeconds: number): string | undefined {
   for (const [, amount = '', unit = ''] of text.matchAll(SLEEP)) {
     if (Number(amount) * (SECONDS_PER_UNIT[unit] ?? 1) > limitSeconds) {
@@ -187,9 +194,13 @@ export function foregroundWait(
   command: string,
   sleepLimitSeconds: number,
 ): string | undefined {
-  const text = withoutQuotedText(
-    withoutQuotedHeredocBodies(command),
-  ).replaceAll(DETACHED_JOB, '$1:;');
+  const text = withoutQuotedText(withoutQuotedHeredocBodies(command))
+    .replaceAll(DETACHED_JOB, '$1:;')
+    .replaceAll(
+      CODEX_RUN,
+      (_match, prefix: string, background: string | undefined) =>
+        prefix + (background ? ': ' : ''),
+    );
   if (hasRealCall(text, GH_PR_CHECKS_WATCH)) {
     return 'gh pr checks --watch';
   }
@@ -207,8 +218,7 @@ export function foregroundWait(
 
 /**
 The denial, in the lines an agent needs to change what it does. Claude Code
-wakes the agent once when a background command exits; Codex and Copilot have no
-such wake, so the only cheap shape there is to not wait at all.
+wakes on exit. Codex can request a turn on a connected app server.
 */
 export function foregroundWaitDenial(
   wait: string,
@@ -223,8 +233,11 @@ export function foregroundWaitDenial(
         : `have it write its outcome to a file (\`> out.log 2>&1\`)`;
     return (
       `guardrails: ${wait} waits inside the agent, and every check re-reads ` +
-      `your whole context. Don't wait: start it detached (\`nohup … &\`) and ` +
-      `finish your task; ${outcome}. (Turn this off with ` +
+      'your whole context. ' +
+      (dialect === 'codex'
+        ? 'For an authorized wake, verify `codex-run --check` and use `codex-run --background -- <command>`. Otherwise, '
+        : '') +
+      `arrange a handoff and start it detached (\`nohup … &\`). ${outcome}. (Turn this off with ` +
       `"denyForegroundWaits": false.)`
     );
   }
