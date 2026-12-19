@@ -433,6 +433,13 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+- **Stacked PR coverage, 2026-12-18.** Shipping the Codex wake branch on
+  `release-0.24.0` passed the push gate but failed 43 coverage tests.
+  Fixture repositories inherited `GUARDRAILS_BASE` from `ship --base` and
+  tried to verify against the parent repository's release branch. The
+  pre-push hook now clears the override in the coverage subshell after
+  the gate has verified the requested base.
+
 - **Codex absolute fixer checks on macOS, 2026-12-17 (#361).** The live
   refactorer passed a manifest under `/var`. Node loaded the same checkout's
   CLI under `/private/var`. Each process delegated to itself. A third probe
