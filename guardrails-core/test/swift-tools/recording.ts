@@ -19,6 +19,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { type ExecResult, spawnExec } from '../../src/exec.js';
+import { withSortedKeys } from '../../src/sorted-keys.js';
 import { XCODE_DEVELOPER_DIR } from './pins.js';
 import type { Scenario, Step } from './scenarios.js';
 
@@ -236,21 +237,6 @@ export function sortedLines(text: string): string {
     .join('');
 }
 
-function withSortedKeys(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((entry) => withSortedKeys(entry));
-  }
-  if (typeof value !== 'object' || value === null) {
-    return value;
-  }
-  const entries = Object.entries(value).toSorted(([left], [right]) =>
-    left.localeCompare(right),
-  );
-  return Object.fromEntries(
-    entries.map(([key, entry]) => [key, withSortedKeys(entry)]),
-  );
-}
-
 /**
 `text`, a JSON document, with every object's keys sorted and a top-level
 list's entries in a fixed order; `text` itself when it is not JSON.
@@ -262,7 +248,7 @@ export function canonicalJson(text: string): string {
   } catch {
     return text;
   }
-  const sorted = withSortedKeys(parsed);
+  const sorted = withSortedKeys(parsed, () => true);
   const ordered = Array.isArray(sorted)
     ? sorted
         .map((entry) => JSON.stringify(entry))

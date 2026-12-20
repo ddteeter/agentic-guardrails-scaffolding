@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 
 import { isRecord } from '../is-record.js';
 import { parseJsonText } from '../json-file.js';
+import { withSortedKeys } from '../sorted-keys.js';
 
 /**
 Field names differ from the pre-#177 `config` and `lockfile`, so a sidecar
@@ -109,26 +110,21 @@ const NO_VERDICT_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
-`value` with every object's keys sorted, at any depth; arrays keep order.
+A key whose name starts with `//` is a comment (#410). JSON has none, so a
+config documents a setting with a `"//name": "..."` key beside it, and no
+such key can change a verdict. Left in, rewording one note discarded every
+cache and every seed. Dropped at any depth, since the options are hashed at
+any depth and the convention is used inside option blocks too.
 */
-function sortedKeys(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => sortedKeys(item));
-  }
-  if (!isRecord(value)) {
-    return value;
-  }
-  return Object.fromEntries(
-    Object.keys(value)
-      .toSorted((left, right) => left.localeCompare(right))
-      .map((key) => [key, sortedKeys(value[key])]),
-  );
+function isCommentKey(key: string): boolean {
+  return key.startsWith('//');
 }
 
 /**
 The part of a stryker config that can change a verdict, as stable text:
-the config without `NO_VERDICT_KEYS`, its keys sorted. A config that is not
-a JSON object is returned whole -- every change to it counts, as before.
+the config without `NO_VERDICT_KEYS` or comment keys, its keys sorted. A
+config that is not a JSON object is returned whole -- every change to it
+counts, as before.
 */
 export function verdictOptions(config: string): string {
   const { parsed } = parseJsonText(config);
@@ -138,7 +134,7 @@ export function verdictOptions(config: string): string {
   const kept = Object.fromEntries(
     Object.entries(parsed).filter(([key]) => !NO_VERDICT_KEYS.has(key)),
   );
-  return JSON.stringify(sortedKeys(kept));
+  return JSON.stringify(withSortedKeys(kept, (key) => !isCommentKey(key)));
 }
 
 /**

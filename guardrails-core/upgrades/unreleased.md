@@ -13,9 +13,22 @@ rung that skips a capped analyzer prints `guardrails: skipped by config at
 below the floor is a `guardrails/analyzer-ceiling-below-floor` error, and the
 analyzer runs uncapped. Nothing changes for a config without `until`.
 
+**A comment in the stryker config no longer discards the mutation cache
+(#410).** The fingerprint's options part now leaves out every key whose name
+starts with `//`, at any depth, beside the keys that judge no mutant. A
+config documents a setting with a `"//name": "..."` key, and rewording one
+used to make every local cache and every `seedFrom` seed count as "measured
+under different stryker options".
+
 ## Behaviour that changed
 
 - None for a config without `until`.
+- **One cold run, if your stryker config has `//` keys (#410).** A
+  fingerprint computed without the comment keys differs from one recorded
+  with them, so the first gate after upgrading discards the local cache
+  once, and a seed matches again once CI runs this version's
+  `guardrails mutation-fingerprint`. A config with no `//` keys keeps its
+  fingerprint.
 
 ## What to wire
 

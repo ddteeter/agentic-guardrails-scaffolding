@@ -412,7 +412,8 @@ The whole cache is discarded when:
   - the stryker options, without the keys that cannot change how a mutant is
     judged: `mutate`, the reporters and their blocks, `thresholds`,
     `concurrency`, the log levels, the temp-directory and incremental-file
-    settings, `force`, `dryRunOnly` and `$schema`. Any other key counts,
+    settings, `force`, `dryRunOnly` and `$schema`, and every comment key (a
+    key whose name starts with `//`, at any depth). Any other key counts,
     including ones this list does not know;
   - the installed versions of the packages that run the code and its tests:
     every `dependencies` and required `peerDependencies` entry of every
@@ -425,8 +426,8 @@ The whole cache is discarded when:
     and Linux CI install different ones. Where the tracked manifests cannot be
     listed (no git), the lockfiles are hashed instead.
 
-  So a formatter bump, or a `mutate` entry for another module, keeps the
-  cache. A missing or unreadable sidecar counts as a mismatch, and the gate
+  So a formatter bump, a `mutate` entry for another module, or a reworded
+  `"//concurrency"` note keeps the cache. A missing or unreadable sidecar counts as a mismatch, and the gate
   writes a fresh one before every run;
 
 - the cache does not parse, the run cannot report per-test coverage (the
