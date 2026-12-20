@@ -659,6 +659,42 @@ describe('ast-grep', () => {
   });
 });
 
+/**
+`swift`'s answers for a machine whose packages depend on each other by
+path: `dump-package` prints a manifest whose local dependencies are
+`uses[package]` (absolute), and any other command succeeds quietly.
+*/
+function layers(
+  uses: Record<string, string[]>,
+  broken: readonly string[] = [],
+): (args: string[]) => Partial<ExecResult> {
+  return (args) => {
+    if (args[0] !== 'package') {
+      return {};
+    }
+    const directory = args.at(-1) ?? '';
+    if (broken.includes(directory)) {
+      return { code: 1, stderr: 'error: Invalid manifest' };
+    }
+    return {
+      stdout: JSON.stringify({
+        name: path.basename(directory),
+        targets: [],
+        dependencies: (uses[directory] ?? []).map((used) => ({
+          fileSystem: [{ identity: path.basename(used), path: used }],
+        })),
+      }),
+    };
+  };
+}
+
+/**
+The builds among the commands a machine ran.
+*/
+function builds(ran: readonly string[]): string[] {
+  return ran.filter((line) => line.startsWith('swift build'));
+}
+
 describe('swift-build', () => {
   const BUILD =
     'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
@@ -796,9 +832,9 @@ describe('swift-build', () => {
   });
 
   it.each(['stop', 'commit', 'push', undefined] as const)(
-    'below ci (%s) builds only what was touched',
+    'below ci (%s) builds what was touched, and no package that does not depend on it',
     async (profile) => {
-      const { exec, ran } = machine();
+      const { exec, ran } = machine({ swift: layers({}) });
       const given = seams({ glob: () => ['ios/Packages/Other'] });
       await analyzer('swift-build', given).run(
         { exec, repoRoot: '/repo', ...(profile !== undefined && { profile }) },
@@ -806,7 +842,7 @@ describe('swift-build', () => {
         ['ios/Sources/Demo/B.swift'],
         stack({ packages: ['ios/Packages/*'] }),
       );
-      expect(ran()).toStrictEqual([`${BUILD} /repo/ios`]);
+      expect(builds(ran())).toStrictEqual([`${BUILD} /repo/ios`]);
     },
   );
 
@@ -822,5 +858,183 @@ describe('swift-build', () => {
       stack(),
     );
     expect(ran()).toStrictEqual([`${BUILD} /repo/ios`]);
+  });
+});
+
+describe('swift-build and the packages that depend on a changed one (GR-22)', () => {
+  const BUILD =
+    'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
+  const PACKAGES = ['ios/Packages/*'];
+  const given = seams({
+    exists: (file) =>
+      [
+        `${XCODE}/usr/bin/xcodebuild`,
+        '/repo/ios/Packages/Base/Package.swift',
+        '/repo/ios/Packages/Feature/Package.swift',
+        '/repo/ios/Packages/App/Package.swift',
+        '/repo/ios/Packages/Alone/Package.swift',
+      ].includes(file),
+    glob: () => [
+      'ios/Packages/Alone',
+      'ios/Packages/App',
+      'ios/Packages/Feature',
+      'ios/Packages/Base',
+    ],
+  });
+  // App uses Feature, Feature uses Base; Alone uses nothing.
+  const USES = {
+    '/repo/ios/Packages/App': ['/repo/ios/Packages/Feature'],
+    '/repo/ios/Packages/Feature': ['/repo/ios/Packages/Base'],
+  };
+
+  async function built(
+    files: string[],
+    options: {
+      stack?: StackConfig;
+      broken?: string[];
+      profile?: 'stop' | 'commit';
+    } = {},
+  ): Promise<{ ran: string[]; ruleIds: string[] }> {
+    const { exec, ran } = machine({ swift: layers(USES, options.broken) });
+    const violations = await analyzer('swift-build', given).run(
+      { exec, repoRoot: '/repo', profile: options.profile ?? 'stop' },
+      asIs,
+      files,
+      options.stack ?? stack({ packages: PACKAGES }),
+    );
+    return { ran: ran(), ruleIds: violations.map(({ ruleId }) => ruleId) };
+  }
+
+  it('builds the changed package, then each package that depends on it, nearest layer first', async () => {
+    const { ran } = await built(['ios/Packages/Base/Sources/Base/Model.swift']);
+    expect(builds(ran)).toStrictEqual([
+      `${BUILD} /repo/ios/Packages/Base`,
+      `${BUILD} /repo/ios/Packages/Feature`,
+      `${BUILD} /repo/ios/Packages/App`,
+    ]);
+  });
+
+  it('reads every configured manifest once, before any build', async () => {
+    const { ran } = await built(['ios/Packages/Base/Sources/Base/Model.swift']);
+    const dumps = ran.filter((line) => line.includes('dump-package'));
+    expect(dumps).toHaveLength(4);
+    expect(new Set(dumps).size).toBe(4);
+    expect(ran.slice(0, 4)).toStrictEqual(dumps);
+  });
+
+  it('builds a dependent of a manifest change', async () => {
+    const { ran } = await built(['ios/Packages/Feature/Package.swift']);
+    expect(builds(ran)).toStrictEqual([
+      `${BUILD} /repo/ios/Packages/Feature`,
+      `${BUILD} /repo/ios/Packages/App`,
+    ]);
+  });
+
+  it('builds no dependent of a change to tests alone, and reads no manifest', async () => {
+    const { ran } = await built([
+      'ios/Packages/Base/Tests/BaseTests/ModelTests.swift',
+    ]);
+    expect(ran).toStrictEqual([`${BUILD} /repo/ios/Packages/Base`]);
+  });
+
+  it('builds no dependent, and reads no manifest, for a stack with no packages configured', async () => {
+    const { ran } = await built(
+      ['ios/Packages/Base/Sources/Base/Model.swift'],
+      { stack: stack() },
+    );
+    expect(ran).toStrictEqual([`${BUILD} /repo/ios/Packages/Base`]);
+  });
+
+  it('builds a touched dependent once, where the change put it', async () => {
+    const { ran } = await built([
+      'ios/Packages/App/Tests/AppTests/AppTests.swift',
+      'ios/Packages/Base/Sources/Base/Model.swift',
+    ]);
+    expect(builds(ran)).toStrictEqual([
+      `${BUILD} /repo/ios/Packages/App`,
+      `${BUILD} /repo/ios/Packages/Base`,
+      `${BUILD} /repo/ios/Packages/Feature`,
+    ]);
+  });
+
+  it('reports a manifest it could not read, and builds the dependents it could find', async () => {
+    const { ran, ruleIds } = await built(
+      ['ios/Packages/Base/Sources/Base/Model.swift'],
+      { broken: ['/repo/ios/Packages/App'] },
+    );
+    expect(builds(ran)).toStrictEqual([
+      `${BUILD} /repo/ios/Packages/Base`,
+      `${BUILD} /repo/ios/Packages/Feature`,
+    ]);
+    expect(ruleIds).toStrictEqual(['guardrails/analyzer-failed']);
+  });
+
+  it('leaves an unreadable manifest of a package it builds anyway to the build', async () => {
+    const { ruleIds } = await built(
+      ['ios/Packages/Base/Sources/Base/Model.swift'],
+      { broken: ['/repo/ios/Packages/Base'] },
+    );
+    expect(ruleIds).toStrictEqual([]);
+  });
+
+  it('finds a dependency SwiftPM names by the repository’s real path', async () => {
+    const { exec, ran } = machine({
+      swift: layers({
+        '/repo/ios/Packages/Feature': ['/private/repo/ios/Packages/Base'],
+      }),
+    });
+    await analyzer('swift-build', {
+      ...given,
+      realpath: () => '/private/repo',
+    }).run(
+      { exec, repoRoot: '/repo', profile: 'stop' },
+      asIs,
+      ['ios/Packages/Base/Sources/Base/Model.swift'],
+      stack({ packages: PACKAGES }),
+    );
+    expect(builds(ran())).toStrictEqual([
+      `${BUILD} /repo/ios/Packages/Base`,
+      `${BUILD} /repo/ios/Packages/Feature`,
+    ]);
+  });
+
+  it('builds a dependent of a package at the repository root', async () => {
+    const { exec, ran } = machine({
+      swift: layers({ '/repo/ios/Packages/Feature': ['/repo'] }),
+    });
+    await analyzer('swift-build', {
+      ...given,
+      exists: (file) =>
+        [
+          `${XCODE}/usr/bin/xcodebuild`,
+          '/repo/Package.swift',
+          '/repo/ios/Packages/Feature/Package.swift',
+        ].includes(file),
+      glob: () => ['.', 'ios/Packages/Feature'],
+    }).run(
+      { exec, repoRoot: '/repo', profile: 'stop' },
+      asIs,
+      ['Sources/Core/Model.swift'],
+      stack({ root: '.', packages: ['.', 'ios/Packages/*'] }),
+    );
+    expect(builds(ran())).toStrictEqual([
+      `${BUILD} /repo`,
+      `${BUILD} /repo/ios/Packages/Feature`,
+    ]);
+  });
+
+  it('builds no dependent of a package that a dependency outside the repository names', async () => {
+    const { exec, ran } = machine({
+      swift: layers({
+        '/repo/ios/Packages/Feature': ['/elsewhere/Lib', '/repo2/Base'],
+      }),
+    });
+    await analyzer('swift-build', given).run(
+      { exec, repoRoot: '/repo', profile: 'stop' },
+      asIs,
+      ['ios/Packages/Base/Sources/Base/Model.swift'],
+      stack({ packages: PACKAGES }),
+    );
+    expect(builds(ran())).toStrictEqual([`${BUILD} /repo/ios/Packages/Base`]);
   });
 });

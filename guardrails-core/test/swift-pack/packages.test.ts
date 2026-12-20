@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   conventionalTests,
+  dependentsOf,
   ownerIn,
   packageOf,
+  sourcePackages,
   touchedPackages,
 } from '../../src/swift-pack/packages.js';
 
@@ -177,5 +179,107 @@ describe('conventionalTests', () => {
     expect(tests('ios/Packages/Domain/Package.swift')).toBeUndefined();
     expect(tests('ios/Packages/Domain/Sources/main.swift')).toBeUndefined();
     expect(tests('ios/App/Main.swift')).toBeUndefined();
+  });
+});
+
+/**
+Each package's local dependencies, as `dependentsOf` is handed them.
+*/
+function edges(
+  entries: Record<string, string[]>,
+): ReadonlyMap<string, readonly string[]> {
+  return new Map(Object.entries(entries));
+}
+
+describe('dependentsOf', () => {
+  it('is nothing when no package depends on the changed one', () => {
+    expect(
+      dependentsOf(
+        ['Packages/A'],
+        edges({ 'Packages/A': [], 'Packages/B': [] }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('is each package that depends on a changed one by path', () => {
+    expect(
+      dependentsOf(
+        ['Packages/A'],
+        edges({
+          'Packages/A': [],
+          'Packages/B': ['Packages/A'],
+          'Packages/C': [],
+        }),
+      ),
+    ).toEqual(['Packages/B']);
+  });
+
+  it('follows the edges through every layer, nearest layer first', () => {
+    expect(
+      dependentsOf(
+        ['Packages/A'],
+        edges({
+          'Packages/C': ['Packages/B'],
+          'Packages/B': ['Packages/A'],
+          'Packages/A': [],
+        }),
+      ),
+    ).toEqual(['Packages/B', 'Packages/C']);
+  });
+
+  it('names a dependent reached twice once, and leaves out the changed packages', () => {
+    expect(
+      dependentsOf(
+        ['Packages/A', 'Packages/B'],
+        edges({
+          'Packages/A': [],
+          'Packages/B': ['Packages/A'],
+          'Packages/C': ['Packages/A'],
+          'Packages/D': ['Packages/B', 'Packages/C'],
+        }),
+      ),
+    ).toEqual(['Packages/C', 'Packages/D']);
+  });
+
+  it('ends on a cycle', () => {
+    expect(
+      dependentsOf(
+        ['Packages/A'],
+        edges({
+          'Packages/A': ['Packages/B'],
+          'Packages/B': ['Packages/A'],
+        }),
+      ),
+    ).toEqual(['Packages/B']);
+  });
+});
+
+describe('sourcePackages', () => {
+  const hasManifest = manifestsIn('Packages/A', 'Packages/B');
+
+  it('is the packages a change touched outside their tests', () => {
+    expect(
+      sourcePackages(
+        [
+          'Packages/A/Sources/A/Model.swift',
+          'Packages/B/Tests/BTests/BTests.swift',
+          'App/Main.swift',
+        ],
+        '.',
+        hasManifest,
+      ),
+    ).toEqual(['Packages/A']);
+  });
+
+  it('counts the manifest itself as a change outside the tests', () => {
+    expect(
+      sourcePackages(['Packages/B/Package.swift'], '.', hasManifest),
+    ).toEqual(['Packages/B']);
+  });
+
+  it('counts a directory merely named Tests deeper in the sources', () => {
+    expect(
+      sourcePackages(['Packages/A/Sources/A/Tests/X.swift'], '.', hasManifest),
+    ).toEqual(['Packages/A']);
   });
 });

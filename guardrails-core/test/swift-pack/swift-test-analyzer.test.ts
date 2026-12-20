@@ -429,6 +429,35 @@ describe('the swift-test analyzer', () => {
     ).toHaveLength(2);
   });
 
+  it('tests each configured package that depends on a changed one by path, after it (GR-22)', async () => {
+    const { made } = await run(
+      {
+        test: { code: 0 },
+        globbed: ['ios', 'ios/Packages/Other'],
+        // Every package depends on the one at `ios`.
+        dump: {
+          stdout: JSON.stringify({
+            name: 'Any',
+            targets: [],
+            dependencies: [
+              { fileSystem: [{ identity: 'ios', path: '/repo/ios' }] },
+            ],
+          }),
+        },
+      },
+      {
+        files: ['ios/Sources/Demo/B.swift'],
+        stack: stack({ mutate: [], packages: ['ios', 'ios/Packages/*'] }),
+      },
+    );
+    expect(
+      made.log.filter((line) => line.startsWith('swift test --enable')),
+    ).toStrictEqual([
+      TEST,
+      TEST.replaceAll('/repo/ios', '/repo/ios/Packages/Other'),
+    ]);
+  });
+
   it('leaves a swift that could not be started to the orchestrator, and asks for no coverage', async () => {
     const { violations, made } = await run({
       test: { code: 1, spawnFailed: true },
