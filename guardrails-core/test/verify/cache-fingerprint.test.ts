@@ -304,6 +304,67 @@ describe('verdictOptions (#177)', () => {
   });
 });
 
+describe('verdictOptions leaves out comment keys (#410)', () => {
+  const base = {
+    '//': 'What this file is.',
+    '//timeoutMS': 'Why the timeout is what it is.',
+    testRunner: 'vitest',
+    vitest: { '//configFile': 'Which config.', configFile: 'vitest.config.ts' },
+    checkers: [{ '//': 'A checker note.', name: 'typescript' }],
+    timeoutMS: 5000,
+    concurrency: 4,
+  };
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a comment', { '//timeoutMS': 'Reworded.' }],
+    ['the bare comment key', { '//': 'Reworded.' }],
+    ['a new comment', { '//testRunner': 'Added.' }],
+    [
+      'a comment and the concurrency',
+      { '//concurrency': 'Now 9.', concurrency: 9 },
+    ],
+    [
+      'a comment inside an option',
+      {
+        vitest: { '//configFile': 'Reworded.', configFile: 'vitest.config.ts' },
+      },
+    ],
+    [
+      'a comment inside an object an array holds',
+      { checkers: [{ '//': 'Reworded.', name: 'typescript' }] },
+    ],
+  ])('is the same when only %s changes', (_label, change) => {
+    expect(of({ ...base, ...change })).toBe(of(base));
+  });
+
+  it('is the same as the config with no comments at all', () => {
+    expect(of(base)).toBe(
+      of({
+        testRunner: 'vitest',
+        vitest: { configFile: 'vitest.config.ts' },
+        checkers: [{ name: 'typescript' }],
+        timeoutMS: 5000,
+      }),
+    );
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['the option a comment describes', { timeoutMS: 10_000 }],
+    [
+      'an option beside a nested comment',
+      { vitest: { '//configFile': 'Which config.', configFile: 'other.ts' } },
+    ],
+    ['a key with one leading slash', { '/timeoutMS': 1 }],
+    ['a key with a slash pair inside its name', { 'a//b': 1 }],
+    [
+      'a nested key with one leading slash',
+      { vitest: { ...base.vitest, '/configFile': 'x' } },
+    ],
+  ])('differs when %s changes', (_label, change) => {
+    expect(of({ ...base, ...change })).not.toBe(of(base));
+  });
+});
+
 describe('fingerprintDifference (#177)', () => {
   const whole = { stryker: '10.0.0', options: 'o', dependencies: 'd' };
 
