@@ -121,7 +121,7 @@ import {
 } from './violation.js';
 import { parseFileList } from './verify/git.js';
 import type { TracingLimits } from './verify/importing-tests.js';
-import { runVerify, stackPacks } from './verify/index.js';
+import { type VerifyOptions, runVerify, stackPacks } from './verify/index.js';
 import type { MutationLock } from './mutation-lock.js';
 import { withPackages } from './workspaces.js';
 import {
@@ -147,7 +147,10 @@ The settings both gates forward to `runVerify` unchanged. One declaration
 rather than a copy per gate: a new analyzer setting has to reach both, and
 two copies is how one of them gets forgotten.
 */
-interface ForwardedVerifyOptions {
+interface ForwardedVerifyOptions
+  // Per-analyzer ceilings (#182), taken by name from `VerifyOptions` rather
+  // than declared a second time.
+  extends Pick<VerifyOptions, 'analyzerCeilings'> {
   /**
   Per-analyzer opt-in (`RepoConfig.analyzers`), forwarded to `runVerify`.
   */
@@ -215,6 +218,7 @@ where a mutant suppressed costs a sanction that has to be justified forever.
 function forwardedMutationSettings(options: ForwardedVerifyOptions) {
   return {
     analyzerRungs: options.analyzerRungs,
+    analyzerCeilings: options.analyzerCeilings,
     mutationCacheInvalidation: options.mutationCacheInvalidation,
     mutationVerdictDependencies: options.mutationVerdictDependencies,
     mutationCacheTracing: options.mutationCacheTracing,
@@ -486,6 +490,11 @@ interface CommitGateCommon {
   passes while three analyzers never ran is a pass the adopter reads as a
   guarantee. */
   skippedAnalyzers: readonly (readonly [string, string])[];
+  /**
+  Passed straight through from `runVerify` — see
+  `VerifyResult.cappedAnalyzers` (#182).
+  */
+  cappedAnalyzers: readonly string[];
   /**
   The push rung skipped every analyzer because this exact tree already
   passed it against the same base (see `pushPassKey`). Absent on every run
@@ -1682,7 +1691,7 @@ What every blocked commit result carries, whoever it is handed to.
 */
 type BlockBase = Pick<
   CommitGateCommon,
-  'violations' | 'findings' | 'skippedAnalyzers' | 'release'
+  'violations' | 'findings' | 'skippedAnalyzers' | 'cappedAnalyzers' | 'release'
 >;
 
 /**
@@ -2052,6 +2061,7 @@ async function commitGate(
       findings: [],
       blocked: false,
       skippedAnalyzers: [],
+      cappedAnalyzers: [],
       cached: true,
     };
   }
@@ -2062,23 +2072,24 @@ async function commitGate(
     options.profile ?? 'commit',
   );
   let cloneReport: CloneGroup[] | undefined;
-  const { violations, skippedAnalyzers, analyzers } = await runVerify({
-    repoRoot: options.repoRoot,
-    baseBranch: options.baseBranch,
-    exec: options.exec,
-    profile: options.profile ?? 'commit',
-    ...(options.resolveBin && { resolveBin: options.resolveBin }),
-    ...(options.analyzers && { analyzers: options.analyzers }),
-    ...forwardedMutationSettings(options),
-    ...(options.changedScope && { changedScope: options.changedScope }),
-    loopFiles: openLoopFiles(directory, manifestId),
-    mutationLock: options.mutationLock,
-    mutationBudgetEnd: options.mutationBudgetEnd,
-    onMutationRun: recorder.onMutationRun,
-    onCloneReport: (groups) => {
-      cloneReport = groups;
-    },
-  });
+  const { violations, skippedAnalyzers, cappedAnalyzers, analyzers } =
+    await runVerify({
+      repoRoot: options.repoRoot,
+      baseBranch: options.baseBranch,
+      exec: options.exec,
+      profile: options.profile ?? 'commit',
+      ...(options.resolveBin && { resolveBin: options.resolveBin }),
+      ...(options.analyzers && { analyzers: options.analyzers }),
+      ...forwardedMutationSettings(options),
+      ...(options.changedScope && { changedScope: options.changedScope }),
+      loopFiles: openLoopFiles(directory, manifestId),
+      mutationLock: options.mutationLock,
+      mutationBudgetEnd: options.mutationBudgetEnd,
+      onMutationRun: recorder.onMutationRun,
+      onCloneReport: (groups) => {
+        cloneReport = groups;
+      },
+    });
   recorder.onChecked({ cached: false, analyzers, diff: changeSet });
   // The commit gate audits the branch's CUMULATIVE diff and has no per-loop
   // snapshot baseline (unlike runStopGate), so a deliberately-sanctioned
@@ -2104,6 +2115,7 @@ async function commitGate(
       blocked: true,
       unreadable: branch.unreadable,
       skippedAnalyzers,
+      cappedAnalyzers,
     };
   }
   const findings = spendBudget(
@@ -2152,6 +2164,7 @@ async function commitGate(
       findings,
       blocked: false,
       skippedAnalyzers,
+      cappedAnalyzers,
       release,
     };
   }
@@ -2166,7 +2179,13 @@ async function commitGate(
       { directory, manifestId, manifestPath, owner },
       options,
       combined,
-      { violations: guided, findings, skippedAnalyzers, release },
+      {
+        violations: guided,
+        findings,
+        skippedAnalyzers,
+        cappedAnalyzers,
+        release,
+      },
     ),
     options,
     manifestId,

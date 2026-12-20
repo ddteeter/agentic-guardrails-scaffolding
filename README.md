@@ -184,6 +184,16 @@ the built-in table gives that analyzer. Mutation testing is the case this exists
 for: its cost is a fixed per-invocation overhead rather than a function of the
 diff, so moving it to `push` charges once per push instead of once per commit.
 
+`rung` is a floor: the analyzer also runs at every rung above it. The same
+object may cap it with `until`, the highest rung it runs at
+(`{"stryker": {"mode": "required", "rung": "push", "until": "push"}}` runs
+stryker at the push gate and not at `gate --mode=ci` or `verify`). Use it only
+when your CI has its own whole-scope run of that tool, such as a sharded
+mutation job; the ci gate then names each capped analyzer as skipped by config
+rather than letting its pass read as one that checked it. An `until` below the
+floor is an error. See
+[`docs/adoption.md`](./docs/adoption.md#what-each-analyzer-costs-at-which-rung).
+
 An analyzer set to `"off"` in `guardrails.config.json`'s `analyzers` block never
 runs and never reports, so a repo can adopt eslint/tsc first and add the
 whole-graph analyzers (knip, dependency-cruiser, stryker) once its baseline is

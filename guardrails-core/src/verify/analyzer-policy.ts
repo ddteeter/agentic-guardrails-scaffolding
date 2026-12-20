@@ -27,6 +27,14 @@ The cadence rungs, cheapest first. An analyzer declares the LOWEST rung it
 runs at, and every rung above it runs it too — a floor, never an equality
 test, so `verify` (ci) can never check less than a local gate does.
 
+The one exception is explicit and per analyzer: a repository may cap an
+analyzer with `until` (#182), the HIGHEST rung it runs at. It exists for a
+repository whose CI already runs that tool over the whole scope in a job of
+its own, where the ci rung's copy repeats it on one runner (dialed.run's
+Stryker hit GitHub's 6-hour job limit that way). A capped analyzer that is
+skipped says so by name (`ceiling`), and a ceiling below the floor is
+refused rather than read as "never run it".
+
 `push` sits between `commit` and `ci` and was added for #61. Before it,
 `runCommitGate` hardcoded the `commit` profile and `gate --mode=push`
 differed from `--mode=commit` only in diff scope, so "run this at push but
@@ -45,6 +53,16 @@ export const RUNG_ORDER: Record<Rung, number> = {
   push: 2,
   ci: 3,
 };
+
+/**
+Whether `ceiling` sits below `floor` (#182). Such a cap would leave the
+analyzer running at no rung, which `off` already says in a word; read as a
+cap it would turn a guard off without one. So it caps nothing, and
+`runVerify` reports it.
+*/
+export function isBelowFloor(ceiling: Rung, floor: Rung): boolean {
+  return RUNG_ORDER[ceiling] < RUNG_ORDER[floor];
+}
 
 export function isRung(value: unknown): value is Rung {
   return RUNG_NAMES.has(value);
@@ -71,6 +89,7 @@ Why an analyzer did not run on a pass (#284), as the run log records it:
 
 - `off`: the repository turned it off, or its default is off there;
 - `rung`: its floor is above this rung;
+- `ceiling`: the repository capped it (`until`) below this rung (#182);
 - `no-files`: it reads the change set, and the stack's share is empty;
 - `no-trigger`: it reads the whole project, and nothing triggered it;
 - `undeclared`: it was selected, but its provider is not declared and it
@@ -80,6 +99,7 @@ Why an analyzer did not run on a pass (#284), as the run log records it:
 const SKIP_REASONS = [
   'off',
   'rung',
+  'ceiling',
   'no-files',
   'no-trigger',
   'undeclared',

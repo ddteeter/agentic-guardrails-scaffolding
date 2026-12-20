@@ -2117,6 +2117,7 @@ describe('runCommitGate: the push rung remembers a tree it passed', () => {
     expect(second.violations).toEqual([]);
     expect(second.findings).toEqual([]);
     expect(second.skippedAnalyzers).toEqual([]);
+    expect(second.cappedAnalyzers).toEqual([]);
     expect(eslintRuns()).toBe(1);
   });
 

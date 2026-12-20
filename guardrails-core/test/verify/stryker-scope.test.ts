@@ -85,6 +85,7 @@ describe('isAnalyzerSelected', () => {
   const base = {
     analyzers: {},
     analyzerRungs: {},
+    analyzerCeilings: {},
     declared,
     profile: 'push',
     hasChangedFiles: true,
@@ -119,6 +120,17 @@ describe('isAnalyzerSelected', () => {
     expect(
       isAnalyzerSelected('stryker', { ...base, declared: new Set<string>() }),
     ).toBe(true);
+  });
+
+  it('does not select stryker on the ci rung when it is capped at push (#182)', () => {
+    expect(
+      isAnalyzerSelected('stryker', {
+        ...base,
+        profile: 'ci',
+        analyzerRungs: { stryker: 'push' },
+        analyzerCeilings: { stryker: 'push' },
+      }),
+    ).toBe(false);
   });
 
   it('does not select stryker on the stop rung when it is moved to push', () => {
