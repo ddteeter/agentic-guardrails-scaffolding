@@ -4,7 +4,15 @@ the SwiftLint seed under each Swift root, the `stacks` block of a freshly
 seeded config, and the note the plan carries.
 */
 
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -368,5 +376,57 @@ describe('the Swift CI setup script (#393)', () => {
         .map(([, tool = '', pin = '']) => [tool, pin] as const),
     );
     expect(Object.fromEntries(table)).toStrictEqual(TOOL_PINS);
+  });
+
+  it('reads each version whole, so a tool still writing after its version line passes', () => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), 'guardrails-ci-setup-'));
+    try {
+      const bin = path.join(sandbox, 'bin');
+      const xcodeHome = path.join(sandbox, 'Applications');
+      mkdirSync(bin);
+      mkdirSync(path.join(xcodeHome, 'Xcode_26.6.app/Contents/Developer'), {
+        recursive: true,
+      });
+      // Each prints its version, then more once a reader could have stopped:
+      // xcodebuild -version aborted on that broken pipe on a hosted runner.
+      const fake = (name: string, version: string): void => {
+        writeFileSync(
+          path.join(bin, name),
+          `#!/bin/sh\necho '${version}'\nsleep 0.2\necho 'Build version 17F42'\n`,
+          { mode: 0o755 },
+        );
+      };
+      fake('xcodebuild', 'Xcode 26.6');
+      for (const [tool, pin] of Object.entries(TOOL_PINS)) {
+        fake(tool, pin);
+      }
+      writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\nexit 1\n', {
+        mode: 0o755,
+      });
+      const run = spawnSync(
+        'bash',
+        [
+          path.join(templatesRoot(), 'github/guardrails/swift-ci-setup.sh'),
+          path.join(sandbox, 'tools'),
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: `${bin}:/usr/bin:/bin`,
+            XCODE_APPLICATIONS: xcodeHome,
+          },
+        },
+      );
+      expect(run.stderr).toBe('');
+      expect(run.stdout.split('\n').filter(Boolean)).toStrictEqual([
+        `Xcode 26.6: ${xcodeHome}/Xcode_26.6.app/Contents/Developer`,
+        ...Object.entries(TOOL_PINS).map(
+          ([tool, pin]) => `${tool} ${pin}: already on PATH`,
+        ),
+      ]);
+      expect(run.status).toBe(0);
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
   });
 });

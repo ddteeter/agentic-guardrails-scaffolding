@@ -42,13 +42,17 @@ mkdir -p "$destination"
 destination="$(cd "$destination" && pwd)"
 
 # The Xcode, by its versioned path. Later steps see it through GITHUB_ENV.
-developer_dir="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+applications="${XCODE_APPLICATIONS:-/Applications}"
+developer_dir="$applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
 if [ ! -d "$developer_dir" ]; then
   echo "Xcode $XCODE_VERSION is not on this runner at $developer_dir. It has:" >&2
-  ls -d /Applications/Xcode*.app >&2 || true
+  ls -d "$applications"/Xcode*.app >&2 || true
   exit 1
 fi
-if ! DEVELOPER_DIR="$developer_dir" xcodebuild -version | grep -Eq "^Xcode ${XCODE_VERSION//./\\.}(\$|[^0-9.])"; then
+# Each version is read whole before it is matched: grep -q stops reading at
+# its match, and xcodebuild aborts on the broken pipe if it is still writing.
+xcode_version="$(DEVELOPER_DIR="$developer_dir" xcodebuild -version)"
+if ! grep -Eq "^Xcode ${XCODE_VERSION//./\\.}(\$|[^0-9.])" <<<"$xcode_version"; then
   echo "$developer_dir does not report Xcode $XCODE_VERSION" >&2
   exit 1
 fi
@@ -61,8 +65,10 @@ echo "Xcode $XCODE_VERSION: $developer_dir"
 is_at_pin() {
   local name="$1" pin="$2" version_arguments="$3"
   command -v "$name" >/dev/null 2>&1 || return 1
+  local reported
   # shellcheck disable=SC2086 # the arguments are one word or two, by design
-  "$name" $version_arguments 2>&1 | grep -Eq "(^|[^0-9.])${pin//./\\.}([^0-9.]|\$)"
+  reported="$("$name" $version_arguments 2>&1)" || return 1
+  grep -Eq "(^|[^0-9.])${pin//./\\.}([^0-9.]|\$)" <<<"$reported"
 }
 
 while IFS='|' read -r name pin version_arguments archive checksum inside; do
