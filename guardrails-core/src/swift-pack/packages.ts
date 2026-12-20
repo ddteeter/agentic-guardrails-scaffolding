@@ -60,6 +60,58 @@ export function touchedPackages(
   return [...packages];
 }
 
+/**
+The packages a change touched outside their `Tests/` (GR-22): a change to
+a package's sources or manifest can break a package that depends on it,
+a change to its tests cannot.
+*/
+export function sourcePackages(
+  files: readonly string[],
+  stackRoot: string,
+  hasManifest: (directory: string) => boolean,
+): string[] {
+  return touchedPackages(
+    files.filter((file) => {
+      const owner = packageOf(file, stackRoot, hasManifest);
+      return (
+        owner !== undefined &&
+        !path.posix.relative(owner, file).startsWith('Tests/')
+      );
+    }),
+    stackRoot,
+    hasManifest,
+  );
+}
+
+/**
+The packages that depend on any of `changed` through local
+`.package(path:)` edges, directly or through others (GR-22): nearest
+layer first, each once, none of `changed` itself. `dependencies` maps each
+package to the package directories it depends on by path.
+*/
+export function dependentsOf(
+  changed: readonly string[],
+  dependencies: ReadonlyMap<string, readonly string[]>,
+): string[] {
+  const reached = new Set(changed);
+  const dependents: string[] = [];
+  let layer: readonly string[] = changed;
+  while (layer.length > 0) {
+    const next = [...dependencies]
+      .filter(
+        ([dependent, uses]) =>
+          !reached.has(dependent) && uses.some((used) => layer.includes(used)),
+      )
+      .map(([dependent]) => dependent);
+    for (const dependent of next) {
+      reached.add(dependent);
+    }
+    dependents.push(...next);
+    layer = next;
+  }
+  return dependents;
+}
+
 const TARGET_PARENTS = new Set(['Sources', 'Tests']);
 
 /**

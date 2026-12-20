@@ -499,6 +499,59 @@ public func hidden() -> Int { shared() }
 };
 
 /**
+Two packages, the second depending on the first by local path (GR-22):
+`Feature` uses `Base.base()` and its test holds it to 2; `Base`'s own
+test only to more than 0.
+*/
+export const PATH_DEPENDENTS: Readonly<Record<string, string>> = {
+  'Base/Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Base",
+    products: [.library(name: "Base", targets: ["Base"])],
+    targets: [
+        .target(name: "Base"),
+        .testTarget(name: "BaseTests", dependencies: ["Base"]),
+    ]
+)
+`,
+  'Base/Sources/Base/Base.swift': `public func base() -> Int { 1 }
+`,
+  'Base/Tests/BaseTests/BaseTests.swift': `import Testing
+import Base
+
+@Test func baseIsPositive() {
+    #expect(base() > 0)
+}
+`,
+  'Feature/Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Feature",
+    products: [.library(name: "Feature", targets: ["Feature"])],
+    dependencies: [.package(path: "../Base")],
+    targets: [
+        .target(name: "Feature", dependencies: [.product(name: "Base", package: "Base")]),
+        .testTarget(name: "FeatureTests", dependencies: ["Feature"]),
+    ]
+)
+`,
+  'Feature/Sources/Feature/Feature.swift': `import Base
+
+public func feature() -> Int { base() + 1 }
+`,
+  'Feature/Tests/FeatureTests/FeatureTests.swift': `import Testing
+import Feature
+
+@Test func featureIsOneMoreThanBase() {
+    #expect(Feature.feature() == 2)
+}
+`,
+};
+
+/**
 One package with a known finding for each analyzer, for the live suite's
 end-to-end run of the pack (`swift-live/pack.live.ts`).
 */

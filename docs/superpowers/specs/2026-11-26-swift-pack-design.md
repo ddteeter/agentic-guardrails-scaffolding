@@ -695,12 +695,12 @@ with a warning.
 
 ### Analyzers
 
-| tool          | provider      | rung | scope         | runs                                                                                                 |
-| ------------- | ------------- | ---- | ------------- | ---------------------------------------------------------------------------------------------------- |
-| `swift-build` | `swift`       | stop | changed-files | `swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path <pkg>` per touched package |
-| `swiftlint`   | `swiftlint`   | stop | changed-files | `swiftlint lint --reporter json --quiet --force-exclude <files>`                                     |
-| `swiftformat` | `swiftformat` | stop | changed-files | `swiftformat <files> --lint --reporter json --quiet`                                                 |
-| `ast-grep`    | `ast-grep`    | stop | changed-files | `ast-grep scan --json=stream <files>`                                                                |
+| tool          | provider      | rung | scope         | runs                                                                                                                                                                  |
+| ------------- | ------------- | ---- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `swift-build` | `swift`       | stop | changed-files | `swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path <pkg>` per touched package, and each configured package that depends on one by path (GR-22) |
+| `swiftlint`   | `swiftlint`   | stop | changed-files | `swiftlint lint --reporter json --quiet --force-exclude <files>`                                                                                                      |
+| `swiftformat` | `swiftformat` | stop | changed-files | `swiftformat <files> --lint --reporter json --quiet`                                                                                                                  |
+| `ast-grep`    | `ast-grep`    | stop | changed-files | `ast-grep scan --json=stream <files>`                                                                                                                                 |
 
 All run with the stack root as working directory, so each tool finds the
 consumer's own config the way it does on the command line (no `--config`, the
@@ -858,8 +858,9 @@ expandedFileId, kind]` (kind 0 is code). There is no branch data
 | ------------ | -------- | ------ | ------------- |
 | `swift-test` | `swift`  | commit | changed-files |
 
-For each touched package (and at ci every configured one, as `swift-build`
-does), one after another:
+For each touched package, and each configured package that depends on one
+by path (GR-22; at ci every configured one, as `swift-build` does), one
+after another:
 
 1. `swift test --enable-code-coverage --package-path <pkg>
 --event-stream-output-path <pkg>/.build/guardrails-test-events.jsonl`,
@@ -2788,8 +2789,9 @@ confirm or change.
 
 Scope and coverage of a run:
 
-1. Dependents through local `.package(path:)` edges are not built or tested
-   below ci, only the packages a change touches.
+1. Dependents through local `.package(path:)` edges are built at Stop and
+   tested at commit, when the stack's `packages` globs name them (Owner
+   decisions, 25). Before GR-22 only ci did.
 2. SwiftLint, SwiftFormat and ast-grep are handed the changed `.swift`
    files at every rung, ci included; a change to a tool's own config
    re-checks nothing.
@@ -3181,3 +3183,27 @@ fails: the config parse refuses a key under a Swift stack's `tools` that is
 not one of `PINNED_TOOLS` (`packs/swift-stack-keys.ts`), and every rung
 reports it as `guardrails/stack-malformed`, so a renamed or misspelled pin
 (`swiftLint`) cannot turn its tool off.
+
+## 25. Local path dependents at Stop and commit: decided (2026-12-20), and built
+
+GR-22 (#394). A change to a package's sources or manifest also builds at
+Stop (`swift-build`) and tests at commit (`swift-test`, and so the coverage
+floor) every package that depends on it through local `.package(path:)`
+edges, directly or through others.
+
+- **Edges** come from `swift package dump-package` of each package the
+  stack's `packages` globs name, memoised per run, the dump the manifest
+  analyzers already read; `local[].path` is absolute, under the repository
+  or its real path. A stack with no `packages` key widens nothing.
+- **Only a change outside the package's `Tests/` widens**: a test-only
+  change cannot break a dependent, and reads no manifest.
+- **Order:** the touched packages, then dependents nearest layer first,
+  each once; one SwiftPM process at a time.
+- **Not widened:** Periphery, the manifest analyzers and mutation. A
+  dependency's change does not change what they judge in the dependent.
+- **A manifest that cannot be dumped** is reported as a failed analyzer,
+  unless its package is built anyway, when the build says why.
+- **Cost, measured** (live suite, two packages, warm, Xcode 26.6 on Apple
+  silicon): the Stop `swift-build` took ~470 ms for the changed package
+  alone and ~990 ms with its one dependent: two manifest dumps and one
+  incremental build.

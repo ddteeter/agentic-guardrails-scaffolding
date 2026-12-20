@@ -56,7 +56,12 @@ import { parseDumpPackage, sourcesOf } from './manifest.js';
 import { parsePeripheryJson } from './periphery-adapter.js';
 import { packageCheckFailed } from './package-failure.js';
 import { isInMutationScope } from './mutation-scope.js';
-import { packageOf, touchedPackages } from './packages.js';
+import {
+  dependentsOf,
+  packageOf,
+  sourcePackages,
+  touchedPackages,
+} from './packages.js';
 import { appBuildOver } from './swift-app-build-analyzer.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
 import { jscpdPinMismatch, swiftDupesOver } from './swift-dupes-analyzer.js';
@@ -333,6 +338,19 @@ const PERIPHERY_SCAN = [
 ] as const;
 
 /**
+A local dependency's directory as the edges name packages: repo-relative
+when it is under the repository or its real path, and the absolute path
+SwiftPM resolved when it is outside, which names no configured package.
+*/
+function repoDirectoryOf(absolute: string, roots: readonly string[]): string {
+  if (roots.includes(absolute)) {
+    return '.';
+  }
+  const root = roots.find((form) => absolute.startsWith(`${form}/`));
+  return root === undefined ? absolute : absolute.slice(root.length + 1);
+}
+
+/**
 `each`, over one package after another, never two at once: SwiftPM is
 CPU-heavy, and the gate shares its machine with whatever else is running.
 */
@@ -564,13 +582,67 @@ export function swiftAnalyzers({
   function packagesToBuild(tool: ToolRun): string[] {
     const hasManifest = manifestProbe(tool.repoRoot);
     const touched = touchedPackages(tool.files, tool.stack.root, hasManifest);
-    if (tool.profile !== 'ci') {
-      return touched;
+    return tool.profile === 'ci'
+      ? [...new Set([...touched, ...configuredPackages(tool)])]
+      : touched;
+  }
+
+  /**
+  The stack's configured packages: its `packages` globs, each directory
+  that holds a manifest.
+  */
+  function configuredPackages(tool: ToolRun): string[] {
+    const patterns = tool.stack.packages ?? [];
+    return patterns.length === 0
+      ? []
+      : seams
+          .glob(patterns, tool.repoRoot)
+          .filter((directory) => manifestProbe(tool.repoRoot)(directory));
+  }
+
+  /**
+  The packages a build or a test run covers (GR-22): `packagesToBuild`,
+  and below ci each configured package that depends, by local path and
+  through any number of others, on a package whose sources or manifest
+  changed. Its edges are read from every configured manifest, one dump
+  at a time; a manifest that could not be read is reported, unless its
+  package is built anyway and the build says why.
+  */
+  async function packagesWithDependents(
+    tool: ToolRun,
+    analyzer: string,
+  ): Promise<{ packages: string[]; failures: Violation[] }> {
+    const packages = packagesToBuild(tool);
+    const changed = sourcePackages(
+      tool.files,
+      tool.stack.root,
+      manifestProbe(tool.repoRoot),
+    );
+    if (tool.profile === 'ci' || changed.length === 0) {
+      return { packages, failures: [] };
     }
-    const configured = seams
-      .glob(tool.stack.packages ?? [], tool.repoRoot)
-      .filter((directory) => hasManifest(directory));
-    return [...new Set([...touched, ...configured])];
+    const roots = rootsOf(tool.repoRoot);
+    const edges = new Map<string, string[]>();
+    const failures: Violation[] = [];
+    for (const directory of configuredPackages(tool)) {
+      const manifest = await manifestOf(tool, analyzer, directory);
+      if (Array.isArray(manifest)) {
+        if (!packages.includes(directory)) {
+          failures.push(...manifest);
+        }
+        continue;
+      }
+      edges.set(
+        directory,
+        manifest.local.map((dependency) =>
+          repoDirectoryOf(dependency.path, roots),
+        ),
+      );
+    }
+    const dependents = dependentsOf(changed, edges).filter(
+      (directory) => !packages.includes(directory),
+    );
+    return { packages: [...packages, ...dependents], failures };
   }
 
   /**
@@ -648,8 +720,12 @@ export function swiftAnalyzers({
     };
   }
 
-  function runSwiftBuild(tool: ToolRun): Promise<Violation[]> {
-    return overPackages(tool, packagesToBuild(tool), {
+  async function runSwiftBuild(tool: ToolRun): Promise<Violation[]> {
+    const { packages, failures } = await packagesWithDependents(
+      tool,
+      'swift-build',
+    );
+    const built = await overPackages(tool, packages, {
       args: (absolute) => [
         'build',
         '--build-tests',
@@ -666,6 +742,7 @@ export function swiftAnalyzers({
           parseSwiftBuildOutput(result.stdout, result.stderr, roots),
         ),
     });
+    return [...failures, ...built];
   }
 
   /**
@@ -766,10 +843,15 @@ export function swiftAnalyzers({
       : floorOf(tool, directory);
   }
 
-  function runSwiftTest(tool: ToolRun): Promise<Violation[]> {
-    return inTurn(packagesToBuild(tool), (directory) =>
+  async function runSwiftTest(tool: ToolRun): Promise<Violation[]> {
+    const { packages, failures } = await packagesWithDependents(
+      tool,
+      'swift-test',
+    );
+    const tested = await inTurn(packages, (directory) =>
       testPackage(tool, directory),
     );
+    return [...failures, ...tested];
   }
 
   /**

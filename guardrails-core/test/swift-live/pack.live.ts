@@ -21,6 +21,7 @@ import { spawnExec } from '../../src/exec.js';
 import { SWIFTLINT_SEED } from '../../src/scaffold/seeds.js';
 import type { StackConfig } from '../../src/packs/pack.js';
 import { stackPacks } from '../../src/verify/index.js';
+import type { Rung } from '../../src/verify/analyzer-policy.js';
 import type { Violation } from '../../src/violation.js';
 import { TOOL_PINS, XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
 import { writeFiles } from '../swift-tools/recording.js';
@@ -34,6 +35,7 @@ import {
   LINTED,
   LIVE_PACKAGE,
   PARTLY_COVERED,
+  PATH_DEPENDENTS,
   RICH_MANIFEST,
 } from '../swift-tools/scenarios.js';
 
@@ -88,6 +90,7 @@ async function analyze(
   repoRoot: string,
   files: string[],
   over: StackConfig,
+  profile?: Rung,
 ): Promise<Violation[]> {
   const analyzer = pack?.analyzers.find((candidate) => candidate.tool === tool);
   if (analyzer === undefined) {
@@ -100,6 +103,7 @@ async function analyze(
       exec: spawnExec,
       repoRoot,
       baseBranch: 'main',
+      ...(profile !== undefined && { profile }),
       onMutationRun: () => {
         throw new Error('no Swift analyzer reports a mutation run');
       },
@@ -240,6 +244,71 @@ describe('swift-test against the real toolchain', () => {
         path.join(packageRoot(), '.build', 'guardrails-test-events.jsonl'),
       ),
     ).toBe(false);
+  });
+});
+
+describe('a change to a package, and the package that depends on it by path (GR-22)', () => {
+  const repo = packageOnDisk(PATH_DEPENDENTS);
+  const BASE = 'Base/Sources/Base/Base.swift';
+  const layered = stack({ packages: ['*'] });
+
+  function change(text: string): void {
+    writeFileSync(path.join(repo(), BASE), text);
+  }
+
+  /**
+  `swift-build` at Stop over a change to `Base`, and how long it took.
+  */
+  async function stop(
+    over: StackConfig,
+  ): Promise<{ violations: Violation[]; ms: number }> {
+    const started = performance.now();
+    const violations = await analyze(
+      'swift-build',
+      repo(),
+      [BASE],
+      over,
+      'stop',
+    );
+    return { violations, ms: performance.now() - started };
+  }
+
+  it('builds the dependent at Stop, and says what the change broke in it', async () => {
+    change('public func base(_ offset: Int) -> Int { 1 + offset }\n');
+    const { violations } = await stop(layered);
+    expect(places(violations)).toContain(
+      'swift-build/error Feature/Sources/Feature/Feature.swift:3',
+    );
+  });
+
+  it('tests the dependent at commit, and reports the test the change broke', async () => {
+    change('public func base() -> Int { 2 }\n');
+    const violations = await analyze(
+      'swift-test',
+      repo(),
+      [BASE],
+      layered,
+      'commit',
+    );
+    expect(rulesOf(violations)).toStrictEqual(['swift-test/failed']);
+    expect(violations[0]?.file).toBe(
+      'Feature/Tests/FeatureTests/FeatureTests.swift',
+    );
+  });
+
+  it('costs Stop the dependent’s manifest and build: measured, warm', async () => {
+    change('public func base() -> Int { 1 }\n');
+    await stop(layered);
+    change('public func base() -> Int { 1 } // touched\n');
+    const alone = await stop(stack());
+    change('public func base() -> Int { 1 } // touched again\n');
+    const withDependent = await stop(layered);
+    expect(alone.violations).toStrictEqual([]);
+    expect(withDependent.violations).toStrictEqual([]);
+    console.info(
+      `GR-22 Stop, warm: Base alone ${alone.ms.toFixed(0)} ms; ` +
+        `Base and its dependent ${withDependent.ms.toFixed(0)} ms`,
+    );
   });
 });
 
