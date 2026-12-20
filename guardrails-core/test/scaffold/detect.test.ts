@@ -401,7 +401,11 @@ describe('Swift (GR-11)', () => {
 
   it('finds no Swift root in a repository with no package manifest', async () => {
     const found = await facts({});
-    expect(found.swift).toStrictEqual({ roots: [], hasStack: false });
+    expect(found.swift).toStrictEqual({
+      roots: [],
+      hasStack: false,
+      hasConfig: false,
+    });
   });
 
   it('asks git for the tracked manifests, from the repository root', async () => {
@@ -467,10 +471,12 @@ describe('Swift (GR-11)', () => {
       '/repo/guardrails.config.json': { stacks },
     });
     expect(found.swift.hasStack).toBe(hasStack);
+    expect(found.swift.hasConfig).toBe(true);
   });
 
   it('reads a config that is not an object as having no Swift stack', async () => {
     const found = await facts({ '/repo/guardrails.config.json': 'nope' });
     expect(found.swift.hasStack).toBe(false);
+    expect(found.swift.hasConfig).toBe(true);
   });
 });

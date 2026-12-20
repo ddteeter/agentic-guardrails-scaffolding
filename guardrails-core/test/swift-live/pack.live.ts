@@ -24,6 +24,7 @@ import { stackPacks } from '../../src/verify/index.js';
 import type { Rung } from '../../src/verify/analyzer-policy.js';
 import type { Violation } from '../../src/violation.js';
 import { TOOL_PINS, XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
+import { onDisk } from '../swift-tools/live-fixture.js';
 import { writeFiles } from '../swift-tools/recording.js';
 import {
   APP,
@@ -72,14 +73,7 @@ A package on disk for the tests of the enclosing `describe`: written
 before them, removed after. The function it returns says where.
 */
 function packageOnDisk(files: Readonly<Record<string, string>>): () => string {
-  let directory = '';
-  beforeAll(() => {
-    directory = materialise(files);
-  });
-  afterAll(() => {
-    rmSync(directory, { recursive: true, force: true });
-  });
-  return () => directory;
+  return onDisk(() => materialise(files));
 }
 
 /**

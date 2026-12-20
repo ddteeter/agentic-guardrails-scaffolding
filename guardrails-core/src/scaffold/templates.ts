@@ -105,6 +105,8 @@ One entry of the desired map: a canonical repo-relative path and its bytes.
 */
 type DesiredEntry = readonly [string, string];
 
+const WORKFLOW_TEMPLATE = 'workflows/guardrails.yml';
+
 /**
 Packaged template file -> where it lands in the consumer repo. An explicit
 table rather than a directory walk: these destinations are what `plan.ts`
@@ -153,7 +155,9 @@ const TEMPLATE_FILES: readonly DesiredEntry[] = [
   // workflow gets drift-reported and left alone on the next `init`, same as
   // any other owned file -- classifyFile's default, since this path is in
   // neither SEED_ONCE_PATHS nor SHARED_MERGERS.
-  ['workflows/guardrails.yml', '.github/workflows/guardrails.yml'],
+  // A repository whose Swift is gated gets `workflows/guardrails-two-stacks.yml`
+  // here instead (`workflowSource`).
+  [WORKFLOW_TEMPLATE, '.github/workflows/guardrails.yml'],
 ];
 
 /**
@@ -249,10 +253,33 @@ function readTemplate(relative: string): string {
   return readFileSync(path.join(templatesRoot(), relative), 'utf8');
 }
 
-function templateEntries(tools: readonly FixerTool[]): DesiredEntry[] {
+/**
+Will the repository have a `swift` stack once `init` is done (#393)? The
+config it already has says so, or, with none, the one it seeds gives each
+Swift root a stack.
+*/
+function isSwiftGated(swift: RepoFacts['swift']): boolean {
+  return swift.hasConfig ? swift.hasStack : swift.roots.length > 0;
+}
+
+/**
+A repository whose Swift is gated gets the workflow with a job per stack:
+the Swift tools need macOS, the TypeScript job runs on Linux.
+*/
+function workflowSource(source: string, swift: RepoFacts['swift']): string {
+  return source === WORKFLOW_TEMPLATE && isSwiftGated(swift)
+    ? 'workflows/guardrails-two-stacks.yml'
+    : source;
+}
+
+function templateEntries(facts: RepoFacts): DesiredEntry[] {
   return TEMPLATE_FILES.map(([source, destination]) => [
     destination,
-    withFixerTools(destination, readTemplate(source), tools),
+    withFixerTools(
+      destination,
+      readTemplate(workflowSource(source, facts.swift)),
+      facts.fixerTools,
+    ),
   ]);
 }
 
@@ -625,6 +652,8 @@ function isAnalyzerAsked(
 
 const SWIFTLINT_CONFIG = '.swiftlint.yml';
 
+const SWIFT_CI_SETUP = '.github/guardrails/swift-ci-setup.sh';
+
 function seedOnceEntries(
   facts: RepoFacts,
   decisions: ScaffoldDecisions,
@@ -644,6 +673,15 @@ function seedOnceEntries(
       path.posix.join(root, SWIFTLINT_CONFIG),
       SWIFTLINT_SEED,
     ]),
+    // The macOS job's Xcode and tool pins (#393): the adopter's to move.
+    ...(isSwiftGated(facts.swift)
+      ? [
+          [
+            SWIFT_CI_SETUP,
+            readTemplate('github/guardrails/swift-ci-setup.sh'),
+          ] satisfies DesiredEntry,
+        ]
+      : []),
   ];
   for (const analyzer of SEED_ONCE_ANALYZERS) {
     if (
@@ -662,7 +700,7 @@ export function buildDesiredFiles(
 ): Record<string, string> {
   const desired: Record<string, string> = {};
   for (const [key, content] of [
-    ...templateEntries(facts.fixerTools),
+    ...templateEntries(facts),
     ...guidanceEntries(guidanceRoot()),
     ...claudeSkillEntries(guidanceRoot()),
     [

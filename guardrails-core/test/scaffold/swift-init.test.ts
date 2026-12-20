@@ -4,6 +4,9 @@ the SwiftLint seed under each Swift root, the `stacks` block of a freshly
 seeded config, and the note the plan carries.
 */
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import type { RepoFacts } from '../../src/scaffold/detect.js';
@@ -13,7 +16,11 @@ import {
   planScaffold,
 } from '../../src/scaffold/plan.js';
 import { SWIFTLINT_SEED } from '../../src/scaffold/seeds.js';
-import { buildDesiredFiles } from '../../src/scaffold/templates.js';
+import { TOOL_PINS } from '../swift-tools/pins.js';
+import {
+  buildDesiredFiles,
+  templatesRoot,
+} from '../../src/scaffold/templates.js';
 
 const DECISIONS: ScaffoldDecisions = {
   analyzers: {},
@@ -52,7 +59,10 @@ function facts(swift: RepoFacts['swift']): RepoFacts {
 }
 
 function desiredFor(roots: readonly string[]): Record<string, string> {
-  return buildDesiredFiles(facts({ roots, hasStack: false }), DECISIONS);
+  return buildDesiredFiles(
+    facts({ roots, hasStack: false, hasConfig: false }),
+    DECISIONS,
+  );
 }
 
 function configOf(roots: readonly string[]): unknown {
@@ -155,18 +165,29 @@ const NEEDS =
   '`xcode-select -p` is the Command Line Tools). SwiftLint, SwiftFormat, ' +
   'Periphery and ast-grep each run only once the stack’s "tools" pins its ' +
   'exact version, so until then the stack builds and tests and lints ' +
-  'nothing. Set "mutate" to hold code to the coverage floor, and give a ' +
-  'Linux CI job `--stack=typescript`.';
+  'nothing. Set "mutate" to hold code to the coverage floor. With the ' +
+  'stack in the config, init writes a CI workflow with a Linux job ' +
+  '(`--stack=typescript`) and a macOS job (`--stack=swift`), and seeds ' +
+  '.github/guardrails/swift-ci-setup.sh: keep its Xcode version and tool ' +
+  'pins in step with "tools".';
 
 describe('the plan’s note about Swift', () => {
   it('says nothing for a repository with no Swift, or one that already has the stack', () => {
-    expect(notes({ roots: [], hasStack: false })).toStrictEqual([]);
-    expect(notes({ roots: ['ios'], hasStack: true })).toStrictEqual([]);
-    expect(notes({ roots: [], hasStack: true })).toStrictEqual([]);
+    expect(
+      notes({ roots: [], hasStack: false, hasConfig: false }),
+    ).toStrictEqual([]);
+    expect(
+      notes({ roots: ['ios'], hasStack: true, hasConfig: true }),
+    ).toStrictEqual([]);
+    expect(notes({ roots: [], hasStack: true, hasConfig: true })).toStrictEqual(
+      [],
+    );
   });
 
   it('says the seeded config has the stack, when init is about to write the config', () => {
-    expect(notes({ roots: ['ios', 'mac'], hasStack: false })).toStrictEqual([
+    expect(
+      notes({ roots: ['ios', 'mac'], hasStack: false, hasConfig: false }),
+    ).toStrictEqual([
       'Swift packages were found under ios, mac, and the guardrails.config.json ' +
         `this seeds has a "swift" stack for each. ${NEEDS}`,
     ]);
@@ -175,7 +196,7 @@ describe('the plan’s note about Swift', () => {
   it('says what to add, when the config is already there and init will not touch it', () => {
     expect(
       notes(
-        { roots: ['ios'], hasStack: false },
+        { roots: ['ios'], hasStack: false, hasConfig: false },
         { 'guardrails.config.json': '{}' },
       ),
     ).toStrictEqual([
@@ -185,5 +206,167 @@ describe('the plan’s note about Swift', () => {
         '"<root>" } for each, and exclude "<root>/**" from the typescript ' +
         `stack. ${NEEDS}`,
     ]);
+  });
+});
+
+const WORKFLOW = '.github/workflows/guardrails.yml';
+const SETUP = '.github/guardrails/swift-ci-setup.sh';
+
+function template(relative: string): string {
+  return readFileSync(path.join(templatesRoot(), relative), 'utf8');
+}
+
+function desiredWith(swift: RepoFacts['swift']): Record<string, string> {
+  return buildDesiredFiles(facts(swift), DECISIONS);
+}
+
+/**
+The `run` lines of the workflow job `job`, in order.
+*/
+function runsOf(workflow: string, job: string): string[] {
+  const [, body = ''] = workflow.split(`\n  ${job}:\n`);
+  const [steps = ''] = body.split(/\n {2}\S/u, 1);
+  return steps
+    .split('\n')
+    .map((line) => line.trim().replace(/^- /u, ''))
+    .filter((line) => line.startsWith('run: '))
+    .map((line) => line.slice('run: '.length));
+}
+
+/**
+A workflow's text from its name to its jobs: triggers and permissions.
+*/
+function headOf(workflow: string): string {
+  return workflow.slice(workflow.indexOf('name:'), workflow.indexOf('jobs:'));
+}
+
+describe('the CI workflow of a repository with Swift (#393)', () => {
+  const twoStacks = template('workflows/guardrails-two-stacks.yml');
+
+  it('is the one Linux job for a repository with no Swift', () => {
+    expect(
+      desiredWith({ roots: [], hasStack: false, hasConfig: false })[WORKFLOW],
+    ).toBe(template('workflows/guardrails.yml'));
+  });
+
+  it('has a job per stack when the config init seeds will have a Swift stack', () => {
+    expect(
+      desiredWith({ roots: ['ios'], hasStack: false, hasConfig: false })[
+        WORKFLOW
+      ],
+    ).toBe(twoStacks);
+  });
+
+  it('has a job per stack when the existing config has a Swift stack', () => {
+    expect(
+      desiredWith({ roots: ['ios'], hasStack: true, hasConfig: true })[
+        WORKFLOW
+      ],
+    ).toBe(twoStacks);
+  });
+
+  it('stays the one job for an existing config with no Swift stack: nothing gates the Swift yet', () => {
+    expect(
+      desiredWith({ roots: ['ios'], hasStack: false, hasConfig: true })[
+        WORKFLOW
+      ],
+    ).toBe(template('workflows/guardrails.yml'));
+  });
+
+  it('runs the TypeScript stacks on Linux, and the sanction check there once', () => {
+    expect(twoStacks).toMatch(
+      /\n {2}guardrails:\n {4}runs-on: ubuntu-latest\n/u,
+    );
+    expect(runsOf(twoStacks, 'guardrails')).toStrictEqual([
+      'npm ci',
+      'node ./node_modules/guardrails-core/dist/cli.mjs gate --mode=ci --stack=typescript',
+      'node ./node_modules/guardrails-core/dist/cli.mjs sanctions-check',
+    ]);
+  });
+
+  it('runs the Swift stacks on a standard hosted macOS runner, after the seeded setup', () => {
+    expect(twoStacks).toMatch(
+      /\n {2}guardrails-swift:\n {4}runs-on: macos-26\n/u,
+    );
+    expect(runsOf(twoStacks, 'guardrails-swift')).toStrictEqual([
+      'npm ci',
+      `bash ${SETUP} "$RUNNER_TEMP/swift-tools"`,
+      'node ./node_modules/guardrails-core/dist/cli.mjs gate --mode=ci --stack=swift',
+    ]);
+  });
+
+  it('keeps the rest of the one-job workflow: its triggers, permissions and checkout', () => {
+    const single = template('workflows/guardrails.yml');
+    expect(headOf(twoStacks)).toBe(headOf(single));
+    expect(twoStacks.match(/fetch-depth: 0/gu)).toHaveLength(2);
+  });
+});
+
+describe('the Swift CI setup script (#393)', () => {
+  it('is seeded once, beside the workflow, when the Swift is gated', () => {
+    expect(
+      desiredWith({ roots: ['ios'], hasStack: false, hasConfig: false })[SETUP],
+    ).toBe(template('github/guardrails/swift-ci-setup.sh'));
+    expect(
+      desiredWith({ roots: ['ios'], hasStack: true, hasConfig: true })[SETUP],
+    ).toBe(template('github/guardrails/swift-ci-setup.sh'));
+    expect(classifyFile(SETUP)).toBe('seed-once');
+  });
+
+  it('is not seeded when nothing gates Swift', () => {
+    expect(
+      desiredWith({ roots: [], hasStack: false, hasConfig: false })[SETUP],
+    ).toBeUndefined();
+    expect(
+      desiredWith({ roots: ['ios'], hasStack: false, hasConfig: true })[SETUP],
+    ).toBeUndefined();
+  });
+
+  it('writes the same files when the Swift is gated, plus the setup script', () => {
+    const ungated = desiredWith({
+      roots: ['ios'],
+      hasStack: false,
+      hasConfig: true,
+    });
+    const gated = desiredWith({
+      roots: ['ios'],
+      hasStack: true,
+      hasConfig: true,
+    });
+    expect(new Set(Object.keys(gated))).toStrictEqual(
+      new Set([...Object.keys(ungated), SETUP]),
+    );
+  });
+
+  it('swaps only the workflow for the two-job one, leaving every other template alone', () => {
+    const ungated = desiredWith({
+      roots: ['ios'],
+      hasStack: false,
+      hasConfig: true,
+    });
+    const gated = desiredWith({
+      roots: ['ios'],
+      hasStack: true,
+      hasConfig: true,
+    });
+    for (const key of [
+      '.claude/agents/guardrail-fixer.md',
+      '.githooks/pre-commit',
+      '.githooks/pre-push',
+      '.codex/hooks.json',
+    ]) {
+      expect(gated[key]).toBe(ungated[key]);
+    }
+    expect(gated[WORKFLOW]).not.toBe(ungated[WORKFLOW]);
+  });
+
+  it('pins each tool where guardrails-core’s recordings were made', () => {
+    const script = template('github/guardrails/swift-ci-setup.sh');
+    const table = new Map(
+      script
+        .matchAll(/^([a-z-]+)\|([0-9.]+)\|/gmu)
+        .map(([, tool = '', pin = '']) => [tool, pin] as const),
+    );
+    expect(Object.fromEntries(table)).toStrictEqual(TOOL_PINS);
   });
 });

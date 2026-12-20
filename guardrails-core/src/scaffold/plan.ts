@@ -79,6 +79,9 @@ const SEED_ONCE_PATHS: ReadonlySet<string> = new Set([
   'stryker.conf.json',
   'knip.json',
   '.fallowrc.jsonc',
+  // The macOS CI job's Xcode and Swift tool pins (#393): the adopter moves
+  // them with the stack's `tools`.
+  '.github/guardrails/swift-ci-setup.sh',
 ]);
 
 /**
@@ -258,8 +261,11 @@ const SWIFT_STACK_NEEDS =
   '`xcode-select -p` is the Command Line Tools). SwiftLint, SwiftFormat, ' +
   'Periphery and ast-grep each run only once the stack’s "tools" pins its ' +
   'exact version, so until then the stack builds and tests and lints ' +
-  'nothing. Set "mutate" to hold code to the coverage floor, and give a ' +
-  'Linux CI job `--stack=typescript`.';
+  'nothing. Set "mutate" to hold code to the coverage floor. With the ' +
+  'stack in the config, init writes a CI workflow with a Linux job ' +
+  '(`--stack=typescript`) and a macOS job (`--stack=swift`), and seeds ' +
+  '.github/guardrails/swift-ci-setup.sh: keep its Xcode version and tool ' +
+  'pins in step with "tools".';
 
 /**
 What a repository with Swift packages and no `swift` stack is told
