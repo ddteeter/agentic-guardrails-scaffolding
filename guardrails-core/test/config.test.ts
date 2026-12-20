@@ -470,6 +470,48 @@ describe('analyzer rung overrides', () => {
   });
 });
 
+/**
+`until`, the rung ceiling (#182): the highest rung an analyzer runs at. Read
+from the same object form as `rung`, and parsed the same way: a value that
+is not a rung is dropped, which leaves the analyzer uncapped -- running at
+more rungs, never fewer.
+*/
+describe('analyzer rung ceilings', () => {
+  it('defaults to no ceilings, so every analyzer runs up to ci', () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-config-'));
+    expect(loadConfig(directory).analyzerCeilings).toEqual({});
+  });
+
+  it('reads until beside a mode and a rung', () => {
+    const config = configured({
+      stryker: { mode: 'required', rung: 'push', until: 'push' },
+    });
+    expect(config.analyzers).toEqual({ stryker: 'required' });
+    expect(config.analyzerRungs).toEqual({ stryker: 'push' });
+    expect(config.analyzerCeilings).toEqual({ stryker: 'push' });
+  });
+
+  it('reads until on its own, leaving the floor to the table', () => {
+    const config = configured({ stryker: { until: 'commit' } });
+    expect(config.analyzerRungs).toEqual({});
+    expect(config.analyzerCeilings).toEqual({ stryker: 'commit' });
+  });
+
+  it('drops an unrecognised ceiling, leaving the analyzer uncapped', () => {
+    const config = configured({
+      stryker: { mode: 'required', rung: 'push', until: 'pr' },
+    });
+    expect(config.analyzerRungs).toEqual({ stryker: 'push' });
+    expect(config.analyzerCeilings).toEqual({});
+  });
+
+  it('reads no ceiling from the string and boolean forms', () => {
+    expect(
+      configured({ stryker: 'required', knip: true }).analyzerCeilings,
+    ).toEqual({});
+  });
+});
+
 describe('parseSanctionsJson', () => {
   it('splits well-formed entries into valid, with no malformed entries', () => {
     const result = parseSanctionsJson(

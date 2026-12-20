@@ -309,6 +309,7 @@ function verifySettingsOf(config: RepoConfig) {
   return {
     analyzers: config.analyzers,
     analyzerRungs: config.analyzerRungs,
+    analyzerCeilings: config.analyzerCeilings,
     mutationCacheInvalidation: config.mutationCache.invalidation,
     mutationVerdictDependencies: config.mutationCache.verdictDependencies,
     mutationCacheTracing: {
@@ -356,6 +357,7 @@ function commitGateOptionsFromConfig(
   | 'sanctionedFiles'
   | 'analyzers'
   | 'analyzerRungs'
+  | 'analyzerCeilings'
   | 'mutationCacheInvalidation'
   | 'mutationVerdictDependencies'
   | 'mutationCacheTracing'
@@ -603,7 +605,7 @@ async function verifyCommand(
     return 2;
   }
   const { repoRoot, config, base } = context;
-  const { violations, skippedAnalyzers } = await runVerify({
+  const { violations, skippedAnalyzers, cappedAnalyzers } = await runVerify({
     repoRoot,
     baseBranch: base.base,
     exec: dependencies.exec,
@@ -618,6 +620,7 @@ async function verifyCommand(
   printViolations(dependencies, violations);
   dependencies.stderr(`guardrails: ${verdictLine(violations)}\n`);
   warnAboutSilentSkips(dependencies, skippedAnalyzers);
+  reportCappedAnalyzers(dependencies, 'ci', cappedAnalyzers);
   return hasErrors(violations) ? 1 : 0;
 }
 
@@ -657,6 +660,29 @@ function warnAboutSilentSkips(
 ): void {
   if (silent.length > 0) {
     dependencies.stderr(`guardrails: ${silentSkipWarning(silent)}\n`);
+  }
+}
+
+/**
+Name each analyzer this pass skipped because the repository capped it below
+the rung (`until`, #182). A cap is a decision, not a problem, so it is said
+apart from the silent-skip warning; but it is said on every rung that
+prints a result, by name, so a capped analyzer is never mistaken for one
+that ran. On the ci rung this is the line that tells a reader the job did
+not run, say, stryker, and that the repository's own job is what checks it.
+*/
+function reportCappedAnalyzers(
+  dependencies: CliDependencies,
+  profile: Rung,
+  capped: readonly string[],
+): void {
+  if (capped.length > 0) {
+    dependencies.stderr(
+      `guardrails: skipped by config at ${profile}: ${capped.join(', ')}. ` +
+        `Each is capped below this rung by its "until" in ` +
+        `guardrails.config.json, so it did not run on this pass and this ` +
+        `result says nothing about it.\n`,
+    );
   }
 }
 
@@ -1214,6 +1240,7 @@ async function gateCommitCommand(
     findings,
     blocked,
     skippedAnalyzers,
+    cappedAnalyzers,
     delegation,
     unreadable,
     direct,
@@ -1245,6 +1272,7 @@ async function gateCommitCommand(
   // Before the pass/block decision, because it qualifies either one: a gate
   // that blocked still checked less than the adopter thinks it did.
   warnAboutSilentSkips(dependencies, skippedAnalyzers);
+  reportCappedAnalyzers(dependencies, profile, cappedAnalyzers);
   const deferred = deferredMutationNote(violations);
   if (deferred !== undefined) {
     dependencies.stderr(`guardrails: ${deferred}\n`);

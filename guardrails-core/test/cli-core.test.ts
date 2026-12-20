@@ -654,25 +654,32 @@ function recordingExec(): { exec: Exec; spawned: string[] } {
 
 /**
 Which tools `gate --mode=<mode>` spawns, in a repo whose config has moved
-stryker to the push rung.
+stryker to the push rung, or whose `stryker` entry is the one given.
 */
-async function spawnedAt(mode: string): Promise<string[]> {
+const STRYKER_AT_PUSH: Readonly<Record<string, string>> = {
+  mode: 'required',
+  rung: 'push',
+};
+
+async function spawnedAt(
+  mode: string,
+  stryker: Readonly<Record<string, string>> = STRYKER_AT_PUSH,
+  command = 'gate',
+): Promise<string[]> {
   writeFileSync(
     path.join(root, 'guardrails.config.json'),
-    JSON.stringify({
-      analyzers: { stryker: { mode: 'required', rung: 'push' } },
-    }),
+    JSON.stringify({ analyzers: { stryker } }),
   );
   const { exec, spawned } = recordingExec();
   // No locker on this machine, so stryker is spawned bare and the spawn list
   // names it -- this is about which rung runs it, not the lock around it.
-  const noLocker: Exec = (command, args, options) =>
-    command === 'sh'
+  const noLocker: Exec = (spawnedCommand, args, options) =>
+    spawnedCommand === 'sh'
       ? Promise.resolve({ stdout: '', stderr: '', code: 1 })
-      : exec(command, args, options);
+      : exec(spawnedCommand, args, options);
   await runCommand(
-    'gate',
-    [`--mode=${mode}`],
+    command,
+    command === 'gate' ? [`--mode=${mode}`] : [],
     dependencies({ exec: noLocker }),
   );
   return spawned;
@@ -3237,6 +3244,53 @@ describe('cli-core residual hardening', () => {
 
     it('reaches it through --mode=ci, which sits above push', async () => {
       expect(await spawnedAt('ci')).toContain('stryker');
+    });
+  });
+
+  /**
+  The ceiling (#182): stryker required at push and capped there, which is
+  what a repository whose CI has its own whole-scope mutation job sets. The
+  ci rung must not run it, and must say by name that it did not, so the
+  CI job's pass is never read as a mutation pass.
+  */
+  describe('an analyzer capped at push', () => {
+    const CAPPED = { mode: 'required', rung: 'push', until: 'push' };
+
+    it('still runs at push', async () => {
+      expect(await spawnedAt('push', CAPPED)).toContain('stryker');
+      expect(errors.join('')).not.toContain('skipped by config');
+    });
+
+    it('does not run at ci, and says so by name', async () => {
+      expect(await spawnedAt('ci', CAPPED)).not.toContain('stryker');
+      expect(errors.join('')).toContain(
+        'guardrails: skipped by config at ci: stryker. Each is capped below ' +
+          'this rung by its "until" in guardrails.config.json',
+      );
+    });
+
+    it('does not run under verify, which checks at the ci rung', async () => {
+      expect(await spawnedAt('ci', CAPPED, 'verify')).not.toContain('stryker');
+      expect(errors.join('')).toContain(
+        'guardrails: skipped by config at ci: stryker.',
+      );
+    });
+
+    it('says nothing about config skips when nothing is capped', async () => {
+      expect(await spawnedAt('ci')).toContain('stryker');
+      expect(errors.join('')).not.toContain('skipped by config');
+    });
+
+    it('blocks on a ceiling below the floor, and runs the analyzer uncapped', async () => {
+      const spawned = await spawnedAt('ci', {
+        mode: 'required',
+        rung: 'push',
+        until: 'commit',
+      });
+      expect(spawned).toContain('stryker');
+      expect(errors.join('')).toContain(
+        'guardrails/analyzer-ceiling-below-floor',
+      );
     });
   });
 

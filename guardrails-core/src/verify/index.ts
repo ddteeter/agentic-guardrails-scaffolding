@@ -105,6 +105,7 @@ import {
   analyzerMode,
   decideAnalyzer,
   declaredProviders,
+  isBelowFloor,
 } from './analyzer-policy.js';
 import {
   type FailedRun,
@@ -361,6 +362,22 @@ export interface VerifyOptions {
   */
   analyzerRungs?: Readonly<Record<string, Rung>> | undefined;
   /**
+  Per-analyzer ceilings (`RepoConfig.analyzerCeilings`, #182): the highest
+  rung each analyzer named runs at.
+  
+  Reported from an adoption whose CI has a whole-scope mutation job of its
+  own (dialed.run#878, #2043): the ci rung's stryker re-tested a subset of
+  that job's mutants on one runner, cold, and on a large pull request ran
+  into GitHub's 6-hour job limit. Capping it at `push` keeps the local push
+  gate and drops only the copy.
+  
+  A capped analyzer skipped on a pass is skipped with `ceiling` and listed
+  in `VerifyResult.cappedAnalyzers`, so the CLI can name it. A ceiling below
+  the analyzer's floor caps nothing and is reported as
+  `guardrails/analyzer-ceiling-below-floor`.
+  */
+  analyzerCeilings?: Readonly<Record<string, Rung>> | undefined;
+  /**
   Package names the repo's own `package.json` declares. A provider named
   there whose binary does not resolve is a broken install, not an opt-out.
   Injected in tests; defaults to reading `<repoRoot>/package.json`.
@@ -421,6 +438,13 @@ export interface VerifyResult {
   five analyzers, and only `init` ever said so.
   */
   skippedAnalyzers: readonly (readonly [string, string])[];
+  /**
+  The analyzers this pass skipped because the repository capped them below
+  its rung (`until`, #182), by tool name. Said apart from the skips that
+  are a problem: a cap is a decision, and a capped analyzer must still
+  never read as one that ran.
+  */
+  cappedAnalyzers: readonly string[];
   /**
   What the stryker run amounted to, for the run log (#176): absent when
   nothing was in mutation scope.
@@ -3063,6 +3087,44 @@ function unknownAnalyzerViolations(
 }
 
 /**
+Each `until` below the floor of the analyzer it caps (#182): the floor the
+repository set with `rung`, or else the table's. An error rather than a
+warning, because the author asked for a cap and got none: the analyzer
+runs uncapped, at every rung from its floor. A ceiling on an analyzer no
+pack has caps nothing, and is not reported here.
+*/
+function ceilingBelowFloorViolations(
+  options: Pick<VerifyOptions, 'analyzerRungs' | 'analyzerCeilings'>,
+  packs: readonly StackPack<Analyzer>[],
+): Violation[] {
+  const floors = new Map(
+    packs.flatMap((pack) =>
+      pack.analyzers.map((analyzer) => [analyzer.tool, analyzer.minRung]),
+    ),
+  );
+  return Object.entries(options.analyzerCeilings ?? {})
+    .map(([tool, ceiling]) => ({
+      tool,
+      ceiling,
+      floor: options.analyzerRungs?.[tool] ?? floors.get(tool) ?? 'stop',
+    }))
+    .filter(({ ceiling, floor }) => isBelowFloor(ceiling, floor))
+    .map(({ tool, ceiling, floor }) => ({
+      ruleId: 'guardrails/analyzer-ceiling-below-floor',
+      file: CONFIG_FILE_NAME,
+      message:
+        `"${tool}" in the "analyzers" block has "until": "${ceiling}", ` +
+        `below "${floor}", the rung it starts at, so it would run at no ` +
+        `rung. The ceiling is ignored and ${tool} runs at "${floor}" and ` +
+        `every rung above it. Set "until" to "${floor}" or above, or ` +
+        `remove it; to stop running ${tool}, set it "off".`,
+      severity: 'error' as const,
+      fixable: false,
+      tool: 'guardrails',
+    }));
+}
+
+/**
 A guard that could not RUN must never look like a guard that passed. Exit code
 cannot carry that distinction — eslint exits 1 on findings, tsc on type errors
 — so `spawnExec` flags the could-not-start case and this wrapper records which
@@ -3140,6 +3202,10 @@ The inputs `selectAnalyzers` decides from, named for callers outside it.
 export interface AnalyzerSelection {
   analyzers: Readonly<Record<string, AnalyzerMode>>;
   analyzerRungs: Readonly<Record<string, Rung>>;
+  /**
+  Per-analyzer ceilings — see `VerifyOptions.analyzerCeilings`.
+  */
+  analyzerCeilings: Readonly<Record<string, Rung>>;
   declared: ReadonlySet<string>;
   profile: Rung;
   hasChangedFiles: boolean;
@@ -3161,7 +3227,8 @@ interface StackSelection extends AnalyzerSelection {
 
 /**
 Why `analyzer` does not run this pass, or `undefined` when it does: the
-first of the opt-in policy, the cadence rung and the trigger that says no.
+first of the opt-in policy, the cadence rung, its ceiling and the trigger
+that says no.
 */
 function skipReason(
   analyzer: Analyzer,
@@ -3176,6 +3243,14 @@ function skipReason(
   const rung = selection.analyzerRungs[analyzer.tool] ?? analyzer.minRung;
   if (RUNG_ORDER[selection.profile] < RUNG_ORDER[rung]) {
     return 'rung';
+  }
+  // An uncapped analyzer's ceiling is the top rung, which nothing is above.
+  const ceiling = selection.analyzerCeilings[analyzer.tool] ?? 'ci';
+  if (
+    RUNG_ORDER[selection.profile] > RUNG_ORDER[ceiling] &&
+    !isBelowFloor(ceiling, rung)
+  ) {
+    return 'ceiling';
   }
   if (analyzer.scope === 'changed-files') {
     return selection.hasChangedFiles ? undefined : 'no-files';
@@ -3529,6 +3604,7 @@ async function runStack(
     stack,
     analyzers: pass.analyzers,
     analyzerRungs: pass.options.analyzerRungs ?? {},
+    analyzerCeilings: pass.options.analyzerCeilings ?? {},
     declared: pass.declared,
     profile: pass.profile,
     hasChangedFiles: files.length > 0,
@@ -3619,7 +3695,10 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
     );
   const packs = options.packs ?? stackPacks();
   const stacks = options.stacks ?? implicitStacks();
-  violations.push(...unknownAnalyzerViolations(analyzers, packs));
+  violations.push(
+    ...unknownAnalyzerViolations(analyzers, packs),
+    ...ceilingBelowFloorViolations(options, packs),
+  );
   // The sanction-integrity check (#103). File reads only -- no git, no base
   // revision, no analyzer spawn -- so it runs on EVERY rung that reaches this
   // function (Stop, commit, push, ci and `npm run verify` alike) rather than
@@ -3704,6 +3783,9 @@ export async function runVerify(options: VerifyOptions): Promise<VerifyResult> {
     skippedAnalyzers: selection.runnable.flatMap(({ stack, pack }) =>
       silentlySkippedIn(pack, stack, analyzers, declared),
     ),
+    cappedAnalyzers: checked.skipped
+      .filter((skip) => skip.why === 'ceiling')
+      .map((skip) => skip.tool),
     ...(mutationRun !== undefined && { mutationRun }),
     analyzers: checked,
   };

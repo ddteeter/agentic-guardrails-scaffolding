@@ -277,6 +277,20 @@ export interface RepoConfig {
   */
   analyzerRungs: Record<string, Rung>;
   /**
+  Per-analyzer ceilings (#182), from the `until` of an `analyzers` entry's
+  object form: `{"stryker": {"mode": "required", "rung": "push", "until":
+  "push"}}` runs stryker at push and not at ci. The highest rung the
+  analyzer runs at, where `rung` is the lowest.
+  
+  The one setting that lets a higher rung check LESS than a lower one, so
+  it is explicit and per analyzer, and it is for one case: a repository
+  whose CI runs that tool over the whole scope in a job of its own. Empty by
+  default, which caps nothing. A ceiling below the analyzer's floor is
+  reported by `runVerify` and caps nothing; one that is not a rung is
+  dropped here.
+  */
+  analyzerCeilings: Record<string, Rung>;
+  /**
   Reviewed, checked-in escape hatch for the diff-auditor: exact
   `file|kind|text` keys of suppressions a human has deliberately sanctioned
   (e.g. a mutation-exclusion around a hand-written lexer). ONLY the commit
@@ -477,6 +491,7 @@ export function defaultConfig(): RepoConfig {
     looseRules: [],
     analyzers: {},
     analyzerRungs: {},
+    analyzerCeilings: {},
     sanctionedSuppressions: [],
     sanctionedFiles: [],
     fixerTools: [],
@@ -854,18 +869,24 @@ export function pickAnalyzers(value: unknown): Record<string, AnalyzerMode> {
 }
 
 /**
-Parse the cadence rung out of the object form of each `analyzers` entry.
+Parse one rung field out of the object form of each `analyzers` entry:
+`rung`, the floor, or `until`, the ceiling (#182).
 
 A rung this does not recognise is DROPPED rather than defaulted, so a typo
-leaves the built-in table's floor in place. That is the more-checking
-direction here and it is worth being explicit about: the failure mode of
-guessing would be silently moving a guard to a rung that runs it LESS often,
-which is the one outcome an adopter would not notice.
+leaves the built-in table's floor in place, or the analyzer uncapped. That
+is the more-checking direction for both, and it is worth being explicit
+about: the failure mode of guessing would be silently moving a guard to a
+rung that runs it LESS often, which is the one outcome an adopter would
+not notice.
 */
-function pickAnalyzerRungs(value: unknown): Record<string, Rung> {
-  return pickAnalyzerField(value, (raw) =>
-    isRecord(raw) && isRung(raw.rung) ? raw.rung : undefined,
-  );
+function pickAnalyzerRungs(
+  value: unknown,
+  field: 'rung' | 'until',
+): Record<string, Rung> {
+  return pickAnalyzerField(value, (raw) => {
+    const rung = isRecord(raw) ? raw[field] : undefined;
+    return isRung(rung) ? rung : undefined;
+  });
 }
 
 /**
@@ -1278,7 +1299,8 @@ export function loadConfig(
     structuralFixer: pickString(raw.structuralFixer, defaults.structuralFixer),
     looseRules: pickStringArray(raw.looseRules),
     analyzers: pickAnalyzers(raw.analyzers),
-    analyzerRungs: pickAnalyzerRungs(raw.analyzers),
+    analyzerRungs: pickAnalyzerRungs(raw.analyzers, 'rung'),
+    analyzerCeilings: pickAnalyzerRungs(raw.analyzers, 'until'),
     sanctionedSuppressions: pickSanctions(raw.sanctionedSuppressions).valid,
     sanctionedFiles: pickSanctionedFiles(raw.sanctionedFiles).files,
     fixerTools: pickFixerTools(raw.fixerTools).tools,

@@ -341,6 +341,15 @@ function spawnRecorder(): { exec: Exec; commands: string[] } {
   return { exec, commands };
 }
 
+/**
+`spawnRecorder`'s repository, whose branch diff adds a suppression.
+*/
+function addingADisable(command: string, args: string[]): Promise<ExecResult> {
+  return args[0] === 'diff' && args[1] === 'BASESHA'
+    ? Promise.resolve(execResult(addedBillingDisable()))
+    : spawnRecorder().exec(command, args);
+}
+
 async function gateSpawns(
   profile: 'commit' | 'push' | 'ci' | undefined,
 ): Promise<string[]> {
@@ -379,6 +388,39 @@ describe('the gate rung', () => {
 
   it('runs it at the ci gate, which sits above push', async () => {
     expect(await gateSpawns('ci')).toContain('stryker');
+  });
+
+  it('does not run it at the ci gate when it is capped at push (#182)', async () => {
+    const { exec, commands } = spawnRecorder();
+    const result = await runCommitGate({
+      repoRoot: root,
+      baseBranch: 'main',
+      exec,
+      config,
+      resolveBin: (tool) => tool,
+      analyzers: { stryker: 'required' },
+      analyzerRungs: { stryker: 'push' },
+      analyzerCeilings: { stryker: 'push' },
+      profile: 'ci',
+    });
+    expect(commands).not.toContain('stryker');
+    expect(result.cappedAnalyzers).toEqual(['stryker']);
+  });
+
+  it('names the capped analyzer on a blocked ci gate too', async () => {
+    const result = await runCommitGate({
+      repoRoot: root,
+      baseBranch: 'main',
+      exec: addingADisable,
+      config,
+      resolveBin: (tool) => tool,
+      analyzers: { stryker: 'required' },
+      analyzerRungs: { stryker: 'push' },
+      analyzerCeilings: { stryker: 'push' },
+      profile: 'ci',
+    });
+    expect(result.blocked).toBe(true);
+    expect(result.cappedAnalyzers).toEqual(['stryker']);
   });
 
   it('defaults to the commit rung when no profile is given', async () => {

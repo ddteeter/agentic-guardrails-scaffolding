@@ -218,6 +218,36 @@ An analyzer set to `"off"` in
 how you adopt eslint/tsc first and turn on the heavier three once your
 baseline is clean under them.
 
+**Capping an analyzer below CI (`until`, #182).** A rung is a floor: an
+analyzer runs at it and at every rung above it, so the ci gate never checks
+less than a local one. `until` is the one exception, explicit and per
+analyzer: the highest rung the analyzer runs at.
+
+```json
+{
+  "analyzers": {
+    "stryker": { "mode": "required", "rung": "push", "until": "push" }
+  }
+}
+```
+
+Use it only when your CI already runs that tool over the whole scope in a job
+of its own. Then the ci gate's run repeats a subset of that job's work, on one
+runner and with a cold cache, and on a large pull request it can run into the
+CI host's job time limit (dialed.run#878: 2,843 runner-minutes over 97 pushes,
+almost all of it a Stryker that the repository's sharded mutation job re-tested
+in full). With the cap, the push gate still runs stryker on the branch, and the
+ci gate and `verify` skip it and print `guardrails: skipped by config at ci:
+stryker.`, so the job's pass is never read as a mutation pass. Without such a
+job, leave `until` out: the ci gate is then the only place a pushed branch is
+mutation-tested off the developer's machine.
+
+An `until` below the analyzer's floor (its `rung`, or the table's) would mean
+"never run it", which `"off"` says plainly, so it is refused: the gate reports
+`guardrails/analyzer-ceiling-below-floor` as an error and runs the analyzer
+uncapped. An `until` that is not a rung name is dropped, like a misspelt
+`rung`, and leaves the analyzer uncapped.
+
 **`verify` and the commit/push/CI gates name any analyzer that is enabled but
 cannot report.** An `auto` analyzer whose provider the repo never declared runs
 nothing and says nothing, so a run over such a repo would print

@@ -709,6 +709,7 @@ describe('isAnalyzerSelected', () => {
   const selection = {
     analyzers: {},
     analyzerRungs: {},
+    analyzerCeilings: {},
     declared: new Set(['knip', 'eslint']),
     profile: 'commit' as const,
     hasChangedFiles: false,
@@ -735,6 +736,7 @@ describe('selectAnalyzers: why each one it skips was skipped (#284)', () => {
     stack: WEB,
     analyzers: {},
     analyzerRungs: {},
+    analyzerCeilings: {},
     declared: new Set<string>(),
     profile: 'push',
     hasChangedFiles: true,
@@ -796,6 +798,86 @@ describe('selectAnalyzers: why each one it skips was skipped (#284)', () => {
       'lint',
       'mutate',
     ]);
+  });
+
+  /**
+  The ceiling (#182). `rung` is a floor: an analyzer runs at it and every
+  rung above it. `until` caps that, and is the only setting that lets a
+  higher rung check less than a lower one, so both halves are pinned on
+  every rung rather than one example each.
+  */
+  const RUNGS: readonly Rung[] = ['stop', 'commit', 'push', 'ci'];
+
+  function rungsRunning(tool: string, over: Partial<typeof BASE> = {}): Rung[] {
+    return RUNGS.filter((profile) =>
+      selectedTools({ ...over, profile }).includes(tool),
+    );
+  }
+
+  it('runs an uncapped analyzer at every rung from its floor up', () => {
+    expect(rungsRunning('lint')).toEqual(['stop', 'commit', 'push', 'ci']);
+    expect(rungsRunning('graph')).toEqual(['commit', 'push', 'ci']);
+    expect(rungsRunning('mutate')).toEqual(['push', 'ci']);
+    expect(
+      rungsRunning('mutate', { analyzerRungs: { mutate: 'commit' } }),
+    ).toEqual(['commit', 'push', 'ci']);
+  });
+
+  it('runs a capped analyzer from its floor up to its ceiling, and not above', () => {
+    expect(
+      rungsRunning('mutate', { analyzerCeilings: { mutate: 'push' } }),
+    ).toEqual(['push']);
+    expect(
+      rungsRunning('lint', { analyzerCeilings: { lint: 'commit' } }),
+    ).toEqual(['stop', 'commit']);
+    expect(
+      rungsRunning('graph', {
+        analyzerRungs: { graph: 'stop' },
+        analyzerCeilings: { graph: 'push' },
+      }),
+    ).toEqual(['stop', 'commit', 'push']);
+  });
+
+  it('caps nothing with a ceiling of ci', () => {
+    expect(
+      rungsRunning('mutate', { analyzerCeilings: { mutate: 'ci' } }),
+    ).toEqual(['push', 'ci']);
+  });
+
+  it('says ceiling for an analyzer capped below this rung, by name', () => {
+    expect(
+      selectAnalyzers({
+        ...BASE,
+        profile: 'ci',
+        analyzerCeilings: { mutate: 'push' },
+      }).skipped,
+    ).toEqual([
+      { tool: 'mutate', provider: 'mutate-provider', why: 'ceiling' },
+    ]);
+  });
+
+  it('says rung, not ceiling, below the floor of a capped analyzer', () => {
+    expect(
+      selectAnalyzers({
+        ...BASE,
+        profile: 'commit',
+        analyzerCeilings: { mutate: 'push' },
+      }).skipped,
+    ).toEqual([{ tool: 'mutate', provider: 'mutate-provider', why: 'rung' }]);
+  });
+
+  it('caps nothing with a ceiling below the floor, which runVerify refuses', () => {
+    // A cap under the floor would mean "never run it", which `off` says
+    // plainly. Read as a cap it would turn a guard off without the word.
+    expect(
+      rungsRunning('mutate', { analyzerCeilings: { mutate: 'commit' } }),
+    ).toEqual(['push', 'ci']);
+    expect(
+      rungsRunning('mutate', {
+        analyzerRungs: { mutate: 'ci' },
+        analyzerCeilings: { mutate: 'push' },
+      }),
+    ).toEqual(['ci']);
   });
 
   it('gives the first reason that holds: off, then rung, then the trigger', () => {
@@ -891,6 +973,114 @@ describe('runVerify: what each analyzer took, and what it skipped (#284)', () =>
     expect(lint?.tool).toBe('web-lint');
     expect(lint?.ms).toBeGreaterThanOrEqual(0);
     expect(lint?.ms).toBeLessThan(60_000);
+  });
+});
+
+/**
+`runVerify` over the web and iOS stacks, both changed, at `profile`.
+*/
+async function verifiedAt(
+  profile: Rung,
+  over: Partial<VerifyOptions>,
+): Promise<Awaited<ReturnType<typeof runVerify>>> {
+  return runVerify({
+    repoRoot: '/repo',
+    baseBranch: 'main',
+    exec: gitExec(['web/a.ts', 'ios/b.swift']),
+    changedScope: 'staged',
+    profile,
+    readSource: nothing,
+    declaredProviders: new Set<string>(),
+    stacks: [WEB, IOS],
+    packs: [
+      recordingPack('typescript', '.ts', WEB_TOOLS, []),
+      recordingPack('swift', '.swift', IOS_TOOLS, []),
+    ],
+    ...over,
+  });
+}
+
+/**
+The messages of `result`'s below-the-floor ceilings.
+*/
+function ceilingProblems(
+  result: Awaited<ReturnType<typeof runVerify>>,
+): string[] {
+  return result.violations
+    .filter(
+      (violation) =>
+        violation.ruleId === 'guardrails/analyzer-ceiling-below-floor',
+    )
+    .map((violation) => violation.message);
+}
+
+describe('runVerify: a capped analyzer (#182)', () => {
+  it('lists each analyzer skipped by its ceiling, by name, in every stack', async () => {
+    const result = await verifiedAt('ci', {
+      analyzerCeilings: { 'web-graph': 'push', 'ios-lint': 'commit' },
+    });
+    expect(result.cappedAnalyzers).toEqual(['web-graph', 'ios-lint']);
+    expect(result.analyzers.ran.map((run) => run.tool)).toEqual([
+      'web-lint',
+      'ios-graph',
+    ]);
+    expect(ceilingProblems(result)).toEqual([]);
+  });
+
+  it('lists none on a rung at or below every ceiling', async () => {
+    const result = await verifiedAt('push', {
+      analyzerCeilings: { 'web-graph': 'push' },
+    });
+    expect(result.cappedAnalyzers).toEqual([]);
+  });
+
+  it('refuses a ceiling below the table floor, and runs the analyzer uncapped', async () => {
+    const result = await verifiedAt('ci', {
+      analyzerCeilings: { 'web-graph': 'stop' },
+    });
+    expect(ceilingProblems(result)).toEqual([
+      '"web-graph" in the "analyzers" block has "until": "stop", below ' +
+        '"commit", the rung it starts at, so it would run at no rung. The ' +
+        'ceiling is ignored and web-graph runs at "commit" and every rung ' +
+        'above it. Set "until" to "commit" or above, or remove it; to stop ' +
+        'running web-graph, set it "off".',
+    ]);
+    expect(result.cappedAnalyzers).toEqual([]);
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        ruleId: 'guardrails/analyzer-ceiling-below-floor',
+        file: 'guardrails.config.json',
+        severity: 'error',
+        // Config the fixer scope-lock denies: the developer's to correct.
+        fixable: false,
+        tool: 'guardrails',
+      }),
+    );
+  });
+
+  it('refuses a ceiling below the floor the repository set', async () => {
+    const result = await verifiedAt('ci', {
+      analyzerRungs: { 'web-graph': 'ci' },
+      analyzerCeilings: { 'web-graph': 'push' },
+    });
+    expect(ceilingProblems(result)).toHaveLength(1);
+    expect(ceilingProblems(result)[0]).toContain('below "ci"');
+  });
+
+  it('accepts a ceiling equal to the floor', async () => {
+    const result = await verifiedAt('ci', {
+      analyzerRungs: { 'web-graph': 'push' },
+      analyzerCeilings: { 'web-graph': 'push' },
+    });
+    expect(ceilingProblems(result)).toEqual([]);
+    expect(result.cappedAnalyzers).toEqual(['web-graph']);
+  });
+
+  it('reports nothing for a ceiling on an analyzer no pack has', async () => {
+    const result = await verifiedAt('ci', {
+      analyzerCeilings: { 'no-such-tool': 'stop' },
+    });
+    expect(ceilingProblems(result)).toEqual([]);
   });
 });
 

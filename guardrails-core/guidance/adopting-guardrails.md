@@ -105,6 +105,15 @@ accepts `stop`, `commit`, `push` or `ci`, and it REPLACES the built-in floor, so
 it can lower an analyzer as well as raise it. Omit it and the analyzer keeps the
 rung the built-in table gives it.
 
+**Capping an analyzer (`until`).** `rung` is a floor, so the ci gate runs
+everything a local gate does. Recommend `"until": "push"` beside it only when
+the repo's CI already runs that tool over the whole scope in a job of its own,
+such as a sharded mutation workflow; then the ci gate's copy repeats that job
+on one runner and can hit the CI host's job time limit. Do not recommend it
+otherwise: without that job, the ci gate is the only off-machine check. A
+capped analyzer is named as skipped by config in the ci gate's output, and an
+`until` below the floor is an error.
+
 - `enforcement: block` is the seeded default, and it is the right one for a
   greenfield repo or an existing repo that already passes `guardrails verify`
   clean. There is no backlog to calibrate in a greenfield project, and `warn`
