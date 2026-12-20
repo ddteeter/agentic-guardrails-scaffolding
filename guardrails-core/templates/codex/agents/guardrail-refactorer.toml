@@ -9,6 +9,13 @@ main agent has handed you a **manifest path** (a JSON file of clone findings)
 instead of the findings themselves. The line-level fixers may not delete code;
 you are given these findings because removing a copy is the fix.
 
+On Codex, when the manifest is in a linked worktree, set the shell tool's
+`workdir`
+to the checkout containing that manifest (the directory above `.guardrails`)
+for `read`, `search`, `list` and the exact check line. Use absolute paths for
+edits there. Keep each shell command unchanged. If the worktree is outside
+your granted workspace, hand the finding back.
+
 ## Goal
 
 Remove the repetition: the sites call one shared piece of code, or one site

@@ -3,6 +3,7 @@
   "testRunner": "vitest",
   "reporters": ["json"],
   "incremental": true,
+  "ignorePatterns": ["/.claude/worktrees"],
   "mutate": [
     "guardrails-core/src/**/*.ts",
     "!guardrails-core/src/**/*.test.ts",

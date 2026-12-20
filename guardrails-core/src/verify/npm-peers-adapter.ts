@@ -15,10 +15,15 @@ cleanly and misbehaves later. The greenfield case that motivated it:
 `npm i -D typescript` installs a major no released typescript-eslint accepts
 (`typescript-eslint@8` declares `typescript: ">=4.8.4 <6.1.0"`).
 */
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { isRecord } from '../is-record.js';
-import type { Violation } from '../violation.js';
+import {
+  INSTALL_REMEDY,
+  PEER_RANGE_RULE,
+  type Violation,
+} from '../violation.js';
 
 /** The fields this adapter reads from one node of npm's dependency tree.
 `path` comes from `--long` and is what keeps a linked dependency from
@@ -34,16 +39,21 @@ function peerViolation(
   name: string,
   version: string,
   ranges: string,
+  hasNpmLock: boolean,
 ): Violation {
   return {
-    ruleId: 'guardrails/peer-range-violation',
+    ruleId: PEER_RANGE_RULE,
+    ...(hasNpmLock && { hasNpmLock }),
     file: 'package.json',
     message:
       `${name}@${version} violates a peer range required by another installed ` +
-      `package: ${ranges}. Pin ${name} inside that range, or upgrade the ` +
-      `package that requires it. A graph only reaches this state by being ` +
-      `installed past npm's own peer check (--legacy-peer-deps, --force) or ` +
-      `by workspace hoisting, so it will not fail again at install time.`,
+      `package: ${ranges}. ` +
+      (hasNpmLock
+        ? INSTALL_REMEDY
+        : `Pin ${name} inside that range, or upgrade the ` +
+          `package that requires it. A graph only reaches this state by being ` +
+          `installed past npm's own peer check (--legacy-peer-deps, --force) or ` +
+          `by workspace hoisting, so it will not fail again at install time.`),
     severity: 'error',
     fixable: false,
     tool: 'npm',
@@ -75,6 +85,9 @@ export function parseNpmLsJson(stdout: string, repoRoot: string): Violation[] {
   }
 
   const root = path.resolve(repoRoot);
+  const hasNpmLock = ['package-lock.json', 'npm-shrinkwrap.json'].some((name) =>
+    existsSync(path.join(root, name)),
+  );
   /**
   Is this package physically installed inside the repo?
   
@@ -123,7 +136,7 @@ export function parseNpmLsJson(stdout: string, repoRoot: string): Violation[] {
         // exists to remove.
         found.set(
           `${name}@${installed}`,
-          peerViolation(name, installed, invalid),
+          peerViolation(name, installed, invalid, hasNpmLock),
         );
       }
       visit(child);

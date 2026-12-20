@@ -96,6 +96,7 @@ const HAPPY_CHECKS = JSON.stringify([
 ]);
 
 const HAPPY: Record<string, ExecResult | ExecResult[]> = {
+  'git config --get core.sshCommand': failed(''),
   'git rev-parse --abbrev-ref HEAD': ok('feat/x\n'),
   'gh pr view': ok(PR_JSON),
   'gh pr checks 42 --json': ok(HAPPY_CHECKS),
@@ -435,48 +436,80 @@ describe('ship: HEAD does not move while the gate runs (#204)', () => {
 });
 
 describe('ship: a working tree that is not HEAD (#204)', () => {
-  it('warns when the tree has changes HEAD does not, and still ships', async () => {
+  it.each([
+    [ok(' M src/a.ts\n?? notes.txt\n'), '2 uncommitted'],
+    [failed('fatal: index file corrupt', 128), 'could not tell'],
+    [{ ...ok(''), signal: 'SIGTERM' }, 'could not tell'],
+  ] as const)(
+    'refuses an unverifiable push with %j',
+    async (result, reason) => {
+      const { exec, calls } = fakeExec({
+        ...HAPPY,
+        'git status --porcelain': result,
+      });
+      const status = await ship(options(exec));
+      expect(status.state).toBe('preflight-failed');
+      expect(status.tail).toContain(reason);
+      expect(indexOf(calls, GATE_LINE)).toBe(-1);
+      expect(indexOf(calls, 'git push')).toBe(-1);
+    },
+  );
+
+  it('blocks an edit made while the gate ran', async () => {
     const { exec, calls } = fakeExec({
       ...HAPPY,
-      'git status --porcelain': ok(' M src/a.ts\n?? notes.txt\n'),
+      'git status --porcelain': [ok(''), ok('?? new.ts\n')],
     });
     const status = await ship(options(exec));
-    expect(status.state).toBe('green');
-    expect(status.warnings).toEqual([
-      'the working tree has 2 uncommitted or untracked path(s): the push ' +
-        'gate checked the working tree, but only HEAD was pushed',
-    ]);
-    expect(indexOf(calls, 'git status --porcelain')).toBeLessThan(
-      indexOf(calls, GATE_LINE),
-    );
+    expect(status.state).toBe('preflight-failed');
+    expect(status.tail).toContain('1 uncommitted');
+    expect(indexOf(calls, GATE_LINE)).toBeGreaterThan(-1);
+    expect(indexOf(calls, 'git push')).toBe(-1);
   });
 
-  it('warns when git cannot say whether the tree is clean', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'git status --porcelain': failed('fatal: index file corrupt', 128),
-    });
-    const status = await ship(options(exec));
-    expect(status.warnings).toEqual([
-      'could not tell whether the working tree matches HEAD, which is what ' +
-        'was pushed after the gate checked the working tree',
-    ]);
-  });
-
-  it('warns about a killed git status rather than calling the tree clean', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'git status --porcelain': {
-        stdout: '',
-        stderr: '',
-        code: 0,
-        signal: 'SIGTERM',
-      },
-    });
-    const status = await ship(options(exec));
-    expect(status.warnings).toHaveLength(1);
-    expect(status.warnings[0]).toContain('could not tell');
-  });
+  it.each<[string, string | undefined, ExecResult, string | undefined]>([
+    [
+      'GIT_SSH_COMMAND',
+      undefined,
+      failed(''),
+      'ssh -o ServerAliveInterval=20 -o ServerAliveCountMax=30',
+    ],
+    ['GIT_SSH_COMMAND', 'ssh -i custom', failed(''), 'ssh -i custom'],
+    ['GIT_SSH', 'custom-ssh', failed(''), undefined],
+    ['GIT_SSH_VARIANT', 'plink', failed(''), undefined],
+    ['GIT_SSH_COMMAND', undefined, ok('customSSH'), undefined],
+    ['GIT_SSH_COMMAND', undefined, failed('invalid config'), undefined],
+    [
+      'GIT_SSH_COMMAND',
+      undefined,
+      { ...failed(''), signal: 'SIGTERM' },
+      undefined,
+    ],
+  ])(
+    'keeps SSH alive respecting %s=%s and Git config %j',
+    async (key, value, configured, expected) => {
+      vi.stubEnv('GIT_SSH_COMMAND', undefined);
+      vi.stubEnv('GIT_SSH', undefined);
+      vi.stubEnv('GIT_SSH_VARIANT', undefined);
+      vi.stubEnv(key, value);
+      const seen: (string | undefined)[] = [];
+      const { exec } = fakeExec({
+        ...HAPPY,
+        'git config --get core.sshCommand': configured,
+      });
+      try {
+        await ship(
+          options((bin, args, options_) => {
+            if (args[0] === 'push') seen.push(options_?.env?.GIT_SSH_COMMAND);
+            return exec(bin, args, options_);
+          }),
+        );
+        expect(seen).toEqual([expected]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it('warns nothing about a clean tree', async () => {
     const { exec } = fakeExec(HAPPY);

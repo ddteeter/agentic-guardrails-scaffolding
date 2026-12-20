@@ -314,6 +314,8 @@ describe('fixer agents — read commands (#319)', () => {
       `${name}.toml`,
     );
     expect(codex).toContain(READ_COMMAND_LINES[0]);
+    expect(codex).toContain('workdir');
+    expect(codex).toContain('linked worktree');
     expect(codex).not.toContain('<!-- hosts');
     expect(codex).not.toContain('On Copilot');
   });
@@ -561,9 +563,7 @@ describe('fixer agents — an absolute manifest path (#349)', () => {
 /**
 What the Claude fixers are told of the Stop gate's absolute manifest
 (#334): the session root's Stop gate hands over an edited worktree's
-manifest that way. Only Claude Code's Stop gate checks edited worktrees,
-so this sentence is Claude's alone; the path's meaning is every host's
-(#349, above).
+manifest that way. Codex now does this too (#362).
 */
 const STOP_ABSOLUTE_MANIFEST =
   "The main agent's Stop gate names a manifest by its full path too";
@@ -575,7 +575,7 @@ describe('fixer agents — the Stop gate’s absolute manifest (#334)', () => {
     );
   });
 
-  it.each(COPILOT_AGENTS)('keeps it out of the Codex %s', (name) => {
+  it.each(COPILOT_AGENTS)('explains the Stop path to the Codex %s', (name) => {
     const codex = generatedAgent(
       'guardrails-core',
       'templates',
@@ -583,7 +583,7 @@ describe('fixer agents — the Stop gate’s absolute manifest (#334)', () => {
       'agents',
       `${name}.toml`,
     ).replaceAll(/\s+/g, ' ');
-    expect(codex).not.toContain(STOP_ABSOLUTE_MANIFEST);
+    expect(codex).toContain(STOP_ABSOLUTE_MANIFEST);
   });
 
   it.each(COPILOT_AGENTS)('keeps it out of the Copilot %s', (name) => {

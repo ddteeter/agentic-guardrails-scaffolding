@@ -16,7 +16,7 @@ export default defineConfig({
       'guardrails-core/src/**/*.test.ts',
       // The repo's own TypeScript scripts (scripts/*.ts) are tested like
       // src: dependabot-classify is what decides an unattended merge.
-      'scripts/**/*.test.ts',
+      'scripts/**/*.test.{ts,mjs}',
     ],
     coverage: {
       provider: 'istanbul',

@@ -91,6 +91,7 @@ import {
 } from '../swift-pack/import-counts.js';
 import {
   STAGED_DIFFERS_RULE,
+  UNCHECKED_TYPESCRIPT_RULE,
   type Severity,
   type Violation,
 } from '../violation.js';
@@ -767,6 +768,7 @@ another. It assumes a clean type-check baseline (see this file's header). */
 async function runTsc(
   options: VerifyOptions,
   resolveBin: (tool: string) => string,
+  files: string[],
 ): Promise<Violation[]> {
   const { exec, repoRoot } = options;
   const tsconfig = options.tsconfig ?? 'tsconfig.json';
@@ -811,8 +813,8 @@ async function runTsc(
   ) {
     return [analyzerFailedViolation('tsc --showConfig', shown)];
   }
-  const references = resolvedProjectReferences(shown.stdout);
-  if (references === undefined) {
+  const project = resolvedProject(shown.stdout);
+  if (project === undefined) {
     return [
       analyzerFailedViolation('tsc --showConfig', {
         code: 0,
@@ -821,8 +823,36 @@ async function runTsc(
       }),
     ];
   }
-  if (!references) {
-    return violations;
+  if (!project.references) {
+    const directory = path.dirname(path.resolve(repoRoot, tsconfig));
+    const roots = new Set(
+      project.files?.map((file) => path.resolve(directory, file)),
+    );
+    if (
+      project.files === undefined ||
+      files.every((file) => roots.has(path.resolve(repoRoot, file)))
+    )
+      return violations;
+    // An omitted root can still be checked via an import. Ask the compiler
+    // for its full program before flagging a file (#312).
+    const listed = await exec(tscBin, ['--listFilesOnly', '-p', tsconfig], {
+      cwd: repoRoot,
+    });
+    if (listed.code !== 0 || listed.signal !== undefined || listed.spawnFailed)
+      return [analyzerFailedViolation('tsc --listFilesOnly', listed)];
+    const program = new Set(
+      listed.stdout.split(/\r?\n/).map((file) => path.resolve(repoRoot, file)),
+    );
+    return files
+      .filter((file) => !program.has(path.resolve(repoRoot, file)))
+      .map((file) => ({
+        file,
+        severity: 'error',
+        tool: 'tsc',
+        fixable: false,
+        ruleId: UNCHECKED_TYPESCRIPT_RULE,
+        message: `${tsconfig} does not type-check ${file}. Include it in that project or reference the project that owns it.`,
+      }));
   }
 
   const built = await exec(
@@ -839,7 +869,9 @@ async function runTsc(
 
 /** Whether TypeScript's resolved project has references. `undefined` means the
 supposedly machine-readable `--showConfig` output could not be validated. */
-function resolvedProjectReferences(stdout: string): boolean | undefined {
+function resolvedProject(
+  stdout: string,
+): { references: boolean; files: string[] | undefined } | undefined {
   let parsed: unknown;
   // prettier-ignore
   try {
@@ -855,7 +887,16 @@ function resolvedProjectReferences(stdout: string): boolean | undefined {
     return undefined;
   }
   const references = Reflect.get(parsed, 'references');
-  return Array.isArray(references) && references.length > 0;
+  const files: unknown = Reflect.get(parsed, 'files');
+  if (
+    files !== undefined &&
+    (!Array.isArray(files) || files.some((file) => typeof file !== 'string'))
+  )
+    return undefined;
+  return {
+    references: Array.isArray(references) && references.length > 0,
+    files,
+  };
 }
 
 /** Stryker's own default JSON-reporter path. There is no supported way to
@@ -1993,6 +2034,7 @@ What `retestTimeouts` works with.
 */
 interface RetestContext {
   plan: RetestPlan;
+  rung: Rung;
   /**
   `mutationTimeouts.retestLimit`, named when it leaves some out.
   */
@@ -2173,9 +2215,8 @@ re-run tests exactly them and reuses every other verdict in their lines;
 other gates off it. The re-run's own dry run sets its timeout from the
 project's settings, unchanged.
 
-A re-test that leaves no report -- the lock busy, stryker crashed -- keeps
-every planned Timeout as the kill it was, and says so: a re-test that did
-not happen is no evidence against the first verdict.
+At push and ci a failed measurement cannot establish a kill (#391).
+A busy lock and the time-limited rungs keep the first verdict.
 */
 async function retestTimeouts(
   context: RetestContext,
@@ -2213,14 +2254,27 @@ async function retestTimeouts(
     return cutRetest(context, measured);
   }
   if (!isStrykerReportJson(secondReport)) {
+    const isFailed =
+      second.kind === 'ran' && unexaminedSeverity(context.rung) === 'error';
+    const stays = count === 1 ? 'it stays' : 'they stay';
+    const outcome = isFailed
+      ? `. ${notCountedKilled(count)}`
+      : `, so ${stays} counted as killed.`;
     warn(
       `guardrails: the re-test of ${timedOutMutants(count)} did not finish ` +
-        `(${unfinishedWhy(second)}), so ${count === 1 ? 'it stays' : 'they stay'} ` +
-        `counted as killed.`,
+        `(${unfinishedWhy(second)})${outcome}`,
     );
-    await context.writeFile(reportPath, firstReport);
+    await context.writeFile(
+      reportPath,
+      isFailed ? markUnexamined(firstReport, plan.keys, 'failed') : firstReport,
+    );
     return {
-      counts: { retested: count, rescored: 0, unexamined, ...measured },
+      counts: {
+        retested: count,
+        rescored: 0,
+        unexamined: isFailed ? unexamined + count : unexamined,
+        ...measured,
+      },
       cut: [],
     };
   }
@@ -2416,6 +2470,7 @@ async function runStryker(
   });
   const retest = await retestIfRan(locked, {
     ...planned,
+    rung,
     firstReport: texts.reportText,
     readFile,
     writeFile,

@@ -379,6 +379,7 @@ describe('isFixerLease', () => {
     ['a null fixerAgent', { ...lease(), fixerAgent: null }],
     ['a non-array file set', { ...lease(), files: 'src/a.ts' }],
     ['a non-string file entry', { ...lease(), files: ['src/a.ts', 7] }],
+    ['a malformed agent ID', { ...lease(), activeAgents: ['worker', 42] }],
     ['a non-numeric grantedAt', { ...lease(), grantedAt: '1000' }],
     ['a non-numeric deferrals', { ...lease(), deferrals: '0' }],
     ['a non-numeric lastSeenAt', { ...lease(), lastSeenAt: '1000' }],

@@ -169,6 +169,18 @@ const NAMES_A_CONFIG_FILE =
   /\b(?:GIT_CONFIG_(?:GLOBAL|SYSTEM)|(?:XDG_CONFIG_)?HOME)=/;
 const INCLUDES_A_CONFIG_FILE = /\binclude(?:if)?\./i;
 
+// Only complete, literal queries qualify. A wrapper, substitution or write
+// anywhere in the command still goes through the full scan.
+function isReadQuery(part: string): boolean {
+  const query = /^git (?:-C [\w./-]+ )?(.+)$/.exec(
+    part.trim().replaceAll(/[ \t]+/g, ' '),
+  )?.[1];
+  return (
+    query === 'config --get core.hooksPath' ||
+    /^remote get-url [\w./-]+$/.test(query ?? '')
+  );
+}
+
 /**
 Does this command name a way past the git hooks, anywhere in it?
 
@@ -177,6 +189,7 @@ joins them before git sees anything, so `git \<newline> commit -n` is one
 command to it.
 */
 export function hasHookBypass(command: string): boolean {
+  if (command.split(/&&|;|\n/).every((part) => isReadQuery(part))) return false;
   const text = command.replaceAll('\\\n', '');
   // The scan for `-n` stops at a separator, and a separator escaped with a
   // backslash is not one: `a\;b` is a single word to the shell. Those are

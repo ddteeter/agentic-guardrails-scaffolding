@@ -139,11 +139,10 @@ function writeFiles(
 
 /**
 Write `fixture` as a git repository and return its root: the base files
-committed on `main`, then the change staged on `work`. One staged change
-serves every rung: the commit rung reads the index, and the push and ci
-rungs diff the working tree against the merge-base.
+committed on `main`, then the change staged on `work`. The push rung
+requires a clean tree, so commit the same change there.
 */
-export function materialise(fixture: ParityFixture): string {
+export function materialise(fixture: ParityFixture, isPush = false): string {
   // realpath: on macOS the temporary directory is a symlink, and the tools
   // report the resolved path.
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'parity-')));
@@ -161,5 +160,7 @@ export function materialise(fixture: ParityFixture): string {
   git(root, ['checkout', '--quiet', '-b', 'work']);
   writeFiles(root, fixture.change);
   git(root, ['add', '--all']);
+  if (isPush)
+    git(root, ['commit', '--quiet', '--allow-empty', '--message', 'candidate']);
   return root;
 }

@@ -123,6 +123,13 @@ matter: `--mode=commit` scopes to the staged files so committing stays fast,
 and `--mode=push` is what re-checks the whole branch before it leaves the
 machine.
 
+Git exports repository paths to hooks. In a linked worktree a test that runs
+`git init` in a temporary directory can change your real index or config.
+Run added test steps in a subshell such as
+`(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR && npm test)`.
+Tests that spawn Git should also clear inherited repository variables in the
+child environment. Keep the original index for the commit gate itself.
+
 One SHARED file is a special case worth calling out: **`.claude/settings.json`
 is re-serialized on every merge**, even when nothing guardrails-owned changed.
 If your formatter disagrees with the merger's (2-space, alphabetical-ish key
@@ -580,9 +587,9 @@ killing:
   re-tested: stryker counted the mutant's own executions past its limit, which
   load cannot cause. Nor is a timeout reused from the cache or a seed, so a
   mutant that really hangs costs a re-test once, not on every run.
-- If the re-test leaves no report (the lock was taken by another gate in
-  between, or stryker crashed), the timeouts stay kills and the progress line
-  says so.
+- A re-test that crashes or leaves an unusable report at push, CI or
+  `verify` yields `stryker/timeout-unexamined` and blocks the run. A busy
+  lock or a time-limited rung keeps the first verdict (#391).
 
 The re-test is one extra stryker run, dry run included, whatever the number of
 timeouts. On a warm run, `mutationTimeouts.retestLimit` caps how many it
@@ -696,19 +703,17 @@ analyzers in the commit/CI gate.
 `guardrails.config.json`'s `enforcement` field (`"block"` at the bare CLI
 default, or `"warn"`) governs the branch-gate family — `gate --mode=commit`
 (run by `.githooks/pre-commit`), `gate --mode=push` (run by
-`.githooks/pre-push`), and `gate --mode=ci` (the step in the shipped
-`.github/workflows/guardrails.yml`) — plus `gate --mode=pretooluse` (the
+`.githooks/pre-push`) and `gate --mode=pretooluse` (the
 Copilot commit/push self-gate). Under `warn`, all of them still run the full check —
 verify, the diff-auditor, the sanction budget — and print every violation and
 every added suppression in full; only the exit code changes, from a blocking
 non-zero to an explicit 0 with a "not blocking" note on stderr. A green run
 under `warn` is never silent about violations it chose not to block on.
 
-**This means a "required" CI check is not automatically a hard gate.** Marking
-the `guardrails` job required in GitHub branch protection stops a PR from
-merging only when the job actually fails — and under `enforcement: "warn"`,
-`gate --mode=ci` exits 0 regardless of what it found. Flip
-`enforcement` to `"block"` before a required check does anything.
+**CI always blocks on violations.** The shipped workflow runs `gate --mode=ci`.
+It requires a readable `guardrails.config.json` containing a JSON object
+and ignores local `enforcement: "warn"`. Make the job required in branch
+protection to prevent merges when it fails.
 
 **`--no-verify` is a bypass, and on the agent surfaces it is now gated.**
 `git commit --no-verify` skips `.githooks/pre-commit` entirely; that flag
@@ -744,7 +749,7 @@ effect on it. That loop's safety comes from the attempt counter and the
 
 A bare `init --apply` seeds `"block"`, which is what a greenfield repo, or an
 existing repo that already verifies clean, wants. `warn` is only a migration
-tool for an existing backlog: pass `--enforcement=warn`, let the commit/CI gate
+tool for an existing backlog: pass `--enforcement=warn`, let the local commit gate
 report while that backlog is cleared, then flip to `"block"` immediately.
 Letting a violation commit to the configured base branch removes it from later
 diff-scoped checks, so a clean repo gains nothing from a calibration window and
@@ -768,12 +773,18 @@ check with `tsc --build --noEmit`, so referenced projects are part of the gate.
 If TypeScript cannot produce a readable resolved configuration, verification
 fails closed rather than treating an unknown input set as clean.
 
+For projects without references, Guardrails compares changed TypeScript
+files with the resolved input list. If a file is absent, `tsc --listFilesOnly`
+checks whether an import brought it into the program. A file still outside
+the program raises `guardrails/tsc-unchecked`. Include it in the root config
+or add a reference to its project. This is a setup repair for the main agent.
+
 ### Covering tests in the manifest (`relatedTests`)
 
 When a gate blocks, each violation outside a test file names the test files
 that cover it in `relatedTests`. That is the fixer's fast path to the test it
-must strengthen, and the scope-lock lets a fixer edit exactly those tests. On
-Codex, whose fixers cannot search, it is the only path.
+must strengthen, and the scope-lock lets a fixer edit exactly those tests.
+Codex fixers can also use the read-only `search`, `list` and `read` commands.
 
 The lookup asks your installed `typescript` which files each test imports
 (`ts.preProcessFile`, then `ts.resolveModuleName` with the options of the
@@ -796,8 +807,7 @@ tests do:
   in your repo that it resolves to.
 
 Without `typescript` installed, violations carry no `relatedTests`, and a
-fixer searches for the test itself (on Codex it cannot, so it escalates more
-often). The gate is unaffected otherwise. The same is true past the corpus
+fixer searches for the test itself. The gate is unaffected otherwise. The same is true past the corpus
 cap of 800 test files.
 
 ### Stacked branches: `--base`
@@ -883,6 +893,14 @@ Change a word, or move the change out of the owned file, to keep it.
 `--json` gives the same information as `{ actions, warnings }` for scripting.
 
 ## Codex CLI activation and trust
+
+Use Codex CLI 0.173 or newer for enforcement. The synchronous PreToolUse
+and Stop commands request `onFailure: "block"` so a timeout or a failed
+command blocks the tool or turn. Older versions cannot provide this guarantee.
+After approving hooks, end a turn and check for a new Stop decision for
+that session in `.guardrails/state/decisions.jsonl`. An installed file alone
+does not establish that Codex ran it. A main thread's patch into a linked
+worktree now adds that checkout to its Stop checks until SessionEnd.
 
 Codex discovers `.codex/hooks.json`, `.codex/agents/*.toml`, and `AGENTS.md`
 from the repository. Start a fresh Codex session after scaffolding, run
@@ -1175,11 +1193,13 @@ The cheap shape depends on the host:
   background terminals, checked with `write_stdin`; Copilot's async and detached
   `bash` modes, checked with `read_bash`), but as far as we observed (Codex 0.154
   and Copilot CLI, at time of writing) neither wakes the agent when it exits, so
-  every check is another model call that re-reads the whole context. Don't wait
-  inside the agent at all: start the job detached (`nohup node ./node_modules/guardrails-core/dist/cli.mjs ship … >
-ship.log 2>&1 &`), finish the task, and let whoever started the agent read
-  `.guardrails/state/ship-status.json`. If your host gains wake-on-exit, the
-  Claude pattern applies.
+  every check is another model call that re-reads the whole context. Before
+  detaching the job, establish who will handle its result. A coordinator can
+  read `.guardrails/state/ship-status.json`. When working alone, use a
+  verified completion trigger that starts an authorized follow-up. A log
+  file alone cannot resume the work. If the session is still open, trying
+  to resume that same thread from another process can fail with an active
+  writer conflict. Give a fresh task the checkout, commit, log and next step.
 
 - **`guardrails ship`** is the one command to background. It runs the push
   gate (`gate --mode=push`, through the repo's own guardrails-core, exactly as
@@ -1209,9 +1229,9 @@ ship.log 2>&1 &`), finish the task, and let whoever started the agent read
   (`cached: true`) and returns at once. There is no flag or variable that
   tells the hook to skip: if the record misses, the hook gates in full during
   the push, as before. A connection that drops during the push after a green
-  gate is `error`, and its tail says to ship again. The gate checks the
-  working tree, untracked files included, but git pushes HEAD, so
-  uncommitted or untracked paths at ship time are named in `warnings`.
+  gate is `error`, and its tail says to ship again. Ship and the push gate
+  require a clean working tree, including non-ignored untracked paths.
+  Ship checks again before pushing. Keep redirected logs under an ignored path.
   Known limit: with `enforcement: "warn"`, or when an analyzer was skipped,
   the gate records no pass, and the hook gates the push again in full.
   Checks are
@@ -1382,8 +1402,8 @@ ship.log 2>&1 &`), finish the task, and let whoever started the agent read
   machine). How long each rung waits is `mutationLock` in
   `guardrails.config.json`: the stop rung tries once and defers to commit,
   commit waits `commitWaitSeconds` (60), or less when its hook has less of its
-  mutation budget left (see "Every host lets a timed-out hook through"), and
-  defers to push, push waits
+  mutation budget left (see "Hook deadlines"), and
+  defers to push. Push and local `verify` wait
   `pushWaitSeconds` (10800; `GUARDRAILS_GATE_LOCK_TIMEOUT` still sets it when
   the key is absent) and then blocks with `guardrails: gave up waiting for the
 gate lock`, which `guardrails ship` reports as `lock-timeout` rather than as
@@ -1529,13 +1549,16 @@ re-reads your whole context. Never poll a background terminal or loop in the
 foreground (`sleep`, `kill -0`/`pgrep`, `gh pr checks --watch`, `gh run watch`)
 for a job that takes minutes. Up to about 2 minutes is fine.
 
-- Commit your work first. Then start the slow part detached and finish the task:
+- Commit your work first. Before launching, confirm that a coordinator or
+  completion trigger will handle the result. If neither is available, tell
+  the user that the job will need a manual handoff.
+- Start the slow part detached with a log in an ignored location, for example
   `nohup node ./node_modules/guardrails-core/dist/cli.mjs ship --body-file=<f> > ship.log 2>&1 &`. It pushes,
   opens or finds the PR, watches CI, and writes
   `.guardrails/state/ship-status.json`.
-- End your reply by saying what is running and where its outcome will land.
-  The person or coordinator who started you reads that file; a failure goes to
-  a fresh task, given the failure output and the diff.
+- Report what is running, where its outcome will land and how work will
+  resume. Give a fresh task the failure output and diff. Check the job ID
+  and checkout before retrying so a second worker cannot duplicate the job.
 ```
 
 **Coordinating several agents.** What made a lane expensive was waiting in
@@ -1649,13 +1672,14 @@ Things worth knowing before you hit them, rather than after:
   Stop gate and the git hooks need none of this, because they already run in
   the repository being written.
 
-- **Every host lets a timed-out hook through.** Claude Code, Codex and Copilot
-  all treat a hook timeout as fail-open, so a gate that is still running when
-  the host gives up has decided nothing. The scaffolded wiring gives every gate
+- **Hook deadlines.** Codex CLI 0.173 and later supports blocking on hook
+  failure. The shipped PreToolUse and Stop hooks request it. Other hosts
+  may let a timed-out hook through. The scaffolded wiring gives every gate
   a 300-second hook timeout. The CLI keeps its own, shorter deadline
   (`hookDeadlineSeconds` in `guardrails.config.json`, default 240) and decides
   before the host does: a git write it could not finish checking is denied, a
-  Stop is let through with a note on stderr, and its analyzers are stopped. If
+  Codex Stop blocks once and warns on retry, and a Stop on the other hosts
+  warns on stderr. The CLI stops its analyzers. If
   you raise a hook `timeout`, raise `hookDeadlineSeconds` with it. Copilot's
   own default is 30 seconds, which is why the Copilot wiring sets `timeoutSec`
   explicitly. The deadline counts from the moment the CLI process started,
@@ -1681,14 +1705,12 @@ Things worth knowing before you hit them, rather than after:
   push there is denied, and a Stop is blocked once, both with the remedy (`npm
 ci` in that checkout). Every other tool call passes through untouched. The
   git hooks say the same and still block.
-- **On Codex and Copilot the Stop gate checks the agent's current
-  directory.** Claude Code exposes the session's root (`CLAUDE_PROJECT_DIR`),
-  and the Stop gate verifies that rather than wherever the shell last went.
-  The other hosts expose no such root, so an orchestrating agent that `cd`s
-  into another checkout has that checkout verified at its next Stop.
-- **On Claude Code the Stop gate also checks the worktrees the main thread
+- **Stop starts in the session checkout.** Claude Code supplies
+  `CLAUDE_PROJECT_DIR`. Codex supplies the turn's working directory.
+  Copilot checks the hook payload's current directory.
+- **On Claude Code and Codex the Stop gate checks the worktrees the main thread
   edited (#334).** The PostToolUse `autofix` hook records each linked
-  worktree of the same repository that a main-thread Edit or Write lands in,
+  worktree of the same repository that a main-thread Edit, Write or patch lands in,
   nested under `.claude/worktrees/` or in a sibling folder. The next Stop
   checks the session root first, then each recorded worktree with its own
   config and install, and blocks on one checkout at a time. A worktree's

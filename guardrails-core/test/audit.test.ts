@@ -17,6 +17,91 @@ function diff(file: string, hunk: string): string {
 }
 
 describe('auditDiff', () => {
+  it('ignores prose after a block comment has already started its content', () => {
+    const hunk =
+      '+/**\n+Documentation for projects using\n+eslint and typescript\n+*/ /* eslint no-debugger: "off" */';
+    expect(
+      auditDiff(diff('a.ts', hunk)).map(({ kind, line }) => [kind, line]),
+    ).toEqual([['eslint-inline-config', 4]]);
+  });
+
+  it('distinguishes a blank prefix from prose above a hunk', () => {
+    const hunk = diffWithHeader(
+      '@@ -3,0 +3,1 @@',
+      '+eslint no-debugger: "off" */',
+    );
+    expect(
+      auditDiff(hunk, {
+        readSource: () => '/*\n   \neslint no-debugger: "off" */',
+      }),
+    ).toHaveLength(1);
+    expect(
+      auditDiff(hunk, {
+        readSource: () => '/*\n prose\neslint no-debugger: "off" */',
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    "it.fails.only('x', fn)",
+    "describe.shuffle.skip('x', fn)",
+    "it.concurrent.fails.only('x', fn)",
+    "test('x', { skip: true }, fn)",
+    'test.concurrent (title,{ skip :true }, fn)',
+    'suite(name,  {only:  true}, fn)',
+    "it('x', { timeout: 5, only: true }, fn)",
+    "describe('x', {\n+  skip: true,\n+}, fn)",
+  ])('flags Vitest selection in %s', (call) => {
+    expect(auditDiff(diff('a.test.ts', '+' + call)).map((f) => f.kind)).toEqual(
+      ['skipped-test'],
+    );
+  });
+
+  it.each([
+    "it('x', { skip: false }, fn)",
+    "it('x', {\n+ skip: false,\n+}, () => {\n+ const cfg = {only: true};\n+})",
+    "it('x', () => use({ only: true }))",
+    'config.shuffle.only()',
+    'const x = {skip: true}',
+    'const x = {\n+  skip: true,\n+};',
+    "test('x', {skip: false}, () => use({\n+  only: true,\n+}));",
+    "test('x', { meta: {\n+  skip: true,\n+}}, fn)",
+  ])('leaves unrelated code alone in %s', (line) => {
+    expect(auditDiff(diff('a.ts', '+' + line))).toEqual([]);
+  });
+
+  it('follows open block comments through context, then resumes scanning code', () => {
+    expect(
+      auditDiff(
+        diff(
+          'a.ts',
+          ' /*\n+ eslint-disable no-console\n+ it.skip(\n+ */ it.only(',
+        ),
+      ).map(({ kind, line }) => [kind, line]),
+    ).toEqual([
+      ['eslint-disable', 2],
+      ['skipped-test', 4],
+    ]);
+  });
+
+  it('recognizes a block directive even when the opener is above the hunk', () => {
+    expect(
+      auditDiff(
+        diffWithHeader('@@ -2,0 +2,1 @@', '+ eslint-disable no-console'),
+        {
+          readSource: () => '/*\n eslint-disable no-console\n*/',
+        },
+      )[0]?.kind,
+    ).toBe('eslint-disable');
+  });
+
+  it('keeps quoted openers and closed comments from hiding later code', () => {
+    expect(
+      auditDiff(diff('a.ts', '+const x = "/*";\n+/* text */\n+it.only(')).map(
+        (f) => f.line,
+      ),
+    ).toEqual([3]);
+  });
   it('returns no findings for a clean addition', () => {
     expect(auditDiff(diff('a.ts', '+  return user.id;'))).toEqual([]);
   });

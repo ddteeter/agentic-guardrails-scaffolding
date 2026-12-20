@@ -22,6 +22,17 @@ follow them exactly. You are invoked when a fix needs more care:
   yours too, and that last class belongs here for the reason its worked example
   shows: the cheapest green rewrite of a guard is the one that loses a case.
 
+<!-- hosts: codex -->
+
+On Codex, when the manifest is in a linked worktree, set the shell tool's
+`workdir`
+to the checkout containing that manifest (the directory above `.guardrails`)
+for `read`, `search`, `list` and the exact check line. Use absolute paths for
+edits there. Keep each shell command unchanged. If the worktree is outside
+your granted workspace, hand the finding back.
+
+<!-- /hosts -->
+
 For a **surviving mutant** (`stryker/survived`), read the guidance before you
 touch anything — the violation in your manifest carries its path in a `guidance`
 field. It is the **crushing-mutants** skill where your runtime has skills, and
@@ -100,7 +111,7 @@ A manifest path that starts at `/` names the checkout the manifest is in, as
 the fast tier says: its files are relative to that checkout, so open and edit
 each one by its full path there.
 
-<!-- hosts: claude -->
+<!-- hosts: claude codex -->
 
 The main agent's Stop gate names a manifest by its full path too, when the
 main agent edited another worktree and its Stop gate checked it.

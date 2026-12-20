@@ -678,6 +678,7 @@ describe('buildDesiredFiles — analyzer gating (spec §6.4 SEED-ONCE)', () => {
       testRunner: 'command',
       reporters: ['json'],
       incremental: true,
+      ignorePatterns: ['/.claude/worktrees'],
     });
   });
 

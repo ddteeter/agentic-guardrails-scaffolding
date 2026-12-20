@@ -58,6 +58,7 @@ import {
   type FixerLease,
   isWaitHonoured,
   withHeartbeat,
+  withReport,
 } from '../src/state.js';
 import {
   CLONE_RESHAPED_RULE,
@@ -1891,7 +1892,7 @@ describe('pretooluse gate trigger conditions', () => {
     // the commands above. Pinned so the cost is a decision, not a surprise.
     for (const command of [
       'git grep hooksPath',
-      'git config --get core.hooksPath',
+      'git config --get core.hooksPath && git push --no-verify',
       'git log --grep=--no-verify',
       'gh pr create --body "never run git commit --no-verify"',
       'echo "git commit -n"',
@@ -1906,8 +1907,9 @@ describe('pretooluse gate trigger conditions', () => {
     }
   });
 
-  it('does not gate a command that names a bypass and runs no git', async () => {
+  it('allows literal Git queries and bypass mentions outside Git', async () => {
     for (const command of [
+      'git config --get core.hooksPath',
       'echo "--no-verify is forbidden here"',
       'grep -rn hooksPath guardrails-core/src',
       'npm run release -- --no-verify',
@@ -2601,6 +2603,73 @@ describe('scope-check trigger conditions', () => {
       deferrals: 1,
     };
 
+    it.each(['claude', 'codex'])(
+      'tracks matching %s fixer lifetimes independently',
+      async (dialect) => {
+        writeActiveViolations('sid', [violation('src/a.ts')]);
+        const foreign = { ...lease, owner: 'stop:other' };
+        const sibling = {
+          ...lease,
+          owner: 'stop:sid',
+          fixerAgent: 'guardrail-fixer',
+        };
+        const directory = stateDirectory(root);
+        saveLeases(directory, [lease, foreign, sibling]);
+        const fire = async (
+          phase: string,
+          id: string,
+          role = 'guardrail-fixer-thorough',
+        ) => {
+          const event = {
+            session_id: 'sid',
+            cwd: root,
+            agent_type: role,
+            agent_id: id,
+          };
+          expect(
+            await runCommand(
+              'fixer-' + phase,
+              ['--dialect=' + dialect],
+              dependencies({
+                readStdin: () => Promise.resolve(JSON.stringify(event)),
+              }),
+            ),
+          ).toBe(0);
+          return loadLeases(directory);
+        };
+        expect(await fire('start', '')).toEqual([lease, foreign, sibling]);
+        expect(await fire('start', 'worker', 'ordinary')).toEqual([
+          lease,
+          foreign,
+          sibling,
+        ]);
+        const started = await fire(
+          'start',
+          'first',
+          'plugin:guardrail-fixer-thorough',
+        );
+        expect(started[0]?.lastSeenAt).toBeGreaterThanOrEqual(lease.grantedAt);
+        expect(started[0]?.isReported).toBe(false);
+        expect(withReport(started, 'sid')[0]?.isReported).toBe(false);
+        expect(started.slice(1)).toEqual([foreign, sibling]);
+        if (dialect === 'codex')
+          expect(await runCodexScopeCheck(codexEdit())).toBe('');
+        await fire('start', 'second');
+        const file = leasesFile(directory);
+        const past = new Date(Date.now() - 3_600_000);
+        utimesSync(file, past, past);
+        const before = statSync(file).mtimeMs;
+        const unknown = await fire('end', 'unknown');
+        expect(statSync(file).mtimeMs).toBe(before);
+        expect(unknown[0]?.isReported).toBe(false);
+        const first = await fire('end', 'first');
+        expect(first[0]?.isReported).toBe(false);
+        const ended = await fire('end', 'second');
+        expect(ended[0]?.isReported).toBe(true);
+        expect(ended.slice(1)).toEqual([foreign, sibling]);
+      },
+    );
+
     it('stamps the session lease when a fixer makes a tool call', async () => {
       // The Stop gate gave up on a running fixer after one wait, because
       // nothing told it the fixer was still alive. The fixer's own tool calls
@@ -3092,6 +3161,35 @@ describe('cli-core residual hardening', () => {
   'warn' (see "gate --mode=commit enforcement" below) and these are about
   routing, not the enforcement policy.
   */
+  it.each([undefined, '{', 'null', '[]', '"value"'])(
+    'CI rejects unreadable policy %s',
+    async (text) => {
+      if (text !== undefined)
+        writeFileSync(path.join(root, 'guardrails.config.json'), text);
+      expect(await runCommand('gate', ['--mode=ci'], dependencies())).toBe(1);
+      expect(errors.join('')).toContain(
+        'CI requires a readable guardrails.config.json',
+      );
+    },
+  );
+
+  it('CI blocks even when local enforcement is warn', async () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      '{"enforcement":"warn"}',
+    );
+    const exec = gitExec({
+      'merge-base': 'BASESHA\n',
+      'diff BASESHA':
+        '+++ b/src/a.ts\n@@ -1,0 +1,1 @@\n+// eslint-disable-next-line',
+    });
+    expect(
+      await runCommand('gate', ['--mode=ci'], dependencies({ exec })),
+    ).toBe(1);
+    expect(errors.join('')).toContain('eslint-disable');
+    expect(errors.join('')).not.toContain('not blocking');
+  });
+
   it.each(['commit', 'push', 'ci'])(
     'routes --mode=%s to the commit gate',
     async (mode) => {
@@ -4907,6 +5005,24 @@ describe('out-of-repo self-check', () => {
     expect(errors.join('')).not.toContain('outside');
   });
 
+  it('accepts the installed CLI when the checkout is reached by a directory alias', async () => {
+    mkdirSync(path.join(root, '.git'));
+    const selfPath = writeOwnInstall(path.join(root, 'node_modules'));
+    const alias = root + '-alias';
+    symlinkSync(root, alias);
+    try {
+      const code = await runCommand(
+        'verify',
+        [],
+        dependencies({ cwd: alias, selfPath }),
+      );
+      expect(code).toBe(0);
+      expect(errors.join('')).not.toContain('outside');
+    } finally {
+      rmSync(alias, { force: true });
+    }
+  });
+
   it('skips the check when there is no repository to bound', async () => {
     // Advisory, not authoritative: a non-git directory has no boundary, so the
     // check must degrade to today's behaviour rather than reject a directory
@@ -6086,6 +6202,22 @@ const HAND_BACK =
   'again.';
 
 describe('a denied commit sequenced behind the refactorer (#287)', () => {
+  it('avoids staging advice when the loop addition is already staged', async () => {
+    const directory = stateDirectory(root);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(root, 'shared.ts'), 'export {};\n');
+    saveLoopAdditions(directory, 'sid-commit', {
+      created: ['shared.ts'],
+      addedTo: [],
+      isClosed: false,
+    });
+    const reason = await denialOf(inSession(blockedBy('no-console')));
+    expect(reason).toContain('This fix loop created: shared.ts');
+    expect(reason).toContain('Spawn the guardrail-fixer');
+    expect(reason).not.toContain('git add');
+    expect(reason).not.toContain('staged-differs');
+  });
+
   it('names the refactorer, says how many wait, and passes on the fixer-check line', async () => {
     const reason = await denialOf(inSession(blockedBy(...MIXED)));
 
@@ -7581,16 +7713,57 @@ describe('the Stop gate also checks the worktrees the main thread edited (#334)'
     expect(hasDecisionsIn(lane)).toBe(false);
   });
 
-  it('ignores the record on Codex', async () => {
-    recordEdit(lane);
+  it('tracks a Codex patch through Stop and SessionEnd from the turn cwd', async () => {
+    const agent = ['--dialect=codex'];
+    const context = dependencies({
+      env: { CLAUDE_PROJECT_DIR: lane },
+      readStdin: () =>
+        Promise.resolve(
+          JSON.stringify({
+            cwd: root,
+            session_id: 'sid',
+            tool_name: 'apply_patch',
+            tool_input: {
+              command: `*** Begin Patch\n*** Add File: ${sibling}/src/foo.ts\n+console.log(1);\n*** End Patch`,
+            },
+          }),
+        ),
+    });
+    await runCommand('autofix', agent, context);
+    expect(editedWorktreesAt(root)).toEqual([sibling]);
+    const printed = await stopAtSessionRoot(failingIn([sibling]), {}, [
+      '--mode=stop',
+      ...agent,
+    ]);
+    expect(blockReasonOf(printed)).toContain(
+      path.join(sibling, SID_STOP_MANIFEST),
+    );
+    expect(hasDecisionsIn(sibling)).toBe(true);
+    await runCommand('session-end', agent, context);
+    expect(editedWorktreesAt(root)).toEqual([]);
+    expect(existsSync(sessionFile(stateDirectory(sibling), 'sid'))).toBe(false);
+  });
 
+  it('keeps a main Copilot Stop out of Claude worktree state', async () => {
+    recordEdit(lane);
     await stopAtSessionRoot(failingIn([lane]), {}, [
       '--mode=stop',
-      '--dialect=codex',
+      '--dialect=copilot',
     ]);
-
     expect(hasDecisionsIn(lane)).toBe(false);
   });
+
+  it.each(['codex', 'copilot'])(
+    'keeps a %s subagent out of the main worktree record',
+    async (dialect) => {
+      recordEdit(lane);
+      await stopAtSessionRoot(failingIn([lane]), { agent_id: 'other' }, [
+        '--mode=stop',
+        '--dialect=' + dialect,
+      ]);
+      expect(hasDecisionsIn(lane)).toBe(false);
+    },
+  );
 
   it('checks no worktree while a fixer of the session is in flight', async () => {
     recordEdit(lane);
@@ -7869,6 +8042,16 @@ describe('hook gates finish before the host gives up on them', () => {
       'Something else is likely loading the machine',
     );
     expect(out.join('')).not.toContain('It was ');
+  });
+
+  it('blocks a Codex Stop once on the internal deadline', async () => {
+    await runCommand(
+      'gate',
+      ['--mode=stop', '--dialect=codex'],
+      deadlined(JSON.stringify({ cwd: root })),
+    );
+    expect(blockReasonOf(out.join(''))).toContain('did not finish');
+    expect(terminated).toBe(1);
   });
 
   it('lets a stop end when the gate runs out of time, saying so', async () => {
@@ -8256,6 +8439,19 @@ const pushExec: Exec = (command, args) => {
 };
 
 describe('gate --mode=push: a tree that already passed is not re-checked', () => {
+  it('refuses a dirty push before reading the cached verdict', async () => {
+    const calls: string[] = [];
+    const exec: Exec = (command, args) => {
+      calls.push([command, ...args].join(' '));
+      return Promise.resolve(ok(args[0] === 'status' ? ' M fix.ts\n' : ''));
+    };
+    expect(
+      await runCommand('gate', ['--mode=push'], dependencies({ exec })),
+    ).toBe(1);
+    expect(errors.join('')).toContain('1 uncommitted');
+    expect(calls).toEqual(['git status --porcelain --untracked-files=all']);
+  });
+
   it('says it skipped, and passes', async () => {
     // Every analyzer off, not left `auto` and undeclared: a pass that silently
     // skipped an analyzer is never remembered.
@@ -8348,6 +8544,14 @@ describe('gate --mode=push: a push that never gets the mutation lock', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it('queues local verify behind the machine lock even with the CI analyzer set', async () => {
+    const exec = lockHeldExec('src/feature.ts');
+    expect(await runCommand('verify', [], dependencies({ exec }))).toBe(1);
+    expect(errors.join('')).toContain(
+      'gave up waiting for the gate lock after 5s',
+    );
   });
 
   it('blocks even under warn, exits 75, names no fixer, and says what to do', async () => {
@@ -8886,6 +9090,103 @@ at both commit surfaces. And at the PreToolUse one the agent's own
 `git add <file> && git commit` meets it, because that hook judges the index
 before the command's add runs. The way out is a separate `git add`.
 */
+describe('a changed file outside the TypeScript project (#312)', () => {
+  it.each(['pretooluse', 'stop'])(
+    'hands %s back with the file and project to fix',
+    async (mode) => {
+      mkdirSync(path.join(root, '.git'));
+      enforceBlock();
+      const changed = changedExec('lib/new.ts');
+      await runCommand(
+        'gate',
+        ['--mode=' + mode, '--dialect=codex'],
+        dependencies({
+          exec: (command, args, options) => {
+            if (command !== 'tsc') return changed(command, args, options);
+            return Promise.resolve(
+              ok(args.includes('--showConfig') ? '{"files":["index.ts"]}' : ''),
+            );
+          },
+          readStdin: () => Promise.resolve(shellStdin('git commit -m x')),
+        }),
+      );
+      const message = out.join('');
+      expect(message).toContain('lib/new.ts');
+      expect(message).toContain('tsconfig.json');
+      expect(message).not.toContain('guardrail-fixer');
+      expect(loadLeases(stateDirectory(root))).toEqual([]);
+    },
+  );
+});
+
+describe('a stale peer installation (#322)', () => {
+  it.each([
+    ['pretooluse', 'package-lock.json'],
+    ['commit', 'package-lock.json'],
+    ['commit', 'npm-shrinkwrap.json'],
+    ['stop', 'package-lock.json'],
+    ['pretooluse', 'yarn.lock'],
+    ['stop', ''],
+  ])(
+    'gives %s to the main agent without a fixer claim (lockfile "%s")',
+    async (mode, lockfile) => {
+      mkdirSync(path.join(root, '.git'));
+      if (lockfile) writeFileSync(path.join(root, lockfile), '{}');
+      writeFileSync(
+        path.join(root, 'guardrails.config.json'),
+        JSON.stringify({
+          enforcement: 'block',
+          analyzers: { 'npm-peers': { mode: 'required', rung: 'stop' } },
+        }),
+      );
+      const npm = JSON.stringify({
+        dependencies: {
+          typescript: {
+            path: path.join(root, 'node_modules/typescript'),
+            version: '5',
+            invalid: '^6',
+          },
+        },
+      });
+      await runCommand(
+        'gate',
+        ['--mode=' + mode, '--dialect=codex'],
+        dependencies({
+          exec: (command) => Promise.resolve(ok(command === 'npm' ? npm : '')),
+          readStdin: () =>
+            Promise.resolve(
+              JSON.stringify({
+                session_id: 'sid',
+                cwd: root,
+                tool_name: 'Bash',
+                tool_input: { command: 'git commit -m x' },
+              }),
+            ),
+        }),
+      );
+      const message = out.join('') + errors.join('');
+      if (lockfile.endsWith('.json')) {
+        expect(message).toContain('npm ci');
+        if (mode === 'commit') {
+          expect(message).toContain(
+            'package: ^6. Check the installed dependencies against the lockfile.',
+          );
+        }
+      } else {
+        expect(message).toContain(
+          'Check installed dependencies against package.json and resolve incompatible versions.',
+        );
+        expect(message).not.toContain('npm ci');
+      }
+      expect(message).not.toContain('guardrail-fixer');
+      expect(loadLeases(stateDirectory(root))).toEqual([]);
+      expect(
+        existsSync(path.join(stateDirectory(root), 'sid-commit.pre-fix.json')),
+      ).toBe(false);
+    },
+  );
+});
+
 describe('a commit refused for a partly staged file (guardrails/staged-differs)', () => {
   beforeEach(() => {
     vi.stubEnv('GUARDRAILS_GATE_LOCK', path.join(root, 'gate.lock'));
@@ -8918,6 +9219,7 @@ describe('a commit refused for a partly staged file (guardrails/staged-differs)'
     writeFileSync(path.join(root, 'src', 'shared.ts'), 'export {};\n');
     writeFileSync(path.join(root, 'src', 'util.ts'), 'export {};\n');
     // Created, then deleted: there is nothing of it to stage or to name.
+    writeFileSync(path.join(directory, 'sid-commit.pre-fix.json'), '[]');
     saveLoopAdditions(directory, 'sid-commit', {
       created: ['src/shared.ts', 'src/gone.ts'],
       addedTo: ['src/util.ts'],
@@ -8945,6 +9247,13 @@ describe('a commit refused for a partly staged file (guardrails/staged-differs)'
         'lines to: src/util.ts.',
     );
     expect(reason).not.toContain('src/gone.ts');
+    expect(reason).not.toContain('stash');
+    expect(reason).toContain('Review the fix loop');
+    expect(reason).toContain('Recheck the clone finding');
+    expect(loadLeases(directory)).toEqual([]);
+    expect(existsSync(path.join(directory, 'sid-commit.pre-fix.json'))).toBe(
+      false,
+    );
   });
 
   it('names every partly staged file, and stages them in one command', async () => {
@@ -10147,13 +10456,18 @@ describe('pretooluse delegates a write in another repository to its install (#12
     {
       reply = DELEGATE_REPLY,
       over = {},
-    }: { reply?: ExecResult; over?: Partial<CliDependencies> } = {},
+      dialect = 'copilot',
+    }: {
+      dialect?: string;
+      reply?: ExecResult;
+      over?: Partial<CliDependencies>;
+    } = {},
   ): Promise<Call[]> {
     const calls: Call[] = [];
     const dirty = dirtyExec();
     await runCommand(
       'gate',
-      ['--mode=pretooluse', '--dialect=copilot'],
+      ['--mode=pretooluse', '--dialect=' + dialect],
       dependencies({
         exec: (name, args, options) => {
           calls.push({
@@ -10216,6 +10530,55 @@ describe('pretooluse delegates a write in another repository to its install (#12
     expect(out.join('')).toBe('{"delegated":true}');
     expect(errors.join('')).toBe('note\n');
   });
+
+  it.each([true, false])(
+    'hands an independent Codex commit back without opening a fixer lease (linked %s)',
+    async (linked) => {
+      const other = linked
+        ? adoptedWorktree(path.join(root, 'lane'))
+        : otherRepo({ adopted: true, installed: true });
+      writeFileSync(
+        path.join(other, 'guardrails.config.json'),
+        JSON.stringify({ enforcement: 'block' }),
+      );
+      const nested = path.join(root, 'nested');
+      mkdirSync(nested);
+      const [call] = await gateFromRoot('git -C ' + other + ' commit -m x', {
+        dialect: 'codex',
+        over: { cwd: nested },
+      });
+      const env = call?.options?.env;
+      const stdin = call?.options?.input;
+      if (env === undefined || typeof stdin !== 'string')
+        throw new Error('missing delegation');
+      out.length = 0;
+      await runCommand(
+        'gate',
+        ['--mode=pretooluse', '--dialect=codex'],
+        dependencies({
+          cwd: other,
+          selfPath: path.join(
+            other,
+            'node_modules/guardrails-core/dist/cli.mjs',
+          ),
+          env,
+          exec: dirtyExec(),
+          readStdin: () => Promise.resolve(stdin),
+        }),
+      );
+      const reason = out.join('');
+      expect(reason).toContain('deny');
+      expect(reason).toContain(
+        path.join(other, '.guardrails/state/s1-commit.last.json'),
+      );
+      expect(reason.includes('Spawn')).toBe(linked);
+      expect(reason.includes('independent repository')).toBe(!linked);
+      expect(
+        existsSync(path.join(stateDirectory(other), 's1-commit.pre-fix.json')),
+      ).toBe(linked);
+      if (!linked) expect(loadLeases(stateDirectory(other))).toEqual([]);
+    },
+  );
 
   it('delegates a git -C write the same way', async () => {
     const other = otherRepo({ adopted: true, installed: true });
@@ -10757,7 +11120,7 @@ describe('mutationCache.seedFrom reaches stryker from the config', () => {
       [],
       dependencies({
         exec: (command, args, options) => {
-          if (command === 'sh') {
+          if (command === 'sh' && args.includes(SEED_COMMAND)) {
             timeouts.push(options?.timeoutMs);
           }
           return seedFixtureExec(command, args, options);
@@ -12687,6 +13050,30 @@ describe('runCommand — fixer-check (#287)', () => {
       '\ntests not run: vitest is not installed\n',
     );
     expect(code).toBe(0);
+  });
+
+  it('checks an absolute manifest through a checkout alias without delegating to itself', async () => {
+    const selfPath = writeOwnInstall(path.join(root, 'node_modules'));
+    const alias = root + '-alias';
+    symlinkSync(root, alias);
+    try {
+      const code = await runCommand(
+        'fixer-check',
+        [path.join(alias, COMMIT_PATH)],
+        dependencies({
+          cwd: realpathSync(root),
+          selfPath,
+          exec: fixerExec(false),
+        }),
+      );
+      expect(code).toBe(0);
+      expect(
+        calls.some((call) => call.includes('guardrails fixer-check')),
+      ).toBe(false);
+      expect(out.join('')).toContain('still there (0):');
+    } finally {
+      rmSync(alias, { force: true });
+    }
   });
 
   it('reads a Stop manifest over the branch, not the index', async () => {

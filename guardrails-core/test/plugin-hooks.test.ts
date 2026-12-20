@@ -48,6 +48,8 @@ describe('guardrails-plugin hook wiring', () => {
       'SessionEnd',
       'SessionStart',
       'Stop',
+      'SubagentStart',
+      'SubagentStop',
     ]);
   });
 
