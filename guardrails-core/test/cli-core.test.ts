@@ -28,7 +28,7 @@ import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { collectSessionScope } from '../src/scope.js';
 import { parseRuns, runLogPath } from '../src/run-log.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
-import { gateFailures } from '../src/ship.js';
+import { gateFailures, SHIP_POINTER_MARKER } from '../src/ship.js';
 import {
   computeFingerprint,
   serializeFingerprint,
@@ -8592,6 +8592,98 @@ function lockHeldExec(changed: string): Exec {
     return inner(command, args, options);
   };
 }
+
+const SHIPPED = {
+  GUARDRAILS_SHIP_ID: 'ship-1',
+  CLAUDE_CODE_SESSION_ID: 'sid',
+};
+
+/**
+The push gate under `env`, blocked by one finding unless `over` says else.
+*/
+function pushGate(
+  env: NodeJS.ProcessEnv,
+  over: CliDependencies = blockingCommitDependencies('block'),
+): Promise<number> {
+  return runCommand('gate', ['--mode=push'], { ...over, env });
+}
+
+/**
+The lines the gate printed for ship to read its pointer from.
+*/
+function shipPointers(): string[] {
+  return errors
+    .join('')
+    .split('\n')
+    .filter((line) => line.startsWith(SHIP_POINTER_MARKER));
+}
+
+describe('gate --mode=push: run by a ship from a session (#422)', () => {
+  it('prints the pointer a commit block prints, and allows its check line in the session', async () => {
+    expect(await pushGate(SHIPPED)).toBe(1);
+    const manifest = path.join(root, '.guardrails/state/sid-push.last.json');
+    const line = fixerCheckLine(manifest) ?? '';
+    const [pointer = '', ...others] = shipPointers();
+    expect(others).toStrictEqual([]);
+    expect(pointer).toContain(
+      `Written to ${manifest}. Do NOT read it. Spawn the ` +
+        'guardrail-fixer subagent and give it that path to fix, then commit ' +
+        'again. To check its own edit the fixer may run exactly this and ' +
+        `nothing else; pass it on with the path: \`${line}\``,
+    );
+    expect(pointer.endsWith(' Then ship again.')).toBe(true);
+    expect(errors.join('')).not.toContain('an agent can spawn');
+    expect(
+      collectSessionScope([root], 'sid', Date.now()).absoluteCheckLines,
+    ).toStrictEqual([line]);
+  });
+
+  it('closes the loop when a later ship passes', async () => {
+    await pushGate(SHIPPED);
+    expect(await pushGate(SHIPPED, dependencies({ exec: pushExec }))).toBe(0);
+    expect(collectSessionScope([root], 'sid', Date.now()).active).toBe(false);
+    expect(errors.join('').split(SHIP_POINTER_MARKER)).toHaveLength(2);
+  });
+
+  it('points at the main agent when the block names no fixer', async () => {
+    await pushGate(SHIPPED, blockedBy('guardrails/clone-reshaped'));
+    const [pointer = ''] = shipPointers();
+    expect(pointer).toContain('sid-push.last.json');
+    expect(pointer).not.toContain('fixer-check');
+    expect(pointer.endsWith(' Then ship again.')).toBe(true);
+  });
+
+  it.each([
+    ['no ship ran it', { CLAUDE_CODE_SESSION_ID: 'sid' }],
+    ['the ship has no session', { GUARDRAILS_SHIP_ID: 'ship-1' }],
+    [
+      'the session id is no file name',
+      { GUARDRAILS_SHIP_ID: 'ship-1', CLAUDE_CODE_SESSION_ID: '../sid' },
+    ],
+    [
+      'the session id is empty',
+      { GUARDRAILS_SHIP_ID: 'ship-1', CLAUDE_CODE_SESSION_ID: '' },
+    ],
+  ])('opens no loop when %s', async (_why, env) => {
+    expect(await pushGate(env)).toBe(1);
+    expect(shipPointers()).toStrictEqual([]);
+    expect(errors.join('')).toContain(
+      'also written to .guardrails/state/nosession-push.last.json',
+    );
+    expect(collectSessionScope([root], undefined, Date.now()).active).toBe(
+      false,
+    );
+  });
+
+  it('is a push gate’s only: a commit gate under the same variables is the git hook’s', async () => {
+    await runCommand('gate', ['--mode=commit'], {
+      ...blockingCommitDependencies('block'),
+      env: SHIPPED,
+    });
+    expect(shipPointers()).toStrictEqual([]);
+    expect(errors.join('')).toContain('nosession-commit.last.json');
+  });
+});
 
 describe('gate --mode=push: a push that never gets the mutation lock', () => {
   beforeEach(() => {

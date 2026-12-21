@@ -33,6 +33,7 @@ import {
   gateFailures,
   parseChecks,
   ship,
+  SHIP_POINTER_MARKER,
   type ShipOptions,
   type ShipStatus,
   shipSummary,
@@ -269,6 +270,24 @@ describe('ship: the push gate decides before anything is pushed (#204)', () => {
       pr: 42,
       url: 'https://github.com/o/r/pull/42',
     });
+  });
+
+  it('carries the pointer the gate printed, the last one, and null without one (#422)', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      [GATE_LINE]: [
+        failed(
+          `${BLOCK_TEXT}${SHIP_POINTER_MARKER} a test printed this\n` +
+            `${SHIP_POINTER_MARKER} Spawn the fixer.\n` +
+            `not ${SHIP_POINTER_MARKER} at the start\n`,
+        ),
+        failed(BLOCK_TEXT),
+      ],
+    });
+    const pointed = await ship(options(exec));
+    expect(pointed.pointer).toBe('Spawn the fixer.');
+    const bare = await ship(options(exec));
+    expect(bare.pointer).toBeNull();
   });
 
   it('reports a gate that gave up on the lock as lock-timeout', async () => {
@@ -2116,6 +2135,7 @@ describe('writeShipStatus and shipSummary', () => {
         tail: '',
         finishedAt: '',
         warnings: ['attachments not posted: HTTP 413'],
+        pointer: null,
         diagnosis: null,
       },
       's.json',
@@ -2136,6 +2156,7 @@ describe('writeShipStatus and shipSummary', () => {
       tail: 'X build',
       finishedAt: '2026-10-12T12:00:00.000Z',
       warnings: [],
+      pointer: null,
       diagnosis: null,
     };
     writeShipStatus(file, status);
@@ -2153,6 +2174,7 @@ describe('writeShipStatus and shipSummary', () => {
         tail: '',
         finishedAt: '',
         warnings: [],
+        pointer: null,
         diagnosis: null,
       },
       'status.json',
@@ -2174,6 +2196,7 @@ describe('writeShipStatus and shipSummary', () => {
         tail: '',
         finishedAt: '',
         warnings: ['w'],
+        pointer: null,
         diagnosis: {
           base: 'moved',
           rerunnable: [7],
@@ -2202,11 +2225,35 @@ describe('writeShipStatus and shipSummary', () => {
           tail: '',
           finishedAt: '',
           warnings: [],
+          pointer: null,
           diagnosis: null,
         },
         's.json',
       ),
     ).toBe('guardrails ship: gate-blocked — feat/x, no PR (status: s.json)');
+  });
+
+  it('puts the gate’s pointer on a line of its own (#422)', () => {
+    expect(
+      shipSummary(
+        {
+          state: 'gate-blocked',
+          branch: 'feat/x',
+          pr: null,
+          url: null,
+          failing: ['src/a.ts:3 no-console'],
+          tail: '',
+          finishedAt: '',
+          warnings: [],
+          diagnosis: null,
+          pointer: 'Spawn the fixer.',
+        },
+        's.json',
+      ),
+    ).toBe(
+      'guardrails ship: gate-blocked — feat/x, no PR; failing: ' +
+        'src/a.ts:3 no-console (status: s.json)\nSpawn the fixer.',
+    );
   });
 });
 
@@ -4079,6 +4126,7 @@ describe('ship: a preflight stopped at its hold cap (#421)', () => {
         tail: '',
         finishedAt: '',
         warnings: [],
+        pointer: null,
         diagnosis: null,
       },
       's.json',

@@ -1,3 +1,24 @@
 ---
 version: unreleased
 ---
+
+# Unreleased — what changed for an agent
+
+## Behaviour that changed
+
+- **A `gate-blocked` ship names the fixer (#422).** Run from a Claude Code
+  session, `guardrails ship` now ends on the pointer a commit block gives:
+  the fixer to spawn, the manifest by its absolute path, and the
+  `fixer-check` line that fixer may run. It is on a second line of ship's
+  output, and in the status file as `pointer` (`null` in every other state).
+  The manifest is `<session>-push.last.json`, no longer
+  `nosession-push.last.json`, and the block opens the session's fix loop, so
+  the capability lock allows that check line. The next ship that passes
+  closes the loop. A ship from a terminal, Codex or Copilot is unchanged.
+
+## What to wire
+
+- Anything that reads ship's output as exactly one line should read the first
+  line, or the status file.
+- On `gate-blocked`, follow `pointer` when it is there, commit the fix, and
+  ship again.

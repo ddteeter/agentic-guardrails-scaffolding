@@ -98,6 +98,12 @@ export interface ShipStatus {
   What to do next, on `ci-red`; `null` in every other state.
   */
   diagnosis: Diagnosis | null;
+  /**
+  On `gate-blocked`, the gate's own pointer (#422): the fixer to spawn, its
+  manifest, and the one check line it may run. `null` in every other state,
+  and when ship ran outside a session, whose block opens no fix loop.
+  */
+  pointer: string | null;
 }
 
 /**
@@ -347,10 +353,33 @@ export function gateFailures(text: string): string[] {
 }
 
 /**
-A gate-blocked outcome, with what blocked it read out of `text`.
+What the line holding a shipped gate's pointer starts with. The gate prints
+it on one line, and ship reads it back out of the gate's output (#422).
+*/
+export const SHIP_POINTER_MARKER = 'guardrails ship pointer:';
+
+/**
+The pointer in a blocked gate's `text`. The last such line: the gate prints
+it at its end, after the output of the project's own tests (#178).
+*/
+function pointerIn(text: string): string | undefined {
+  return text
+    .split('\n')
+    .findLast((line) => line.startsWith(SHIP_POINTER_MARKER))
+    ?.slice(SHIP_POINTER_MARKER.length)
+    .trim();
+}
+
+/**
+A gate-blocked outcome, with what blocked it and what to do about it read
+out of `text`.
 */
 function gateBlocked(text: string): Outcome {
-  return { ...failure('gate-blocked', text), failing: gateFailures(text) };
+  return {
+    ...failure('gate-blocked', text),
+    failing: gateFailures(text),
+    pointer: pointerIn(text),
+  };
 }
 
 interface PullRequest {
@@ -510,8 +539,8 @@ type Listing = Omit<Evidence, 'required'>;
 
 type Outcome = Omit<
   ShipStatus,
-  'branch' | 'finishedAt' | 'warnings' | 'diagnosis'
->;
+  'branch' | 'finishedAt' | 'warnings' | 'diagnosis' | 'pointer'
+> & { pointer?: string | undefined };
 
 /**
 An outcome with what was warned on the way, and the diagnosis of a `ci-red`.
@@ -2127,6 +2156,7 @@ async function shipStatus(
       );
   return {
     ...outcome,
+    pointer: outcome.pointer ?? null,
     branch,
     finishedAt: (options.now ?? (() => new Date()))().toISOString(),
   };
@@ -2138,7 +2168,8 @@ export function writeShipStatus(file: string, status: ShipStatus): void {
 }
 
 /**
-The one line `guardrails ship` prints, for the agent woken by its exit.
+What `guardrails ship` prints, for the agent woken by its exit: one line,
+and the gate's pointer on a second when there is one.
 */
 export function shipSummary(status: ShipStatus, statusPath: string): string {
   const pr =
@@ -2152,7 +2183,8 @@ export function shipSummary(status: ShipStatus, statusPath: string): string {
     .join('');
   return (
     `guardrails ship: ${status.state} — ${status.branch}, ${pr}${failing}${next}${warnings} ` +
-    `(status: ${statusPath})`
+    `(status: ${statusPath})` +
+    (status.pointer === null ? '' : `\n${status.pointer}`)
   );
 }
 
