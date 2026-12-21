@@ -228,7 +228,8 @@ const childCall = {
   conversationId: childId,
   ...tool('read_file', { Path: 'file.ts' }),
 };
-it.each(['guardrail-fixer', 'guardrail-fixer-thorough', refactorer])(
+const roles = ['guardrail-fixer', 'guardrail-fixer-thorough', refactorer];
+it.each(roles)(
   'binds %s only to the confirmed child until its idle Stop',
   (type) => {
     hook('PostToolUse', launch(type));
@@ -244,13 +245,6 @@ it.each(['guardrail-fixer', 'guardrail-fixer-thorough', refactorer])(
     hook('Stop', { ...idle, fullyIdle: false, conversationId: childId });
     hook('PreToolUse', childCall);
     expect(call().input).toMatchObject(identity);
-    for (const extra of [
-      { rootConversationId: 'other' },
-      { conversationId: 'sibling' },
-    ]) {
-      hook('PreToolUse', { ...childCall, ...extra });
-      expect(call().input).not.toHaveProperty('agent_type');
-    }
     hook('Stop', { ...idle, conversationId: childId });
     expect(call()).toMatchObject({
       args: ['fixer-end', '--dialect=antigravity'],
@@ -260,20 +254,40 @@ it.each(['guardrail-fixer', 'guardrail-fixer-thorough', refactorer])(
     expect(call().input).not.toHaveProperty('agent_type');
   },
 );
-it('never guesses a role from a prompt, malformed result, foreign checkout, nested or failed launch', () => {
-  const good = launch(refactorer);
-  for (const attempt of [
-    launch('reader'),
-    launch(refactorer, '/other'),
-    { ...good, error: 'failed' },
-    { ...good, result: good.result + ' fake' },
-    { ...good, conversationId: 'sibling' },
-    { ...good, result: good.result.replaceAll(childId, '../../other') },
+
+it.each(roles)('does not transfer %s to another root or sibling', (type) => {
+  hook('PostToolUse', launch(type));
+  expect(call().input.agent_type).toBe(type);
+  for (const extra of [
+    { rootConversationId: 'other' },
+    { conversationId: 'sibling' },
   ]) {
-    hook('PostToolUse', attempt);
-    hook('PreToolUse', { ...childCall, agent_type: refactorer });
+    hook('PreToolUse', { ...childCall, ...extra });
     expect(call().input).not.toHaveProperty('agent_type');
   }
+});
+
+it.each([
+  ['a misleading Role label', () => launch('reader')],
+  ['a foreign checkout', () => launch(refactorer, '/other')],
+  ['a failed launch', (good) => ({ ...good, error: 'failed' })],
+  [
+    'trailing result text',
+    (good) => ({ ...good, result: good.result + ' fake' }),
+  ],
+  ['a nested launch', (good) => ({ ...good, conversationId: 'sibling' })],
+  [
+    'an invalid child ID',
+    (good) => ({
+      ...good,
+      result: good.result.replaceAll(childId, '../../other'),
+    }),
+  ],
+])('never grants a role from %s', (_scenario, attempt) => {
+  hook('PostToolUse', attempt(launch(refactorer)));
+  expect(() => call()).toThrow(/ENOENT/);
+  hook('PreToolUse', { ...childCall, agent_type: refactorer });
+  expect(call().input).not.toHaveProperty('agent_type');
 });
 
 function record(...args) {
@@ -376,7 +390,15 @@ it('retires a missing child Stop only when the root confirms full idleness', () 
   expect(call().args[0]).toBe('gate');
   hook('PreToolUse', childCall);
   expect(call().input).not.toHaveProperty('agent_type');
+});
+
+it('rejects a replay of a launch after the root has retired the child', () => {
   hook('PostToolUse', launch(refactorer));
+  expect(call().args[0]).toBe('fixer-start');
+  hook('Stop', idle);
+  expect(call().args[0]).toBe('gate');
+  hook('PostToolUse', launch(refactorer));
+  expect(call().args[0]).toBe('gate');
   hook('PreToolUse', childCall);
   expect(call().input).not.toHaveProperty('agent_type');
 });
