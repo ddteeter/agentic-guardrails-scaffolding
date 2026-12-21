@@ -24,6 +24,7 @@ import {
   planScaffold,
 } from '../../src/scaffold/plan.js';
 import { SWIFTLINT_SEED } from '../../src/scaffold/seeds.js';
+import { MUTATION_DIRECTORY } from '../../src/swift-pack/mutation-request.js';
 import { TOOL_PINS } from '../swift-tools/pins.js';
 import {
   buildDesiredFiles,
@@ -427,6 +428,57 @@ describe('the Swift CI setup script (#393)', () => {
       expect(run.status).toBe(0);
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the whole-scope Swift mutation workflow (#395)', () => {
+  const mutation = template('workflows/guardrails-swift-mutation.yml');
+
+  it('is written by no init: the owner copies it in', () => {
+    const desired = desiredWith({
+      roots: ['ios'],
+      hasStack: true,
+      hasConfig: true,
+    });
+
+    expect(
+      Object.entries(desired).filter(
+        ([file, text]) => file.includes('mutation') || text === mutation,
+      ),
+    ).toStrictEqual([]);
+  });
+
+  it('runs on main and by hand, never on a pull request, and can only read', () => {
+    const head = headOf(mutation);
+
+    expect(head).toContain(
+      'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n',
+    );
+    expect(head).toContain('permissions:\n  contents: read\n');
+    expect(head).not.toContain('pull_request');
+  });
+
+  it('sets the runner up as the gate’s Swift job does, then mutates everything', () => {
+    const gate = runsOf(
+      template('workflows/guardrails-two-stacks.yml'),
+      'guardrails-swift',
+    );
+
+    expect(runsOf(mutation, 'swift-mutation')).toStrictEqual([
+      ...gate.slice(0, -1),
+      'node ./node_modules/guardrails-core/dist/cli.mjs swift-mutate --all',
+    ]);
+    expect(mutation).toContain('runs-on: macos-26\n');
+  });
+
+  it('uploads what the run wrote, when it failed too, from a hidden directory', () => {
+    const upload = mutation.slice(mutation.indexOf('actions/upload-artifact'));
+
+    expect(upload).toContain('if: always()');
+    expect(upload).toContain('include-hidden-files: true');
+    for (const kept of [`*/report.json`, 'ledger.jsonl', '.run/']) {
+      expect(upload).toContain(`${MUTATION_DIRECTORY}/${kept}\n`);
     }
   });
 });

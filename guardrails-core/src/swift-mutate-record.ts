@@ -1,5 +1,6 @@
 /**
-What a `swift-mutate --all` run leaves for a workflow to upload (#395):
+What a `swift-mutate --all` run leaves for a workflow
+(`guardrails-swift-mutation.yml`) to upload (#395):
 this run's own ledger rows, and a table of them for a person. The ledger
 keeps every run's rows, so what it held before is counted first and the
 rest is this run's.
