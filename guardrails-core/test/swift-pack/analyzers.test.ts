@@ -667,6 +667,7 @@ path: `dump-package` prints a manifest whose local dependencies are
 function layers(
   uses: Record<string, string[]>,
   broken: readonly string[] = [],
+  iosOnly: readonly string[] = [],
 ): (args: string[]) => Partial<ExecResult> {
   return (args) => {
     if (args[0] !== 'package') {
@@ -679,6 +680,9 @@ function layers(
     return {
       stdout: JSON.stringify({
         name: path.basename(directory),
+        ...(iosOnly.includes(directory) && {
+          platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
+        }),
         targets: [],
         dependencies: (uses[directory] ?? []).map((used) => ({
           fileSystem: [{ identity: path.basename(used), path: used }],
@@ -699,9 +703,10 @@ describe('swift-build', () => {
   const BUILD =
     'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
 
-  it('builds the package a changed file is in, and reads its diagnostics', async () => {
+  it('builds the package a changed file is in, having read its manifest, and reads its diagnostics', async () => {
     const { exec, calls } = machine({
-      swift: recorded('swift-build-type-error'),
+      swift: (args) =>
+        args[0] === 'build' ? recorded('swift-build-type-error') : {},
     });
     const violations = await analyzer('swift-build').run(
       { exec, repoRoot: '/repo' },
@@ -710,6 +715,12 @@ describe('swift-build', () => {
       stack(),
     );
     expect(calls).toStrictEqual([
+      {
+        command: 'swift',
+        args: ['package', 'dump-package', '--package-path', '/repo/ios'],
+        cwd: '/repo/ios',
+        developerDir: XCODE,
+      },
       {
         command: 'swift',
         args: [
@@ -742,7 +753,7 @@ describe('swift-build', () => {
         unpinned,
       ),
     ).resolves.toStrictEqual([]);
-    expect(ran()).toStrictEqual([`${BUILD} /repo/ios`]);
+    expect(builds(ran())).toStrictEqual([`${BUILD} /repo/ios`]);
   });
 
   it('builds each touched package once, one after another, in the order touched', async () => {
@@ -757,7 +768,7 @@ describe('swift-build', () => {
       ],
       stack(),
     );
-    expect(ran()).toStrictEqual([
+    expect(builds(ran())).toStrictEqual([
       `${BUILD} /repo/ios/Packages/Other`,
       `${BUILD} /repo/ios`,
     ]);
@@ -784,7 +795,7 @@ describe('swift-build', () => {
       ['ios/Packages/Other/Package.resolved'],
       stack(),
     );
-    expect(ran()).toStrictEqual([`${BUILD} /repo/ios/Packages/Other`]);
+    expect(builds(ran())).toStrictEqual([`${BUILD} /repo/ios/Packages/Other`]);
   });
 
   it('reports a build that failed with no located diagnostic, and goes on to the next package', async () => {
@@ -800,7 +811,7 @@ describe('swift-build', () => {
       ['ios/Packages/Other/A.swift', 'ios/Sources/Demo/Unused.swift'],
       stack(),
     );
-    expect(ran()).toHaveLength(2);
+    expect(builds(ran())).toHaveLength(2);
     expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
       'guardrails/analyzer-failed',
       'swift-build/no-usage',
@@ -825,7 +836,7 @@ describe('swift-build', () => {
       stack({ packages: ['ios', 'ios/Packages/*'] }),
     );
     expect(globbed).toStrictEqual([[['ios', 'ios/Packages/*'], '/repo']]);
-    expect(ran()).toStrictEqual([
+    expect(builds(ran())).toStrictEqual([
       `${BUILD} /repo/ios`,
       `${BUILD} /repo/ios/Packages/Other`,
     ]);
@@ -857,13 +868,14 @@ describe('swift-build', () => {
       ['ios/Sources/Demo/B.swift'],
       stack(),
     );
-    expect(ran()).toStrictEqual([`${BUILD} /repo/ios`]);
+    expect(builds(ran())).toStrictEqual([`${BUILD} /repo/ios`]);
   });
 });
 
 describe('swift-build and the packages that depend on a changed one (GR-22)', () => {
   const BUILD =
     'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
+  const DUMP = 'swift package dump-package --package-path';
   const PACKAGES = ['ios/Packages/*'];
   const given = seams({
     exists: (file) =>
@@ -930,19 +942,25 @@ describe('swift-build and the packages that depend on a changed one (GR-22)', ()
     ]);
   });
 
-  it('builds no dependent of a change to tests alone, and reads no manifest', async () => {
+  it('builds no dependent of a change to tests alone, and reads no other manifest', async () => {
     const { ran } = await built([
       'ios/Packages/Base/Tests/BaseTests/ModelTests.swift',
     ]);
-    expect(ran).toStrictEqual([`${BUILD} /repo/ios/Packages/Base`]);
+    expect(ran).toStrictEqual([
+      `${DUMP} /repo/ios/Packages/Base`,
+      `${BUILD} /repo/ios/Packages/Base`,
+    ]);
   });
 
-  it('builds no dependent, and reads no manifest, for a stack with no packages configured', async () => {
+  it('builds no dependent, and reads no other manifest, for a stack with no packages configured', async () => {
     const { ran } = await built(
       ['ios/Packages/Base/Sources/Base/Model.swift'],
       { stack: stack() },
     );
-    expect(ran).toStrictEqual([`${BUILD} /repo/ios/Packages/Base`]);
+    expect(ran).toStrictEqual([
+      `${DUMP} /repo/ios/Packages/Base`,
+      `${BUILD} /repo/ios/Packages/Base`,
+    ]);
   });
 
   it('builds a touched dependent once, where the change put it', async () => {
@@ -1036,5 +1054,152 @@ describe('swift-build and the packages that depend on a changed one (GR-22)', ()
       stack({ packages: PACKAGES }),
     );
     expect(builds(ran())).toStrictEqual([`${BUILD} /repo/ios/Packages/Base`]);
+  });
+});
+
+describe('swift-build and an iOS-only package (#415)', () => {
+  const BUILD =
+    'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
+  const SHELL = '/repo/ios/Packages/Shell';
+  const given = seams({
+    exists: (file) =>
+      [
+        `${XCODE}/usr/bin/xcodebuild`,
+        '/repo/ios/Package.swift',
+        `${SHELL}/Package.swift`,
+      ].includes(file),
+  });
+
+  /**
+  `swift-build` at Stop over `files`, on a machine where `Shell` supports
+  only iOS (or each of `iosOnly`) and its build answers `build`.
+  */
+  async function stop(
+    files: string[],
+    answers: {
+      iosOnly?: string[];
+      broken?: string[];
+      build?: Partial<ExecResult>;
+      results?: Partial<ExecResult>;
+    } = {},
+  ) {
+    const written: string[] = [];
+    const { exec, calls, ran } = machine({
+      swift: layers({}, answers.broken, answers.iosOnly ?? [SHELL]),
+      xcodebuild: (args) =>
+        args[0] === '-list'
+          ? recorded('ios-package-list')
+          : (answers.build ?? {}),
+      xcrun: answers.results ?? recorded('ios-package-build-clean'),
+    });
+    const table = swiftAnalyzers({
+      seams: given,
+      mutation: {
+        writeFile: (file) => {
+          written.push(file);
+        },
+        runner: () => undefined,
+      },
+      scratch: { withScratch: (use) => use('/scratch') },
+    });
+    const build = table.find(({ tool }) => tool === 'swift-build');
+    if (build === undefined) {
+      throw new Error('no Swift analyzer is named swift-build');
+    }
+    const violations = await build.run(
+      { exec, repoRoot: '/repo', profile: 'stop' },
+      asIs,
+      files,
+      stack(),
+    );
+    return { violations, calls, ran: ran(), written };
+  }
+
+  it('builds an iOS-only package with xcodebuild, in the package, and never with swift build', async () => {
+    const { violations, calls, ran, written } = await stop([
+      'ios/Packages/Shell/Sources/Shell/Screen.swift',
+    ]);
+    expect(violations).toStrictEqual([]);
+    expect(ran).toStrictEqual([
+      `swift package dump-package --package-path ${SHELL}`,
+      'xcodebuild -list -json',
+      'xcodebuild build-for-testing -scheme Shell ' +
+        '-destination generic/platform=iOS ' +
+        `-derivedDataPath ${SHELL}/.build/guardrails-ios ` +
+        '-resultBundlePath /scratch/build.xcresult CODE_SIGNING_ALLOWED=NO',
+      'xcrun xcresulttool get build-results --path /scratch/build.xcresult ' +
+        '--compact',
+    ]);
+    expect(calls.slice(1).map(({ cwd }) => cwd)).toStrictEqual([
+      SHELL,
+      SHELL,
+      SHELL,
+    ]);
+    expect(
+      new Set(calls.map(({ developerDir }) => developerDir)),
+    ).toStrictEqual(new Set([XCODE]));
+    expect(written).toStrictEqual([
+      `${SHELL}/.build/guardrails-ios/.gitignore`,
+    ]);
+  });
+
+  it('builds a host package with swift build and an iOS-only one with xcodebuild, in the order touched', async () => {
+    const { ran } = await stop([
+      'ios/Sources/Demo/Tier.swift',
+      'ios/Packages/Shell/Sources/Shell/Screen.swift',
+    ]);
+    expect(
+      ran.filter(
+        (line) => line.startsWith('swift build') || line.includes(' -scheme '),
+      ),
+    ).toStrictEqual([
+      `${BUILD} /repo/ios`,
+      expect.stringMatching(/^xcodebuild build-for-testing -scheme Shell /),
+    ]);
+  });
+
+  it('builds every package with swift build when none supports only iOS', async () => {
+    const { ran } = await stop(
+      [
+        'ios/Sources/Demo/Tier.swift',
+        'ios/Packages/Shell/Sources/Shell/Screen.swift',
+      ],
+      { iosOnly: [] },
+    );
+    expect(builds(ran)).toStrictEqual([
+      `${BUILD} /repo/ios`,
+      `${BUILD} ${SHELL}`,
+    ]);
+    expect(ran.some((line) => line.startsWith('xcodebuild'))).toBe(false);
+  });
+
+  it('leaves a package whose manifest cannot be read to swift build, whose failure says why', async () => {
+    const { ran } = await stop(
+      ['ios/Packages/Shell/Sources/Shell/Screen.swift'],
+      { broken: [SHELL] },
+    );
+    expect(builds(ran)).toStrictEqual([`${BUILD} ${SHELL}`]);
+    expect(ran.some((line) => line.startsWith('xcodebuild'))).toBe(false);
+  });
+
+  it('reports a type error in the iOS-only package at its file and line, as swift-build’s', async () => {
+    const { violations } = await stop(
+      ['ios/Packages/Shell/Sources/Shell/Broken.swift'],
+      {
+        build: { code: 65 },
+        results: {
+          stdout: readRecording('ios-package-build-type-error', SHELL).stdout,
+        },
+      },
+    );
+    expect(
+      violations.map(({ ruleId, file, line }) => [ruleId, file, line]),
+    ).toStrictEqual([
+      [
+        'swift-build/swift-compiler-error',
+        'ios/Packages/Shell/Sources/Shell/Broken.swift',
+        4,
+      ],
+    ]);
   });
 });

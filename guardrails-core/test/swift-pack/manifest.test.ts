@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type RemoteDependency,
+  isIosOnly,
   parseDumpPackage,
 } from '../../src/swift-pack/manifest.js';
 import { readRecording } from '../swift-tools/recording.js';
@@ -452,5 +453,64 @@ describe('parseDumpPackage', () => {
         'bare',
       ],
     });
+  });
+});
+
+/**
+A manifest that declares `platforms`, as `dump-package` writes each one.
+*/
+function declaringPlatforms(...names: string[]): string {
+  return manifestOf({
+    platforms: names.map((platformName) => ({
+      platformName,
+      version: '26.0',
+      options: [],
+    })),
+  });
+}
+
+describe('the platforms a manifest declares (#415)', () => {
+  it('reads none when the manifest declares none', () => {
+    for (const text of [
+      manifestOf({}),
+      manifestOf({ platforms: [] }),
+      manifestOf({ platforms: null }),
+      recorded('dump-package-minimal'),
+    ]) {
+      const manifest = parseDumpPackage(text);
+      expect(manifest?.platforms).toBeUndefined();
+      expect(manifest !== undefined && isIosOnly(manifest)).toBe(false);
+    }
+  });
+
+  it('reads each platform by its lower-cased name, in the manifest’s order', () => {
+    expect(
+      parseDumpPackage(recorded('dump-package-rich'))?.platforms,
+    ).toStrictEqual(['macos', 'ios']);
+    expect(
+      parseDumpPackage(declaringPlatforms('iOS', 'watchOS'))?.platforms,
+    ).toStrictEqual(['ios', 'watchos']);
+  });
+
+  it.each([
+    { names: ['ios'], isOnlyIos: true },
+    { names: ['ios', 'watchos'], isOnlyIos: true },
+    { names: ['macos', 'ios'], isOnlyIos: false },
+    { names: ['ios', 'maccatalyst', 'macos'], isOnlyIos: false },
+    { names: ['macos'], isOnlyIos: false },
+    { names: ['watchos'], isOnlyIos: false },
+  ])('takes $names as iOS-only: $isOnlyIos', ({ names, isOnlyIos }) => {
+    const manifest = parseDumpPackage(declaringPlatforms(...names));
+    expect(manifest !== undefined && isIosOnly(manifest)).toBe(isOnlyIos);
+  });
+
+  it('skips a platform it cannot read', () => {
+    const manifest = parseDumpPackage(
+      manifestOf({
+        platforms: [3, null, {}, { platformName: 4 }, { platformName: 'iOS' }],
+      }),
+    );
+    expect(manifest?.platforms).toStrictEqual(['ios']);
+    expect(manifest !== undefined && isIosOnly(manifest)).toBe(true);
   });
 });

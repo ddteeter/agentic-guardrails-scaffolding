@@ -197,9 +197,35 @@ function stack(keys: Partial<StackConfig> = {}): StackConfig {
   };
 }
 
+/**
+What `swift package dump-package` answers for the package at `directory`:
+a manifest that supports only iOS for each of `iosOnly`, and for any
+other no manifest at all, which keeps the package in.
+*/
+function dumped(directory: string, iosOnly: readonly string[]): ExecResult {
+  return {
+    code: 0,
+    stderr: '',
+    stdout: iosOnly.includes(directory)
+      ? JSON.stringify({
+          name: 'Shell',
+          platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
+          dependencies: [],
+          targets: [],
+        })
+      : '',
+  };
+}
+
 async function scan(
   answer: Partial<ExecResult>,
-  over: { files?: string[]; profile?: Rung; stack?: StackConfig } = {},
+  over: {
+    files?: string[];
+    profile?: Rung;
+    stack?: StackConfig;
+    iosOnly?: string[];
+    progress?: (line: string) => void;
+  } = {},
 ): Promise<{
   violations: Violation[];
   calls: {
@@ -207,13 +233,23 @@ async function scan(
     cwd: string | undefined;
     developerDir: string | undefined;
   }[];
+  /**
+  The manifests read, by package; apart from Periphery's own calls.
+  */
+  dumps: string[];
 }> {
   const calls: {
     line: string;
     cwd: string | undefined;
     developerDir: string | undefined;
   }[] = [];
+  const dumps: string[] = [];
   const exec: Exec = (command, args, options) => {
+    if (command === 'swift') {
+      const directory = args.at(-1) ?? '';
+      dumps.push(directory);
+      return Promise.resolve(dumped(directory, over.iosOnly ?? []));
+    }
     calls.push({
       line: [command, ...args].join(' '),
       cwd: options?.cwd,
@@ -254,12 +290,13 @@ async function scan(
       exec,
       repoRoot: '/repo',
       ...(over.profile !== undefined && { profile: over.profile }),
+      ...(over.progress !== undefined && { progress: over.progress }),
     },
     (name) => name,
     over.files ?? ['ios/Sources/Core/Core.swift'],
     over.stack ?? stack(),
   );
-  return { violations, calls };
+  return { violations, calls, dumps };
 }
 
 function nothing(): undefined {
@@ -368,4 +405,33 @@ describe('the periphery analyzer', () => {
     expect(violations[0]?.message).toContain('periphery is enabled');
     expect(calls).toStrictEqual([]);
   });
+
+  it.each(['commit', 'ci'] as const)(
+    'at %s leaves an iOS-only package out, says so, and scans a host package beside it (#415)',
+    async (profile) => {
+      const said: string[] = [];
+      const { violations, calls, dumps } = await scan(
+        recorded('periphery-clean'),
+        {
+          profile,
+          files: [
+            'ios/Packages/Other/Sources/Other/A.swift',
+            'ios/Sources/Core/Core.swift',
+          ],
+          stack: stack({ packages: ['ios/Packages/*'] }),
+          iosOnly: ['/repo/ios/Packages/Other'],
+          progress: (line) => {
+            said.push(line);
+          },
+        },
+      );
+      expect(violations).toStrictEqual([]);
+      expect(calls.slice(1).map(({ cwd }) => cwd)).toStrictEqual(['/repo/ios']);
+      expect(dumps).toContain('/repo/ios/Packages/Other');
+      expect(said).toStrictEqual([
+        'guardrails: periphery: ios/Packages/Other supports only iOS, and is ' +
+          'not tested (#415).',
+      ]);
+    },
+  );
 });

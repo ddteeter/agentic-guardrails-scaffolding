@@ -32,6 +32,8 @@ import {
   CORE_MANIFEST,
   DEAD_CODE,
   FAILING_TESTS,
+  IOS_PACKAGE,
+  IOS_TYPE_ERROR,
   LAYERED_PACKAGE,
   LINTED,
   LIVE_PACKAGE,
@@ -85,6 +87,7 @@ async function analyze(
   files: string[],
   over: StackConfig,
   profile?: Rung,
+  progress?: (line: string) => void,
 ): Promise<Violation[]> {
   const analyzer = pack?.analyzers.find((candidate) => candidate.tool === tool);
   if (analyzer === undefined) {
@@ -98,6 +101,7 @@ async function analyze(
       repoRoot,
       baseBranch: 'main',
       ...(profile !== undefined && { profile }),
+      ...(progress !== undefined && { progress }),
       onMutationRun: () => {
         throw new Error('no Swift analyzer reports a mutation run');
       },
@@ -463,6 +467,80 @@ describe('swift-app-build against the real XcodeGen and xcodebuild', () => {
     expect(violations[0]?.message).toContain(
       'does not contain a scheme named "Nope"',
     );
+  });
+});
+
+describe('an iOS-only package against the real xcodebuild (#415)', () => {
+  const shell = packageOnDisk(IOS_PACKAGE);
+  const SCREEN = 'Sources/Shell/Screen.swift';
+
+  /**
+  `swift-build` at Stop over a change to `files`, and how long it took.
+  */
+  async function stop(
+    files: string[] = [SCREEN],
+  ): Promise<{ violations: Violation[]; ms: number }> {
+    const started = performance.now();
+    const violations = await analyze(
+      'swift-build',
+      shell(),
+      files,
+      stack(),
+      'stop',
+    );
+    return { violations, ms: performance.now() - started };
+  }
+
+  it('builds it for iOS at Stop, its tests too, cold and then warm, and keeps the build out of git', async () => {
+    const cold = await stop();
+    const warm = await stop();
+    expect(cold.violations).toStrictEqual([]);
+    expect(warm.violations).toStrictEqual([]);
+    const home = path.join(shell(), '.build', 'guardrails-ios');
+    expect(readFileSync(path.join(home, '.gitignore'), 'utf8')).toBe('*\n');
+    expect(
+      existsSync(
+        path.join(
+          home,
+          'Build',
+          'Products',
+          'Debug-iphoneos',
+          'ShellTests.xctest',
+        ),
+      ),
+    ).toBe(true);
+    console.info(
+      `#415 Stop swift-build of an iOS-only package: cold ` +
+        `${cold.ms.toFixed(0)} ms, warm ${warm.ms.toFixed(0)} ms`,
+    );
+  });
+
+  it('leaves it out of swift-test at commit, says so, and reports nothing', async () => {
+    const said: string[] = [];
+    const violations = await analyze(
+      'swift-test',
+      shell(),
+      [SCREEN],
+      stack(),
+      'commit',
+      (line) => {
+        said.push(line);
+      },
+    );
+    expect(violations).toStrictEqual([]);
+    expect(said).toStrictEqual([
+      'guardrails: swift-test: Shell supports only iOS, and is not tested ' +
+        '(#415).',
+    ]);
+  });
+
+  it('blocks Stop on a type error in it, at the file and line', async () => {
+    const broken = 'Sources/Shell/Broken.swift';
+    writeFileSync(path.join(shell(), broken), IOS_TYPE_ERROR);
+    const { violations } = await stop([broken]);
+    expect(places(violations)).toStrictEqual([
+      `swift-build/swift-compiler-error ${broken}:4`,
+    ]);
   });
 });
 

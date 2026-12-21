@@ -156,7 +156,9 @@ describe('a Swift stack at the Stop rung', () => {
       },
       { stacks: [ios()] },
     );
+    // `swift` reads the package's manifest (is it iOS-only? #415), then builds.
     expect(spawned).toStrictEqual([
+      'swift',
       'swift',
       'swiftlint',
       'swiftlint',
@@ -196,7 +198,7 @@ describe('a Swift stack at the Stop rung', () => {
       { staged: [LINT] },
       { stacks: [ios({ tools: { swiftlint: PINS.swiftlint } })] },
     );
-    expect(spawned).toStrictEqual(['swift', 'swiftlint', 'swiftlint']);
+    expect(spawned).toStrictEqual(['swift', 'swift', 'swiftlint', 'swiftlint']);
     expect(violations).toStrictEqual([]);
     expect(skipped).toStrictEqual([]);
   });
@@ -209,7 +211,7 @@ describe('a Swift stack at the Stop rung', () => {
         analyzers: { swiftformat: 'required' },
       },
     );
-    expect(spawned).toStrictEqual(['swift']);
+    expect(spawned).toStrictEqual(['swift', 'swift']);
     expect(
       violations.map(({ ruleId, message }) => [ruleId, message]),
     ).toStrictEqual([

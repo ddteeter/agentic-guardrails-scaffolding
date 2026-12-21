@@ -42,6 +42,19 @@ function report(lists: {
   });
 }
 
+/**
+A recorded report, read as `swift-build`'s for a package at `Shell`, as
+each `rule file line tool`.
+*/
+function asBuild(name: string) {
+  return parseBuildResults(
+    readRecording(name).stdout,
+    ROOTS,
+    'Shell/Package.swift',
+    'swift-build',
+  )?.map(({ ruleId, file, line, tool }) => [ruleId, file, line, tool]);
+}
+
 function parse(text: string) {
   return parseBuildResults(text, ROOTS, SPEC);
 }
@@ -158,6 +171,21 @@ describe('parseBuildResults, over what xcresulttool printed', () => {
 
   it('takes no verdict from a report of a build that was never started', () => {
     expect(results('app-build-no-scheme')).toBeUndefined();
+  });
+
+  it('files each finding as the tool it is handed, and one in no file against the fallback', () => {
+    expect(asBuild('app-build-type-error')).toStrictEqual([
+      [
+        'swift-build/swift-compiler-error',
+        'App/Broken.swift',
+        3,
+        'swift-build',
+      ],
+    ]);
+    expect(asBuild('app-build-link-error')).toStrictEqual([
+      ['swift-build/error', 'Shell/Package.swift', undefined, 'swift-build'],
+      ['swift-build/error', 'Shell/Package.swift', undefined, 'swift-build'],
+    ]);
   });
 });
 
