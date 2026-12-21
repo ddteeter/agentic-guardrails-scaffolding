@@ -10,7 +10,8 @@ import { detect } from '../../src/scaffold/detect.js';
 const ok = (stdout: string): ExecResult => ({ stdout, stderr: '', code: 0 });
 
 /**
-A fake git: toplevel, base branch, and core.hooksPath.
+A fake git: base branch and core.hooksPath. The root is found without it,
+by the `/repo/.git` that `facts` holds.
 */
 function fakeExec(overrides: Record<string, ExecResult> = {}): Exec {
   return (command, args) => {
@@ -19,7 +20,6 @@ function fakeExec(overrides: Record<string, ExecResult> = {}): Exec {
     if (override) {
       return Promise.resolve(override);
     }
-    if (line.includes('--show-toplevel')) return Promise.resolve(ok('/repo\n'));
     if (line.includes('core.hooksPath')) {
       return Promise.resolve({ stdout: '', stderr: '', code: 1 });
     }
@@ -33,7 +33,8 @@ function facts(files: Record<string, unknown>, exec = fakeExec()) {
   return detect({
     exec,
     cwd: '/repo/packages/api',
-    isFilePresent: (filePath) => Object.hasOwn(files, filePath),
+    isFilePresent: (filePath) =>
+      filePath === '/repo/.git' || Object.hasOwn(files, filePath),
     readJson: (filePath) => files[filePath],
   });
 }
@@ -61,7 +62,7 @@ function recordingFakeExec(): {
 }
 
 describe('detect', () => {
-  it('anchors at the git toplevel, not the working directory', async () => {
+  it('anchors at the repository root, found through `isFilePresent`, not the working directory', async () => {
     const result = await facts({});
     expect(result.repoRoot).toBe('/repo');
   });
@@ -285,11 +286,6 @@ describe('detect', () => {
     const { exec, calls } = recordingFakeExec();
     await facts({}, exec);
     expect(calls).toEqual([
-      {
-        command: 'git',
-        args: ['rev-parse', '--show-toplevel'],
-        cwd: '/repo/packages/api',
-      },
       {
         command: 'git',
         args: ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'],

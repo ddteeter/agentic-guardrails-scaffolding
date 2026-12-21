@@ -15,6 +15,11 @@ version: unreleased
   `nosession-push.last.json`, and the block opens the session's fix loop, so
   the capability lock allows that check line. The next ship that passes
   closes the loop. A ship from a terminal, Codex or Copilot is unchanged.
+- **A repository root from git is used only when it is one (#425).** When no
+  `.git` is found by walking up, the CLI asks `git rev-parse
+--show-toplevel`. An answer that is not an absolute path to an existing
+  directory is now ignored, and the working directory is used, as when git
+  fails. The CLI used to write its caches under whatever git printed.
 
 ## What to wire
 

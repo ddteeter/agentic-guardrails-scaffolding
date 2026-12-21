@@ -210,7 +210,7 @@ export async function detect(options: DetectOptions): Promise<RepoFacts> {
   const readJson =
     options.readJson ?? ((filePath) => readJsonFile(filePath).parsed);
 
-  const repoRoot = await resolveRepoRoot(exec, cwd);
+  const repoRoot = await resolveRepoRoot(exec, cwd, isFilePresent);
   const [baseBranch, hooksPath, swiftRoots] = await Promise.all([
     detectBaseBranch(exec, repoRoot),
     detectHooksPath(exec, repoRoot),

@@ -2205,8 +2205,7 @@ describe('cli-core wiring', () => {
         ],
       },
     ]);
-    const exec: Exec = (command, args) =>
-      Promise.resolve(ok(args.includes('--name-only') ? 'src/a.ts' : lineless));
+    const exec = eslintReportExec(lineless, 'src/a.ts');
     await runCommand('verify', [], dependencies({ exec }));
     expect(errors.join('')).toContain('src/a.ts:?');
   });
@@ -2265,13 +2264,13 @@ async function runScopeCheck(stdin: string): Promise<string> {
 An exec whose eslint run reports the given JSON and whose changed-file list is
 just src/foo.ts, so verify's outcome is decided by the eslint messages alone.
 */
-function eslintReportExec(eslint: string): Exec {
+function eslintReportExec(eslint: string, file = 'src/foo.ts'): Exec {
   return (command, args) => {
     const line = [command, ...args].join(' ');
-    if (line.includes('--name-only')) return Promise.resolve(ok('src/foo.ts'));
+    if (line.includes('--name-only')) return Promise.resolve(ok(file));
     if (line.includes('eslint')) return Promise.resolve(ok(eslint));
     if (line.includes('--showConfig'))
-      return Promise.resolve(ok(JSON.stringify({ files: ['src/foo.ts'] })));
+      return Promise.resolve(ok(JSON.stringify({ files: [file] })));
     return Promise.resolve(ok(''));
   };
 }
