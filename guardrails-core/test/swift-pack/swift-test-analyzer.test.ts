@@ -15,7 +15,7 @@ import {
 } from '../../src/swift-pack/analyzers.js';
 import type { Rung } from '../../src/verify/analyzer-policy.js';
 import type { Violation } from '../../src/violation.js';
-import { readRecording } from '../swift-tools/recording.js';
+import { type Recording, readRecording } from '../swift-tools/recording.js';
 
 const XCODE = '/Applications/Xcode.app/Contents/Developer';
 const EVENTS = '/repo/ios/.build/guardrails-test-events.jsonl';
@@ -90,6 +90,57 @@ const IOS_ONLY_DUMP = JSON.stringify({
   targets: [{ name: 'Shell', type: 'regular' }],
 });
 
+const BASE: ExecResult = { code: 0, stdout: '', stderr: '' };
+
+/**
+What `swift test --show-codecov-path` answers: where the coverage is.
+*/
+function codecovAnswer(
+  args: readonly string[],
+  given: World,
+): ExecResult | undefined {
+  if (!args.includes('--show-codecov-path')) {
+    return undefined;
+  }
+  return {
+    ...BASE,
+    stdout: `${args.at(-1) ?? ''}/.build/arm64-apple-macosx/debug/codecov/Demo.json\n`,
+    ...given.show,
+  };
+}
+
+/**
+What `swift package dump-package` answers: the manifest, iOS-only for the
+packages `given` names.
+*/
+function dumpAnswer(
+  args: readonly string[],
+  given: World,
+): ExecResult | undefined {
+  if (!args.includes('dump-package')) {
+    return undefined;
+  }
+  return given.iosOnly?.includes(args.at(-1) ?? '') === true
+    ? { ...BASE, stdout: IOS_ONLY_DUMP }
+    : { ...BASE, stdout: MANIFEST, ...given.dump };
+}
+
+/**
+What `swift test` answers: the recording, or what `given` says.
+*/
+function testAnswer(
+  recording: Recording | undefined,
+  given: World,
+): ExecResult {
+  return recording === undefined
+    ? { ...BASE, ...(given.test as Partial<ExecResult>) }
+    : {
+        code: recording.exitCode,
+        stdout: recording.stdout,
+        stderr: recording.stderr,
+      };
+}
+
 function world(given: World) {
   const recording =
     typeof given.test === 'string'
@@ -114,34 +165,15 @@ function world(given: World) {
       cwd: execOptions?.cwd,
       developerDir: execOptions?.env?.DEVELOPER_DIR,
     });
-    const base = { code: 0, stdout: '', stderr: '' };
-    if (args.includes('--show-codecov-path')) {
-      return Promise.resolve({
-        ...base,
-        stdout: `${args.at(-1) ?? ''}/.build/arm64-apple-macosx/debug/codecov/Demo.json\n`,
-        ...given.show,
-      });
-    }
-    if (args.includes('dump-package')) {
-      return Promise.resolve(
-        given.iosOnly?.includes(args.at(-1) ?? '') === true
-          ? { ...base, stdout: IOS_ONLY_DUMP }
-          : { ...base, stdout: MANIFEST, ...given.dump },
-      );
+    const answer = codecovAnswer(args, given) ?? dumpAnswer(args, given);
+    if (answer !== undefined) {
+      return Promise.resolve(answer);
     }
     // The real run writes its files as it goes.
     for (const [file, text] of Object.entries(written)) {
       disk.set(file, text);
     }
-    return Promise.resolve(
-      recording === undefined
-        ? { ...base, ...(given.test as Partial<ExecResult>) }
-        : {
-            code: recording.exitCode,
-            stdout: recording.stdout,
-            stderr: recording.stderr,
-          },
-    );
+    return Promise.resolve(testAnswer(recording, given));
   };
   const globs: [readonly string[], string][] = [];
   const seams: SwiftSeams = {
