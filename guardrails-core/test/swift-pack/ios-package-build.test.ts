@@ -202,6 +202,10 @@ describe('iosPackageBuildOver', () => {
 
   it.each([
     ['exits non-zero', { code: 74, stderr: 'xcodebuild: error: no package\n' }],
+    [
+      'exits non-zero after printing a good list',
+      { ...recorded('ios-package-list'), code: 74 },
+    ],
     ['prints no list', { stdout: 'not json' }],
     ['prints a list with no workspace', { stdout: '{"project":{}}' }],
     [

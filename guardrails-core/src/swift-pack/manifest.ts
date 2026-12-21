@@ -326,8 +326,12 @@ Does the package support iOS and not macOS (#415)? Then SwiftPM cannot
 build it on the host, which is macOS, and `swift-build` builds it for iOS.
 */
 export function isIosOnly(manifest: PackageManifest): boolean {
-  const platforms = manifest.platforms ?? [];
-  return platforms.includes('ios') && !platforms.includes('macos');
+  const { platforms } = manifest;
+  return (
+    platforms !== undefined &&
+    platforms.includes('ios') &&
+    !platforms.includes('macos')
+  );
 }
 
 /**
