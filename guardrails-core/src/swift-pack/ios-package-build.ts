@@ -22,6 +22,14 @@ import { buildForDevice } from './device-build.js';
 
 const SWIFT_BUILD = 'swift-build';
 
+/**
+xcodebuild compiles the packages a package depends on with
+`-suppress-warnings`, which the compiler refuses beside the
+`-warnings-as-errors` of a dependency that treats warnings as errors
+(#426). An app's project build does not add it.
+*/
+const KEEP_WARNINGS = 'SWIFT_SUPPRESS_WARNINGS=NO';
+
 export interface IosPackageRun {
   exec: Exec;
   env: NodeJS.ProcessEnv;
@@ -127,7 +135,7 @@ export async function iosPackageBuildOver(
     env: run.env,
     cwd: absolute,
     tool: SWIFT_BUILD,
-    action: ['build-for-testing', '-scheme', scheme],
+    action: ['build-for-testing', '-scheme', scheme, KEEP_WARNINGS],
     derivedData,
     scratch: run.scratch,
     roots: run.roots,

@@ -1124,6 +1124,7 @@ describe('swift-build and an iOS-only package (#415)', () => {
       `swift package dump-package --package-path ${SHELL}`,
       'xcodebuild -list -json',
       'xcodebuild build-for-testing -scheme Shell ' +
+        'SWIFT_SUPPRESS_WARNINGS=NO ' +
         '-destination generic/platform=iOS ' +
         `-derivedDataPath ${SHELL}/.build/guardrails-ios ` +
         '-resultBundlePath /scratch/build.xcresult CODE_SIGNING_ALLOWED=NO',

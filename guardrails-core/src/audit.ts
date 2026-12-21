@@ -835,6 +835,10 @@ hunk. Reusing `auditDiff` is the point: the lexer state (strings, regex,
 template literals, block comments) and the signature table are the same ones
 the gate enforces with, so a count taken here cannot drift from the count the
 gate would produce. Line numbers are 1-indexed as usual.
+
+The auditor reads the file through `source` too, whatever reader `options`
+holds: an ast-grep rule file is known only by what it holds, and one that is
+not recognised counts none of the lines the gate reports in it (#429).
 */
 export function auditSource(
   file: string,
@@ -848,6 +852,6 @@ export function auditSource(
       `@@ -0,0 +1,${lines.length} @@`,
       ...lines.map((line) => `+${line}`),
     ].join('\n'),
-    options,
+    { ...options, readSource: () => source },
   );
 }

@@ -2473,7 +2473,10 @@ async function derivedFromDiff(
     cwd: dependencies.cwd,
   });
   return {
-    suppressions: proposeSanctions(auditDiff(diff.stdout), context),
+    suppressions: proposeSanctions(
+      auditDiff(diff.stdout, { readSource: context.readSource }),
+      context,
+    ),
     clones: { proposals: [], missing: [], reshaped: 0 },
   };
 }
@@ -2699,7 +2702,9 @@ async function auditCommand(dependencies: CliDependencies): Promise<number> {
     );
     return AUDIT_UNREADABLE_EXIT;
   }
-  const findings = auditDiff(diff.stdout);
+  const findings = auditDiff(diff.stdout, {
+    readSource: repoSourceReader(dependencies.cwd),
+  });
   for (const finding of findings) {
     dependencies.stderr(
       `${finding.file}:${finding.line} ${finding.kind}: ${finding.text}\n`,

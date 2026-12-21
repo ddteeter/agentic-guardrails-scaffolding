@@ -554,6 +554,38 @@ import Feature
 };
 
 /**
+`PATH_DEPENDENTS` with a function in `Base` that its own tests run and
+`Feature`'s do not (#427), and a package that only re-exports `Base` and
+so has no test target (#428).
+*/
+export const FLOOR_PACKAGES: Readonly<Record<string, string>> = {
+  ...PATH_DEPENDENTS,
+  'Base/Sources/Base/Spare.swift': `public func spare() -> Int { 2 }
+`,
+  'Base/Tests/BaseTests/SpareTests.swift': `import Testing
+import Base
+
+@Test func spareIsTwo() {
+    #expect(spare() == 2)
+}
+`,
+  'Exports/Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Exports",
+    products: [.library(name: "Exports", targets: ["Exports"])],
+    dependencies: [.package(path: "../Base")],
+    targets: [
+        .target(name: "Exports", dependencies: [.product(name: "Base", package: "Base")]),
+    ]
+)
+`,
+  'Exports/Sources/Exports/Exports.swift': `@_exported import Base
+`,
+};
+
+/**
 A small Swift adopter that the CI recipe's macOS job should pass (#393):
 one package that carries the default strict settings, a test for its one
 function, ast-grep's project with its two rules, the SwiftLint seed
@@ -680,7 +712,7 @@ export const APP_TYPE_ERROR = `func broken() -> Int {
 /**
 A value that is never read, on line 2: a warning, and the build succeeds.
 */
-const APP_WARNING = `func unused() -> Int {
+export const UNUSED_VALUE = `func unused() -> Int {
     let spare = 3
     return 4
 }
@@ -831,6 +863,37 @@ const IOS_PACKAGE_PRODUCTS: Readonly<Record<string, string>> = {
 };
 
 /**
+The iOS-only package with a local dependency that treats every warning as
+an error (#426). xcodebuild suppresses a dependency's warnings unless told
+not to, and the compiler refuses the two flags together.
+*/
+export const IOS_PACKAGE_STRICT_DEPENDENCY: Readonly<Record<string, string>> = {
+  ...IOS_PACKAGE,
+  'Package.swift': IOS_MANIFEST.replace(
+    '  targets: [\n    .target(name: "Shell"),',
+    '  dependencies: [.package(path: "Kit")],\n  targets: [\n    .target(name: "Shell", dependencies: ["Kit"]),',
+  ),
+  'Kit/Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+  name: "Kit",
+  platforms: [.iOS(.v26)],
+  products: [.library(name: "Kit", targets: ["Kit"])],
+  targets: [
+    .target(name: "Kit", swiftSettings: [.treatAllWarnings(as: .error)]),
+  ]
+)
+`,
+  'Kit/Sources/Kit/Tint.swift': `import UIKit
+
+public func tint() -> UIColor {
+    UIColor.tintColor
+}
+`,
+};
+
+/**
 A type error on line 4, in a file that imports UIKit.
 */
 export const IOS_TYPE_ERROR = `import UIKit
@@ -869,6 +932,7 @@ function iosPackageResults(
           'build-for-testing',
           '-scheme',
           'Shell',
+          'SWIFT_SUPPRESS_WARNINGS=NO',
           '-destination',
           'generic/platform=iOS',
           '-derivedDataPath',
@@ -1239,7 +1303,7 @@ final class TierTests: XCTestCase {
     ...APP,
     'App/Broken.swift': APP_TYPE_ERROR,
   }),
-  appResults('app-build-warning', { ...APP, 'App/Unused.swift': APP_WARNING }),
+  appResults('app-build-warning', { ...APP, 'App/Unused.swift': UNUSED_VALUE }),
   appResults('app-build-package-error', APP_WITH_BROKEN_PACKAGE),
   appResults('app-build-link-error', {
     ...APP,
@@ -1253,12 +1317,16 @@ final class TierTests: XCTestCase {
     files: IOS_PACKAGE_PRODUCTS,
   },
   iosPackageResults('ios-package-build-clean', IOS_PACKAGE),
+  iosPackageResults(
+    'ios-package-build-strict-dependency',
+    IOS_PACKAGE_STRICT_DEPENDENCY,
+  ),
   iosPackageResults('ios-package-build-type-error', {
     ...IOS_PACKAGE,
     'Sources/Shell/Broken.swift': IOS_TYPE_ERROR,
   }),
   iosPackageResults('ios-package-build-warning', {
     ...IOS_PACKAGE,
-    'Sources/Shell/Unused.swift': APP_WARNING,
+    'Sources/Shell/Unused.swift': UNUSED_VALUE,
   }),
 ];

@@ -897,6 +897,17 @@ Over the export of each package that was tested, for each file in scope:
   the package's `Package.swift`: no test target links it, so its files
   would otherwise pass the floor by being absent.
 
+The export also lists the files of every package the tested one depends on
+by path. A file is held only under the package that owns it, the nearest
+`Package.swift` (#427, 2026-12-21): the dependency's own tests answer for
+it. The nearest manifest and not the directory prefix, because a package
+can hold another below it.
+
+A package whose manifest has no test target is not run (#428, 2026-12-21):
+`swift test` exits 1 on it with `no tests found`. The run's progress says
+so, and the floor is read over an empty export, so a target with files in
+scope is an untested target and one with none passes.
+
 The floor is over the whole package, not the diff: deleting a test
 uncovers code in files the change did not touch. It assumes a baseline at
 100%, as `tsc` assumes a clean type-check.
@@ -3256,6 +3267,15 @@ xcresulttool get build-results`, with the reader that `swift-app-build`
   warm, and the test bundle was built. A type error came back with its file,
   line and column. A warning in an unchanged file was not re-emitted on the
   warm build.
+- **`SWIFT_SUPPRESS_WARNINGS=NO`** follows the scheme (#426, 2026-12-21).
+  xcodebuild compiles a package's dependencies with `-suppress-warnings`,
+  which the compiler refuses beside the `-warnings-as-errors` of a
+  dependency whose manifest sets `treatAllWarnings(as: .error)`: exit 65,
+  with the error in no file. Measured on Xcode 26.6: with the setting that
+  build succeeds, a package with no dependency gives the same result with
+  and without it, and a warning in a local dependency is reported in its
+  own file, where it was suppressed. `swift-app-build` does not pass it:
+  an app's project build of the same dependency succeeds without it.
 - **Built** (2026-12-20). `PackageManifest.platforms` is absent when the
   manifest declares none, as `languageModes` is, rather than `[]`: so no
   existing reading of a manifest changed. Measured through the pack's own

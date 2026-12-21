@@ -32,7 +32,9 @@ import {
   CORE_MANIFEST,
   DEAD_CODE,
   FAILING_TESTS,
+  FLOOR_PACKAGES,
   IOS_PACKAGE,
+  IOS_PACKAGE_STRICT_DEPENDENCY,
   IOS_TYPE_ERROR,
   LAYERED_PACKAGE,
   LINTED,
@@ -40,6 +42,7 @@ import {
   PARTLY_COVERED,
   PATH_DEPENDENTS,
   RICH_MANIFEST,
+  UNUSED_VALUE,
 } from '../swift-tools/scenarios.js';
 
 const FILES = Object.keys(LIVE_PACKAGE);
@@ -310,6 +313,35 @@ describe('a change to a package, and the package that depends on it by path (GR-
   });
 });
 
+describe('the floor over packages that depend on one another (#427, #428)', () => {
+  const repo = packageOnDisk(FLOOR_PACKAGES);
+
+  function test(file: string, mutateExclude: string[]): Promise<Violation[]> {
+    return analyze(
+      'swift-test',
+      repo(),
+      [file],
+      stack({ mutate: ['*/Sources/**'], mutateExclude }),
+      'commit',
+    );
+  }
+
+  it('does not hold a package to code of its dependency that only the dependency’s tests run', async () => {
+    const feature = await test('Feature/Sources/Feature/Feature.swift', []);
+    expect(feature).toStrictEqual([]);
+    const base = await test('Base/Sources/Base/Spare.swift', []);
+    expect(base).toStrictEqual([]);
+  });
+
+  it('passes a package with no test target, and reports it when its code is in scope', async () => {
+    const exports = 'Exports/Sources/Exports/Exports.swift';
+    expect(await test(exports, ['Exports/**'])).toStrictEqual([]);
+    expect(places(await test(exports, []))).toStrictEqual([
+      'swift-test/untested-target Exports/Package.swift:undefined',
+    ]);
+  });
+});
+
 /**
 The rule ids `violations` hold, each once, in the order first seen.
 */
@@ -540,6 +572,32 @@ describe('an iOS-only package against the real xcodebuild (#415)', () => {
     const { violations } = await stop([broken]);
     expect(places(violations)).toStrictEqual([
       `swift-build/swift-compiler-error ${broken}:4`,
+    ]);
+  });
+});
+
+describe('an iOS-only package whose local dependency treats warnings as errors (#426)', () => {
+  const shell = packageOnDisk(IOS_PACKAGE_STRICT_DEPENDENCY);
+
+  function stop(): Promise<Violation[]> {
+    return analyze(
+      'swift-build',
+      shell(),
+      ['Sources/Shell/Screen.swift'],
+      stack(),
+      'stop',
+    );
+  }
+
+  it('builds', async () => {
+    expect(await stop()).toStrictEqual([]);
+  });
+
+  it('reports a warning in the dependency there, at its file and line', async () => {
+    const unused = 'Kit/Sources/Kit/Unused.swift';
+    writeFileSync(path.join(shell(), unused), UNUSED_VALUE);
+    expect(places(await stop())).toStrictEqual([
+      `swift-build/no-usage ${unused}:2`,
     ]);
   });
 });

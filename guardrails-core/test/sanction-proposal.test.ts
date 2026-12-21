@@ -66,6 +66,18 @@ describe('findingsFromManifest', () => {
     ]);
   });
 
+  it('recovers the lines of an ast-grep rule file, which is known by what it holds (#429)', () => {
+    const rule = 'id: a\nlanguage: swift\nrule: { kind: x }\n';
+    const findings = findingsFromManifest(
+      [1, 3].map((line) => suppression({ file: 'rules/a.yml', line })),
+      () => rule,
+    );
+    expect(findings.map(({ kind, text }) => [kind, text])).toEqual([
+      ['tool-config-escape', 'id: a'],
+      ['tool-config-escape', 'rule: { kind: x }'],
+    ]);
+  });
+
   it('ignores violations that are not added suppressions', () => {
     expect(
       findingsFromManifest(

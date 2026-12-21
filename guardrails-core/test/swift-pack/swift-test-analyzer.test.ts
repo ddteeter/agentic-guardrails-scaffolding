@@ -362,6 +362,116 @@ describe('the swift-test analyzer', () => {
     expect(violations).toStrictEqual([]);
   });
 
+  it('holds a package to the floor for its own files, not those of a package it depends on (#427)', async () => {
+    const other = '/repo/ios/Packages/Other/Sources/Other';
+    const own = '/repo/ios/Sources/Demo';
+    const short = { count: 2, covered: 1 };
+    const shortFile = (filename: string) => ({
+      filename,
+      summary: { lines: short, regions: short },
+    });
+    const { violations } = await run(
+      {
+        test: { code: 0 },
+        disk: {
+          [EXPORT]: JSON.stringify({
+            data: [
+              {
+                files: [
+                  shortFile(`${own}/Short.swift`),
+                  shortFile(`${own}/Unrun.swift`),
+                  shortFile(`${other}/Short.swift`),
+                  shortFile(`${other}/Unrun.swift`),
+                ],
+                functions: [own, other].map((directory) => ({
+                  filenames: [`${directory}/Unrun.swift`],
+                  regions: [[3, 1, 4, 2, 0, 0, 0, 0]],
+                })),
+              },
+            ],
+          }),
+        },
+        globbed: [],
+      },
+      { stack: stack({ mutate: ['ios/**'] }) },
+    );
+    expect(ids(violations)).toStrictEqual([
+      'swift-test/uncovered-region ios/Sources/Demo/Unrun.swift:3',
+      'swift-test/uncovered-file ios/Sources/Demo/Short.swift:undefined',
+    ]);
+  });
+
+  describe('a package with no test target (#428)', () => {
+    const dump = {
+      stdout: JSON.stringify({
+        name: 'Reexports',
+        dependencies: [],
+        targets: [{ name: 'Reexports', type: 'regular' }],
+      }),
+    };
+    const source = 'ios/Sources/Reexports/Reexports.swift';
+
+    async function untested(over: StackConfig, files = [source]) {
+      const said: string[] = [];
+      const { violations, made } = await run(
+        // What `swift test` says of such a package.
+        {
+          test: { code: 1, stderr: 'error: no tests found\n' },
+          dump,
+          globbed: [source],
+        },
+        {
+          files,
+          stack: over,
+          progress: (line) => {
+            said.push(line);
+          },
+        },
+      );
+      return { violations, said, log: made.log };
+    }
+
+    it('is not run, and passes when none of its files is in the mutation scope', async () => {
+      const { violations, said, log } = await untested(
+        stack({ mutateExclude: ['ios/Sources/Reexports/**'] }),
+      );
+      expect(violations).toStrictEqual([]);
+      expect(log).toStrictEqual([DUMP]);
+      expect(said).toStrictEqual([
+        'guardrails: swift-test: ios has no test target, so no tests were ' +
+          'run (#428).',
+      ]);
+    });
+
+    it('passes when the stack has no mutation scope', async () => {
+      const { mutate: _mutate, ...unscoped } = stack();
+      const { violations, log } = await untested(unscoped);
+      expect(violations).toStrictEqual([]);
+      expect(log).toStrictEqual([DUMP]);
+    });
+
+    it('is an untested target when it has a file in the mutation scope', async () => {
+      const { violations, log } = await untested(stack());
+      expect(ids(violations)).toStrictEqual([
+        'swift-test/untested-target ios/Package.swift:undefined',
+      ]);
+      expect(violations[0]?.message).toContain(
+        'target Reexports has 1 file in the mutation scope',
+      );
+      expect(log).toStrictEqual([DUMP]);
+    });
+
+    it('is named by its name at the repository root', async () => {
+      const { said } = await untested(stack({ root: '.', mutate: [] }), [
+        'Sources/Reexports/Reexports.swift',
+      ]);
+      expect(said).toStrictEqual([
+        'guardrails: swift-test: Reexports has no test target, so no tests ' +
+          'were run (#428).',
+      ]);
+    });
+  });
+
   it('asks for no coverage when the stack has no mutation scope', async () => {
     const { mutate: _mutate, ...unscoped } = stack();
     const { violations, made } = await run(
@@ -503,7 +613,7 @@ describe('the swift-test analyzer', () => {
         dump: {
           stdout: JSON.stringify({
             name: 'Any',
-            targets: [],
+            targets: [{ name: 'AnyTests', type: 'test' }],
             dependencies: [
               { fileSystem: [{ identity: 'ios', path: '/repo/ios' }] },
             ],

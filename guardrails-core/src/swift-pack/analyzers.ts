@@ -43,7 +43,11 @@ import type { Rung } from '../verify/analyzer-policy.js';
 import { changedLineRanges } from '../verify/mutate-ranges.js';
 import type { Violation } from '../violation.js';
 import { parseAstGrepStream } from './ast-grep-adapter.js';
-import { coverageFloor, parseCoverageExport } from './coverage-floor.js';
+import {
+  type CoverageReport,
+  coverageFloor,
+  parseCoverageExport,
+} from './coverage-floor.js';
 import { importRulesOf } from './import-counts.js';
 import { rootForms } from './diagnostic-paths.js';
 import {
@@ -54,7 +58,12 @@ import {
   swiftSettingsOver,
 } from './manifest-analyzers.js';
 import { iosPackageBuildOver } from './ios-package-build.js';
-import { isIosOnly, parseDumpPackage, sourcesOf } from './manifest.js';
+import {
+  isIosOnly,
+  type PackageManifest,
+  parseDumpPackage,
+  sourcesOf,
+} from './manifest.js';
 import { parsePeripheryJson } from './periphery-adapter.js';
 import { packageCheckFailed } from './package-failure.js';
 import { isInMutationScope } from './mutation-scope.js';
@@ -275,6 +284,21 @@ const FLOOR_TARGET_TYPES: ReadonlySet<string> = new Set([
   'executable',
   'macro',
 ]);
+
+/**
+Say that an analyzer leaves a package untested, and why. The package is
+named by its directory, or by its name when it is the repository's root.
+*/
+function sayNotTested(
+  tool: ToolRun,
+  analyzer: string,
+  left: { directory: string; name: string; why: string },
+): void {
+  const shown = left.directory === '.' ? left.name : left.directory;
+  (tool.options.progress ?? writeStderrLine)(
+    `guardrails: ${analyzer}: ${shown} ${left.why}.`,
+  );
+}
 
 /**
 A package whose tests passed and whose coverage could not be read. The
@@ -696,10 +720,8 @@ export function swiftAnalyzers({
   /**
   Is the package one the host analyzers test? One whose manifest supports
   only iOS is not (#415): SwiftPM cannot build it on the host. Leaving it
-  out is never silent; the run's progress says so, naming the package by
-  its directory, or by its name when it is the repository's root. A
-  manifest that cannot be read keeps the package in, where the tool's own
-  failure says why.
+  out is never silent; the run's progress says so. A manifest that cannot
+  be read keeps the package in, where the tool's own failure says why.
   */
   async function isHostTested(
     tool: ToolRun,
@@ -710,11 +732,11 @@ export function swiftAnalyzers({
     if (Array.isArray(manifest) || !isIosOnly(manifest)) {
       return true;
     }
-    const shown = directory === '.' ? manifest.name : directory;
-    (tool.options.progress ?? writeStderrLine)(
-      `guardrails: ${analyzer}: ${shown} supports only iOS, and is not ` +
-        'tested (#415).',
-    );
+    sayNotTested(tool, analyzer, {
+      directory,
+      name: manifest.name,
+      why: 'supports only iOS, and is not tested (#415)',
+    });
     return false;
   }
 
@@ -836,6 +858,39 @@ export function swiftAnalyzers({
   }
 
   /**
+  What `report` is short of the floor for the package's own files. A file
+  of a package it depends on is in the report too, and is that package's
+  own tests' to run (#427), so each file is held under the package that
+  owns it.
+  */
+  function floorOver(
+    tool: ToolRun,
+    directory: string,
+    read: { manifest: PackageManifest; report: CoverageReport },
+  ): Violation[] {
+    // Where each target's sources are is the manifest's to say: a target
+    // with a `path:` of its own is not under `Sources/`.
+    const targets = read.manifest.targets
+      .filter((target) => FLOOR_TARGET_TYPES.has(target.type))
+      .map((target) => ({ name: target.name, directory: sourcesOf(target) }));
+    const hasManifest = manifestProbe(tool.repoRoot);
+    return coverageFloor(read.report, {
+      roots: rootsOf(tool.repoRoot),
+      packageDirectory: directory,
+      isInScope: (file) =>
+        isInMutationScope(tool.stack, file) &&
+        packageOf(file, tool.stack.root, hasManifest) === directory,
+      targets,
+      sourceFiles: seams.glob(
+        targets.map((target) =>
+          path.posix.join(directory, target.directory, '**', '*.swift'),
+        ),
+        tool.repoRoot,
+      ),
+    });
+  }
+
+  /**
   The coverage floor over one package whose tests passed: what is short
   of it, or the one violation that says the coverage could not be read.
   */
@@ -870,36 +925,48 @@ export function swiftAnalyzers({
       return [coverageUnread(directory, `no llvm-cov export at ${exportPath}`)];
     }
     const manifest = await manifestOf(tool, 'swift-test', directory);
-    if (Array.isArray(manifest)) {
-      return manifest;
-    }
-    // Where each target's sources are is the manifest's to say: a target
-    // with a `path:` of its own is not under `Sources/`.
-    const targets = manifest.targets
-      .filter((target) => FLOOR_TARGET_TYPES.has(target.type))
-      .map((target) => ({ name: target.name, directory: sourcesOf(target) }));
-    return coverageFloor(report, {
-      roots: rootsOf(tool.repoRoot),
-      packageDirectory: directory,
-      isInScope: (file) => isInMutationScope(tool.stack, file),
-      targets,
-      sourceFiles: seams.glob(
-        targets.map((target) =>
-          path.posix.join(directory, target.directory, '**', '*.swift'),
-        ),
-        tool.repoRoot,
-      ),
+    return Array.isArray(manifest)
+      ? manifest
+      : floorOver(tool, directory, { manifest, report });
+  }
+
+  /**
+  A package with no test target (#428): `swift test` fails on it, having
+  found no tests, so it is not run, and the run's progress says so. A
+  target of it with a file in the mutation scope is still an untested one.
+  */
+  function withoutTests(
+    tool: ToolRun,
+    directory: string,
+    manifest: PackageManifest,
+  ): Violation[] {
+    sayNotTested(tool, 'swift-test', {
+      directory,
+      name: manifest.name,
+      why: 'has no test target, so no tests were run (#428)',
+    });
+    return floorOver(tool, directory, {
+      manifest,
+      report: { files: [], unrun: [] },
     });
   }
 
   /**
   Test one package: its failures; or, when it passes and the stack has a
-  mutation scope, what its coverage is short of.
+  mutation scope, what its coverage is short of. A manifest that cannot be
+  read leaves the package to `swift test`, whose own failure says why.
   */
   async function testPackage(
     tool: ToolRun,
     directory: string,
   ): Promise<Violation[]> {
+    const manifest = await manifestOf(tool, 'swift-test', directory);
+    if (
+      !Array.isArray(manifest) &&
+      manifest.targets.every(({ type }) => type !== 'test')
+    ) {
+      return withoutTests(tool, directory, manifest);
+    }
     const absolute = path.join(tool.repoRoot, directory);
     const events = path.join(absolute, '.build', EVENT_STREAM_FILE);
     // A stream left by an earlier run must not be read as this one's.
