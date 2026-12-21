@@ -286,6 +286,17 @@ if (readHookPath() !== chain)
   fail('install-hooks replaced the foreign hook chain');
 console.log('smoke-tarball: OK — a scaffolded repo can still `npm ci`');
 
+// Check the whole path from the live workspace through build, tarball
+// and init. Neither side here has been instrumented by the test runner.
+const launcher = path.join('.agents', 'guardrails.mts');
+if (
+  !readFileSync(path.join(fixture, launcher)).equals(
+    readFileSync(path.join(root, launcher)),
+  )
+) {
+  fail('the installed Antigravity launcher differs from the workspace source');
+}
+
 const claudeSettings = readFileSync(
   path.join(fixture, '.claude', 'settings.json'),
   'utf8',

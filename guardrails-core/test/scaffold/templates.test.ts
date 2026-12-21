@@ -1090,9 +1090,17 @@ describe('Antigravity workspace', () => {
   const desired = buildDesiredFiles(facts(), decisions());
   it('installs native hooks and just the runtime skills', () => {
     const files = desired;
-    for (const key of ['.agents/hooks.json', '.agents/guardrails.mts']) {
-      expect(contentOf(files, key)).toBe(readFileSync(key, 'utf8'));
-    }
+    expect(contentOf(files, '.agents/hooks.json')).toBe(
+      readFileSync('.agents/hooks.json', 'utf8'),
+    );
+    // Stryker instruments .mts in its sandbox. The package smoke test
+    // compares the installed launcher to the original workspace source.
+    expect(contentOf(files, '.agents/guardrails.mts')).toBe(
+      readFileSync(
+        path.join(templatesRoot(), 'antigravity', 'guardrails.mts.txt'),
+        'utf8',
+      ),
+    );
     expect(contentOf(files, '.agents/skills/crushing-mutants/SKILL.md')).toBe(
       contentOf(files, '.claude/skills/crushing-mutants/SKILL.md'),
     );

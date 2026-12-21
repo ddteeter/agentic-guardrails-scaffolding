@@ -442,6 +442,12 @@ once, then dispatched the fixer and finished clean. The host also continued
 after a missing hook command and after malformed output. The workspace
 launcher can translate child failures, but Git and CI remain essential.
 
+The first mutation dry run failed because Stryker prepended a type-check
+directive to the sandbox's TypeScript launcher while the text template
+stayed unchanged. Compare scaffold output to packaged text in the unit
+test and the installed launcher to the original source in the tarball
+smoke test. This keeps the byte check across the full install path.
+
 - **Stacked PR coverage, 2026-12-18.** Shipping the Codex wake branch on
   `release-0.24.0` passed the push gate but failed 43 coverage tests.
   Fixture repositories inherited `GUARDRAILS_BASE` from `ship --base` and
