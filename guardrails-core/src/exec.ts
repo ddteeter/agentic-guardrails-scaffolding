@@ -131,8 +131,8 @@ export type Exec = (
     /**
     Stop the child when this is aborted, as `timeoutMs` stops it, and flag
     the result `timedOut`. For a limit whose clock the caller keeps: the
-    hold cap of `guardrails lock` (#421) runs from when the lock is taken,
-    which only the caller knows. An abort after the child closed does
+    hold cap of `guardrails lock` and of a gate's mutation run (#421) runs
+    from when the lock is taken, which only the caller knows. An abort after the child closed does
     nothing.
     */
     abort?: AbortSignal;

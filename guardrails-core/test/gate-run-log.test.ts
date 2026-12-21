@@ -17,6 +17,7 @@ import type { Exec } from '../src/exec.js';
 import {
   beginPendingGate,
   endPendingGate,
+  gateHoldCapReader,
   type GateRunInput,
   logAbandonedGate,
   logGateRun,
@@ -151,6 +152,16 @@ const NEVER_STARTED: MutationRunRecord = {
   stryker: { ...QUEUED_ONLY.stryker, budgetMs: 0, overBudget: 'run' },
 };
 
+/**
+A run its hold cap stopped (#421): it ran, and its report was not read.
+*/
+const CAPPED: MutationRunRecord = {
+  ...QUEUED_ONLY,
+  didRun: true,
+  lock: { queuedMs: 0, heldMs: 1_200_000, depthOnArrival: 0 },
+  capMs: 1_200_000,
+};
+
 const CLONES = { judged: 1, reshaped: 0, released: 2 };
 
 function ignoreWarning(line: string): void {
@@ -234,6 +245,13 @@ describe('logGateRun', () => {
       true,
       'block',
     ],
+    [
+      'a deferral of a run stopped at its hold cap',
+      CAPPED,
+      false,
+      'hold-capped',
+    ],
+    ['a block by a run stopped at its hold cap', CAPPED, true, 'hold-capped'],
     ['a pass with nothing to mutate', undefined, false, 'pass'],
     [
       'a pass whose stryker ran in no time and left no report',
@@ -250,6 +268,43 @@ describe('logGateRun', () => {
   ])('records %s', async (_label, mutationRun, isBlocked, outcome) => {
     await logGateRun(input({ mutationRun, isBlocked, rung: 'commit' }));
     expect(rows()[0]).toMatchObject({ outcome });
+  });
+
+  it('records the cap a run was stopped at, and none on a run that was not (#421)', async () => {
+    await logGateRun(input({ mutationRun: CAPPED, isBlocked: true }));
+    await logGateRun(input());
+    expect(rows()[0]).toMatchObject({
+      outcome: 'hold-capped',
+      capMs: 1_200_000,
+    });
+    expect(rows()[1]).not.toHaveProperty('capMs');
+  });
+
+  it('learns a gate’s hold cap from its project’s rows at its rung (#421)', async () => {
+    const long: MutationRunRecord = {
+      ...RAN,
+      lock: { queuedMs: 0, heldMs: 30 * 60_000, depthOnArrival: 0 },
+    };
+    for (const rung of ['push', 'push', 'push', 'commit']) {
+      await logGateRun(input({ mutationRun: long, rung }));
+    }
+    const config = {
+      commitWaitSeconds: 60,
+      pushWaitSeconds: 10_800,
+      stopGraceSeconds: 30,
+      minHoldSeconds: 1200,
+    };
+    const read = gateHoldCapReader(onBranch, '/work/dialed.run');
+    expect(await read({ path: lockPath, config }, 'push')).toEqual({
+      ms: 90 * 60_000,
+      basis: 'history',
+      samples: 3,
+      medianMs: 30 * 60_000,
+    });
+    expect(await read({ path: lockPath, config }, 'commit')).toMatchObject({
+      basis: 'no-history',
+      samples: 1,
+    });
   });
 
   it('writes a commit gate’s row with nothing to mutate, without lock or stryker parts', async () => {

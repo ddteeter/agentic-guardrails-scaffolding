@@ -21,6 +21,7 @@ import process from 'node:process';
 
 import type { MutationLockConfig } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
+import { type HoldCap, heldFor, watchHold } from './hold-cap.js';
 import { type JsonFileResult, readJsonFile } from './json-file.js';
 import {
   describeHolder,
@@ -181,6 +182,7 @@ What became of a run offered to `runUnderLock`. `timing` is present
 whenever the lock was asked for, and absent on every bare run.
 */
 export type LockedRun =
+  | HoldCappedRun
   | { kind: 'ran'; result: ExecResult; timing?: LockTiming }
   /**
   The lock stayed busy on a rung that defers: nothing ran.
@@ -196,6 +198,29 @@ export type LockedRun =
       holding: string;
       timing?: LockTiming;
     };
+
+/**
+The run held the lock past its cap, and its process group was stopped
+(#421). Its result is whatever the stop left -- `timedOut`, with stryker's
+exit, the locker's, or a SIGKILL -- and says nothing about the mutants: the
+run did not finish. `heldMs` is how long it held the lock.
+*/
+export interface HoldCappedRun {
+  kind: 'hold-capped';
+  result: ExecResult;
+  cap: HoldCap;
+  heldMs: number;
+  timing: LockTiming;
+}
+
+/**
+The hold cap of a run that takes `lock`, waiting by `rung`'s policy (#421),
+or `undefined` for none.
+*/
+export type HoldCapReader = (
+  lock: MutationLock,
+  rung: Rung,
+) => Promise<HoldCap | undefined>;
 
 export interface LockedRunOptions {
   exec: Exec;
@@ -240,6 +265,13 @@ export interface LockedRunOptions {
   and its result says `timedOut`; the wait is cut to it. No budget, no limit.
   */
   timeoutMs?: number | undefined;
+  /**
+  How long the run may hold the lock once it has it (#421), asked only of a
+  run that takes the lock. The run is stopped at it, as `hold-capped`. No
+  reader, or no cap, no limit; a run under a `guardrails lock` that holds
+  the lock already has that run's cap.
+  */
+  holdCap?: HoldCapReader;
 }
 
 export interface LockWatchSeams {
@@ -416,10 +448,13 @@ export async function runUnderLock(
       timing: { queuedAt, releasedAt: clock(), ...arrival(sighting) },
     };
   }
-  const watching = isBusy
-    ? await watchTheWait(look, waitSeconds, progress, options.watch)
-    : undefined;
-  const stopWatching = watching?.stop;
+  const watches = await watchesOf(options, lock, {
+    isBusy,
+    waitSeconds,
+    look,
+    since: queuedAt,
+    clock,
+  });
   const holding = options.locked;
   const run = lockerArgv(
     locker,
@@ -436,9 +471,10 @@ export async function runUnderLock(
       stopGraceSeconds: lock.config.stopGraceSeconds,
       ...(holding !== undefined && { env: holding.env }),
       ...budget,
+      abort: watches.hold.signal,
     });
   } finally {
-    stopWatching?.();
+    watches.stop();
   }
   if (isMissingCommand(result, command)) {
     // The locker started but its command did not exist. Re-asked bare so the
@@ -446,17 +482,141 @@ export async function runUnderLock(
     // to report `guardrails/analyzer-missing`, the only honest verdict here.
     return runBare();
   }
-  const timing: LockTiming = {
-    queuedAt,
-    releasedAt: clock(),
-    ...arrival(watching?.first),
-  };
-  return settleLockedRun({ result, timing, wait, lock, look });
+  const releasedAt = clock();
+  return settleLockedRun({
+    result,
+    timing: { queuedAt, releasedAt, ...arrival(watches.first) },
+    wait,
+    lock,
+    look,
+    capped: watches.hold.capped(releasedAt),
+  });
 }
 
 /**
-What a run that went through the locker came to: it ran, or the locker gave
-up waiting and the rung's policy says whether that defers or blocks.
+The watches of a run about to ask the locker for `lock`: the hold's (#421),
+and on a busy lock the wait's, which says who holds it each minute. A free
+lock is taken at once. A busy one is taken when the wait's watch first sees
+our own locker holding it: up to a minute late, which only lengthens the
+cap, and never if `ps` cannot say, which leaves the run uncapped.
+*/
+async function watchesOf(
+  options: LockedRunOptions,
+  lock: MutationLock,
+  turn: {
+    isBusy: boolean;
+    waitSeconds: number;
+    look: () => Promise<LockSighting>;
+    since: number;
+    clock: () => number;
+  },
+): Promise<{ hold: HoldWatch; first?: LockSighting; stop: () => void }> {
+  const hold = await holdWatchOf(options, lock, turn);
+  if (!turn.isBusy) {
+    hold.taken();
+    return { hold, stop: hold.stop };
+  }
+  const waiting = await watchTheWait(
+    turn.look,
+    turn.waitSeconds,
+    options.progress,
+    options.watch,
+    'mutation lock',
+    hold.taken,
+  );
+  return {
+    hold,
+    first: waiting.first,
+    stop: () => {
+      waiting.stop();
+      hold.stop();
+    },
+  };
+}
+
+/**
+A run's hold watch (#421), started as it asks for the lock.
+*/
+interface HoldWatch {
+  /**
+  Aborted once the run has held the lock for its cap.
+  */
+  signal: AbortSignal;
+  /**
+  The lock is the run's from now: called once, when it is first seen so.
+  */
+  taken: () => void;
+  stop: () => void;
+  /**
+  The cap of a run the watch stopped, and how long it held the lock up to
+  `releasedAt`; `undefined` for a run it did not stop.
+  */
+  capped: (
+    releasedAt: number,
+  ) => Pick<HoldCappedRun, 'cap' | 'heldMs'> | undefined;
+}
+
+/**
+The hold watch of a run that asks for `lock` at `since`: its cap read, by
+the lock's own rung policy, and the watch started. No cap, no watch.
+
+LINUX: the stop is one SIGINT to the run's process group, then a SIGKILL
+after `stopGraceSeconds`. `lockf` ignores the SIGINT and holds the lock
+until its command exits; util-linux `flock` may not (unmeasured: no flock on
+the machine this was written on), and so may free the lock while stryker,
+inside its grace, still writes the partial report a stop leaves. That is
+safe here: a `hold-capped` run's report is never read for a verdict, and
+the incremental cache it writes keeps the unsettled-timeouts marker for the
+next run to scrub (#317).
+*/
+async function holdWatchOf(
+  options: LockedRunOptions,
+  lock: MutationLock,
+  { since, clock }: { since: number; clock: () => number },
+): Promise<HoldWatch> {
+  const hold = { since, clock };
+  const cap = await options.holdCap?.(lock, lock.waitAs ?? options.rung);
+  const stopping = new AbortController();
+  let stoppedAt: HoldCap | undefined;
+  let takenAt: number | undefined;
+  const acquiredAt = (): number | undefined => takenAt;
+  const stop =
+    cap === undefined
+      ? noOp
+      : watchHold({
+          ...hold,
+          capMs: cap.ms,
+          acquiredAt,
+          onExpire: () => {
+            stoppedAt = cap;
+            stopping.abort();
+          },
+          every: options.watch?.every ?? everyInterval,
+        });
+  return {
+    signal: stopping.signal,
+    taken: () => {
+      takenAt = hold.clock();
+    },
+    stop,
+    capped: (releasedAt) =>
+      stoppedAt === undefined
+        ? undefined
+        : {
+            cap: stoppedAt,
+            heldMs: heldFor({ ...hold, acquiredAt, clock: () => releasedAt }),
+          },
+  };
+}
+
+function noOp(): void {
+  // Nothing watched, nothing to stop; nobody to tell.
+}
+
+/**
+What a run that went through the locker came to: it ran, its hold watch
+stopped it at its cap (#421), whatever it exited, or the locker gave up
+waiting and the rung's policy says whether that defers or blocks.
 */
 async function settleLockedRun(settled: {
   result: ExecResult;
@@ -464,8 +624,12 @@ async function settleLockedRun(settled: {
   wait: LockWait;
   lock: MutationLock;
   look: () => Promise<LockSighting>;
+  capped: Pick<HoldCappedRun, 'cap' | 'heldMs'> | undefined;
 }): Promise<LockedRun> {
-  const { result, timing, wait, lock, look } = settled;
+  const { result, timing, wait, lock, look, capped } = settled;
+  if (capped !== undefined) {
+    return { kind: 'hold-capped', result, ...capped, timing };
+  }
   if (result.code !== LOCK_TIMEOUT_EXIT) {
     return { kind: 'ran', result, timing };
   }
@@ -560,6 +724,10 @@ export async function watchTheWait(
   What the lines call the lock: the gate's wait is for its mutation run.
   */
   label = 'mutation lock',
+  /**
+  Called once our own run is first seen holding the lock.
+  */
+  onHeld: () => void = noOp,
 ): Promise<{ first: LockSighting; stop: () => void }> {
   const first = await look();
   pendingWait.set('holding', first.holding);
@@ -577,6 +745,7 @@ export async function watchTheWait(
         isWatching = false;
         pendingWait.clear();
         stop();
+        onHeld();
         return;
       }
       pendingWait.set('holding', sighting.holding);

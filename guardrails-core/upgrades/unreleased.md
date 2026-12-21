@@ -73,6 +73,34 @@ shows who holds the lock, for how long, against what cap.
 - **On Linux, `flock` now runs with `-o`**: the command no longer inherits
   the lock's descriptor, as under `lockf` on macOS. A grandchild that leaves
   a stopped process group can no longer keep the lock held.
+- **The gate's own mutation run is capped the same way.** Every rung that
+  takes the lock for stryker (and for the Swift pack's `swift-mutate`) stops
+  the run once it has held the lock past its cap. The cap is learnt from the
+  gate's own run-log rows for the same clone and rung: three times the
+  median lock hold of its last ten runs that passed or blocked, never less
+  than `mutationLock.minHoldSeconds`, and 60 minutes with fewer than three.
+  `mutationLock.maxHoldSeconds` fixes it instead (`0`: no cap). A local
+  `guardrails verify` learns from the push rung's runs. The cap counts from
+  when the run took the lock; on a busy lock that is seen up to a minute
+  late, which only lengthens it.
+- **What a run stopped at its cap reports.** Its partial report is never
+  read: the mutants were not measured.
+  - At the commit rung (and stop), each changed file is deferred to the
+    next rung, as a hook-budget cut is: a `guardrails/mutation-deferred`
+    warning whose message starts
+    `mutation testing deferred: stryker held the gate lock past its cap`
+    and names the time held and the cap. The commit gate's closing note
+    says the same.
+  - At the push rung (and in `verify`), the gate blocks on one new finding,
+    `guardrails/mutation-hold-capped`, filed against `package.json` where an
+    analyzer that gave no verdict is. It names the time held and the cap,
+    says the mutants were NOT measured, and points at
+    `mutationLock.maxHoldSeconds`.
+  - A timeout re-test stopped at its cap leaves its timeouts unexamined at
+    push, as a re-test that failed does.
+- **A gate's run-log row whose stryker run was stopped at its cap** has the
+  outcome `hold-capped`, whether or not the gate blocked, and the cap as
+  `capMs`, as a lock row does. No such row teaches the cap a hold.
 
 ## What to wire
 
@@ -84,3 +112,9 @@ shows who holds the lock, for how long, against what cap.
   (`guardrails lock --max-hold=7200 -- …`), or the repo sets
   `mutationLock.maxHoldSeconds`. Either fixes the cap in place of the one
   history gives; `0` means no cap. `--max-hold` beats the config.
+- Anything that reads gate rows' `outcome`, or switches on
+  `guardrails/mutation-deferred` messages, should expect `hold-capped` and
+  the new deferral.
+- On `guardrails/mutation-hold-capped`, find what hangs (run the suite on
+  its own), or raise `mutationLock.maxHoldSeconds` if the run is
+  legitimately that long. Re-pushing as it is hits the same cap.

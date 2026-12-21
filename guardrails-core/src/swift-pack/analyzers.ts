@@ -31,6 +31,7 @@ import process from 'node:process';
 
 import { CONFIG_FILE_NAME } from '../config.js';
 import type { Exec, ExecResult } from '../exec.js';
+import { gateHoldCapReader } from '../gate-run-log.js';
 import { type MutationLock, runUnderLock } from '../mutation-lock.js';
 import type { PackAnalyzer, StackConfig } from '../packs/pack.js';
 import { isSwiftFile } from '../packs/swift-files.js';
@@ -983,6 +984,7 @@ export function swiftAnalyzers({
             args: [...runner.args, ...args],
             cwd: repoRoot,
             progress: options.progress ?? writeStderrLine,
+            holdCap: gateHoldCapReader(tool.exec, repoRoot),
           })),
       readFile: seams.readFile,
       writeFile: mutation.writeFile,

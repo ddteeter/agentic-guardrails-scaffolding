@@ -241,6 +241,11 @@ export interface GateRow extends RowBase {
   What an abandoned gate was doing when its hook deadline came (#317).
   */
   phase?: string | undefined;
+  /**
+  The cap its stryker run held the lock to and was stopped at, on a
+  `hold-capped` row (#421), as on a lock row.
+  */
+  capMs?: number | undefined;
 }
 
 export interface ShipRow extends RowBase {
@@ -594,6 +599,7 @@ function gateOf(fields: Fields, base: RowBase): GateRow | undefined {
         analyzers: analyzersOf(fields.analyzers),
         clones: clonesOf(fields.clones),
         phase: stringOf(fields, 'phase'),
+        capMs: numberOf(fields, 'capMs'),
       };
 }
 

@@ -25,6 +25,7 @@ import { analyzerFailedViolation } from '../verify/analyzer-failure.js';
 import type { Rung } from '../verify/analyzer-policy.js';
 import type { LineRange } from '../verify/line-range.js';
 import {
+  holdCappedViolations,
   mutationDeferredViolation,
   mutationLockTimeoutViolation,
 } from '../verify/lock-violations.js';
@@ -306,6 +307,14 @@ async function mutatePackage(
     return [
       mutationLockTimeoutViolation(files[0], locked.lock, locked.holding),
     ];
+  }
+  if (locked.kind === 'hold-capped') {
+    // Its report, if the stop left one, is partial: it is not read (#421).
+    return holdCappedViolations(locked, {
+      files,
+      blockOn: files[0],
+      rung: run.rung,
+    });
   }
   return verdictOf(run, { directory, files, reportFile }, locked.result);
 }

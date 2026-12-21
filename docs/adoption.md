@@ -1477,6 +1477,16 @@ far` rather than `another checkout holds it`. The command runs with
   `mutationLock.stopGraceSeconds`; the lock is freed, and `guardrails lock`
   exits 124 with `guardrails lock: held the gate lock past its cap: …` as
   its last line. The run log's row says `hold-capped` and carries `capMs`.
+- **The gate's own mutation run is capped too.** A stryker (or
+  `swift-mutate`) run that holds the lock past its cap is stopped the same
+  way. Its cap is learnt from the gate's own rows for the same clone and
+  rung, with the same floor, the same 60-minute first-run default, and the
+  same `mutationLock.maxHoldSeconds` override; a local `verify` learns from
+  push. Its partial report is never read. At commit each changed file is
+  deferred to push (`mutation testing deferred: stryker held the gate lock
+past its cap …`); at push and in `verify` the gate blocks on
+  `guardrails/mutation-hold-capped`, which names the time held and the cap.
+  The gate's row says `hold-capped` and carries `capMs`.
 - **A stopped mutation run keeps what it tested.** When the gate is stopped
   mid-run (by a signal, at its hook deadline, or at the end of the commit
   rung's mutation budget) it sends the locked stryker

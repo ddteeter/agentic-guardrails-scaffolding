@@ -546,6 +546,20 @@ describe('a stryker run over its hook budget (#317)', () => {
   });
 });
 
+describe('a gate whose stryker run was stopped at its hold cap (#421)', () => {
+  const CAPPED: GateRow = { ...GATE, outcome: 'hold-capped', capMs: 1_200_000 };
+
+  it('round-trips the cap', () => {
+    expect(parseRuns(JSON.stringify(CAPPED))).toEqual([CAPPED]);
+  });
+
+  it('drops a cap that is not a number, and reads an older row with none', () => {
+    const [parsed] = parseRuns(JSON.stringify({ ...CAPPED, capMs: '20m' }));
+    expect(parsed).not.toHaveProperty('capMs');
+    expect(parseRuns(JSON.stringify(GATE))[0]).not.toHaveProperty('capMs');
+  });
+});
+
 describe('a run’s cache reuse and re-test cap (#379)', () => {
   const COLD = {
     ...GATE,

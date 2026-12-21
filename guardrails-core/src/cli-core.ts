@@ -224,7 +224,10 @@ import {
   type Violation,
 } from './violation.js';
 import type { Rung } from './verify/analyzer-policy.js';
-import { OVER_BUDGET_MARKER } from './verify/lock-violations.js';
+import {
+  holdCapDeferralClause,
+  OVER_BUDGET_MARKER,
+} from './verify/lock-violations.js';
 import { clearGatePhase, currentGatePhase } from './gate-phase.js';
 import { logAbandonedGate } from './gate-run-log.js';
 import {
@@ -1163,6 +1166,12 @@ function deferredMutationNote(
       `for this.`
     );
   }
+  const [capped] = deferrals.flatMap(
+    (violation) => holdCapDeferralClause(violation) ?? [],
+  );
+  if (capped !== undefined) {
+    return holdCapNote(deferred, capped);
+  }
   return deferred === 0
     ? undefined
     : `mutation testing was deferred for ${deferred} file(s) because the ` +
@@ -1170,6 +1179,22 @@ function deferredMutationNote(
         `rung measures them when you ship (\`guardrails ship\`): do not ` +
         `report the work done before that push has passed, and do not start ` +
         `a push-rung run only for this.`;
+}
+
+/**
+What a commit rung whose stryker run held the gate lock past its cap leaves
+undone (#421): `clause` names how long it held it and the cap. The push rung
+measures it under the same cap, and blocks if it is stopped there too.
+*/
+function holdCapNote(deferred: number, clause: string): string {
+  return (
+    `mutation testing was deferred for ${deferred} file(s) because stryker ` +
+    `held the gate lock past its cap ${clause} and was stopped, so this ` +
+    `rung did not measure them. The push rung measures them when you ship ` +
+    `(\`guardrails ship\`), under the same cap: if stryker is stopped there ` +
+    `too, the push is blocked. Do not report the work done before that push ` +
+    `has passed, and do not start a push-rung run only for this.`
+  );
 }
 
 /**

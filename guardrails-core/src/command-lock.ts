@@ -37,6 +37,7 @@ import {
   type HoldCap,
   holdCapLine,
   holdCapOf,
+  watchHold,
 } from './hold-cap.js';
 import {
   canOpenForAppend,
@@ -556,13 +557,12 @@ function watchHoldOf(
   return cap === undefined
     ? ignoreStop
     : watchHold({
-        startedFile,
         capMs: cap.ms,
         since,
+        acquiredAt: () => (options.startedAt ?? startMarkTime)(startedFile),
         onExpire,
         every: options.watch?.every ?? everyInterval,
         clock: options.clock ?? Date.now,
-        startedAt: options.startedAt ?? startMarkTime,
       });
 }
 
@@ -590,62 +590,6 @@ async function settleLocked(settled: {
   return acquiredAt === undefined && result.code === START_MARK_EXIT
     ? { outcome: 'no-start-mark', startedFile: settled.startedFile, lock: part }
     : { outcome: 'ran', result, lock: part };
-}
-
-/**
-How often a hold is checked against its cap.
-*/
-const HOLD_TICK_MS = 1000;
-
-/**
-Call `onExpire` once the lock has been held for `capMs` (#421), checking
-every `HOLD_TICK_MS`. The hold starts at the start mark, which the shim
-writes only once the lock is held, so the wait for it never counts. The
-mark's mtime is clamped into `[since, now]`, as `lockPartOf` clamps it.
-Returns the stop function; it stops the ticks once, however often called.
-*/
-function watchHold(input: {
-  startedFile: string;
-  capMs: number;
-  since: number;
-  onExpire: () => void;
-  every: (milliseconds: number, tick: () => void) => () => void;
-  clock: () => number;
-  startedAt: (file: string) => number | undefined;
-}): () => void {
-  let isWatching = true;
-  const stopTicks = input.every(HOLD_TICK_MS, () => {
-    if (!isWatching || !hasHeldFor(input)) {
-      return;
-    }
-    stop();
-    input.onExpire();
-  });
-  function stop(): void {
-    if (!isWatching) {
-      return;
-    }
-    isWatching = false;
-    stopTicks();
-  }
-  return stop;
-}
-
-/**
-Has the lock been held for `capMs` yet? Not before the start mark exists.
-*/
-function hasHeldFor(input: {
-  startedFile: string;
-  capMs: number;
-  since: number;
-  clock: () => number;
-  startedAt: (file: string) => number | undefined;
-}): boolean {
-  // No mark yet: the lock is not held, and NaN reaches no cap.
-  const mark = input.startedAt(input.startedFile) ?? NaN;
-  const now = input.clock();
-  const acquired = Math.min(Math.max(mark, input.since), now);
-  return now - acquired >= input.capMs;
 }
 
 const LOCK_USAGE =
