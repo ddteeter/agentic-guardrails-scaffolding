@@ -390,8 +390,9 @@ differently:
 - **`swift-build` builds it for iOS** with `xcodebuild build-for-testing`
   for a generic iOS device, at Stop, push and ci, its test targets
   included. Its errors are `swift-build/<issue type>` findings at their
-  file and line. The build keeps its derived data in the package's
-  `.build/guardrails-ios`.
+  file and line. A warning in a local package it depends on is a finding
+  too, in that package's file. The build keeps its derived data in the
+  package's `.build/guardrails-ios`.
 - **It is not tested.** `swift-test` (and so the coverage floor),
   Periphery and `swift-mutate` leave it out at every rung, ci included,
   and print one line for each package they leave out:

@@ -3256,6 +3256,15 @@ xcresulttool get build-results`, with the reader that `swift-app-build`
   warm, and the test bundle was built. A type error came back with its file,
   line and column. A warning in an unchanged file was not re-emitted on the
   warm build.
+- **`SWIFT_SUPPRESS_WARNINGS=NO`** follows the scheme (#426, 2026-12-21).
+  xcodebuild compiles a package's dependencies with `-suppress-warnings`,
+  which the compiler refuses beside the `-warnings-as-errors` of a
+  dependency whose manifest sets `treatAllWarnings(as: .error)`: exit 65,
+  with the error in no file. Measured on Xcode 26.6: with the setting that
+  build succeeds, a package with no dependency gives the same result with
+  and without it, and a warning in a local dependency is reported in its
+  own file, where it was suppressed. `swift-app-build` does not pass it:
+  an app's project build of the same dependency succeeds without it.
 - **Built** (2026-12-20). `PackageManifest.platforms` is absent when the
   manifest declares none, as `languageModes` is, rather than `[]`: so no
   existing reading of a manifest changed. Measured through the pack's own

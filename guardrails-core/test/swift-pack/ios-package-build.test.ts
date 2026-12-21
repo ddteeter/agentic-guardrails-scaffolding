@@ -93,6 +93,7 @@ const LIST = 'xcodebuild -list -json';
 function buildOf(scheme: string): string {
   return (
     `xcodebuild build-for-testing -scheme ${scheme} ` +
+    'SWIFT_SUPPRESS_WARNINGS=NO ' +
     '-destination generic/platform=iOS ' +
     '-derivedDataPath /repo/ios/Shell/.build/guardrails-ios ' +
     '-resultBundlePath /scratch/build.xcresult CODE_SIGNING_ALLOWED=NO'
@@ -126,6 +127,14 @@ describe('iosPackageBuildOver', () => {
       list: recorded('ios-package-list-products'),
     });
     expect(spawned[1]?.line).toBe(buildOf('Shell-Package'));
+  });
+
+  it('reports nothing for a package whose local dependency treats warnings as errors (#426)', async () => {
+    const { violations } = await built({
+      ...CLEAN,
+      results: recorded('ios-package-build-strict-dependency'),
+    });
+    expect(violations).toStrictEqual([]);
   });
 
   it('reports a type error at its file and line, as swift-build’s', async () => {

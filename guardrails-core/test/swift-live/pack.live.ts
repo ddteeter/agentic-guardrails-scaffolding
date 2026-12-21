@@ -33,6 +33,7 @@ import {
   DEAD_CODE,
   FAILING_TESTS,
   IOS_PACKAGE,
+  IOS_PACKAGE_STRICT_DEPENDENCY,
   IOS_TYPE_ERROR,
   LAYERED_PACKAGE,
   LINTED,
@@ -40,6 +41,7 @@ import {
   PARTLY_COVERED,
   PATH_DEPENDENTS,
   RICH_MANIFEST,
+  UNUSED_VALUE,
 } from '../swift-tools/scenarios.js';
 
 const FILES = Object.keys(LIVE_PACKAGE);
@@ -540,6 +542,32 @@ describe('an iOS-only package against the real xcodebuild (#415)', () => {
     const { violations } = await stop([broken]);
     expect(places(violations)).toStrictEqual([
       `swift-build/swift-compiler-error ${broken}:4`,
+    ]);
+  });
+});
+
+describe('an iOS-only package whose local dependency treats warnings as errors (#426)', () => {
+  const shell = packageOnDisk(IOS_PACKAGE_STRICT_DEPENDENCY);
+
+  function stop(): Promise<Violation[]> {
+    return analyze(
+      'swift-build',
+      shell(),
+      ['Sources/Shell/Screen.swift'],
+      stack(),
+      'stop',
+    );
+  }
+
+  it('builds', async () => {
+    expect(await stop()).toStrictEqual([]);
+  });
+
+  it('reports a warning in the dependency there, at its file and line', async () => {
+    const unused = 'Kit/Sources/Kit/Unused.swift';
+    writeFileSync(path.join(shell(), unused), UNUSED_VALUE);
+    expect(places(await stop())).toStrictEqual([
+      `swift-build/no-usage ${unused}:2`,
     ]);
   });
 });
