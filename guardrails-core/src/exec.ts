@@ -129,6 +129,14 @@ export type Exec = (
     */
     timeoutMs?: number;
     /**
+    Stop the child when this is aborted, as `timeoutMs` stops it, and flag
+    the result `timedOut`. For a limit whose clock the caller keeps: the
+    hold cap of `guardrails lock` (#421) runs from when the lock is taken,
+    which only the caller knows. An abort after the child closed does
+    nothing.
+    */
+    abort?: AbortSignal;
+    /**
     Hand the child's output on as it arrives, rather than collect it: the
     result's `stdout` and `stderr` are then empty. The child's stdin is
     closed at once. For a command a person or agent watches run, such as
@@ -295,6 +303,27 @@ function untrackGroup(child: ChildProcess): void {
   process.off('SIGTERM', onSignal);
 }
 
+/**
+Call `onStop` once `timeoutMs` runs out or `abort` is aborted, whichever
+comes first. Returns what to call when the child is done, so neither fires
+on a pid the OS may since have handed out again.
+*/
+function stopWhenAsked(
+  options: Parameters<Exec>[2],
+  onStop: () => void,
+): () => void {
+  const timer =
+    options?.timeoutMs === undefined
+      ? undefined
+      : setTimeout(onStop, options.timeoutMs);
+  const abort = options?.abort;
+  abort?.addEventListener('abort', onStop);
+  return () => {
+    clearTimeout(timer);
+    abort?.removeEventListener('abort', onStop);
+  };
+}
+
 export const spawnExec: Exec = (command, args, options) =>
   new Promise((resolve) => {
     const child = spawn(command, args, {
@@ -321,13 +350,10 @@ export const spawnExec: Exec = (command, args, options) =>
       child.stdin.end(input);
     }
     let isTimedOut = false;
-    const timer =
-      options?.timeoutMs === undefined
-        ? undefined
-        : setTimeout(() => {
-            isTimedOut = true;
-            stop(child);
-          }, options.timeoutMs);
+    const settle = stopWhenAsked(options, () => {
+      isTimedOut = true;
+      stop(child);
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk: Buffer) => {
@@ -345,7 +371,7 @@ export const spawnExec: Exec = (command, args, options) =>
       }
     });
     child.on('error', (error: Error) => {
-      clearTimeout(timer);
+      settle();
       live.delete(child);
       untrackGroup(child);
       resolve({
@@ -356,7 +382,7 @@ export const spawnExec: Exec = (command, args, options) =>
       });
     });
     child.on('close', (code, signal) => {
-      clearTimeout(timer);
+      settle();
       live.delete(child);
       untrackGroup(child);
       // `code ?? 0` is kept, but it is no longer the only thing a caller has to

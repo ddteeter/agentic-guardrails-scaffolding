@@ -270,14 +270,18 @@ export interface LockRow extends RowBase {
   exitCode: number;
   signal?: string | undefined;
   /**
-  `ran`, `lock-timeout`, `no-start-mark`, `unserialized`, `already-held` or
-  `killed`.
+  `ran`, `lock-timeout`, `no-start-mark`, `unserialized`, `already-held`,
+  `killed` or `hold-capped` (#421).
   */
   outcome: string;
   /**
   Absent when no lock was taken.
   */
   lock?: LockPart | undefined;
+  /**
+  The cap the hold was stopped at, on a `hold-capped` row (#421).
+  */
+  capMs?: number | undefined;
 }
 
 export type RunRow = GateRow | ShipRow | LockRow;
@@ -624,6 +628,7 @@ function lockRowOf(fields: Fields, base: RowBase): LockRow | undefined {
       ...read,
       signal: stringOf(fields, 'signal'),
       lock: lockOf(fields.lock),
+      capMs: numberOf(fields, 'capMs'),
     }
   );
 }

@@ -25,6 +25,7 @@ import {
   type GateRow,
   type LockRow,
   parseRuns,
+  type RunRow,
   type ShipRow,
   type MachineSample,
   runLogPath,
@@ -312,7 +313,13 @@ are its own, with the base and machine parts left to `logLockRun`.
 */
 export type LockRunResult = Pick<
   LockRow,
-  'command' | 'commandHash' | 'exitCode' | 'signal' | 'outcome' | 'lock'
+  | 'command'
+  | 'commandHash'
+  | 'exitCode'
+  | 'signal'
+  | 'outcome'
+  | 'lock'
+  | 'capMs'
 >;
 
 export interface LockRunInput {
@@ -425,6 +432,21 @@ export function readRunLogFrom(
     closeSync(descriptor);
   }
   return undefined;
+}
+
+/**
+How much of the end of the run log `recentRuns` reads: the log is
+machine-wide and never trimmed.
+*/
+const RECENT_BYTES = 1024 * 1024;
+
+/**
+The rows at the end of the run log beside `lockPath`, oldest first: the
+last `bytes` of it, less the row the window cuts. None when there is no log.
+*/
+export function recentRuns(lockPath: string, bytes = RECENT_BYTES): RunRow[] {
+  const offset = Math.max(0, runLogSize(lockPath) - bytes);
+  return parseRuns(readRunLogFrom(runLogPath(lockPath), offset) ?? '');
 }
 
 /**

@@ -123,6 +123,16 @@ export interface MutationLockConfig {
   before the hook deadline (`hook-deadline.ts`, #317).
   */
   stopGraceSeconds: number;
+  /**
+  A fixed cap on how long `guardrails lock` may hold the lock (#421), in
+  place of the one its history gives: `0` for no cap. Absent: the cap is
+  learnt from the command's past holds (`hold-cap.ts`).
+  */
+  maxHoldSeconds?: number | undefined;
+  /**
+  The least a cap learnt from history may be (#421).
+  */
+  minHoldSeconds: number;
 }
 
 /**
@@ -502,6 +512,7 @@ export function defaultConfig(): RepoConfig {
       commitWaitSeconds: 60,
       pushWaitSeconds: 10_800,
       stopGraceSeconds: DEFAULT_STOP_GRACE_SECONDS,
+      minHoldSeconds: 1200,
     },
     mutationCache: {
       invalidation: 'targeted',
@@ -979,7 +990,23 @@ function pickMutationLock(
       section.stopGraceSeconds,
       defaults.stopGraceSeconds,
     ),
+    ...pickMaxHold(section.maxHoldSeconds),
+    minHoldSeconds: pickPositiveInteger(
+      section.minHoldSeconds,
+      defaults.minHoldSeconds,
+    ),
   };
+}
+
+/**
+`maxHoldSeconds` as a whole number, `0` included, or no key at all: no
+default sets one, so a hold's cap is learnt unless the config fixes it.
+*/
+function pickMaxHold(
+  value: unknown,
+): Pick<MutationLockConfig, 'maxHoldSeconds'> {
+  const maxHoldSeconds = pickWholeNumber(value, -1);
+  return maxHoldSeconds < 0 ? {} : { maxHoldSeconds };
 }
 
 /**

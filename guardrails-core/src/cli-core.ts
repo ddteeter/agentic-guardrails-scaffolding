@@ -3546,8 +3546,10 @@ const SHIP_HELP =
   '  --attach=<f>[#alt] attach an image or video (repeatable): on a new PR\n' +
   '                     with it, on an open one as a comment -- each run\n' +
   '                     posts again. A failed upload is a warning only.\n\n' +
-  'states: green | preflight-failed | gate-blocked | lock-timeout | ci-red |\n' +
-  '        behind | conflicting | error\n' +
+  'states: green | preflight-failed | preflight-hung | gate-blocked |\n' +
+  '        lock-timeout | ci-red | behind | conflicting | error\n' +
+  'preflight-hung: a preflight command run under guardrails lock held the\n' +
+  'gate lock past its hold cap and was stopped; failing names it.\n' +
   'gate-blocked lists each finding in failing as <file>:<line> <rule>\n' +
   '(or <file>:<line> added <kind> for a suppression). A connection that\n' +
   'drops after the gate passed is an error that says so: ship again.\n' +
@@ -4328,10 +4330,6 @@ async function gateCommand(
 }
 
 /**
-`lock-status`: who holds the machine-wide mutation lock and how many wait,
-looked at once. Always exits 0 -- it reports, it never gates.
-*/
-/**
 `mutation-fingerprint`: write the fingerprint sidecar CI uploads beside its
 stryker report, so a `mutationCache.seedFrom` seed can be checked (#157).
 */
@@ -4353,6 +4351,11 @@ async function mutationFingerprintCommand(
   return 0;
 }
 
+/**
+`lock-status`: who holds the machine-wide mutation lock and how many wait,
+looked at once. Always exits 0 -- it reports, it never gates. `lock
+--status` says the same by key, and exits by state (#421).
+*/
 async function lockStatusCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
@@ -4547,8 +4550,8 @@ export async function runCommand(
           `  ${SHIP_USAGE}\n` +
           '  preflight [--mode=hook]\n' +
           '  codex-run --check | [--background] -- <cmd> [args…]\n' +
-          '  lock [--timeout=<seconds>] -- <cmd> [args…]\n' +
-          '  lock-status | mutation-fingerprint\n' +
+          '  lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
+          '  lock --status [--json] | lock-status | mutation-fingerprint\n' +
           '  stats [--since=7d|24h|90m] [--project=<name>] [--repo=<folder>] [--json]\n' +
           '  swift-mutate --request <file>\n' +
           '  autofix | audit | sanctions-check | install-hooks\n' +

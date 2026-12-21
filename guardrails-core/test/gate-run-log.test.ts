@@ -25,6 +25,7 @@ import {
   type PendingGate,
   projectName,
   readRunLogFrom,
+  recentRuns,
   runLogSize,
   type RunClock,
   startRun,
@@ -732,6 +733,49 @@ describe('readRunLogFrom', () => {
     const before = readdirSync('/dev/fd').length;
     readRunLogFrom(file(), 0);
     expect(readdirSync('/dev/fd')).toHaveLength(before);
+  });
+});
+
+/**
+A lock row of `command`, as one line of the log.
+*/
+function lockLine(command: string): string {
+  return JSON.stringify({
+    v: 1,
+    kind: 'lock',
+    repo: 'app',
+    startedAt: '2026-12-01T00:00:00.000Z',
+    finishedAt: '2026-12-01T00:00:01.000Z',
+    command,
+    commandHash: 'hash',
+    exitCode: 0,
+    outcome: 'ran',
+  });
+}
+
+describe('recentRuns (#421)', () => {
+  it('reads every row of a log shorter than its window', () => {
+    writeFileSync(file(), `${lockLine('a')}\n${lockLine('b')}\n`);
+    expect(
+      recentRuns(lockPath).map((run) => run.kind === 'lock' && run.command),
+    ).toEqual(['a', 'b']);
+  });
+
+  it('reads only the window at the end, dropping the row it cuts', () => {
+    writeFileSync(
+      file(),
+      `${lockLine('a')}\n${lockLine('b')}\n${lockLine('c')}\n`,
+    );
+    const window = lockLine('c').length + 10;
+    expect(
+      recentRuns(lockPath, window).map(
+        (run) => run.kind === 'lock' && run.command,
+      ),
+    ).toEqual(['c']);
+  });
+
+  it('reads nothing when there is no log', () => {
+    expect(recentRuns(lockPath)).toEqual([]);
   });
 });
 

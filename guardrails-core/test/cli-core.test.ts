@@ -10233,6 +10233,19 @@ describe('runCommand — ship', () => {
     expect(out.join('')).toContain('guardrails ship: error — feat/x');
   });
 
+  it('lists preflight-hung among the states, and what it means (#421)', async () => {
+    await runCommand('ship', ['--help'], dependencies());
+    const printed = out.join('');
+    expect(printed).toContain(
+      'states: green | preflight-failed | preflight-hung | gate-blocked |\n' +
+        '        lock-timeout | ci-red | behind | conflicting | error\n',
+    );
+    expect(printed).toContain(
+      'preflight-hung: a preflight command run under guardrails lock held the\n' +
+        'gate lock past its hold cap and was stopped; failing names it.\n',
+    );
+  });
+
   it('says the gate runs before the push, and what gate-blocked carries (#204)', async () => {
     await runCommand('ship', ['--help'], dependencies());
     const printed = out.join('');
@@ -11292,10 +11305,27 @@ describe('lock (#201)', () => {
     expect(errors.join('')).toContain('usage: guardrails lock');
   });
 
-  it('is listed in the usage', async () => {
+  it('is listed in the usage, --max-hold and --status included (#421)', async () => {
     await runCommand('no-such-command', [], dependencies());
     expect(errors.join('')).toContain(
-      '  lock [--timeout=<seconds>] -- <cmd> [args…]\n',
+      '  lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
+        '  lock --status [--json] | lock-status | mutation-fingerprint\n',
+    );
+  });
+
+  it('looks at the lock with --status, exiting by its state (#421)', async () => {
+    const lock = path.join(root, 'gate.lock');
+    const code = await runCommand(
+      'lock',
+      ['--status'],
+      dependencies({
+        exec: lockStatusExec(lock, true, 0),
+        env: { GUARDRAILS_GATE_LOCK: lock },
+      }),
+    );
+    expect(code).toBe(3);
+    expect(out.join('')).toBe(
+      `lock: ${lock}\nstate: held-unattributed\nwaiting: 0\n`,
     );
   });
 });

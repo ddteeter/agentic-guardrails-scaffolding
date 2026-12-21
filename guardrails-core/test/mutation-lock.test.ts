@@ -21,6 +21,7 @@ const lockConfig = {
   commitWaitSeconds: 60,
   pushWaitSeconds: 10_800,
   stopGraceSeconds: 45,
+  minHoldSeconds: 1200,
 };
 
 describe('waitFor', () => {
@@ -70,11 +71,14 @@ describe('lockerArgv', () => {
   });
 
   it('builds the flock form, exiting 75 on a timeout like lockf does', () => {
+    // -o (#421): the command does not inherit the lock's descriptor, as under
+    // lockf, so a grandchild that escapes its process group cannot keep the
+    // lock held after the group is stopped.
     expect(
       lockerArgv('flock', '/locks/gate.lock', 0, 'stryker', ['run']),
     ).toEqual({
       command: 'flock',
-      args: ['-w', '0', '-E', '75', '/locks/gate.lock', 'stryker', 'run'],
+      args: ['-o', '-w', '0', '-E', '75', '/locks/gate.lock', 'stryker', 'run'],
     });
   });
 });

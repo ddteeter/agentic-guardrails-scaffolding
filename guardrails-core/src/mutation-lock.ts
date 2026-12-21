@@ -115,7 +115,10 @@ const WAIT_POLICY: Readonly<
 
 `lockf -k` keeps the file, which is what keeps waiters on one inode; `-s`
 silences lockf's own "already locked" message, since the caller prints its
-own. `flock -E 75` makes flock's timeout exit match lockf's default.
+own. `flock -E 75` makes flock's timeout exit match lockf's default, and
+`flock -o` (#421) closes the lock's descriptor before the command runs, as
+lockf does: only the locker holds the lock, so a grandchild that escapes a
+stopped process group cannot keep it held.
 */
 export function lockerArgv(
   locker: Locker,
@@ -128,7 +131,7 @@ export function lockerArgv(
   const lockArguments =
     locker === 'lockf'
       ? ['-k', '-s', '-t', wait, lock]
-      : ['-w', wait, '-E', String(LOCK_TIMEOUT_EXIT), lock];
+      : ['-o', '-w', wait, '-E', String(LOCK_TIMEOUT_EXIT), lock];
   return { command: locker, args: [...lockArguments, command, ...args] };
 }
 
@@ -300,8 +303,7 @@ export async function lookAtLock(
   lockPath: string,
   seams: LockWatchSeams = {},
 ): Promise<LockSighting> {
-  const listed = await exec('ps', ['-Ao', 'pid=,ppid=,command=']);
-  const ps = listed.code === 0 ? listed.stdout : '';
+  const ps = await listProcesses(exec);
   const holder = readHolder(
     holderPath(lockPath),
     seams.readJson ?? readJsonFile,
@@ -315,6 +317,15 @@ export async function lookAtLock(
         : describeHolder(holder, now()),
     ...lockQueue(ps, lockPath, seams.selfPid ?? process.pid),
   };
+}
+
+/**
+Every process on the machine as `pid ppid command` lines, for `lockQueue`
+and the holder's liveness; empty when `ps` fails.
+*/
+export async function listProcesses(exec: Exec): Promise<string> {
+  const listed = await exec('ps', ['-Ao', 'pid=,ppid=,command=']);
+  return listed.code === 0 ? listed.stdout : '';
 }
 
 /**
@@ -632,7 +643,10 @@ export function machineLock(
   return { path: machineLockPath(environment), config };
 }
 
-function machineLockPath(
+/**
+The machine's lock path: `GUARDRAILS_GATE_LOCK`, or the home directory's.
+*/
+export function machineLockPath(
   environment: Readonly<Record<string, string | undefined>>,
 ): string {
   const configured = environment.GUARDRAILS_GATE_LOCK;

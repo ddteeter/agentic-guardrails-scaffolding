@@ -335,6 +335,7 @@ function gate(
               commitWaitSeconds: 60,
               pushWaitSeconds: 10_800,
               stopGraceSeconds: 30,
+              minHoldSeconds: 1200,
             },
           },
         }),

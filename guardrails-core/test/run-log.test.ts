@@ -633,6 +633,27 @@ describe('lock rows (#201)', () => {
     const [parsed] = parseRuns(JSON.stringify({ ...LOCK, signal: 2 }));
     expect(parsed).toEqual(LOCK);
   });
+
+  it('round-trips the cap of a run stopped at it (#421)', () => {
+    const capped: LockRow = {
+      ...LOCK,
+      exitCode: 124,
+      signal: 'SIGINT',
+      outcome: 'hold-capped',
+      capMs: 1_200_000,
+    };
+    expect(parseRuns(JSON.stringify(capped))).toEqual([capped]);
+  });
+
+  it('reads a row written before caps, with no cap (#421)', () => {
+    const [parsed] = parseRuns(JSON.stringify(LOCK));
+    expect(parsed).not.toHaveProperty('capMs');
+  });
+
+  it('drops a cap that is not a number (#421)', () => {
+    const [parsed] = parseRuns(JSON.stringify({ ...LOCK, capMs: '20m' }));
+    expect(parsed).toEqual(LOCK);
+  });
 });
 
 describe('sampleMachine', () => {

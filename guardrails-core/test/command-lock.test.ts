@@ -22,12 +22,16 @@ import {
   runCommandUnderLock,
 } from '../src/command-lock.js';
 import { type Exec, spawnExec } from '../src/exec.js';
+import { projectName } from '../src/gate-run-log.js';
+import { HOLD_CAP_MARKER } from '../src/hold-cap.js';
 import { parseJsonText } from '../src/json-file.js';
 import { readHolder } from '../src/lock-holder.js';
 import {
   detectLocker,
+  everyInterval,
   LOCK_HELD_VARIABLE,
   LOCK_TIMEOUT_MARKER,
+  lockerArgv,
 } from '../src/mutation-lock.js';
 import { parseRuns } from '../src/run-log.js';
 
@@ -109,6 +113,20 @@ describe('holderShimArgv', () => {
     ]);
   });
 
+  it('writes the hold cap into the holder record (#421)', () => {
+    const shim = holderShimArgv({
+      locker: 'lockf',
+      lockPath: '/locks/gate.lock',
+      waitSeconds: 60,
+      startedFile: '/marks/started',
+      record: { ...RECORD, capMs: 1_200_000 },
+      argv: ['make'],
+    });
+    expect(shim.args.at(-2)).toBe(
+      '{"kind":"lock","repo":"/dev/app","command":"npm","token":"tok-1","capMs":1200000,"pid":',
+    );
+  });
+
   it('takes the flock form too', () => {
     const shim = holderShimArgv({
       locker: 'flock',
@@ -119,7 +137,8 @@ describe('holderShimArgv', () => {
       argv: ['make'],
     });
     expect(shim.command).toBe('flock');
-    expect(shim.args.slice(0, 6)).toEqual([
+    expect(shim.args.slice(0, 7)).toEqual([
+      '-o',
       '-w',
       '0',
       '-E',
@@ -221,6 +240,7 @@ const lockConfig = {
   commitWaitSeconds: 60,
   pushWaitSeconds: 10_800,
   stopGraceSeconds: 45,
+  minHoldSeconds: 1200,
 };
 
 interface Call {
@@ -577,6 +597,234 @@ describe('runCommandUnderLock', () => {
   });
 });
 
+/**
+A free lock whose locked run marks its start, then holds the lock until it
+is aborted, and exits `code` flagged as timed out -- as `spawnExec` reports a
+run its caller stopped.
+*/
+function heldUntilAborted(code: number): Exec {
+  const free = machine({}).exec;
+  return (command, args, given) => {
+    if (command !== 'lockf' || args.at(-1) === 'true') {
+      return free(command, args, given);
+    }
+    void free(command, args, given);
+    // The mark dates from long ago, so a real clock finds the cap reached
+    // at its first tick: the hold counts from no earlier than the queueing.
+    utimesSync(args[9] ?? '', 0, 0);
+    return new Promise((resolve) => {
+      given?.abort?.addEventListener('abort', () => {
+        resolve({ stdout: '', stderr: '', code, timedOut: true });
+      });
+    });
+  };
+}
+
+/**
+An `every` seam that keeps each tick, and counts its stops, so a test can
+drive the watch by hand.
+*/
+function manualTicks() {
+  const ticks: (() => void)[] = [];
+  const asked: number[] = [];
+  let stops = 0;
+  const stop = (): void => {
+    stops += 1;
+  };
+  return {
+    ticks,
+    asked,
+    stops: () => stops,
+    every: (milliseconds: number, tick: () => void) => {
+      asked.push(milliseconds);
+      ticks.push(tick);
+      return stop;
+    },
+  };
+}
+
+const TWENTY_MINUTES = 1_200_000;
+
+describe('runCommandUnderLock with a hold cap (#421)', () => {
+  const cap = { ms: TWENTY_MINUTES, basis: 'flag' } as const;
+
+  it('stops the run once it has held the lock for its cap, and says so', async () => {
+    const timer = manualTicks();
+    let now = 1000;
+    const { options: given } = options(heldUntilAborted(0), {
+      holdCap: cap,
+      clock: () => now,
+      startedAt: () => 5000,
+      watch: { every: timer.every },
+    });
+    const running = runCommandUnderLock(given);
+    await waitFor(() => timer.ticks.length > 0);
+    expect(timer.asked).toEqual([1000]);
+    now = 5000 + TWENTY_MINUTES - 1;
+    timer.ticks[0]?.();
+    expect(timer.stops()).toBe(0);
+    now = 5000 + TWENTY_MINUTES;
+    timer.ticks[0]?.();
+    expect(timer.stops()).toBe(1);
+    expect(await running).toMatchObject({
+      outcome: 'hold-capped',
+      result: { code: 0, timedOut: true },
+      cap,
+      lock: { queuedMs: 4000, heldMs: TWENTY_MINUTES },
+    });
+    expect(timer.stops()).toBe(1);
+  });
+
+  it('counts the hold from no earlier than the queueing, whatever the mark says', async () => {
+    const timer = manualTicks();
+    let now = 1000;
+    const { options: given } = options(heldUntilAborted(0), {
+      holdCap: cap,
+      clock: () => now,
+      startedAt: () => 0,
+      watch: { every: timer.every },
+    });
+    const running = runCommandUnderLock(given);
+    await waitFor(() => timer.ticks.length > 0);
+    now = 1000 + TWENTY_MINUTES - 1;
+    timer.ticks[0]?.();
+    expect(timer.stops()).toBe(0);
+    now = 1000 + TWENTY_MINUTES;
+    timer.ticks[0]?.();
+    expect(await running).toMatchObject({ outcome: 'hold-capped' });
+  });
+
+  it('reads a run with no cap as ran, even if its exec reports a timeout', async () => {
+    const free = machine({}).exec;
+    const timedOut: Exec = async (command, args, given) => ({
+      ...(await free(command, args, given)),
+      timedOut: true,
+    });
+    expect(
+      await runCommandUnderLock(options(timedOut, {}).options),
+    ).toMatchObject({ outcome: 'ran' });
+  });
+
+  it('never counts the wait for the lock: no start mark, no stop', async () => {
+    const timer = manualTicks();
+    const marks: number[] = [];
+    let now = 1000;
+    const { options: given } = options(heldUntilAborted(0), {
+      holdCap: cap,
+      clock: () => now,
+      startedAt: () => marks[0],
+      watch: { every: timer.every },
+    });
+    const running = runCommandUnderLock(given);
+    await waitFor(() => timer.ticks.length > 0);
+    now = 1000 + 2 * TWENTY_MINUTES;
+    timer.ticks[0]?.();
+    const pending = async (): Promise<'pending'> => {
+      await flushTurns();
+      return 'pending';
+    };
+    expect(await Promise.race([running, pending()])).toBe('pending');
+    marks.push(now - TWENTY_MINUTES);
+    timer.ticks[0]?.();
+    expect(await running).toMatchObject({ outcome: 'hold-capped' });
+  });
+
+  /**
+  A run of `exec` capped at twenty minutes, its clock at 1000 and its start
+  mark at 1000; `expire` moves the clock to the cap and ticks.
+  */
+  async function cappedRun(exec: Exec) {
+    const timer = manualTicks();
+    let now = 1000;
+    const { options: given } = options(exec, {
+      holdCap: cap,
+      clock: () => now,
+      startedAt: () => 1000,
+      watch: { every: timer.every },
+    });
+    const running = runCommandUnderLock(given);
+    await waitFor(() => timer.ticks.length > 0);
+    const expire = (): void => {
+      now = 1000 + TWENTY_MINUTES;
+      timer.ticks[0]?.();
+    };
+    return { running, expire };
+  }
+
+  it('stops the run once, however many ticks follow', async () => {
+    let aborts = 0;
+    const counting: Exec = (command, args, given) => {
+      given?.abort?.addEventListener('abort', () => {
+        aborts += 1;
+      });
+      return heldUntilAborted(0)(command, args, given);
+    };
+    const { running, expire } = await cappedRun(counting);
+    expire();
+    expire();
+    await running;
+    expect(aborts).toBe(1);
+  });
+
+  it.each([0, 70, 130])(
+    'reads a run stopped at its cap as hold-capped whatever it exits (%i)',
+    async (code) => {
+      const { running, expire } = await cappedRun(heldUntilAborted(code));
+      expire();
+      expect(await running).toMatchObject({
+        outcome: 'hold-capped',
+        result: { code },
+      });
+    },
+  );
+
+  it('reads a run that ended on its own as ran, and stops watching', async () => {
+    const timer = manualTicks();
+    const { exec } = machine({ commandCode: 3 });
+    const { options: given } = options(exec, {
+      holdCap: cap,
+      watch: { every: timer.every },
+    });
+    expect(await runCommandUnderLock(given)).toMatchObject({
+      outcome: 'ran',
+      result: { code: 3 },
+    });
+    expect(timer.stops()).toBe(1);
+  });
+
+  it('names the cap in the holder record', async () => {
+    const { exec, calls } = machine({});
+    await runCommandUnderLock(options(exec, { holdCap: cap }).options);
+    expect(calls.at(-1)?.args[11]).toContain(
+      `"capMs":${String(TWENTY_MINUTES)},`,
+    );
+  });
+
+  it('watches nothing without a cap', async () => {
+    const timer = manualTicks();
+    const { exec, calls } = machine({});
+    await runCommandUnderLock(
+      options(exec, { watch: { every: timer.every } }).options,
+    );
+    expect(timer.ticks).toEqual([]);
+    expect(calls.at(-1)?.args[11]).not.toContain('capMs');
+  });
+
+  it('watches nothing when the lock is already held by its parent', async () => {
+    const timer = manualTicks();
+    const { exec } = machine({});
+    const { options: given } = options(exec, {
+      holdCap: cap,
+      environment: { [LOCK_HELD_VARIABLE]: lockPath },
+      watch: { every: timer.every },
+    });
+    expect(await runCommandUnderLock(given)).toMatchObject({
+      outcome: 'already-held',
+    });
+    expect(timer.ticks).toEqual([]);
+  });
+});
+
 describe('runCommandUnderLock with a real locker', () => {
   it('holds the lock for the command, names it, and frees it after', async () => {
     // macOS has lockf and every Linux this runs on has flock.
@@ -611,6 +859,63 @@ describe('runCommandUnderLock with a real locker', () => {
     ]);
     expect(probe.code).toBe(0);
   });
+});
+
+/**
+Whether `pid` has gone within five seconds: a SIGKILLed group is reaped
+asynchronously.
+*/
+async function isGoneSoon(pid: number): Promise<boolean> {
+  for (let tries = 0; tries < 100; tries += 1) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
+describe('a hold cap with a real locker (#421)', () => {
+  it('stops the whole group at its cap, frees the lock and removes the holder', async () => {
+    const locker = (await detectLocker(spawnExec)) ?? expect.unreachable();
+    const pidFile = path.join(directory, 'grandchild.pid');
+    let grandchild = 0;
+    try {
+      const run = await runCommandUnderLock({
+        exec: spawnExec,
+        lock: {
+          path: lockPath,
+          config: { ...lockConfig, stopGraceSeconds: 1 },
+        },
+        // A backgrounded child of a non-interactive sh ignores SIGINT: only
+        // the SIGKILL after the grace ends it.
+        argv: ['sh', '-c', `sleep 100 & echo $! > "${pidFile}"; wait`],
+        waitSeconds: 5,
+        repoRoot: '/dev/app',
+        cwd: directory,
+        progress: ignore,
+        stream: { stdout: ignore, stderr: ignore },
+        environment: process.env,
+        holdCap: { ms: 300, basis: 'flag' },
+        watch: { every: (_ms, tick) => everyInterval(50, tick) },
+      });
+      grandchild = Number(readFileSync(pidFile, 'utf8'));
+      expect(run).toMatchObject({ outcome: 'hold-capped' });
+      expect(await isGoneSoon(grandchild)).toBe(true);
+      const probe = await spawnExec(
+        locker,
+        lockerArgv(locker, lockPath, 0, 'true', []).args,
+      );
+      expect(probe.code).toBe(0);
+      expect(existsSync(`${lockPath}.holder.json`)).toBe(false);
+    } finally {
+      if (grandchild > 0 && !(await isGoneSoon(grandchild))) {
+        process.kill(grandchild, 'SIGKILL');
+      }
+    }
+  }, 15_000);
 });
 
 describe('parseLockArguments', () => {
@@ -662,7 +967,63 @@ describe('parseLockArguments', () => {
 
   it('refuses a flag it does not know', () => {
     expect(parseLockArguments(['--wait=5', '--', 'make'])).toEqual({
-      error: 'unknown flag --wait=5 (only --timeout=<seconds>)',
+      error:
+        'unknown flag --wait=5 (only --timeout=<seconds> or --max-hold=<seconds>)',
+    });
+  });
+
+  it('takes --max-hold, 0 included, beside --timeout (#421)', () => {
+    expect(
+      parseLockArguments(['--max-hold=600', '--timeout=5', '--', 'make']),
+    ).toEqual({ maxHoldSeconds: 600, timeoutSeconds: 5, argv: ['make'] });
+    expect(parseLockArguments(['--max-hold=0', '--', 'make'])).toEqual({
+      maxHoldSeconds: 0,
+      argv: ['make'],
+    });
+  });
+
+  it.each(['--max-hold=', '--max-hold=1.5', '--max-hold=20m'])(
+    'refuses %s, which is not a whole number of seconds (#421)',
+    (option) => {
+      expect(parseLockArguments([option, '--', 'make'])).toEqual({
+        error: `${option} is not a whole number of seconds`,
+      });
+    },
+  );
+
+  it('takes --status, with or without --json, and no command (#421)', () => {
+    expect(parseLockArguments(['--status'])).toEqual({
+      status: true,
+      isJson: false,
+    });
+    expect(parseLockArguments(['--json', '--status'])).toEqual({
+      status: true,
+      isJson: true,
+    });
+  });
+
+  it('refuses --status with a command (#421)', () => {
+    expect(parseLockArguments(['--status', '--', 'make'])).toEqual({
+      error: '--status takes no command',
+    });
+  });
+
+  it('refuses another flag beside --status (#421)', () => {
+    expect(parseLockArguments(['--status', '--timeout=5'])).toEqual({
+      error: '--timeout=5 does not go with --status (only --json)',
+    });
+  });
+
+  it('refuses --json without --status (#421)', () => {
+    expect(parseLockArguments(['--json', '--', 'make'])).toEqual({
+      error:
+        'unknown flag --json (only --timeout=<seconds> or --max-hold=<seconds>)',
+    });
+  });
+
+  it('reads --status after -- as the command’s own (#421)', () => {
+    expect(parseLockArguments(['--', 'tool', '--status'])).toEqual({
+      argv: ['tool', '--status'],
     });
   });
 });
@@ -1071,13 +1432,70 @@ describe('lockCommand', () => {
     );
   });
 
+  it('exits 124 with the hold-cap line when the run held the lock past its cap (#421)', async () => {
+    const { dependencies, errors, rows } = cli(heldUntilAborted(0));
+    expect(
+      await lockCommand(dependencies, ['--max-hold=1', '--', 'make']),
+    ).toBe(124);
+    const last = errors.at(-1) ?? '';
+    expect(last.startsWith(`${HOLD_CAP_MARKER}: stopped "make" after `)).toBe(
+      true,
+    );
+    expect(last).toContain('(cap 1s, set by --max-hold;');
+    expect(rows()).toMatchObject([
+      {
+        kind: 'lock',
+        outcome: 'hold-capped',
+        exitCode: 124,
+        capMs: 1000,
+        lock: { depthOnArrival: 0 },
+      },
+    ]);
+  });
+
+  it('caps a hold at three times the median of its past holds (#421)', async () => {
+    const argv = ['make', 'all'];
+    const { exec, calls } = machine({});
+    const past = {
+      v: 1,
+      kind: 'lock',
+      repo: 'app-lane',
+      project: await projectName(exec, directory),
+      startedAt: '2026-12-01T00:00:00.000Z',
+      finishedAt: '2026-12-01T00:10:00.000Z',
+      ...commandIdentity(argv),
+      exitCode: 0,
+      outcome: 'ran',
+      lock: { queuedMs: 0, heldMs: 600_000, depthOnArrival: 0 },
+    };
+    writeFileSync(
+      `${lockPath}.runs.jsonl`,
+      `${[past, past, past].map((row) => JSON.stringify(row)).join('\n')}\n`,
+    );
+    await lockCommand(cli(exec).dependencies, ['--', ...argv]);
+    expect(calls.at(-1)?.args[11]).toContain('"capMs":1800000,');
+  });
+
+  it('caps a command with no past holds at an hour (#421)', async () => {
+    const { exec, calls } = machine({});
+    await lockCommand(cli(exec).dependencies, ['--', 'make']);
+    expect(calls.at(-1)?.args[11]).toContain('"capMs":3600000,');
+  });
+
+  it('caps nothing at --max-hold=0 (#421)', async () => {
+    const { exec, calls } = machine({});
+    await lockCommand(cli(exec).dependencies, ['--max-hold=0', '--', 'make']);
+    expect(calls.at(-1)?.args[11]).not.toContain('capMs');
+  });
+
   it('exits 2 with the usage for a command line it cannot read', async () => {
     const { exec, calls } = machine({});
     const { dependencies, errors, rows } = cli(exec);
     expect(await lockCommand(dependencies, ['make'])).toBe(2);
     expect(errors).toEqual([
       'guardrails lock: put the command after --: guardrails lock -- <cmd> [args…]\n' +
-        'usage: guardrails lock [--timeout=<seconds>] -- <cmd> [args…]\n',
+        'usage: guardrails lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
+        '       guardrails lock --status [--json]\n',
     ]);
     expect(calls).toEqual([]);
     expect(rows()).toEqual([]);

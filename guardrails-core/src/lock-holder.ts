@@ -51,6 +51,10 @@ export type Holder = HolderCounts & {
   startedAt: number;
   phase: HolderPhase;
   mutatingSince?: number;
+  /**
+  The hold cap the run was given (#421); absent for a run with none.
+  */
+  capMs?: number;
 };
 
 /**
@@ -65,7 +69,16 @@ export interface LockCommandHolder {
   pid: number;
   startedAt: number;
   command: string;
+  /**
+  The hold cap the run was given (#421); absent for a run with none.
+  */
+  capMs?: number;
 }
+
+/**
+A holder of either kind (#421).
+*/
+export type AnyHolder = Holder | LockCommandHolder;
 
 /**
 Where the holder file for `lockPath` lives: beside the lock.
@@ -311,9 +324,21 @@ export function readHolder(
   filePath: string,
   readJson: (filePath: string) => JsonFileResult,
   isAlive: (pid: number) => boolean,
-): Holder | LockCommandHolder | undefined {
-  const holder = toAnyHolder(readJson(filePath).parsed);
+): AnyHolder | undefined {
+  const holder = holderIn(filePath, readJson);
   return holder === undefined || !isAlive(holder.pid) ? undefined : holder;
+}
+
+/**
+The holder `filePath` names, alive or not, or `undefined` when the file is
+missing or garbage. `readHolder` without the liveness check, for a caller
+that reports a stale holder rather than hiding it (#421).
+*/
+export function holderIn(
+  filePath: string,
+  readJson: (filePath: string) => JsonFileResult,
+): AnyHolder | undefined {
+  return toAnyHolder(readJson(filePath).parsed);
 }
 
 const PHASES: ReadonlySet<unknown> = new Set<HolderPhase>([
@@ -335,7 +360,7 @@ function isCount(value: unknown): value is number {
 A holder of either kind: `kind: 'lock'` for a `guardrails lock` run, and no
 `kind` for the stryker progress plugin's, which predates the field.
 */
-function toAnyHolder(value: unknown): Holder | LockCommandHolder | undefined {
+function toAnyHolder(value: unknown): AnyHolder | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
@@ -348,12 +373,19 @@ function toAnyHolder(value: unknown): Holder | LockCommandHolder | undefined {
 function toLockCommandHolder(
   value: Record<string, unknown>,
 ): LockCommandHolder | undefined {
-  const { repo, pid, startedAt, command } = value;
+  const { repo, pid, startedAt, command, capMs } = value;
   return typeof repo === 'string' &&
     typeof command === 'string' &&
     isCount(pid) &&
     isCount(startedAt)
-    ? { kind: 'lock', repo, pid, startedAt, command }
+    ? {
+        kind: 'lock',
+        repo,
+        pid,
+        startedAt,
+        command,
+        ...(isCount(capMs) && { capMs }),
+      }
     : undefined;
 }
 
@@ -403,9 +435,11 @@ export function describeHolder(
   now: number,
 ): string {
   if ('kind' in holder) {
+    const cap =
+      holder.capMs === undefined ? '' : ` (cap ${minutesText(holder.capMs)})`;
     return (
       `${path.basename(holder.repo)} is running ${holder.command} under ` +
-      `guardrails lock, ${minutesText(now - holder.startedAt)} so far`
+      `guardrails lock, ${minutesText(now - holder.startedAt)} so far${cap}`
     );
   }
   const who = `${path.basename(holder.repo)} (${holder.rung})`;
@@ -418,10 +452,33 @@ export function describeHolder(
   if (holder.total <= 0) {
     return `${who} is mutating`;
   }
-  const percent = Math.floor((holder.tested / holder.total) * 100);
-  const progress = `${who} is mutating, ${String(percent)}% (${String(holder.tested)}/${String(holder.total)})`;
+  const progress = `${who} is mutating, ${percentDone(holder)}% (${String(holder.tested)}/${String(holder.total)})`;
   const left = timeLeft(holder, now);
   return left === undefined ? progress : `${progress}, ${left}`;
+}
+
+/**
+What a holder runs, in a few words: a `guardrails lock` run's command, or
+stryker's rung and phase, e.g. `stryker (push), mutating 62%` (#421).
+*/
+export function holderCommandOf(holder: AnyHolder): string {
+  return 'kind' in holder
+    ? holder.command
+    : `stryker (${holder.rung}), ${PHASE_TEXT[holder.phase](holder)}`;
+}
+
+const PHASE_TEXT: Readonly<Record<HolderPhase, (holder: Holder) => string>> = {
+  starting: () => 'starting',
+  'dry-run': () => 'dry run',
+  mutating: (holder) =>
+    holder.total > 0 ? `mutating ${percentDone(holder)}%` : 'mutating',
+};
+
+/**
+The share of the mutants tested, in whole percent; `total` is above zero.
+*/
+function percentDone(holder: Holder): string {
+  return String(Math.floor((holder.tested / holder.total) * 100));
 }
 
 const MS_PER_MINUTE = 60_000;
@@ -459,7 +516,7 @@ function hoursAndMinutes(minutes: number): string {
 /**
 `ms` as whole minutes so far: `<1m` under one, a clock behind included.
 */
-function minutesText(ms: number): string {
+export function minutesText(ms: number): string {
   const minutes = Math.floor(ms / MS_PER_MINUTE);
   return minutes < 1 ? '<1m' : hoursAndMinutes(minutes);
 }
@@ -503,6 +560,14 @@ Is `pid` in this `ps -Ao pid=,ppid=,command=` listing -- is it still running?
 */
 export function isListed(psOutput: string, pid: number): boolean {
   return parsePs(psOutput).some((line) => line.pid === pid);
+}
+
+/**
+The parent of `pid` in the listing, or `undefined` when it is not listed.
+A holder's parent is the locker, which leads the holder's process group.
+*/
+export function parentOf(psOutput: string, pid: number): number | undefined {
+  return parsePs(psOutput).find((line) => line.pid === pid)?.ppid;
 }
 
 /**

@@ -9,8 +9,11 @@ import {
   type LockCommandHolder,
   holderEnvironment,
   parseRunSummary,
+  holderCommandOf,
+  holderIn,
   holderPath,
   lockQueue,
+  parentOf,
   progressPluginBeside,
   PROGRESS_REPORTER,
   readHolder,
@@ -331,6 +334,72 @@ describe('a guardrails lock holder (#201)', () => {
     expect(describeHolder(running, 0)).toBe(
       'app is running npm under guardrails lock, <1m so far',
     );
+  });
+});
+
+describe('a guardrails lock holder with a hold cap (#421)', () => {
+  const capped: LockCommandHolder = { ...running, capMs: 20 * MINUTE };
+
+  it('reads the cap', () => {
+    expect(
+      readHolder('/h.json', reading(JSON.stringify(capped)), isAlive),
+    ).toEqual(capped);
+  });
+
+  it('drops a cap that is not a number', () => {
+    const file = { ...running, capMs: '20m' };
+    expect(
+      readHolder('/h.json', reading(JSON.stringify(file)), isAlive),
+    ).toEqual(running);
+  });
+
+  it('says the cap after how long it has held the lock', () => {
+    expect(describeHolder(capped, 1_000_000 + 41 * MINUTE)).toBe(
+      'app is running npm under guardrails lock, 41m so far (cap 20m)',
+    );
+  });
+});
+
+describe('holderIn (#421)', () => {
+  it('finds none for a missing or unreadable file', () => {
+    expect(holderIn('/h.json', missing)).toBeUndefined();
+    expect(holderIn('/h.json', reading('{'))).toBeUndefined();
+  });
+
+  it('reads a holder without asking whether its pid is alive', () => {
+    expect(holderIn('/h.json', reading(JSON.stringify(mutating)))).toEqual(
+      mutating,
+    );
+  });
+});
+
+describe('holderCommandOf (#421)', () => {
+  it('names a guardrails lock holder by its command', () => {
+    expect(holderCommandOf(running)).toBe('npm');
+  });
+
+  it.each([
+    [{ phase: 'starting' }, 'stryker (push), starting'],
+    [{ phase: 'dry-run' }, 'stryker (push), dry run'],
+    [{}, 'stryker (push), mutating 62%'],
+    [{ total: 0, tested: 0 }, 'stryker (push), mutating'],
+  ] as const)(
+    'names a stryker holder %o by its rung and phase',
+    (over, name) => {
+      expect(
+        holderCommandOf({ ...mutating, tested: 62, total: 100, ...over }),
+      ).toBe(name);
+    },
+  );
+});
+
+describe('parentOf (#421)', () => {
+  it('gives the parent of a listed pid', () => {
+    expect(parentOf('  500   400 node stryker run\n', 500)).toBe(400);
+  });
+
+  it('gives undefined for a pid ps does not list', () => {
+    expect(parentOf('  500   400 node stryker run\n', 501)).toBeUndefined();
   });
 });
 
