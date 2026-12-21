@@ -838,7 +838,7 @@ export function swiftAnalyzers({
         env: tool.env,
         repoRoot: tool.repoRoot,
         directory,
-        name: manifest.name,
+        manifest,
         roots: rootsOf(tool.repoRoot),
         scratch: into,
         writeFile: mutation.writeFile,

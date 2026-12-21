@@ -14,11 +14,9 @@ own.
 import path from 'node:path';
 
 import type { Exec } from '../exec.js';
-import { isRecord } from '../is-record.js';
-import { parseJsonText } from '../json-file.js';
-import { analyzerFailedViolation } from '../verify/analyzer-failure.js';
 import type { Violation } from '../violation.js';
 import { buildForDevice } from './device-build.js';
+import type { PackageManifest } from './manifest.js';
 
 const SWIFT_BUILD = 'swift-build';
 
@@ -39,15 +37,15 @@ export interface IosPackageRun {
   */
   directory: string;
   /**
-  The package's name, from its manifest.
+  What its `dump-package` says.
   */
-  name: string;
+  manifest: PackageManifest;
   /**
   Every absolute form of the repository root.
   */
   roots: readonly string[];
   /**
-  An empty directory of this run's own, for the result bundle.
+  An empty directory of this run's own, for the result bundles.
   */
   scratch: string;
   /**
@@ -57,88 +55,76 @@ export interface IosPackageRun {
 }
 
 /**
-The schemes `xcodebuild -list -json` lists for a package, or `undefined`
-when `stdout` is not such a list.
+The two names xcodebuild gives the scheme that builds a whole package,
+the one this manifest should have first (#419). It is the package's own
+name when the package has exactly one product, whatever the product is
+called, else `<name>-Package`. A plugin does not count as a product, and an
+executable target that no product names counts as one (measured, Xcode
+26.6). An executable that is a plain target with a `main.swift` counts too,
+and no manifest shows it, so the first name can be wrong.
 */
-function schemesFrom(stdout: string): string[] | undefined {
-  const { parsed } = parseJsonText(stdout);
-  const schemes =
-    isRecord(parsed) && isRecord(parsed.workspace)
-      ? parsed.workspace.schemes
-      : undefined;
-  return Array.isArray(schemes) &&
-    schemes.every((scheme) => typeof scheme === 'string')
-    ? schemes
-    : undefined;
-}
-
-/**
-The scheme that builds the whole package: `<name>-Package`, which
-xcodebuild lists for a package with more or fewer than one product, else
-the package's name, which it lists for a package with one.
-*/
-function schemeOf(
-  schemes: readonly string[],
-  name: string,
-): string | undefined {
-  return [`${name}-Package`, name].find((scheme) => schemes.includes(scheme));
+export function packageSchemes({
+  name,
+  products,
+  targets,
+}: PackageManifest): [string, string] {
+  const ofType = (type: string): string[] =>
+    targets.filter((target) => target.type === type).map(({ name }) => name);
+  const plugins = new Set<string | undefined>(ofType('plugin'));
+  const vended = new Set(products.flatMap((product) => product.targets));
+  // SwiftPM refuses a product that holds a plugin beside anything else, and
+  // one with no targets, so a product's first target says which it is.
+  const built = products.filter(({ targets }) => !plugins.has(targets[0]));
+  const unnamed = ofType('executable').filter((target) => !vended.has(target));
+  const whole = `${name}-Package`;
+  return built.length + unnamed.length === 1 ? [name, whole] : [whole, name];
 }
 
 function noScheme(
-  run: IosPackageRun,
+  directory: string,
   manifest: string,
-  schemes: readonly string[],
+  [first, second]: readonly [string, string],
 ): Violation {
-  const listed = schemes.length === 0 ? 'none' : schemes.join(', ');
   return {
     ruleId: `${SWIFT_BUILD}/no-scheme`,
     file: manifest,
     message:
-      `${run.directory} supports only iOS, so swift-build builds it with ` +
-      `xcodebuild, but \`xcodebuild -list\` names neither its package ` +
-      `scheme, ${run.name}-Package, nor ${run.name}, so it was NOT built. ` +
-      `The schemes it lists: ${listed}. A build that did not happen is a ` +
-      `failed gate, not a clean one.`,
+      `${directory} supports only iOS, so swift-build builds it with ` +
+      `xcodebuild, but xcodebuild finds neither of the schemes a package ` +
+      `gets, ${first} and ${second}, so it was NOT built. \`xcodebuild ` +
+      `-list\` in ${directory} names the schemes there are. A build that ` +
+      `did not happen is a failed gate, not a clean one.`,
     severity: 'error',
     fixable: false,
     tool: SWIFT_BUILD,
   };
 }
 
-export async function iosPackageBuildOver(
-  run: IosPackageRun,
-): Promise<Violation[]> {
+export function iosPackageBuildOver(run: IosPackageRun): Promise<Violation[]> {
   const absolute = path.join(run.repoRoot, run.directory);
   const manifest = path.posix.join(run.directory, 'Package.swift');
-  const listed = await run.exec('xcodebuild', ['-list', '-json'], {
-    cwd: absolute,
-    env: run.env,
-  });
-  if (listed.spawnFailed === true) {
-    return [];
-  }
-  const schemes =
-    listed.signal === undefined && listed.code === 0
-      ? schemesFrom(listed.stdout)
-      : undefined;
-  if (schemes === undefined) {
-    return [analyzerFailedViolation(SWIFT_BUILD, listed)];
-  }
-  const scheme = schemeOf(schemes, run.name);
-  if (scheme === undefined) {
-    return [noScheme(run, manifest, schemes)];
-  }
   const derivedData = path.join(absolute, '.build', 'guardrails-ios');
   run.writeFile(path.join(derivedData, '.gitignore'), '*\n');
-  return buildForDevice({
-    exec: run.exec,
-    env: run.env,
-    cwd: absolute,
-    tool: SWIFT_BUILD,
-    action: ['build-for-testing', '-scheme', scheme, KEEP_WARNINGS],
-    derivedData,
-    scratch: run.scratch,
-    roots: run.roots,
-    fallbackFile: manifest,
-  });
+  const schemes = packageSchemes(run.manifest);
+  const buildOf = (
+    scheme: string,
+    withoutScheme: () => Promise<Violation[]>,
+  ): Promise<Violation[]> =>
+    buildForDevice({
+      exec: run.exec,
+      env: run.env,
+      cwd: absolute,
+      tool: SWIFT_BUILD,
+      action: ['build-for-testing', '-scheme', scheme, KEEP_WARNINGS],
+      derivedData,
+      bundle: path.join(run.scratch, `${scheme}.xcresult`),
+      roots: run.roots,
+      fallbackFile: manifest,
+      withoutScheme,
+    });
+  return buildOf(schemes[0], () =>
+    buildOf(schemes[1], () =>
+      Promise.resolve([noScheme(run.directory, manifest, schemes)]),
+    ),
+  );
 }

@@ -20,6 +20,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnExec } from '../../src/exec.js';
 import { SWIFTLINT_SEED } from '../../src/scaffold/seeds.js';
 import type { StackConfig } from '../../src/packs/pack.js';
+import { packageSchemes } from '../../src/swift-pack/ios-package-build.js';
+import { parseDumpPackage } from '../../src/swift-pack/manifest.js';
 import { stackPacks } from '../../src/verify/index.js';
 import type { Rung } from '../../src/verify/analyzer-policy.js';
 import type { Violation } from '../../src/violation.js';
@@ -573,6 +575,124 @@ describe('an iOS-only package against the real xcodebuild (#415)', () => {
     expect(places(violations)).toStrictEqual([
       `swift-build/swift-compiler-error ${broken}:4`,
     ]);
+  });
+});
+
+/**
+A package named `Shapes` with these products and targets, and an empty
+source file for each target in `sources`.
+*/
+function shape(
+  products: string,
+  targets: string,
+  sources: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  return {
+    'Package.swift':
+      '// swift-tools-version: 6.0\nimport PackageDescription\n' +
+      'let package = Package(name: "Shapes", platforms: [.iOS(.v18)], ' +
+      `products: [${products}], targets: [${targets}])\n`,
+    ...sources,
+  };
+}
+
+/**
+Of the two schemes read off the package's manifest, in order, whether
+xcodebuild lists each.
+*/
+async function listedOrNot(
+  files: Readonly<Record<string, string>>,
+): Promise<boolean[]> {
+  const root = materialise(files);
+  try {
+    const inPackage = {
+      cwd: root,
+      env: { ...process.env, DEVELOPER_DIR: XCODE_DEVELOPER_DIR },
+    };
+    const [dumped, listed] = await Promise.all([
+      spawnExec('xcrun', ['swift', 'package', 'dump-package'], inPackage),
+      spawnExec('xcodebuild', ['-list', '-json'], inPackage),
+    ]);
+    const manifest = parseDumpPackage(dumped.stdout);
+    if (manifest === undefined) {
+      throw new Error(`no manifest: ${dumped.stderr}`);
+    }
+    return packageSchemes(manifest).map((scheme) =>
+      listed.stdout.includes(`"${scheme}"`),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe('the scheme xcodebuild gives a package, against its manifest (#419)', () => {
+  const LIB = '.target(name: "Lib")';
+  const TOOL = '.executableTarget(name: "Tool")';
+  const PLUG = '.plugin(name: "Plug", capability: .buildTool())';
+  const LIB_PRODUCT = '.library(name: "Lib", targets: ["Lib"])';
+  const PLUG_PRODUCT = '.plugin(name: "Plug", targets: ["Plug"])';
+  const library = { 'Sources/Lib/Lib.swift': '' };
+  const tool = { 'Sources/Tool/main.swift': '' };
+  const plug = { 'Plugins/Plug/Plug.swift': '' };
+
+  it.each([
+    ['no product', '', LIB, library],
+    ['one library', LIB_PRODUCT, LIB, library],
+    [
+      'two libraries',
+      `${LIB_PRODUCT}, .library(name: "B", targets: ["Lib"])`,
+      LIB,
+      library,
+    ],
+    ['an executable target only', '', TOOL, tool],
+    [
+      'an executable product',
+      '.executable(name: "run", targets: ["Tool"])',
+      TOOL,
+      tool,
+    ],
+    [
+      'a library and an executable target',
+      LIB_PRODUCT,
+      `${LIB}, ${TOOL}`,
+      { ...library, ...tool },
+    ],
+    ['a plugin only', PLUG_PRODUCT, PLUG, plug],
+    [
+      'a library and a plugin',
+      `${LIB_PRODUCT}, ${PLUG_PRODUCT}`,
+      `${LIB}, ${PLUG}`,
+      { ...library, ...plug },
+    ],
+  ])(
+    'lists the first one read for %s, and not the other',
+    async (_what, products, targets, sources) => {
+      expect(
+        await listedOrNot(shape(products, targets, sources)),
+      ).toStrictEqual([true, false]);
+    },
+  );
+
+  it('lists the second one for a plain target with a main.swift, which no manifest shows', async () => {
+    expect(
+      await listedOrNot(shape('', '.target(name: "Tool")', tool)),
+    ).toStrictEqual([false, true]);
+  });
+
+  it('builds that package all the same, by the second scheme', async () => {
+    const root = materialise(shape('', '.target(name: "Tool")', tool));
+    try {
+      const violations = await analyze(
+        'swift-build',
+        root,
+        ['Sources/Tool/main.swift'],
+        stack(),
+        'stop',
+      );
+      expect(violations).toStrictEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

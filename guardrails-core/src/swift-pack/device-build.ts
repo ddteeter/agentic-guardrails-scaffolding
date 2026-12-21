@@ -6,8 +6,6 @@ the stack's app this way (GR-10), and `swift-build` an iOS-only package
 (#415).
 */
 
-import path from 'node:path';
-
 import type { Exec } from '../exec.js';
 import {
   analyzerFailedViolation,
@@ -37,9 +35,10 @@ export interface DeviceBuild {
   */
   derivedData: string;
   /**
-  An empty directory of this run's own, for the result bundle.
+  Where the result bundle goes, absolute. xcodebuild refuses a path that
+  is taken, and leaves a bundle there even when it built nothing.
   */
-  scratch: string;
+  bundle: string;
   /**
   Every absolute form of the repository root.
   */
@@ -48,7 +47,18 @@ export interface DeviceBuild {
   What an error in no file is filed against, repo-relative.
   */
   fallbackFile: string;
+  /**
+  What to answer when the project or workspace has no such scheme, so
+  nothing was built. Absent, that is a build with no verdict.
+  */
+  withoutScheme?: () => Promise<Violation[]>;
 }
+
+/**
+What xcodebuild says on stderr of a scheme that is not there.
+*/
+const NO_SCHEME =
+  /^xcodebuild: error: The \w+ named ".*" does not contain a scheme named /m;
 
 /**
 Build, and read what the build came to. A build with no verdict (killed;
@@ -58,7 +68,6 @@ that could not be started is the orchestrator's to report.
 */
 export async function buildForDevice(build: DeviceBuild): Promise<Violation[]> {
   const spawn = { cwd: build.cwd, env: build.env };
-  const bundle = path.join(build.scratch, 'build.xcresult');
   const built = await build.exec(
     'xcodebuild',
     [
@@ -68,7 +77,7 @@ export async function buildForDevice(build: DeviceBuild): Promise<Violation[]> {
       '-derivedDataPath',
       build.derivedData,
       '-resultBundlePath',
-      bundle,
+      build.bundle,
       'CODE_SIGNING_ALLOWED=NO',
     ],
     spawn,
@@ -79,9 +88,19 @@ export async function buildForDevice(build: DeviceBuild): Promise<Violation[]> {
   if (built.signal !== undefined) {
     return [analyzerFailedViolation(build.tool, built)];
   }
+  if (build.withoutScheme !== undefined && NO_SCHEME.test(built.stderr)) {
+    return build.withoutScheme();
+  }
   const read = await build.exec(
     'xcrun',
-    ['xcresulttool', 'get', 'build-results', '--path', bundle, '--compact'],
+    [
+      'xcresulttool',
+      'get',
+      'build-results',
+      '--path',
+      build.bundle,
+      '--compact',
+    ],
     spawn,
   );
   if (read.spawnFailed === true) {

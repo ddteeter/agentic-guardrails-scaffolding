@@ -851,18 +851,6 @@ public func greeting() -> String {
 };
 
 /**
-The iOS-only package with a second product: SwiftPM then lists a
-`Shell-Package` scheme beside one per product.
-*/
-const IOS_PACKAGE_PRODUCTS: Readonly<Record<string, string>> = {
-  ...IOS_PACKAGE,
-  'Package.swift': IOS_MANIFEST.replace(
-    'products: [.library(name: "Shell", targets: ["Shell"])]',
-    'products: [\n    .library(name: "Shell", targets: ["Shell"]),\n    .library(name: "ShellKit", targets: ["Shell"]),\n  ]',
-  ),
-};
-
-/**
 The iOS-only package with a local dependency that treats every warning as
 an error (#426). xcodebuild suppresses a dependency's warnings unless told
 not to, and the compiler refuses the two flags together.
@@ -903,11 +891,32 @@ func broken() -> UIColor {
 }
 `;
 
-const IOS_LIST: Step = { tool: 'xcodebuild', args: ['-list', '-json'] };
+/**
+The gate's build of the iOS-only package, everything it writes kept in the
+scenario's directory.
+*/
+function iosPackageBuild(scheme: string): Step {
+  return {
+    tool: 'xcodebuild',
+    args: [
+      'build-for-testing',
+      '-scheme',
+      scheme,
+      'SWIFT_SUPPRESS_WARNINGS=NO',
+      '-destination',
+      'generic/platform=iOS',
+      '-derivedDataPath',
+      '.build/guardrails-ios',
+      '-resultBundlePath',
+      'build.xcresult',
+      'CODE_SIGNING_ALLOWED=NO',
+    ],
+  };
+}
 
 /**
 What the result bundle says of the gate's build of the iOS-only package's
-`Shell` scheme, everything it writes kept in the scenario's directory.
+`Shell` scheme.
 */
 function iosPackageResults(
   name: string,
@@ -925,24 +934,7 @@ function iosPackageResults(
       '--compact',
     ],
     files,
-    setup: [
-      {
-        tool: 'xcodebuild',
-        args: [
-          'build-for-testing',
-          '-scheme',
-          'Shell',
-          'SWIFT_SUPPRESS_WARNINGS=NO',
-          '-destination',
-          'generic/platform=iOS',
-          '-derivedDataPath',
-          '.build/guardrails-ios',
-          '-resultBundlePath',
-          'build.xcresult',
-          'CODE_SIGNING_ALLOWED=NO',
-        ],
-      },
-    ],
+    setup: [iosPackageBuild('Shell')],
     hasUnorderedJson: true,
   };
 }
@@ -1310,11 +1302,10 @@ final class TierTests: XCTestCase {
     'App/Missing.swift': APP_LINK_ERROR,
   }),
   appResults('app-build-no-scheme', APP, 'Nope'),
-  { name: 'ios-package-list', ...IOS_LIST, files: IOS_PACKAGE },
   {
-    name: 'ios-package-list-products',
-    ...IOS_LIST,
-    files: IOS_PACKAGE_PRODUCTS,
+    name: 'ios-package-no-scheme',
+    ...iosPackageBuild('Shell-Package'),
+    files: IOS_PACKAGE,
   },
   iosPackageResults('ios-package-build-clean', IOS_PACKAGE),
   iosPackageResults(

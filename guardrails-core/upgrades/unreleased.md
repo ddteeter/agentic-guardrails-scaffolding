@@ -20,6 +20,10 @@ version: unreleased
 --show-toplevel`. An answer that is not an absolute path to an existing
   directory is now ignored, and the working directory is used, as when git
   fails. The CLI used to write its caches under whatever git printed.
+- **`swift-build` no longer runs `xcodebuild -list` (#419).** It reads an
+  iOS-only package's scheme off the manifest, which saves about a second
+  for each such package. `swift-build/no-scheme` stays, for a package with
+  neither scheme.
 
 ## What to wire
 
