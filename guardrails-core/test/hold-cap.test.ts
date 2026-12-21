@@ -262,6 +262,17 @@ describe('gateHoldCapOf (#421)', () => {
     ).toMatchObject({ basis: 'no-history', samples: 1 });
   });
 
+  it('learns from a completed run that recorded no stryker details', () => {
+    const rows = [1, 2, 3].map(() =>
+      gateHold(10 * MINUTE, { stryker: undefined }),
+    );
+    expect(gateHoldCapOf(rows, gateQuery)).toMatchObject({
+      ms: 30 * MINUTE,
+      basis: 'history',
+      samples: 3,
+    });
+  });
+
   it('learns only from gate rows, whatever else a row carries', () => {
     // A lock row that carries a gate's rung and outcome: its holds are another
     // history (#421), however much it looks like a passed push.
