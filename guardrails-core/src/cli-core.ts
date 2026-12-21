@@ -246,6 +246,7 @@ import { parseRuns, runLogPath } from './run-log.js';
 import { formatStats, parseSince, summarizeRuns } from './run-stats.js';
 import { nestedWorktreePaths, resolveBaseReference } from './verify/git.js';
 import { swiftMutateAll } from './swift-mutate-all.js';
+import { recordWholeRun } from './swift-mutate-record.js';
 import { swiftMutate } from './swift-mutate/run.js';
 import {
   type ImportCountDrift,
@@ -4518,6 +4519,10 @@ async function swiftMutateAllCommand(
   const repoRoot = await commandRepoRoot(dependencies);
   const config = loadConfig(repoRoot);
   const environment = dependencies.env ?? process.env;
+  const finishRecord = recordWholeRun(
+    repoRoot,
+    environment.GITHUB_STEP_SUMMARY,
+  );
   const violations = await swiftMutateAll({
     exec: dependencies.exec,
     repoRoot,
@@ -4528,6 +4533,7 @@ async function swiftMutateAllCommand(
       ? undefined
       : { ...machineLock(config.mutationLock), waitAs: 'push' },
   });
+  finishRecord();
   printViolations(dependencies, violations);
   dependencies.stderr(`guardrails: ${verdictLine(violations)}\n`);
   if (violations.some(({ ruleId }) => ruleId === MUTATION_LOCK_TIMEOUT_RULE)) {

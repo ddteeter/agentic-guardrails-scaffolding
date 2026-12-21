@@ -319,4 +319,4 @@ export async function swiftMutate(
 }
 
 export { EXIT_BASELINE_FAILED } from './cli.js';
-export { isUnbuilt } from './report.js';
+export { type LedgerRow, isUnbuilt } from './report.js';

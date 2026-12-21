@@ -4,7 +4,7 @@ and the code it exits with. What it runs is stood in for, because a run
 from source has no built CLI to start under a lock.
 */
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -82,6 +82,15 @@ describe('guardrails swift-mutate --all', () => {
     expect(inherited.handed).toHaveProperty('mutationLock', undefined);
     const cleared = await exitOf([], {});
     expect(cleared.handed?.mutationLock).toBeDefined();
+  });
+
+  it('leaves its record, and adds it to the job’s summary page', async () => {
+    const page = path.join(root, 'step.md');
+    await exitOf([], { GITHUB_STEP_SUMMARY: page });
+
+    const kept = path.join(root, '.guardrails/mutation/.run/summary.md');
+    expect(readFileSync(page, 'utf8')).toContain('No package was mutated');
+    expect(readFileSync(kept, 'utf8')).toBe(readFileSync(page, 'utf8'));
   });
 
   it('exits 0 and says so when nothing was found', async () => {

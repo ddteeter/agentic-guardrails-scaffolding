@@ -27,6 +27,11 @@ and report, the workers' sandboxes, and the ledger.
 export const MUTATION_DIRECTORY = '.guardrails/mutation';
 
 /**
+Where every run adds a row for each package it mutated.
+*/
+export const LEDGER = `${MUTATION_DIRECTORY}/ledger.jsonl`;
+
+/**
 The test targets that test `files` (each relative to the package): those
 whose manifest dependencies name the target a file is in, or a product
 of this package that holds it. In the manifest's order; empty when none
@@ -190,7 +195,7 @@ export function mutationRequest(given: {
         developerDir: given.developerDir,
       }),
       reportPath: path.posix.join(home, 'report.json'),
-      metricsPath: path.posix.join(MUTATION_DIRECTORY, 'ledger.jsonl'),
+      metricsPath: LEDGER,
       ...(given.run !== undefined && { run: given.run }),
     },
   };
