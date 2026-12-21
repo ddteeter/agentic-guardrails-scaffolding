@@ -886,7 +886,7 @@ describe('swiftMutate', () => {
 
       expect(code).toBe(3);
       expect(lines).toStrictEqual([
-        'usage: guardrails swift-mutate --request <file>',
+        'usage: guardrails swift-mutate --request <file> | --all',
       ]);
     },
   );

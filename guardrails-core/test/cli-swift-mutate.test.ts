@@ -1,6 +1,6 @@
 /**
 `guardrails swift-mutate --request <file>` (GR-15): the CLI's side of the
-Swift mutation runner. The runner declares the spawn it needs and the CLI
+Swift mutation runner. `--all` (#395) is at the end. The runner declares the spawn it needs and the CLI
 supplies it; what is held here is that every command it starts is in a
 process group of its own (so a run that is out of time is interrupted,
 which is what stops `swift test`'s helper), and where its lines go.
@@ -128,6 +128,17 @@ describe('guardrails swift-mutate', () => {
     ).toStrictEqual(['Survived', 'Survived']);
   });
 
+  it('runs a request named in one argument, not the whole scope', async () => {
+    const code = await runCommand(
+      'swift-mutate',
+      ['--request=request.json'],
+      dependencies({}),
+    );
+
+    expect(code).toBe(0);
+    expect(calls[0]?.command).toBe('rsync');
+  });
+
   it('says what it did on stderr, a line at a time', async () => {
     await runCommand(
       'swift-mutate',
@@ -163,13 +174,92 @@ describe('guardrails swift-mutate', () => {
 
     expect(code).toBe(3);
     expect(errors).toStrictEqual([
-      'usage: guardrails swift-mutate --request <file>\n',
+      'usage: guardrails swift-mutate --request <file> | --all\n',
     ]);
   });
 
   it('is listed in the usage of an unknown command', async () => {
     await runCommand('nope', [], dependencies({}));
 
-    expect(errors.join('')).toContain('  swift-mutate --request <file>\n');
+    expect(errors.join('')).toContain(
+      '  swift-mutate --request <file> | --all\n',
+    );
+  });
+});
+
+/**
+A repository with one Swift stack whose git tracks `tracked`, and every
+other command answering nothing.
+*/
+function wholeRun(
+  given: { tracked?: string[]; config?: unknown } = {},
+): CliDependencies {
+  writeFileSync(
+    path.join(root, 'guardrails.config.json'),
+    JSON.stringify(
+      given.config ?? {
+        stacks: [{ pack: 'swift', root: '.', mutate: ['Sources/**'] }],
+      },
+    ),
+  );
+  return {
+    ...dependencies({}),
+    exec: (command, args, options) => {
+      calls.push({ command, args, options });
+      const stdout =
+        command === 'git' && args[0] === 'ls-files'
+          ? (given.tracked ?? []).join('\0')
+          : '';
+      return Promise.resolve({ stdout, stderr: '', code: 0 });
+    },
+  };
+}
+
+describe('guardrails swift-mutate --all', () => {
+  it.each([
+    ['--all', '--request', 'request.json'],
+    ['--all', '--request=request.json'],
+    ['--all', '--workers=2'],
+  ])('refuses anything beside it: %s %s', async (...args) => {
+    expect(await runCommand('swift-mutate', args, wholeRun())).toBe(3);
+    expect(errors).toStrictEqual([
+      'usage: guardrails swift-mutate --request <file> | --all\n',
+    ]);
+    expect(calls).toStrictEqual([]);
+  });
+
+  it('exits 1, naming the stack, when git tracks no file in scope', async () => {
+    const code = await runCommand(
+      'swift-mutate',
+      ['--all'],
+      wholeRun({ tracked: ['README.md'] }),
+    );
+
+    expect(code).toBe(1);
+    expect(errors[0]).toMatch(
+      /^guardrails\.config\.json:\? \[guardrails\/analyzer-failed\] swift-mutate --all tested NO mutant: .* the Swift stack at \.\. \(guardrails\)\n$/,
+    );
+    expect(errors[1]).toBe('guardrails: 1 error(s), 0 warning(s).\n');
+  });
+
+  it('exits 1 in a repository that configures no stacks', async () => {
+    const code = await runCommand(
+      'swift-mutate',
+      ['--all'],
+      wholeRun({ config: {} }),
+    );
+
+    expect(code).toBe(1);
+    expect(errors[0]).toContain('configures no Swift stack.');
+  });
+
+  it('reports a stack it could not read', async () => {
+    await runCommand(
+      'swift-mutate',
+      ['--all'],
+      wholeRun({ config: { stacks: [{ pack: 'cobol', root: '.' }] } }),
+    );
+
+    expect(errors[0]).toContain('[guardrails/stack-malformed]');
   });
 });
