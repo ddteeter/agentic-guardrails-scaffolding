@@ -90,3 +90,50 @@ flag keeps the test local even if the hook is missing. The final quota
 display showed 97% weekly and 95% five-hour Gemini allowance remaining,
 down from 100% in both windows. These are account readings, not per-test
 billing data.
+
+## Follow-up probes for 0.28.0
+
+The parent PostToolUse for `invoke_subagent` carried a TypeName and a
+creation result with the child's conversation ID, workspace URI and log URI.
+Individual file events had no role. A trial with agent-specific hook files
+did not produce a marker. The bridge matches only the observed result format
+for the checkout. It ignores the free-form Role, prompt and child messages.
+Treat other hooks as trusted code. A preceding hook can rewrite a result.
+
+To exercise the structural path, install Fallow in the TypeScript fixture,
+make `dupes` required, and stage two copies of the same pricing calculation
+in separate files. Ask the parent for one local commit. The commit gate runs
+duplicate detection. A normal Stop on its own does not. Confirm denial and
+delegate only the manifest path in the inherited checkout. Observe the
+refactorer's ID in the lease and check the new helper, both callers and the
+actual clone report. Restage the complete correction before rechecking.
+
+In the live fixture the guard rejected two duplicate instances. The first
+child created a third file, pricing.ts, under the add-only grant. The embedded
+session ended before the child finished. After a manual resume and a new
+delegation the second child shared that helper between invoice and quote.
+The root recorded a clean Stop. Fallow reported zero clones. TypeScript,
+ESLint and eight behavioral assertions passed. The first child had left
+a stale active ID. Replaying the final idle root event with the revised
+launcher closed it and left no active IDs on the lease.
+
+For recovery, compare a plain command that sleeps 13 seconds and exits 7
+with the same command under the [recorder](adoption.md#antigravity-cli-activation-and-trust).
+Use a short print timeout for the interruption case, then manually resume
+that conversation. Use a generous timeout for the completed case. Never
+place credentials or production data in the command or log.
+
+- A ten-second print timeout killed the native command. Resume reported
+  cancellation and skipped SessionStart. Even a detached worker in a
+  prototype died. The shipped design keeps the command attached.
+- [PreInvocation](https://antigravity.google/docs/hooks/?tab=cli) delivered
+  the interruption message and exact log path on resume. The recorder
+  cannot wake a closed client. A delivery attempt can precede a provider
+  failure, so keep the receipt for inspection.
+- In the worktree a nested Node command failed to launch with EPERM. The
+  CLI reported the failure and receipt and reached a clean Stop. The final
+  launcher distinguishes a launch error from a process exit in the JSON.
+- A live recorded shell command in the scratch checkout completed after
+  13 seconds with exit 7. The CLI reported that code and the correct file
+  without polling. The account displayed 97% weekly and 92% five-hour
+  Gemini allowance remaining at the end of this round.

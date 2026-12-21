@@ -1107,20 +1107,31 @@ describe('Antigravity workspace', () => {
     expect(Object.keys(files)).not.toContain(
       '.agents/skills/adopting-guardrails/SKILL.md',
     );
-    expect(Object.keys(files)).not.toContain(
+    const structural = contentOf(
+      files,
       '.agents/agents/guardrail-refactorer.md',
     );
+    expect(structural).toContain('Create up to 3 new source or test files');
+    expect(structural).not.toContain('npx --no-install');
+    const group = JSON.parse(contentOf(files, '.agents/hooks.json'))[
+      'guardrails-core'
+    ];
+    expect(group.PreInvocation[0].command).toBe(
+      'node guardrails.mts PreInvocation',
+    );
+    expect('invoke_subagent').toMatch(new RegExp(group.PostToolUse[0].matcher));
   });
-  it.each(['guardrail-fixer', 'guardrail-fixer-thorough'])(
-    'limits %s to file operations and a reply',
-    (name) => {
-      const body = contentOf(desired, `.agents/agents/${name}.md`);
-      expect(body).toContain(
-        'tools: [read_file, edit_file, write_file, send_message]',
-      );
-      expect(body).toContain('excludeDefaultComponents: true');
-      expect(body).toContain('mainAgent: false');
-      expect(body).not.toContain('<!-- hosts:');
-    },
-  );
+  it.each([
+    'guardrail-fixer',
+    'guardrail-fixer-thorough',
+    'guardrail-refactorer',
+  ])('limits %s to file operations and a reply', (name) => {
+    const body = contentOf(desired, `.agents/agents/${name}.md`);
+    expect(body).toContain(
+      'tools: [read_file, edit_file, write_file, send_message]',
+    );
+    expect(body).toContain('excludeDefaultComponents: true');
+    expect(body).toContain('mainAgent: false');
+    expect(body).not.toContain('<!-- hosts:');
+  });
 });

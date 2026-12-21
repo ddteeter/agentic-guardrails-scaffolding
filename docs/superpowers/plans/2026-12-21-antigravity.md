@@ -11,3 +11,7 @@ Follow [the CLI design](../specs/2026-12-21-antigravity.md).
    inspect the plan, apply, verify, and exercise a real failure and correction.
 5. Exercise the repository hooks, check drift and existing hosts, and run
    the normal commit gate. Record limitations before PR review.
+6. Interrupt and resume a bounded background probe. Compare native behavior
+   with recorded starts and exits. Verify a single notification and no retry.
+7. Correlate parent launches with child events. Test mismatches, lifecycle
+   and sibling isolation. Exercise the structural role in a packed consumer.

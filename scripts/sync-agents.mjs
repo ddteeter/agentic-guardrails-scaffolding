@@ -434,13 +434,31 @@ console.log(
 const templates = path.join(root, 'guardrails-core', 'templates');
 rmSync(templates, { recursive: true, force: true });
 
-// Antigravity reports a child ID but no role. Keep the structural
-// grant with the parent and omit shell, delegation and MCP capabilities.
+// Keep the structural policy shared. Replace only the shell-dependent steps
+// of the refactorer, whose native tool list deliberately omits run_command.
+function nativeBody(body, name) {
+  const text = forHost(body, 'antigravity').trimEnd();
+  if (name !== 'guardrail-refactorer') return text;
+  return text
+    .replace(
+      /2\. \*\*Read every copy\.[\s\S]*?\n3\. /u,
+      '2. **Read every copy.** Use read_file on the paths listed in the manifest.\n\n3. ',
+    )
+    .replace(
+      '**Check your work** (required, below).',
+      '**Review your edits** with read_file.',
+    )
+    .replace(/## Self-check[\s\S]*?## Report/u, '## Report')
+    .replace(
+      /Run your check line last[\s\S]*?## Still forbidden/u,
+      'Report that no shell check ran. The parent gate re-verifies your work.\n\n## Still forbidden',
+    );
+}
 const native = path.join(root, '.agents');
 const nativeTemplates = path.join(templates, 'antigravity');
 for (const directory of [native, nativeTemplates]) {
   mkdirSync(path.join(directory, 'agents'), { recursive: true });
-  for (const file of copilotAgentFiles) {
+  for (const file of agents) {
     const { name, description, body } = parseAgentSource(
       readFileSync(path.join(from, file), 'utf8'),
     );
@@ -455,7 +473,7 @@ for (const directory of [native, nativeTemplates]) {
       '',
       'Use absolute file paths in the inherited workspace. Report to the parent with `send_message`. You have no shell.',
       '',
-      forHost(body, 'antigravity').trimEnd(),
+      nativeBody(body, name),
       '',
     ].join('\n');
     writeFileSync(path.join(directory, 'agents', file), content);

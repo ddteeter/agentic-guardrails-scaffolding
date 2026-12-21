@@ -21,7 +21,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(edit_file|write_file)$",
+        "matcher": "^(edit_file|write_file|invoke_subagent)$",
         "hooks": [
           {
             "type": "command",
@@ -36,6 +36,13 @@
         "type": "command",
         "command": "node guardrails.mts Stop",
         "timeout": 300
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node guardrails.mts PreInvocation",
+        "timeout": 5
       }
     ]
   }

@@ -2178,8 +2178,9 @@ describe('fixerCheck.alwaysRun (#338)', () => {
   });
 });
 
-it('keeps structural work with the parent on Antigravity', () => {
-  expect(toGateConfig(defaultConfig(), 'antigravity')).not.toHaveProperty(
+it('routes structural findings to the identified Antigravity refactorer', () => {
+  expect(toGateConfig(defaultConfig(), 'antigravity')).toHaveProperty(
     'structuralFixer',
+    'guardrail-refactorer',
   );
 });

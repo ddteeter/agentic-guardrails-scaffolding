@@ -442,6 +442,14 @@ once, then dispatched the fixer and finished clean. The host also continued
 after a missing hook command and after malformed output. The workspace
 launcher can translate child failures, but Git and CI remain essential.
 
+A CLI print timeout terminated the command and even its detached worker.
+Resuming the conversation did not replay SessionStart. Use PreInvocation to
+surface completed receipts and distinguish a dead recorder from a successful
+command. The parent launch result identifies the child and its workspace,
+which lets Guardrails bind a fixer role despite its absence on file events.
+An interrupted structural fixer left its child ID on the lease after a second
+fixer had finished. Reconcile missed child ends at the fully idle root Stop.
+
 The first mutation dry run failed because Stryker prepended a type-check
 directive to the sandbox's TypeScript launcher while the text template
 stayed unchanged. Compare scaffold output to packaged text in the unit

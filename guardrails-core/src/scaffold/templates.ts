@@ -123,6 +123,10 @@ const TEMPLATE_FILES: readonly DesiredEntry[] = [
     'antigravity/agents/guardrail-fixer-thorough.md',
     '.agents/agents/guardrail-fixer-thorough.md',
   ],
+  [
+    'antigravity/agents/guardrail-refactorer.md',
+    '.agents/agents/guardrail-refactorer.md',
+  ],
   ['claude/agents/guardrail-fixer.md', '.claude/agents/guardrail-fixer.md'],
   [
     'claude/agents/guardrail-fixer-thorough.md',

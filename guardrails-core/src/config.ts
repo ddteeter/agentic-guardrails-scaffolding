@@ -1383,7 +1383,7 @@ export function toGateConfig(config: RepoConfig, dialect: Dialect): GateConfig {
     graduationThreshold: config.graduationThreshold,
     fastFixer: config.fastFixer,
     thoroughFixer: config.thoroughFixer,
-    ...((dialect === 'claude' || dialect === 'codex') && {
+    ...(dialect !== 'copilot' && {
       structuralFixer: config.structuralFixer,
     }),
     // Built-in loose-rule defaults, extended by the repo's exact rule-ids, so

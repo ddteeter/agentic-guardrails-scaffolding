@@ -11,7 +11,16 @@ run only the checkout's installed CLI. Bind state to the root conversation.
 Only an idle, normally terminating root can request continuation. Never turn
 cancellation or a provider error into another paid call.
 
-Use a native tool allowlist and the existing manifest lock. The hook sees a
-child ID but no role. Confine children during a fix loop and withhold the
-structural grant. Keep the two local fixers shell-free. Delegate wider edits
-to the parent. Do not configure trust, global hooks, MCP, or remote sessions.
+Use a native tool allowlist and the existing manifest lock. Individual calls
+carry no role. Match the parent launch's TypeName to the child ID in the
+successful result for the same workspace. Use fixer-start and fixer-end,
+with the child's idle Stop as the end. Reserve the wider structural grant
+for a matched refactorer. Keep all three roles shell-free. Unmatched children
+remain confined while the loop is active. Do not configure trust, global
+hooks, MCP or remote sessions.
+
+The optional recorder preserves the native command lifetime. Record a start,
+log and atomic result locally. On the next root PreInvocation, claim completed
+records once. A dead recorder without a result means the outcome is unknown.
+Inject only validated status and relative paths. Never resume a session or
+run a command to recover a missing result.

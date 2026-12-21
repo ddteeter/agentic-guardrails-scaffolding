@@ -79,6 +79,7 @@ for (const relative of [
   'codex/agents/guardrail-refactorer.toml',
   'codex/hooks.json',
   'antigravity/hooks.json',
+  'antigravity/agents/guardrail-refactorer.md',
   'antigravity/guardrails.mts.txt',
   'antigravity/agents/guardrail-fixer.md',
   'antigravity/agents/guardrail-fixer-thorough.md',
