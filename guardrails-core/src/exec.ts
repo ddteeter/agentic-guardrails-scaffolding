@@ -5,6 +5,7 @@ orchestrator and gate can be unit-tested with canned output; the real
 */
 
 import { type ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { constants as osConstants } from 'node:os';
 
 export interface ExecResult {
@@ -370,3 +371,23 @@ export const spawnExec: Exec = (command, args, options) =>
       });
     });
   });
+
+/**
+Return after the OS starts the worker. The worker owns the log descriptors.
+*/
+export async function startDetachedNode(
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  log: number,
+): Promise<void> {
+  const child = spawn(process.execPath, args, {
+    cwd,
+    env,
+    detached: true,
+    shell: false,
+    stdio: ['ignore', log, log],
+  });
+  await once(child, 'spawn');
+  child.unref();
+}

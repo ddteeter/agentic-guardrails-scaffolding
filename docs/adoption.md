@@ -1220,11 +1220,9 @@ The cheap shape depends on the host:
 
 - **Claude Code:** run the wait with `run_in_background: true` and end the turn.
   Claude Code wakes the agent once, when the command exits.
-- **Codex and Copilot CLI:** they can run a command in the background (Codex's
-  background terminals, checked with `write_stdin`; Copilot's async and detached
-  `bash` modes, checked with `read_bash`), but as far as we observed (Codex 0.154
-  and Copilot CLI, at time of writing) neither wakes the agent when it exits, so
-  every check is another model call that re-reads the whole context. Before
+- **Codex CLI** can use [Codex completion notifications](#codex-completion-notifications)
+  with an open session and native `codex queue` support.
+- **Copilot CLI and older Codex versions** need a separate handoff. Before
   detaching the job, establish who will handle its result. A coordinator can
   read `.guardrails/state/ship-status.json`. When working alone, use a
   verified completion trigger that starts an authorized follow-up. A log
@@ -1567,14 +1565,48 @@ A `CLAUDE.md` snippet for adopters:
   testing, a build) runs in the background too.
 ```
 
-An `AGENTS.md` snippet for Codex and Copilot (both read it). Verify the
-wake-on-exit claim against your host version; if it gains one, use the Claude
-snippet instead:
+#### Codex completion notifications
+
+Use this opt-in command only when the user authorizes automatic follow-up.
+Start Codex normally and keep the originating session open. Both plain
+`codex` and `codex --no-daemon` worked in live tests with CLI 0.178.0.
+Run these checks from the agent in the checkout where it will work.
+
+```sh
+node ./node_modules/guardrails-core/dist/cli.mjs codex-run --check
+node ./node_modules/guardrails-core/dist/cli.mjs codex-run --background -- node -e 'process.exitCode = 7'
+```
+
+The first command checks the form of the inherited `CODEX_THREAD_ID` and
+checks that `codex queue --help` advertises `--thread` and `--message`.
+It sends nothing. It cannot verify thread ownership, permission to write
+the queue, or whether a session is listening.
+
+The second command tests whether the host lets a detached worker survive
+and whether the thread receives a single exit-7 message. Verify this
+before relying on it. The launcher reports worker startup only. With
+shipping authorized, replace the example command after `--` with
+`node ./node_modules/guardrails-core/dist/cli.mjs ship --body-file=pr.md`.
+Omit `--background` when a supervisor already runs the worker.
+
+When the command exits, the worker invokes `codex queue --thread <id>
+--message <text>` once. Only the exit code, relative receipt path and fixed
+follow-up instructions go into the message. The worker never uses
+`--resume`, starts another session or retries an uncertain delivery.
+
+Look in `.guardrails/state/codex-runs/` for the private log and matching
+JSON receipt. A `queued` receipt means the CLI accepted the message.
+Check the conversation for the response. If delivery is `unconfirmed`,
+inspect the log and conversation before recovering manually. A closed
+session may leave a queued message waiting until the session reopens.
+
+An `AGENTS.md` snippet for Codex and Copilot follows.
 
 ```markdown
-## Slow work: don't wait inside the agent
+## Slow work
 
-As of Codex 0.154 / Copilot CLI at time of writing, neither wakes the agent when
+Use an authorized and tested `codex-run --background -- <command>` in
+an open Codex CLI session. Without a trigger, neither Codex nor Copilot CLI reliably wakes when
 a background process exits, so each check of one is another model call that
 re-reads your whole context. Never poll a background terminal or loop in the
 foreground (`sleep`, `kill -0`/`pgrep`, `gh pr checks --watch`, `gh run watch`)

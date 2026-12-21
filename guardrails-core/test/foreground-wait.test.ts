@@ -289,3 +289,23 @@ describe('foregroundWait: the fixer-check line (#287)', () => {
     expect(foregroundWait(line ?? '', 30)).toBeUndefined();
   });
 });
+
+it('distinguishes the detached Codex worker from foreground commands', () => {
+  const cli = 'node ./node_modules/guardrails-core/dist/cli.mjs';
+  const job =
+    cli + ' codex-run --background -- ' + cli + ' ship --body-file=pr.md';
+  expect(foregroundWait(job, LIMIT)).toBeUndefined();
+  expect(foregroundWait(job + ' && sleep 600', LIMIT)).toBe('sleep 600');
+  expect(foregroundWait(job.replace(' --background', ''), LIMIT)).toBe(
+    'guardrails ship',
+  );
+  expect(
+    foregroundWait('npx guardrails-core codex-run -- gh run watch 4', LIMIT),
+  ).toBe('gh run watch');
+  expect(foregroundWaitDenial('sleep 600', 'codex')).toContain(
+    'codex-run --check',
+  );
+  expect(foregroundWaitDenial('sleep 600', 'copilot')).not.toContain(
+    'codex-run',
+  );
+});
