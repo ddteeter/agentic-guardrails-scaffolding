@@ -300,6 +300,16 @@ describe('sanctionCountDrift with path grants', () => {
     expect(sanctionCountDrift([], () => source)).toEqual([]);
   });
 
+  it('counts the lines of an ast-grep rule file, which is known by what it holds (#429)', () => {
+    const rule =
+      'id: a\nlanguage: swift\nrule: { kind: x }\nfiles: [a]\nfiles: [a]\n';
+    const key = 'rules/a.yml|tool-config-escape|files: [a]';
+    const drift = (count: number) =>
+      sanctionCountDrift([{ key, count, reason: 'r' }], () => rule);
+    expect(drift(2)).toEqual([]);
+    expect(drift(1)).toHaveLength(1);
+  });
+
   it('still reports drift on a keyed grant in the same file', () => {
     // A path grant must not become a blanket amnesty for the keyed grants
     // sharing its file -- those keep their exact-count discipline.

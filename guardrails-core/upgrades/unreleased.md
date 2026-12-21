@@ -29,6 +29,13 @@ version: unreleased
   A target of it with a file in `mutate` is `swift-test/untested-target`.
   A stack with no `mutate` has no floor, so there that line is all it says.
 
+- **An ast-grep rule file's lines can be sanctioned (#429).** The commit
+  gate reported them as `tool-config-escape`, but `guardrails sanction` left
+  the file out, and `sanctions-check` counted none of them, so an exact
+  grant failed as count drift. `sanction`, `audit` and the recount now
+  recognise the file as the gate does. If a rule file was left out of a list
+  the developer has approved, derive it again and ask for the rest.
+
 ## What to wire
 
 - A package that only re-exports others has nothing to test. Leave its

@@ -237,6 +237,28 @@ const killedDiffExec = (): Promise<ExecResult> =>
     signal: 'SIGTERM' as const,
   });
 
+describe.each(['audit', 'sanction'])(
+  'runCommand — %s of the working diff',
+  (command) => {
+    it('knows an ast-grep rule file by what it holds on disk (#429)', async () => {
+      mkdirSync(path.join(root, 'rules'), { recursive: true });
+      writeFileSync(
+        path.join(root, 'rules/a.yml'),
+        'id: a\nlanguage: swift\nseverity: off\nrule: { kind: x }\n',
+      );
+      const diff = [
+        '+++ b/rules/a.yml',
+        '@@ -2,0 +3,1 @@',
+        '+severity: off',
+      ].join('\n');
+      const exec = () => Promise.resolve(ok(diff));
+      await runCommand(command, [], dependencies({ exec }));
+      expect(errors.join('')).toContain('tool-config-escape');
+      expect(errors.join('')).toContain('severity: off');
+    });
+  },
+);
+
 describe('runCommand — audit', () => {
   it('returns 1 when the working diff adds a suppression', async () => {
     const diff = [
