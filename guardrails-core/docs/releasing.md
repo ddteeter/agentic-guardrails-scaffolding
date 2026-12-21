@@ -92,12 +92,16 @@ another version, it **fails**; it never skips.
 Run it:
 
 - **on every Swift tool bump** (Xcode, SwiftLint, SwiftFormat, ast-grep,
-  Periphery, XcodeGen, xcbeautify): move the pin, re-record, and review the
+  Periphery, XcodeGen, xcbeautify): move the pin (in `pins.ts` and, with the
+  archive's checksum, in the seeded
+  `guardrails-plugin/templates/github/guardrails/swift-ci-setup.sh`, which
+  CI installs from and adopters are seeded with), re-record, and review the
   diff of the recordings the way a lockfile-only golden change is reviewed.
   The upgrade review in `CLAUDE.md` (loose rules, suppression syntax) applies
   to these tools too;
 - **before a release that changes anything under
   `guardrails-core/src/swift-pack/`**;
-- **in the macOS CI job**, once there is one (the runner decision is the
-  owner's: the Swift pack design, Owner decisions 18). Until then nothing runs it
-  automatically.
+- **in the macOS CI job**, `swift-live` in `.github/workflows/ci.yml`, which
+  runs it on every pull request on the standard hosted `macos-26` runner
+  (the Swift pack design, Owner decisions 18). It has run there since the
+  Swift pack landed (#258), and is green on `main`.

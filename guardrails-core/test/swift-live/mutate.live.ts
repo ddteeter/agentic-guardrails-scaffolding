@@ -28,6 +28,11 @@ import {
 } from '../../src/swift-pack/analyzers.js';
 import { spawnExec } from '../../src/exec.js';
 import { XCODE_DEVELOPER_DIR } from '../swift-tools/pins.js';
+import {
+  BUILT_CLI,
+  itHasTheBuiltCli,
+  onDisk,
+} from '../swift-tools/live-fixture.js';
 import { writeFiles } from '../swift-tools/recording.js';
 import {
   COUNT_SOURCE,
@@ -289,20 +294,10 @@ describe('swift-mutate over a package whose tests fail', () => {
 });
 
 describe('the swift-mutate analyzer, through the built CLI', () => {
-  const builtCli = path.resolve(import.meta.dirname, '../../dist/cli.mjs');
-  let root = '';
+  const builtCli = BUILT_CLI;
+  const fixture = onDisk(() => materialise(MUTATION_FIXTURE, {}));
 
-  beforeAll(() => {
-    root = materialise(MUTATION_FIXTURE, {});
-  });
-
-  afterAll(() => {
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  it('has a built CLI to start (run `npm run build` first)', () => {
-    expect(existsSync(builtCli)).toBe(true);
-  });
+  itHasTheBuiltCli();
 
   it('writes the request from the real manifest, runs the runner as its own process, and reports the one survivor', async () => {
     const analyzer = swiftAnalyzers({
@@ -314,7 +309,7 @@ describe('the swift-mutate analyzer, through the built CLI', () => {
     }).find((candidate) => candidate.tool === 'swift-mutate');
 
     const violations = await analyzer?.run(
-      { exec: spawnExec, repoRoot: root, profile: 'push' },
+      { exec: spawnExec, repoRoot: fixture(), profile: 'push' },
       (name) => name,
       [TIER, COUNT, 'Packages/Core/Tests/CoreTests/CoreTests.swift'],
       {
@@ -348,7 +343,7 @@ describe('the swift-mutate analyzer, through the built CLI', () => {
     ]);
     const request = JSON.parse(
       readFileSync(
-        path.join(root, '.guardrails/mutation/Core/request.json'),
+        path.join(fixture(), '.guardrails/mutation/Core/request.json'),
         'utf8',
       ),
     ) as Record<string, unknown>;
@@ -359,8 +354,11 @@ describe('the swift-mutate analyzer, through the built CLI', () => {
       testFilter: ['CoreTests'],
     });
     expect(
-      readFileSync(path.join(root, '.guardrails/mutation/.gitignore'), 'utf8'),
+      readFileSync(
+        path.join(fixture(), '.guardrails/mutation/.gitignore'),
+        'utf8',
+      ),
     ).toBe('*\n');
-    expect(await runningUnder(path.join(root, '.guardrails'))).toBe('');
+    expect(await runningUnder(path.join(fixture(), '.guardrails'))).toBe('');
   });
 });

@@ -15,6 +15,8 @@ default suite, read those recordings and need no toolchain. Without
 adapter's reading of the real output to its reading of the recording.
 */
 
+import { SWIFTLINT_SEED } from '../../src/scaffold/seeds.js';
+
 export type ScenarioTool =
   | 'swift'
   | 'swiftlint'
@@ -547,6 +549,51 @@ import Feature
 
 @Test func featureIsOneMoreThanBase() {
     #expect(Feature.feature() == 2)
+}
+`,
+};
+
+/**
+A small Swift adopter that the CI recipe's macOS job should pass (#393):
+one package that carries the default strict settings, a test for its one
+function, ast-grep's project with its two rules, the SwiftLint seed
+`init` writes, and the `.gitignore` the adoption guide asks for.
+*/
+export const RECIPE_ADOPTER: Readonly<Record<string, string>> = {
+  ...AST_GREP_PROJECT,
+  '.gitignore': 'node_modules/\n.build/\n.swiftpm/\n',
+  '.swiftlint.yml': SWIFTLINT_SEED,
+  'Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let strict: [SwiftSetting] = [
+    .treatAllWarnings(as: .error),
+    .strictMemorySafety(),
+    .enableUpcomingFeature("ExistentialAny"),
+    .enableUpcomingFeature("InternalImportsByDefault"),
+    .enableUpcomingFeature("MemberImportVisibility"),
+    .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+    .enableUpcomingFeature("InferIsolatedConformances"),
+]
+
+let package = Package(
+    name: "Demo",
+    products: [.library(name: "Demo", targets: ["Demo"])],
+    targets: [
+        .target(name: "Demo", swiftSettings: strict),
+        .testTarget(name: "DemoTests", dependencies: ["Demo"], swiftSettings: strict),
+    ]
+)
+`,
+  'Sources/Demo/Answer.swift': `public func answer() -> Int {
+    42
+}
+`,
+  'Tests/DemoTests/AnswerTests.swift': `import Demo
+import Testing
+
+@Test func answerIsFortyTwo() {
+    #expect(answer() == 42)
 }
 `,
 };

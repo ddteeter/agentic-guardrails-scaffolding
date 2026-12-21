@@ -83,6 +83,8 @@ for (const relative of [
   'copilot/hooks/guardrails.json',
   'githooks/pre-commit',
   'workflows/guardrails.yml',
+  'workflows/guardrails-two-stacks.yml',
+  'github/guardrails/swift-ci-setup.sh',
 ]) {
   if (!existsSync(path.join(installed, 'templates', relative))) {
     fail(`the tarball is missing templates/${relative}`);

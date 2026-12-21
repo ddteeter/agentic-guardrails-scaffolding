@@ -79,6 +79,11 @@ interface SwiftFacts {
   Does `guardrails.config.json` already configure a `swift` stack?
   */
   readonly hasStack: boolean;
+  /**
+  Is there a `guardrails.config.json` at all? With none, the one `init`
+  seeds has a `swift` stack for each root.
+  */
+  readonly hasConfig: boolean;
 }
 
 /**
@@ -269,6 +274,7 @@ export async function detect(options: DetectOptions): Promise<RepoFacts> {
     swift: {
       roots: swiftRoots,
       hasStack: hasSwiftStack(readJson(configPath)),
+      hasConfig: isFilePresent(configPath),
     },
     fixerTools: pickFixerTools(configField(readJson(configPath), 'fixerTools'))
       .tools,

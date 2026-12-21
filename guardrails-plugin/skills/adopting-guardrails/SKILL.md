@@ -320,3 +320,119 @@ problem, which is the exclude set from step 4.
 step 6. Fix or triage every finding `verify` reports before calling the
 adoption done — that's the actual deliverable, not the presence of a
 `guardrails.config.json`.
+
+## A Swift stack
+
+`init` finds every tracked `Package.swift`. When it seeds the config, it
+gives each Swift root a `swift` stack and takes that root out of the
+`typescript` stack. It never edits a config that already exists: its plan
+note then prints the entries to add by hand. The seeded stack is
+`{ "pack": "swift", "root": "<root>" }` and nothing more. Each key below is
+a decision for you to propose and the developer to make.
+
+### The stack block
+
+A worked example, not a contract:
+
+```jsonc
+{
+  "pack": "swift",
+  "root": "ios",
+  "packages": ["ios/Packages/*"],
+  "tools": {
+    "swiftlint": "0.65.1",
+    "swiftformat": "0.64.7",
+    "ast-grep": "0.51.3",
+    "periphery": "3.8.0",
+    "xcodegen": "2.49.0",
+    "xcbeautify": "3.2.1",
+  },
+  "mutate": ["ios/Packages/*/Sources/**"],
+  "importCounts": { "rules": 6, "names": 19 },
+  "app": { "xcodegen": "ios/project.yml", "scheme": "App" },
+}
+```
+
+- **`tools`**: each tool's exact version. SwiftLint, SwiftFormat, ast-grep
+  and Periphery run **only** when they are pinned, so a stack with no pins
+  builds and tests but lints nothing. A tool at any other version than its
+  pin fails the run and never skips. The versions above are the ones
+  guardrails-core's recordings were made with (Xcode 26.6, Swift 6.3.3).
+  Another version runs too, but nothing in guardrails-core has measured it.
+- **`packages`**: globs of the directories that hold a `Package.swift`. ci
+  builds and tests every one of them. Stop builds, and commit tests, the
+  packages a change touched, plus every configured package that depends on
+  one of them through `.package(path:)`. Leave `packages` out and the
+  dependents wait for ci.
+- **`developerDir`**: only when `xcode-select -p` names the Command Line
+  Tools. SwiftLint needs a full Xcode. In CI, the setup script below sets
+  `DEVELOPER_DIR` instead.
+- **`mutate`** (and `mutateExclude`): the Swift files held to the coverage
+  floor, and later to mutation testing. With no `mutate` there is no floor.
+  The floor covers the whole package, not the diff, and **assumes a 100%
+  baseline**, as `tsc` assumes a clean type-check. Bring the files in scope
+  to 100% first, or narrow `mutate` to the ones that already are. Don't
+  adopt it onto a red baseline.
+- **`importRules`** (default: `guardrails-imports.json` at the stack root)
+  and **`importCounts`**: the module boundaries, and how many rules and
+  names the file holds. A count that differs from the file is
+  `guardrails/import-count-drift` at every rung, so deleting a rule shows
+  up. The message gives the file's actual numbers; copy them in.
+- **`allowlist`**: the remote packages the stack may use, each at one exact
+  version. Absent means none. guardrails ships no default list.
+- **`app`**: the XcodeGen spec and the scheme `swift-app-build` builds.
+  Leave it out when there is no app target.
+
+### Files beside the config
+
+- **`sgconfig.yml`** at the stack root (or above it), with `ruleDirs`. With
+  ast-grep pinned and no `sgconfig.yml`, ast-grep fails as an analyzer.
+- **`.swiftlint.yml`**: `init` seeds one per root (`strict: true` plus the
+  opt-in rules the stack's contract names). It is yours from then on.
+- **`.gitignore`**: `.build/`, `.swiftpm/` (Xcode writes `.swiftpm/xcode/`
+  inside each local package) and the project XcodeGen generates (the
+  `.xcodeproj` beside `app.xcodegen`). All three are generated, so none of
+  them is committed.
+
+### What needs the developer's sanction
+
+The diff-auditor cannot tell from one line whether that line loosens a
+check, so each of these added lines is a `tool-config-escape` finding:
+
+- every line inside `stacks` in `guardrails.config.json`, except a `tools`
+  pin moved to an exact version;
+- every line of `.swiftlint.yml` except rule names under `opt_in_rules` or
+  `analyzer_rules`, and `strict: true`;
+- `--disable`, `--exclude` and `--rules` in `.swiftformat`;
+- every line of `.periphery.yml`, `sgconfig.yml`, an ast-grep rule file and
+  the import rules file.
+
+So the commit that adds a Swift stack carries findings by construction.
+Derive their entries with `guardrails sanction --from=<manifest>` and bring
+the developer **one list**: each entry, and why it holds. Ask before writing
+any of them (see "Asking before you sanction a suppression" in the repo's
+`CLAUDE.md`, if it has one). These files are also on the fixers' scope-lock
+denylist, so their findings come to you.
+
+### CI: two jobs
+
+The Swift tools need macOS and Xcode, and the TypeScript job runs on Linux.
+Each job runs only its own pack's stacks (`--stack=<pack>`), so neither one
+reports the other's tools as missing. For a repository with a `swift` stack,
+`init` writes `.github/workflows/guardrails.yml` with both jobs:
+
+- `ubuntu-latest`: `gate --mode=ci --stack=typescript`, then
+  `sanctions-check`.
+- `macos-26`, a standard hosted runner: it runs
+  `.github/guardrails/swift-ci-setup.sh`, then `gate --mode=ci
+--stack=swift`.
+
+`init` seeds `swift-ci-setup.sh` once, and it is yours from then on, like
+`.swiftlint.yml`. It selects the Xcode by version (the hosted image keeps
+each version at `/Applications/Xcode_<version>.app`, and its default
+moves), then installs each pinned tool from the tool's own release, checked
+against a recorded checksum. It is seeded with the pins above. **When you
+move a pin, change it in two places:** the stack's `tools` and the script's
+table, with the new archive's checksum (`shasum -a 256`). If you move only
+one, the macOS job fails on the pin check. It never passes on the wrong
+version.

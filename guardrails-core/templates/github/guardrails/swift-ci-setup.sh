@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
-# The Swift tools the live suite (`npm run test:swift-live`) is pinned to, each
-# at its exact pin, for a CI runner.
+# Seeded once by `guardrails init`; yours to edit from here.
 #
-# A hosted macOS image carries some of them, at whatever version it was built
-# with, and the suite fails on any version but the pin. So each tool already
-# on PATH at its pin is left alone, and every other one is downloaded from its
-# own release, checked against the checksum recorded here, and put first on
-# PATH for the steps that follow (`$GITHUB_PATH`).
+# The macOS CI job's Swift toolchain: the Xcode your Swift stack is gated
+# with, and each tool at its exact pin. `.github/workflows/guardrails.yml`
+# runs this before `gate --mode=ci --stack=swift`.
 #
-# THE PINS ARE WRITTEN TWICE: here, and in
-# `guardrails-core/test/swift-tools/pins.ts`, which is what the suite holds a
-# machine to. Moving a pin means changing both, and this file's checksum with
-# it (`shasum -a 256` of the release archive). A pin moved in one place only
-# fails the suite, which is the guard.
+# A hosted macOS image keeps each Xcode at `/Applications/Xcode_<version>.app`,
+# and its default Xcode moves when the image does, so the version is chosen
+# here by its path and handed to later steps as `DEVELOPER_DIR`. The image
+# also carries some of the tools at whatever version it was built with. The
+# gate fails on any version but the pin, so each tool already on PATH at its
+# pin is left alone, and every other one is downloaded from its own release,
+# checked against the checksum recorded here, and put first on PATH.
 #
-# Usage: ci-swift-tools.sh <directory to install into>
+# THE PINS ARE WRITTEN TWICE: here, and under the stack's `tools` in
+# `guardrails.config.json`, which is what the gate holds the machine to.
+# Moving a pin means changing both, and this table's checksum with it
+# (`shasum -a 256` of the release archive). A pin moved in one place only
+# fails the gate on the pin check; it never passes on the wrong version.
+# A tool your stack does not pin can be taken out of the table.
+#
+# Usage: swift-ci-setup.sh <directory to install into>
 #   SWIFT_TOOLS_FORCE=1 installs every tool even when PATH has it at its pin.
 set -euo pipefail
 
-destination="${1:?usage: ci-swift-tools.sh <directory to install into>}"
-mkdir -p "$destination"
-destination="$(cd "$destination" && pwd)"
+XCODE_VERSION='26.6'
 
 # name | pin | version arguments | release archive | sha256 | directory of the
 # binary inside the archive (`.` for its top)
@@ -33,12 +37,38 @@ xcodegen|2.49.0|--version|https://github.com/yonaskolb/XcodeGen/releases/downloa
 xcbeautify|3.2.1|--version|https://github.com/cpisciotta/xcbeautify/releases/download/3.2.1/xcbeautify-3.2.1-arm64-apple-macosx.zip|ed32972e41bc3aa19588f8b0f4a0209ef70c663ad60bbf4ad84a2de73355d637|.
 '
 
+destination="${1:?usage: swift-ci-setup.sh <directory to install into>}"
+mkdir -p "$destination"
+destination="$(cd "$destination" && pwd)"
+
+# The Xcode, by its versioned path. Later steps see it through GITHUB_ENV.
+applications="${XCODE_APPLICATIONS:-/Applications}"
+developer_dir="$applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+if [ ! -d "$developer_dir" ]; then
+  echo "Xcode $XCODE_VERSION is not on this runner at $developer_dir. It has:" >&2
+  ls -d "$applications"/Xcode*.app >&2 || true
+  exit 1
+fi
+# Each version is read whole before it is matched: grep -q stops reading at
+# its match, and xcodebuild aborts on the broken pipe if it is still writing.
+xcode_version="$(DEVELOPER_DIR="$developer_dir" xcodebuild -version)"
+if ! grep -Eq "^Xcode ${XCODE_VERSION//./\\.}(\$|[^0-9.])" <<<"$xcode_version"; then
+  echo "$developer_dir does not report Xcode $XCODE_VERSION" >&2
+  exit 1
+fi
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "DEVELOPER_DIR=$developer_dir" >>"$GITHUB_ENV"
+fi
+echo "Xcode $XCODE_VERSION: $developer_dir"
+
 # Does the tool on PATH print exactly its pin as a whole word?
 is_at_pin() {
   local name="$1" pin="$2" version_arguments="$3"
   command -v "$name" >/dev/null 2>&1 || return 1
+  local reported
   # shellcheck disable=SC2086 # the arguments are one word or two, by design
-  "$name" $version_arguments 2>&1 | grep -Eq "(^|[^0-9.])${pin//./\\.}([^0-9.]|\$)"
+  reported="$("$name" $version_arguments 2>&1)" || return 1
+  grep -Eq "(^|[^0-9.])${pin//./\\.}([^0-9.]|\$)" <<<"$reported"
 }
 
 while IFS='|' read -r name pin version_arguments archive checksum inside; do

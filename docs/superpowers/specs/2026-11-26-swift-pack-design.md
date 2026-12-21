@@ -2548,8 +2548,10 @@ is not started; it was held back for a fresh session.
 
 - **The tool pins are written in two places**:
   `guardrails-core/test/swift-tools/pins.ts`, and with each archive's
-  checksum in `scripts/ci-swift-tools.sh`. Move both or the CI job fails
-  the suite's pin check.
+  checksum in `guardrails-plugin/templates/github/guardrails/swift-ci-setup.sh`
+  (`scripts/ci-swift-tools.sh` until #393). Move both or the CI job fails
+  the suite's pin check; the default suite also holds the two equal
+  (`test/scaffold/swift-init.test.ts`).
 - **Anything that starts `swift test` with a time limit must interrupt it
   first** (see Traps): its test helper is in a process group of its own.
 
@@ -3112,7 +3114,7 @@ directions in `src/swift-mutate/swap-tables.ts`, each its own array
 literal, so Stryker empties them one at a time (29 array and 6 block
 mutants in that file, all killed).
 
-## 18. Where the live Swift guards run: decided, the CI job unproven
+## 18. Where the live Swift guards run: decided, and running
 
 A separate suite: `npm run test:swift-live` runs
 `guardrails-core/test/swift-live/` with its own vitest config, outside
@@ -3124,8 +3126,12 @@ each run's output is recorded in the plan's verification log.
 The CI half: add the job. `swift-live` in `.github/workflows/ci.yml` runs the
 suite on every pull request on the standard hosted `macos-26` runner (never
 a larger one), with Xcode 26.6 chosen by its versioned path;
-`scripts/ci-swift-tools.sh` installs each pinned tool the image lacks
-against a recorded checksum. It has not run on a real runner.
+the setup script `init` seeds for a Swift adopter
+(`guardrails-plugin/templates/github/guardrails/swift-ci-setup.sh`, #393;
+`scripts/ci-swift-tools.sh` before it) installs each pinned tool the image
+lacks
+against a recorded checksum. It has run on every pull request since the
+pack landed (#258), green on `main` (checked 2026-12-20, #393).
 
 ## 19. XcodeGen 2.49.0: decided
 
