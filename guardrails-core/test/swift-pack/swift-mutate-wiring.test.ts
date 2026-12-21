@@ -121,6 +121,56 @@ interface Given {
   The stack's changed files; one Swift file in scope unless given.
   */
   files?: string[];
+  /**
+  Does the package's manifest support only iOS (#415)?
+  */
+  isIosOnly?: boolean;
+}
+
+/**
+The package's manifest, supporting only iOS.
+*/
+const IOS_ONLY_MANIFEST = JSON.stringify({
+  ...(JSON.parse(MANIFEST) as Record<string, unknown>),
+  platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
+});
+
+/**
+What `swift` answers: the package's manifest.
+*/
+function toolAnswer(command: string, given: Given): ExecResult | undefined {
+  if (command !== 'swift') {
+    return undefined;
+  }
+  return ok(given.isIosOnly === true ? IOS_ONLY_MANIFEST : MANIFEST);
+}
+
+/**
+What git answers: a merge base, and the branch's diff.
+*/
+function gitAnswer(line: string): ExecResult | undefined {
+  if (line.startsWith('git merge-base')) {
+    return ok(`${'a'.repeat(40)}\n`);
+  }
+  return line.startsWith('git diff') ? ok(DIFF) : undefined;
+}
+
+/**
+What the locker answers: this machine has `lockf`, and it is busy when
+`given` says so.
+*/
+function lockerAnswer(
+  command: string,
+  args: readonly string[],
+  given: Given,
+): ExecResult | undefined {
+  if (command === 'sh') {
+    return { ...ok(), code: args.at(-1)?.endsWith(' lockf') === true ? 0 : 1 };
+  }
+  if (command === 'lockf') {
+    return { ...ok(), code: given.isLockBusy === true ? 75 : 0 };
+  }
+  return undefined;
 }
 
 function world(given: Given = {}) {
@@ -131,29 +181,12 @@ function world(given: Given = {}) {
   const exec: Exec = (command, args, options) => {
     const line = [command, ...args].join(' ');
     spawned.push({ line, cwd: options?.cwd });
-    if (command === 'swift') {
-      return Promise.resolve(ok(MANIFEST));
-    }
-    if (line.startsWith('git merge-base')) {
-      return Promise.resolve(ok(`${'a'.repeat(40)}\n`));
-    }
-    if (line.startsWith('git diff')) {
-      return Promise.resolve(ok(DIFF));
-    }
-    // Which locker this machine has: `lockf`.
-    if (command === 'sh') {
-      return Promise.resolve({
-        ...ok(),
-        code: args.at(-1)?.endsWith(' lockf') === true ? 0 : 1,
-      });
-    }
-    if (command === 'lockf') {
-      return Promise.resolve({
-        ...ok(),
-        code: given.isLockBusy === true ? 75 : 0,
-      });
-    }
-    return Promise.resolve(ok());
+    return Promise.resolve(
+      toolAnswer(command, given) ??
+        gitAnswer(line) ??
+        lockerAnswer(command, args, given) ??
+        ok(),
+    );
   };
   const seams: SwiftSeams = {
     env: () => ({ PATH: '/bin' }),
@@ -393,6 +426,30 @@ describe('swift-mutate in the Swift table', () => {
     ]);
     expect(violations[0]?.message).toContain('has no Xcode');
   });
+
+  it.each(['push', 'ci'] as const)(
+    'at %s leaves an iOS-only package out, says so, and starts no runner (#415)',
+    async (profile) => {
+      const made = world({ isIosOnly: true });
+      const said: string[] = [];
+
+      const violations = await made.run({
+        profile,
+        baseBranch: 'main',
+        progress: (line) => {
+          said.push(line);
+        },
+      });
+
+      expect(violations).toStrictEqual([]);
+      expect(said).toStrictEqual([
+        'guardrails: swift-mutate: ios/Packages/Core supports only iOS, and ' +
+          'is not tested (#415).',
+      ]);
+      expect(made.spawned.some(({ line }) => line === RUNNER)).toBe(false);
+      expect(made.written.size).toBe(0);
+    },
+  );
 
   it('says there is no runner when the built CLI is not there', async () => {
     const made = world({ hasRunner: false });

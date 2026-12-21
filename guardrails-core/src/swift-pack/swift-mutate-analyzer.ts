@@ -68,6 +68,11 @@ export interface MutateRun {
   The package directory that owns a file, repo-relative.
   */
   packageOf: (file: string) => string | undefined;
+  /**
+  Is the package mutated at all? One that supports only iOS is not (#415),
+  and the answer says so where it is printed.
+  */
+  isTested: (directory: string) => Promise<boolean>;
   manifestOf: (directory: string) => Promise<PackageManifest | Violation[]>;
   /**
   The changed lines of each tracked file; a file with no entry is new.
@@ -348,10 +353,23 @@ export async function swiftMutateOver(run: MutateRun): Promise<Violation[]> {
     violations.push(
       ...(directory === undefined
         ? files.map((file) => inNoPackage(file))
-        : await mutatePackage(run, launch, { directory, files, ranges })),
+        : await mutateIfTested(run, launch, { directory, files, ranges })),
     );
   }
   return violations;
+}
+
+/**
+`mutatePackage`, unless the run leaves the package out: then nothing.
+*/
+async function mutateIfTested(
+  run: MutateRun,
+  launch: NonNullable<MutateRun['launch']>,
+  group: Parameters<typeof mutatePackage>[2],
+): Promise<Violation[]> {
+  return (await run.isTested(group.directory))
+    ? mutatePackage(run, launch, group)
+    : [];
 }
 
 /**

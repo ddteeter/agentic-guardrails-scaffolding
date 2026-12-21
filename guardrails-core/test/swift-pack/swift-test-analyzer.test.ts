@@ -15,7 +15,7 @@ import {
 } from '../../src/swift-pack/analyzers.js';
 import type { Rung } from '../../src/verify/analyzer-policy.js';
 import type { Violation } from '../../src/violation.js';
-import { readRecording } from '../swift-tools/recording.js';
+import { type Recording, readRecording } from '../swift-tools/recording.js';
 
 const XCODE = '/Applications/Xcode.app/Contents/Developer';
 const EVENTS = '/repo/ios/.build/guardrails-test-events.jsonl';
@@ -24,6 +24,7 @@ const TEST =
   'swift test --enable-code-coverage --package-path /repo/ios ' +
   `--event-stream-output-path ${EVENTS}`;
 const SHOW = 'swift test --show-codecov-path --package-path /repo/ios';
+const DUMP = 'swift package dump-package --package-path /repo/ios';
 
 function stack(keys: Partial<StackConfig> = {}): StackConfig {
   return {
@@ -58,13 +59,17 @@ interface World {
   What `swift package dump-package` answers, when not the two targets below.
   */
   dump?: Partial<ExecResult>;
+  /**
+  The packages, absolute, whose manifests support only iOS (#415).
+  */
+  iosOnly?: string[];
 }
 
 /**
 The package's manifest: two targets and their tests, one target with a
 directory of its own.
 */
-const DUMP = JSON.stringify({
+const MANIFEST = JSON.stringify({
   name: 'Demo',
   dependencies: [],
   targets: [
@@ -74,6 +79,67 @@ const DUMP = JSON.stringify({
     { name: 'Gen', type: 'plugin' },
   ],
 });
+
+/**
+A manifest that supports only iOS.
+*/
+const IOS_ONLY_DUMP = JSON.stringify({
+  name: 'Shell',
+  platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
+  dependencies: [],
+  targets: [{ name: 'Shell', type: 'regular' }],
+});
+
+const BASE: ExecResult = { code: 0, stdout: '', stderr: '' };
+
+/**
+What `swift test --show-codecov-path` answers: where the coverage is.
+*/
+function codecovAnswer(
+  args: readonly string[],
+  given: World,
+): ExecResult | undefined {
+  if (!args.includes('--show-codecov-path')) {
+    return undefined;
+  }
+  return {
+    ...BASE,
+    stdout: `${args.at(-1) ?? ''}/.build/arm64-apple-macosx/debug/codecov/Demo.json\n`,
+    ...given.show,
+  };
+}
+
+/**
+What `swift package dump-package` answers: the manifest, iOS-only for the
+packages `given` names.
+*/
+function dumpAnswer(
+  args: readonly string[],
+  given: World,
+): ExecResult | undefined {
+  if (!args.includes('dump-package')) {
+    return undefined;
+  }
+  return given.iosOnly?.includes(args.at(-1) ?? '') === true
+    ? { ...BASE, stdout: IOS_ONLY_DUMP }
+    : { ...BASE, stdout: MANIFEST, ...given.dump };
+}
+
+/**
+What `swift test` answers: the recording, or what `given` says.
+*/
+function testAnswer(
+  recording: Recording | undefined,
+  given: World,
+): ExecResult {
+  return recording === undefined
+    ? { ...BASE, ...(given.test as Partial<ExecResult>) }
+    : {
+        code: recording.exitCode,
+        stdout: recording.stdout,
+        stderr: recording.stderr,
+      };
+}
 
 function world(given: World) {
   const recording =
@@ -99,30 +165,15 @@ function world(given: World) {
       cwd: execOptions?.cwd,
       developerDir: execOptions?.env?.DEVELOPER_DIR,
     });
-    const base = { code: 0, stdout: '', stderr: '' };
-    if (args.includes('--show-codecov-path')) {
-      return Promise.resolve({
-        ...base,
-        stdout: `${args.at(-1) ?? ''}/.build/arm64-apple-macosx/debug/codecov/Demo.json\n`,
-        ...given.show,
-      });
-    }
-    if (args.includes('dump-package')) {
-      return Promise.resolve({ ...base, stdout: DUMP, ...given.dump });
+    const answer = codecovAnswer(args, given) ?? dumpAnswer(args, given);
+    if (answer !== undefined) {
+      return Promise.resolve(answer);
     }
     // The real run writes its files as it goes.
     for (const [file, text] of Object.entries(written)) {
       disk.set(file, text);
     }
-    return Promise.resolve(
-      recording === undefined
-        ? { ...base, ...(given.test as Partial<ExecResult>) }
-        : {
-            code: recording.exitCode,
-            stdout: recording.stdout,
-            stderr: recording.stderr,
-          },
-    );
+    return Promise.resolve(testAnswer(recording, given));
   };
   const globs: [readonly string[], string][] = [];
   const seams: SwiftSeams = {
@@ -130,6 +181,7 @@ function world(given: World) {
     exists: (file) =>
       [
         `${XCODE}/usr/bin/xcodebuild`,
+        '/repo/Package.swift',
         '/repo/ios/Package.swift',
         '/repo/ios/Packages/Other/Package.swift',
       ].includes(file),
@@ -169,7 +221,12 @@ function swiftTest(seams: SwiftSeams): SwiftAnalyzer {
 
 async function run(
   given: World,
-  over: { stack?: StackConfig; files?: string[]; profile?: Rung } = {},
+  over: {
+    stack?: StackConfig;
+    files?: string[];
+    profile?: Rung;
+    progress?: (line: string) => void;
+  } = {},
 ): Promise<{ violations: Violation[]; made: ReturnType<typeof world> }> {
   const made = world(given);
   const violations = await swiftTest(made.seams).run(
@@ -177,6 +234,7 @@ async function run(
       exec: made.exec,
       repoRoot: '/repo',
       ...(over.profile !== undefined && { profile: over.profile }),
+      ...(over.progress !== undefined && { progress: over.progress }),
     },
     (tool) => tool,
     over.files ?? ['ios/Sources/Demo/Tier.swift'],
@@ -209,10 +267,14 @@ describe('the swift-test analyzer', () => {
     ]);
   });
 
-  it('tests the touched package with coverage and an event stream, from the stack root', async () => {
+  it('tests the touched package with coverage and an event stream, from the stack root, having read its manifest', async () => {
     const { made } = await run({ test: 'swift-test-xctest-only' });
-    expect(made.log[1]).toBe(TEST);
-    expect(made.options[0]).toStrictEqual({
+    expect(made.log.slice(0, 3)).toStrictEqual([
+      DUMP,
+      `remove ${EVENTS}`,
+      TEST,
+    ]);
+    expect(made.options[1]).toStrictEqual({
       cwd: '/repo/ios',
       developerDir: XCODE,
     });
@@ -225,6 +287,7 @@ describe('the swift-test analyzer', () => {
       'swift-test/failed ios/Tests/DemoTests/TierTests.swift:11',
     ]);
     expect(made.log).toStrictEqual([
+      DUMP,
       `remove ${EVENTS}`,
       TEST,
       `read ${EVENTS}`,
@@ -254,16 +317,18 @@ describe('the swift-test analyzer', () => {
       'swift-test/uncovered-region ios/Sources/Demo/Tier.swift:8',
       'swift-test/untested-target ios/Package.swift:undefined',
     ]);
+    // The manifest is read once, before the run, and again from memory
+    // for the floor.
     expect(made.log).toStrictEqual([
+      DUMP,
       `remove ${EVENTS}`,
       TEST,
       `read ${EVENTS}`,
       `remove ${EVENTS}`,
       SHOW,
       `read ${EXPORT}`,
-      'swift package dump-package --package-path /repo/ios',
     ]);
-    expect(made.options[1]).toStrictEqual({
+    expect(made.options[2]).toStrictEqual({
       cwd: '/repo/ios',
       developerDir: XCODE,
     });
@@ -494,5 +559,72 @@ describe('the swift-test analyzer', () => {
     expect(
       made.log.filter((line) => line.startsWith('swift test --enable')),
     ).toHaveLength(2);
+  });
+
+  it.each(['commit', 'ci'] as const)(
+    'at %s leaves an iOS-only package out, says so, and tests a host package beside it (#415)',
+    async (profile) => {
+      const said: string[] = [];
+      const { violations, made } = await run(
+        {
+          test: { code: 0 },
+          globbed: ['ios/Packages/Other'],
+          iosOnly: ['/repo/ios/Packages/Other'],
+        },
+        {
+          profile,
+          files: [
+            'ios/Packages/Other/Sources/Other/A.swift',
+            'ios/Sources/B.swift',
+          ],
+          stack: stack({ mutate: [], packages: ['ios/Packages/*'] }),
+          progress: (line) => {
+            said.push(line);
+          },
+        },
+      );
+      expect(violations).toStrictEqual([]);
+      expect(
+        made.log.filter((line) => line.startsWith('swift test --enable')),
+      ).toStrictEqual([TEST]);
+      expect(said).toStrictEqual([
+        'guardrails: swift-test: ios/Packages/Other supports only iOS, and ' +
+          'is not tested (#415).',
+      ]);
+    },
+  );
+
+  it('names an iOS-only package at the repository root by its name', async () => {
+    const said: string[] = [];
+    const { made } = await run(
+      { test: { code: 0 }, iosOnly: ['/repo'] },
+      {
+        files: ['Sources/Shell/Screen.swift'],
+        stack: stack({ root: '.', mutate: [] }),
+        progress: (line) => {
+          said.push(line);
+        },
+      },
+    );
+    expect(said).toStrictEqual([
+      'guardrails: swift-test: Shell supports only iOS, and is not tested ' +
+        '(#415).',
+    ]);
+    expect(made.log.some((line) => line.startsWith('swift test'))).toBe(false);
+  });
+
+  it('keeps a package whose manifest cannot be read, and says nothing of it', async () => {
+    const said: string[] = [];
+    const { made } = await run(
+      { test: { code: 0 }, dump: { code: 1, stdout: '' } },
+      {
+        stack: stack({ mutate: [] }),
+        progress: (line) => {
+          said.push(line);
+        },
+      },
+    );
+    expect(made.log).toContain(TEST);
+    expect(said).toStrictEqual([]);
   });
 });

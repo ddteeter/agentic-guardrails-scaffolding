@@ -779,6 +779,110 @@ function appResults(
   };
 }
 
+/**
+An iOS-only package (#415): one library that imports UIKit, which SwiftPM
+cannot build on the macOS host, and a Swift Testing target.
+*/
+const IOS_MANIFEST = `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+  name: "Shell",
+  platforms: [.iOS(.v26)],
+  products: [.library(name: "Shell", targets: ["Shell"])],
+  targets: [
+    .target(name: "Shell"),
+    .testTarget(name: "ShellTests", dependencies: ["Shell"]),
+  ]
+)
+`;
+
+export const IOS_PACKAGE: Readonly<Record<string, string>> = {
+  'Package.swift': IOS_MANIFEST,
+  'Sources/Shell/Screen.swift': `import UIKit
+
+public func screenColor() -> UIColor {
+    UIColor.systemBackground
+}
+
+public func greeting() -> String {
+    "hello"
+}
+`,
+  'Tests/ShellTests/ScreenTests.swift': `import Testing
+@testable import Shell
+
+@Test func greets() {
+    #expect(greeting() == "hello")
+}
+`,
+};
+
+/**
+The iOS-only package with a second product: SwiftPM then lists a
+`Shell-Package` scheme beside one per product.
+*/
+const IOS_PACKAGE_PRODUCTS: Readonly<Record<string, string>> = {
+  ...IOS_PACKAGE,
+  'Package.swift': IOS_MANIFEST.replace(
+    'products: [.library(name: "Shell", targets: ["Shell"])]',
+    'products: [\n    .library(name: "Shell", targets: ["Shell"]),\n    .library(name: "ShellKit", targets: ["Shell"]),\n  ]',
+  ),
+};
+
+/**
+A type error on line 4, in a file that imports UIKit.
+*/
+export const IOS_TYPE_ERROR = `import UIKit
+
+func broken() -> UIColor {
+    return "text"
+}
+`;
+
+const IOS_LIST: Step = { tool: 'xcodebuild', args: ['-list', '-json'] };
+
+/**
+What the result bundle says of the gate's build of the iOS-only package's
+`Shell` scheme, everything it writes kept in the scenario's directory.
+*/
+function iosPackageResults(
+  name: string,
+  files: Readonly<Record<string, string>>,
+): Scenario {
+  return {
+    name,
+    tool: 'xcrun',
+    args: [
+      'xcresulttool',
+      'get',
+      'build-results',
+      '--path',
+      'build.xcresult',
+      '--compact',
+    ],
+    files,
+    setup: [
+      {
+        tool: 'xcodebuild',
+        args: [
+          'build-for-testing',
+          '-scheme',
+          'Shell',
+          '-destination',
+          'generic/platform=iOS',
+          '-derivedDataPath',
+          '.build/guardrails-ios',
+          '-resultBundlePath',
+          'build.xcresult',
+          'CODE_SIGNING_ALLOWED=NO',
+        ],
+      },
+    ],
+    hasUnorderedJson: true,
+  };
+}
+
 export const SCENARIOS: readonly Scenario[] = [
   ...LOOSE_SWIFTLINT_RULES.map((rule): Scenario => ({
     name: `swiftlint-rule-${rule}`,
@@ -1142,4 +1246,19 @@ final class TierTests: XCTestCase {
     'App/Missing.swift': APP_LINK_ERROR,
   }),
   appResults('app-build-no-scheme', APP, 'Nope'),
+  { name: 'ios-package-list', ...IOS_LIST, files: IOS_PACKAGE },
+  {
+    name: 'ios-package-list-products',
+    ...IOS_LIST,
+    files: IOS_PACKAGE_PRODUCTS,
+  },
+  iosPackageResults('ios-package-build-clean', IOS_PACKAGE),
+  iosPackageResults('ios-package-build-type-error', {
+    ...IOS_PACKAGE,
+    'Sources/Shell/Broken.swift': IOS_TYPE_ERROR,
+  }),
+  iosPackageResults('ios-package-build-warning', {
+    ...IOS_PACKAGE,
+    'Sources/Shell/Unused.swift': APP_WARNING,
+  }),
 ];
