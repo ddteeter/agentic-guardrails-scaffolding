@@ -16,8 +16,24 @@ version: unreleased
   `swift-build` finding**, at its file and line in the dependency, when
   that package is built. It was suppressed before. Fix it in the
   dependency.
+- **The coverage floor holds a package only to its own files (#427).**
+  Testing a package used to report `swift-test/uncovered-region` and
+  `swift-test/uncovered-file` in the packages it depends on by path, for
+  code its own tests had no reason to run. Each file is now held under the
+  package that owns it (the nearest `Package.swift`), by that package's
+  tests.
+- **A package with no test target no longer fails as
+  `guardrails/analyzer-failed` (#428).** `swift test` exits 1 on it with
+  `no tests found`, so it is not run, and stderr says
+  `guardrails: swift-test: <package> has no test target, so no tests were run (#428).`
+  A target of it with a file in `mutate` is `swift-test/untested-target`.
+  A stack with no `mutate` has no floor, so there that line is all it says.
 
 ## What to wire
+
+- A package that only re-exports others has nothing to test. Leave its
+  files out of `mutate`, or it is an untested target. Narrowing `mutate` is
+  the owner's decision.
 
 - Drop the `.macOS(...)` workaround from an iOS-only package's
   `platforms`, if you kept it because of this failure. Nothing else.

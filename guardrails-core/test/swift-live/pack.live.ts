@@ -32,6 +32,7 @@ import {
   CORE_MANIFEST,
   DEAD_CODE,
   FAILING_TESTS,
+  FLOOR_PACKAGES,
   IOS_PACKAGE,
   IOS_PACKAGE_STRICT_DEPENDENCY,
   IOS_TYPE_ERROR,
@@ -309,6 +310,35 @@ describe('a change to a package, and the package that depends on it by path (GR-
       `GR-22 Stop, warm: Base alone ${alone.ms.toFixed(0)} ms; ` +
         `Base and its dependent ${withDependent.ms.toFixed(0)} ms`,
     );
+  });
+});
+
+describe('the floor over packages that depend on one another (#427, #428)', () => {
+  const repo = packageOnDisk(FLOOR_PACKAGES);
+
+  function test(file: string, mutateExclude: string[]): Promise<Violation[]> {
+    return analyze(
+      'swift-test',
+      repo(),
+      [file],
+      stack({ mutate: ['*/Sources/**'], mutateExclude }),
+      'commit',
+    );
+  }
+
+  it('does not hold a package to code of its dependency that only the dependency’s tests run', async () => {
+    const feature = await test('Feature/Sources/Feature/Feature.swift', []);
+    expect(feature).toStrictEqual([]);
+    const base = await test('Base/Sources/Base/Spare.swift', []);
+    expect(base).toStrictEqual([]);
+  });
+
+  it('passes a package with no test target, and reports it when its code is in scope', async () => {
+    const exports = 'Exports/Sources/Exports/Exports.swift';
+    expect(await test(exports, ['Exports/**'])).toStrictEqual([]);
+    expect(places(await test(exports, []))).toStrictEqual([
+      'swift-test/untested-target Exports/Package.swift:undefined',
+    ]);
   });
 });
 

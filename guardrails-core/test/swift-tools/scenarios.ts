@@ -554,6 +554,38 @@ import Feature
 };
 
 /**
+`PATH_DEPENDENTS` with a function in `Base` that its own tests run and
+`Feature`'s do not (#427), and a package that only re-exports `Base` and
+so has no test target (#428).
+*/
+export const FLOOR_PACKAGES: Readonly<Record<string, string>> = {
+  ...PATH_DEPENDENTS,
+  'Base/Sources/Base/Spare.swift': `public func spare() -> Int { 2 }
+`,
+  'Base/Tests/BaseTests/SpareTests.swift': `import Testing
+import Base
+
+@Test func spareIsTwo() {
+    #expect(spare() == 2)
+}
+`,
+  'Exports/Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Exports",
+    products: [.library(name: "Exports", targets: ["Exports"])],
+    dependencies: [.package(path: "../Base")],
+    targets: [
+        .target(name: "Exports", dependencies: [.product(name: "Base", package: "Base")]),
+    ]
+)
+`,
+  'Exports/Sources/Exports/Exports.swift': `@_exported import Base
+`,
+};
+
+/**
 A small Swift adopter that the CI recipe's macOS job should pass (#393):
 one package that carries the default strict settings, a test for its one
 function, ast-grep's project with its two rules, the SwiftLint seed

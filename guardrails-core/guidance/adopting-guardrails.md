@@ -369,7 +369,10 @@ A worked example, not a contract:
   The floor covers the whole package, not the diff, and **assumes a 100%
   baseline**, as `tsc` assumes a clean type-check. Bring the files in scope
   to 100% first, or narrow `mutate` to the ones that already are. Don't
-  adopt it onto a red baseline.
+  adopt it onto a red baseline. Each package is held to its own files, by
+  its own tests. A package with no test target is not run; if one of its
+  files is in `mutate`, it is `swift-test/untested-target`, so leave a
+  package that only re-exports others out.
 - **`importRules`** (default: `guardrails-imports.json` at the stack root)
   and **`importCounts`**: the module boundaries, and how many rules and
   names the file holds. A count that differs from the file is

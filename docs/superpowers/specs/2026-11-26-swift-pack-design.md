@@ -897,6 +897,17 @@ Over the export of each package that was tested, for each file in scope:
   the package's `Package.swift`: no test target links it, so its files
   would otherwise pass the floor by being absent.
 
+The export also lists the files of every package the tested one depends on
+by path. A file is held only under the package that owns it, the nearest
+`Package.swift` (#427, 2026-12-21): the dependency's own tests answer for
+it. The nearest manifest and not the directory prefix, because a package
+can hold another below it.
+
+A package whose manifest has no test target is not run (#428, 2026-12-21):
+`swift test` exits 1 on it with `no tests found`. The run's progress says
+so, and the floor is read over an empty export, so a target with files in
+scope is an untested target and one with none passes.
+
 The floor is over the whole package, not the diff: deleting a test
 uncovers code in files the change did not touch. It assumes a baseline at
 100%, as `tsc` assumes a clean type-check.
