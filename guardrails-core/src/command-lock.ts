@@ -25,14 +25,24 @@ import {
   type LockRunResult,
   logLockRun,
   projectName,
+  recentRuns,
   startRun,
 } from './gate-run-log.js';
 import { readJsonFile } from './json-file.js';
 import { isRecord } from './is-record.js';
 import { holderPath } from './lock-holder.js';
+import { lockStatusCommand } from './lock-inspect.js';
+import {
+  HOLD_CAP_EXIT,
+  type HoldCap,
+  holdCapLine,
+  holdCapOf,
+  watchHold,
+} from './hold-cap.js';
 import {
   canOpenForAppend,
   detectLocker,
+  everyInterval,
   isLockBusy,
   LOCK_HELD_VARIABLE,
   LOCK_TIMEOUT_EXIT,
@@ -50,14 +60,26 @@ import { findGitRoot } from './repo-root.js';
 import type { LockRow } from './run-log.js';
 
 /**
-What the command line asked for, or why it cannot be run.
+What the command line asked for, or why it cannot be run: a command to run
+under the lock, or a look at who holds it (`--status`).
 */
 export type LockArguments =
-  { timeoutSeconds?: number; argv: string[] } | { error: string };
+  | { timeoutSeconds?: number; maxHoldSeconds?: number; argv: string[] }
+  | { status: true; isJson: boolean }
+  | { error: string };
 
 const NO_COMMAND = 'put the command after --: guardrails lock -- <cmd> [args…]';
 
-const TIMEOUT_PREFIX = '--timeout=';
+/**
+The flags that take a whole number of seconds, and where each one goes.
+*/
+const SECONDS_FLAGS: readonly (readonly [
+  string,
+  'timeoutSeconds' | 'maxHoldSeconds',
+])[] = [
+  ['--timeout=', 'timeoutSeconds'],
+  ['--max-hold=', 'maxHoldSeconds'],
+];
 
 /**
 The flags before `--`, and the command after it. Nothing after `--` is read
@@ -65,22 +87,52 @@ as a flag: those are the command's own, `--` included.
 */
 export function parseLockArguments(rest: readonly string[]): LockArguments {
   const separator = rest.indexOf('--');
-  const argv = rest.slice(separator + 1);
-  if (separator === -1 || argv.length === 0) {
-    return { error: NO_COMMAND };
+  const flags = separator === -1 ? rest : rest.slice(0, separator);
+  if (flags.includes('--status')) {
+    return statusArguments(flags, separator === -1);
   }
-  let timeoutSeconds: number | undefined;
-  for (const option of rest.slice(0, separator)) {
-    if (!option.startsWith(TIMEOUT_PREFIX)) {
-      return { error: `unknown flag ${option} (only --timeout=<seconds>)` };
+  const argv = rest.slice(separator + 1);
+  return separator === -1 || argv.length === 0
+    ? { error: NO_COMMAND }
+    : commandArguments(flags, argv);
+}
+
+/**
+`--status [--json]`, which takes no command and no other flag.
+*/
+function statusArguments(
+  flags: readonly string[],
+  hasNoCommand: boolean,
+): LockArguments {
+  if (!hasNoCommand) {
+    return { error: '--status takes no command' };
+  }
+  const other = flags.find((flag) => flag !== '--status' && flag !== '--json');
+  return other === undefined
+    ? { status: true, isJson: flags.includes('--json') }
+    : { error: `${other} does not go with --status (only --json)` };
+}
+
+function commandArguments(
+  flags: readonly string[],
+  argv: string[],
+): LockArguments {
+  const seconds: { timeoutSeconds?: number; maxHoldSeconds?: number } = {};
+  for (const option of flags) {
+    const flag = SECONDS_FLAGS.find(([prefix]) => option.startsWith(prefix));
+    if (flag === undefined) {
+      return {
+        error: `unknown flag ${option} (only --timeout=<seconds> or --max-hold=<seconds>)`,
+      };
     }
-    const text = option.slice(TIMEOUT_PREFIX.length);
+    const [prefix, key] = flag;
+    const text = option.slice(prefix.length);
     if (!/^\d+$/.test(text)) {
       return { error: `${option} is not a whole number of seconds` };
     }
-    timeoutSeconds = Number(text);
+    seconds[key] = Number(text);
   }
-  return timeoutSeconds === undefined ? { argv } : { timeoutSeconds, argv };
+  return { ...seconds, argv };
 }
 
 /**
@@ -134,6 +186,10 @@ interface HolderRecord {
   repo: string;
   command: string;
   token: string;
+  /**
+  The hold cap (#421), so a waiter and `guardrails lock --status` can say it.
+  */
+  capMs?: number;
 }
 
 /**
@@ -245,6 +301,7 @@ function removeIfPresent(file: string): void {
 What became of a command offered to `runCommandUnderLock`.
 */
 export type CommandLockRun =
+  | HoldCappedRun
   | { outcome: 'ran'; result: ExecResult; lock: LockPart }
   /**
   Run without the lock: no locker, an unusable lock file, or a lock this
@@ -259,6 +316,18 @@ export type CommandLockRun =
   The lock was taken but the start mark could not be written: nothing ran.
   */
   | { outcome: 'no-start-mark'; startedFile: string; lock: LockPart };
+
+/**
+The command held the lock past its cap and its process group was stopped
+(#421). Its exit code is whatever the stop left: the locker's 70, the
+command's own, or none at all after a SIGKILL.
+*/
+interface HoldCappedRun {
+  outcome: 'hold-capped';
+  result: ExecResult;
+  lock: LockPart;
+  cap: HoldCap;
+}
 
 export interface CommandLockOptions {
   exec: Exec;
@@ -286,6 +355,11 @@ export interface CommandLockOptions {
   Kept up to date as the run goes; a fresh one by default.
   */
   tracker?: LockTracker;
+  /**
+  How long the command may hold the lock once it has it (#421); no cap
+  without one. A run that does not take the lock is never capped.
+  */
+  holdCap?: HoldCap | undefined;
   /**
   Seams: the run's token, its start mark, the lock-file check, the clock, the
   start mark's time, and the lock-watching seams.
@@ -368,33 +442,16 @@ async function runLocked(
   locker: Locker,
   name: string,
 ): Promise<CommandLockRun> {
-  const { exec, lock, cwd, progress, waitSeconds } = options;
+  const { exec, lock, cwd } = options;
   const clock = options.clock ?? Date.now;
   const tracker = options.tracker ?? { depthOnArrival: 0 };
-  tracker.queuedAt = clock();
-  const isBusy = await isLockBusy(exec, locker, lock.path, cwd);
+  const queuedAt = clock();
+  tracker.queuedAt = queuedAt;
   const look = (): Promise<LockSighting> =>
     lookAtLock(exec, lock.path, options.watch);
-  if (isBusy && waitSeconds === 0) {
-    const sighting = await look();
-    arrive(tracker, sighting);
-    return {
-      outcome: 'lock-timeout',
-      holding: sighting.holding,
-      lock: lockPartOf(tracker, undefined, clock()),
-    };
-  }
-  const watching = isBusy
-    ? await watchTheWait(
-        look,
-        waitSeconds,
-        progress,
-        options.watch,
-        'gate lock',
-      )
-    : undefined;
-  if (watching !== undefined) {
-    arrive(tracker, watching.first);
+  const turn = await queueForLock(options, locker, tracker, look);
+  if ('outcome' in turn) {
+    return turn;
   }
   const token = options.token ?? randomUUID();
   const startedFile =
@@ -402,13 +459,23 @@ async function runLocked(
     path.join(tmpdir(), `guardrails-lock-${token}.started`);
   tracker.token = token;
   tracker.startedFile = startedFile;
+  const cap = options.holdCap;
   const shim = holderShimArgv({
     locker,
     lockPath: lock.path,
-    waitSeconds,
+    waitSeconds: options.waitSeconds,
     startedFile,
-    record: { repo: options.repoRoot, command: name, token },
+    record: {
+      repo: options.repoRoot,
+      command: name,
+      token,
+      ...(cap !== undefined && { capMs: cap.ms }),
+    },
     argv: options.argv,
+  });
+  const stopping = new AbortController();
+  const stopHoldWatch = watchHoldOf(options, startedFile, queuedAt, () => {
+    stopping.abort();
   });
   let result: ExecResult;
   try {
@@ -418,25 +485,116 @@ async function runLocked(
       stopGraceSeconds: lock.config.stopGraceSeconds,
       stream: options.stream,
       env: { ...options.environment, [LOCK_HELD_VARIABLE]: lock.path },
+      abort: stopping.signal,
     });
   } finally {
-    watching?.stop();
+    turn.stop();
+    stopHoldWatch();
   }
   const releasedAt = clock();
   const acquiredAt = (options.startedAt ?? startMarkTime)(startedFile);
   cleanUpHolder(lock.path, tracker);
-  const part = lockPartOf(tracker, acquiredAt, releasedAt);
+  return settleLocked({
+    result,
+    acquiredAt,
+    part: lockPartOf(tracker, acquiredAt, releasedAt),
+    cap,
+    startedFile,
+    look,
+  });
+}
+
+/**
+Look at the lock before asking for it. A busy lock with no wait is a
+timeout at once; a busy lock with one is watched while it is waited for.
+Returns the timeout, or the function that stops the watching.
+*/
+async function queueForLock(
+  options: CommandLockOptions,
+  locker: Locker,
+  tracker: LockTracker,
+  look: () => Promise<LockSighting>,
+): Promise<CommandLockRun | { stop: () => void }> {
+  const { exec, lock, cwd, waitSeconds } = options;
+  const isBusy = await isLockBusy(exec, locker, lock.path, cwd);
+  if (!isBusy) {
+    return { stop: ignoreStop };
+  }
+  if (waitSeconds === 0) {
+    const sighting = await look();
+    arrive(tracker, sighting);
+    return {
+      outcome: 'lock-timeout',
+      holding: sighting.holding,
+      lock: lockPartOf(tracker, undefined, (options.clock ?? Date.now)()),
+    };
+  }
+  const watching = await watchTheWait(
+    look,
+    waitSeconds,
+    options.progress,
+    options.watch,
+    'gate lock',
+  );
+  arrive(tracker, watching.first);
+  return watching;
+}
+
+function ignoreStop(): void {
+  // A free lock is not watched: there is nothing to stop.
+}
+
+/**
+The hold watch for a run with a cap, started now; a no-op stop without one.
+*/
+function watchHoldOf(
+  options: CommandLockOptions,
+  startedFile: string,
+  since: number,
+  onExpire: () => void,
+): () => void {
+  const cap = options.holdCap;
+  return cap === undefined
+    ? ignoreStop
+    : watchHold({
+        capMs: cap.ms,
+        since,
+        acquiredAt: () => (options.startedAt ?? startMarkTime)(startedFile),
+        onExpire,
+        every: options.watch?.every ?? everyInterval,
+        clock: options.clock ?? Date.now,
+      });
+}
+
+/**
+What a run through the locker came to. A run its hold watch stopped is
+`hold-capped` whatever it exited: the locker's 70, the command's own code,
+or a SIGKILL. A 75 or a 73 with no start mark never reached the command.
+*/
+async function settleLocked(settled: {
+  result: ExecResult;
+  acquiredAt: number | undefined;
+  part: LockPart;
+  cap: HoldCap | undefined;
+  startedFile: string;
+  look: () => Promise<LockSighting>;
+}): Promise<CommandLockRun> {
+  const { result, acquiredAt, part, cap } = settled;
+  if (cap !== undefined && result.timedOut === true) {
+    return { outcome: 'hold-capped', result, lock: part, cap };
+  }
   if (acquiredAt === undefined && result.code === LOCK_TIMEOUT_EXIT) {
-    const { holding } = await look();
+    const { holding } = await settled.look();
     return { outcome: 'lock-timeout', holding, lock: part };
   }
   return acquiredAt === undefined && result.code === START_MARK_EXIT
-    ? { outcome: 'no-start-mark', startedFile, lock: part }
+    ? { outcome: 'no-start-mark', startedFile: settled.startedFile, lock: part }
     : { outcome: 'ran', result, lock: part };
 }
 
 const LOCK_USAGE =
-  'usage: guardrails lock [--timeout=<seconds>] -- <cmd> [args…]';
+  'usage: guardrails lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
+  '       guardrails lock --status [--json]';
 
 /**
 What `lockCommand` needs of the CLI. `CliDependencies` is one.
@@ -496,12 +654,15 @@ const TERMINATION_EXITS: Readonly<Record<TerminationSignal, number>> = {
 };
 
 /**
-`guardrails lock [--timeout=<s>] -- <cmd> [args…]`: run the command under
-the gate lock and exit with its code -- 75, with the gate's lock-timeout
-line, when the wait ran out; 73, naming the file, when the start mark could
-not be written; 127 for a program that could not start; 2 for a command
-line it cannot read. One `kind: lock` row goes to the run log,
+`guardrails lock [--timeout=<s>] [--max-hold=<s>] -- <cmd> [args…]`: run
+the command under the gate lock and exit with its code -- 75, with the
+gate's lock-timeout line, when the wait ran out; 124, with the hold-cap line,
+when it held the lock past its cap (#421); 73, naming the file, when the
+start mark could not be written; 127 for a program that could not start; 2
+for a command line it cannot read. One `kind: lock` row goes to the run log,
 from the signal handler when the run is stopped part-way.
+
+`guardrails lock --status [--json]` looks at who holds the lock instead.
 */
 export async function lockCommand(
   dependencies: LockCommandDependencies,
@@ -512,6 +673,15 @@ export async function lockCommand(
     dependencies.stderr(`guardrails lock: ${parsed.error}\n${LOCK_USAGE}\n`);
     return 2;
   }
+  return 'status' in parsed
+    ? lockStatusCommand(dependencies, parsed.isJson)
+    : runLockCommand(dependencies, parsed);
+}
+
+async function runLockCommand(
+  dependencies: LockCommandDependencies,
+  parsed: { timeoutSeconds?: number; maxHoldSeconds?: number; argv: string[] },
+): Promise<number> {
   const environment = dependencies.env ?? process.env;
   const { exec, cwd, stderr } = dependencies;
   const repoRoot = findGitRoot(cwd) ?? cwd;
@@ -538,6 +708,12 @@ export async function lockCommand(
   };
   const branch = await branchOf(exec, repoRoot);
   const project = await projectName(exec, repoRoot);
+  const holdCap = holdCapOf(recentRuns(lock.path), {
+    project,
+    commandHash: identity.commandHash,
+    config: config.mutationLock,
+    flagSeconds: parsed.maxHoldSeconds,
+  });
   const release = (dependencies.onTermination ?? onProcessTermination)(
     (signal) => {
       log({
@@ -576,13 +752,37 @@ export async function lockCommand(
       stream: { stdout: dependencies.stdout, stderr },
       environment,
       tracker,
+      holdCap,
     });
   } finally {
     release();
   }
+  return settleLockCommand(run, {
+    stderr,
+    log,
+    waitSeconds,
+    command: identity.command,
+  });
+}
+
+/**
+What `settleLockCommand` reports a run through.
+*/
+interface Settling {
+  stderr: (text: string) => void;
+  log: (run: Omit<LockRunResult, 'command' | 'commandHash'>) => void;
+  waitSeconds: number;
+  command: string;
+}
+
+/**
+Say how a run ended, log its row, and give the exit code.
+*/
+function settleLockCommand(run: CommandLockRun, settling: Settling): number {
+  const { stderr, log } = settling;
   if (run.outcome === 'lock-timeout') {
     stderr(
-      `${LOCK_TIMEOUT_MARKER} after ${String(waitSeconds)}s (${run.holding}).\n`,
+      `${LOCK_TIMEOUT_MARKER} after ${String(settling.waitSeconds)}s (${run.holding}).\n`,
     );
     log({ exitCode: LOCK_TIMEOUT_EXIT, outcome: run.outcome, lock: run.lock });
     return LOCK_TIMEOUT_EXIT;
@@ -590,12 +790,15 @@ export async function lockCommand(
   if (run.outcome === 'no-start-mark') {
     stderr(
       `guardrails lock: could not write the start mark at ${run.startedFile} — ` +
-        `${identity.command} was not run. Point TMPDIR at a writable directory.\n`,
+        `${settling.command} was not run. Point TMPDIR at a writable directory.\n`,
     );
     log({ exitCode: START_MARK_EXIT, outcome: run.outcome, lock: run.lock });
     return START_MARK_EXIT;
   }
-  const exitCode = exitOf(run.result, identity.command, stderr);
+  if (run.outcome === 'hold-capped') {
+    return settleHoldCapped(run, settling);
+  }
+  const exitCode = exitOf(run.result, settling.command, stderr);
   log({
     exitCode,
     signal: run.result.signal,
@@ -603,4 +806,22 @@ export async function lockCommand(
     ...('lock' in run && { lock: run.lock }),
   });
   return exitCode;
+}
+
+/**
+A run stopped at its cap: the hold-cap line last, so `ship` finds it, and
+`HOLD_CAP_EXIT` whatever the stopped command exited.
+*/
+function settleHoldCapped(run: HoldCappedRun, settling: Settling): number {
+  settling.stderr(
+    `${holdCapLine(settling.command, run.lock.heldMs, run.cap)}\n`,
+  );
+  settling.log({
+    exitCode: HOLD_CAP_EXIT,
+    signal: run.result.signal,
+    outcome: run.outcome,
+    lock: run.lock,
+    capMs: run.cap.ms,
+  });
+  return HOLD_CAP_EXIT;
 }

@@ -21,6 +21,7 @@ const lockConfig = {
   commitWaitSeconds: 60,
   pushWaitSeconds: 10_800,
   stopGraceSeconds: 45,
+  minHoldSeconds: 1200,
 };
 
 describe('waitFor', () => {
@@ -70,11 +71,14 @@ describe('lockerArgv', () => {
   });
 
   it('builds the flock form, exiting 75 on a timeout like lockf does', () => {
+    // -o (#421): the command does not inherit the lock's descriptor, as under
+    // lockf, so a grandchild that escapes its process group cannot keep the
+    // lock held after the group is stopped.
     expect(
       lockerArgv('flock', '/locks/gate.lock', 0, 'stryker', ['run']),
     ).toEqual({
       command: 'flock',
-      args: ['-w', '0', '-E', '75', '/locks/gate.lock', 'stryker', 'run'],
+      args: ['-o', '-w', '0', '-E', '75', '/locks/gate.lock', 'stryker', 'run'],
     });
   });
 });
@@ -1306,5 +1310,206 @@ describe('runUnderLock stops a run that outlives its budget (#317)', () => {
     await budgeted(wrapped, 'commit');
     await budgeted(wrapped, 'ci');
     expect(seen.some((call) => call.isKeyed)).toBe(false);
+  });
+});
+
+/**
+A lockf machine whose locked run goes on until it is stopped: by its hold
+watch's abort, as `spawnExec` stops it (`timedOut`), or by `finish`.
+*/
+function holdingMachine(isBusy: boolean) {
+  let ps = queuePs(false);
+  let finish: (result: ExecResult) => void = ignoreResult;
+  const aborts: (AbortSignal | undefined)[] = [];
+  const exec: Exec = (command, args, options) => {
+    if (command === 'sh') {
+      return Promise.resolve({ stdout: '', stderr: '', code: 0 });
+    }
+    if (command === 'ps') {
+      return Promise.resolve({ stdout: ps, stderr: '', code: 0 });
+    }
+    if (command !== 'lockf') {
+      return Promise.resolve({ stdout: 'ran bare', stderr: '', code: 0 });
+    }
+    if (args.at(-1) === 'true') {
+      return Promise.resolve({ stdout: '', stderr: '', code: isBusy ? 75 : 0 });
+    }
+    aborts.push(options?.abort);
+    return new Promise((resolve) => {
+      finish = resolve;
+      options?.abort?.addEventListener('abort', () => {
+        resolve({ stdout: '', stderr: '', code: 70, timedOut: true });
+      });
+    });
+  };
+  return {
+    exec,
+    aborts,
+    finish: (result: ExecResult) => {
+      finish(result);
+    },
+    holdSelf: () => {
+      ps = queuePs(true);
+    },
+  };
+}
+
+function ignoreResult(result: ExecResult): void {
+  expect(result).toBeTypeOf('object');
+}
+
+const FIVE_SECOND_CAP = { ms: 5000, basis: 'config' } as const;
+
+/**
+`runUnderLock` options with a 5s hold cap, a clock the test sets, and the
+ticks of both watches -- the wait's each minute, the hold's each second --
+for the test to run.
+*/
+function cappedOptions(exec: Exec, rung: 'commit' | 'push' | 'ci') {
+  const clock = { now: 1000 };
+  const ticks = new Map<number, () => void>();
+  const asked: [string, string][] = [];
+  const options = {
+    exec,
+    rung,
+    lock: { path: '/locks/gate.lock', config: lockConfig },
+    command: 'stryker',
+    args: ['run'],
+    cwd: '/repo',
+    progress: ignoreLine,
+    canOpenLock: () => true,
+    clock: () => clock.now,
+    holdCap: (lock: { path: string }, policy: string) => {
+      asked.push([lock.path, policy]);
+      return Promise.resolve(FIVE_SECOND_CAP);
+    },
+    watch: {
+      readJson: readHolderJson,
+      now: atZero,
+      selfPid: 99,
+      every: (milliseconds: number, tick: () => void) => {
+        ticks.set(milliseconds, tick);
+        return () => {
+          ticks.delete(milliseconds);
+        };
+      },
+    },
+  };
+  /**
+  Set the clock to `now` and run the watch that ticks every `milliseconds`.
+  */
+  const tickAt = async (milliseconds: number, now: number): Promise<void> => {
+    clock.now = now;
+    ticks.get(milliseconds)?.();
+    await flush();
+  };
+  return { options, asked, ticks, tickAt };
+}
+
+describe('runUnderLock stops a run held past its cap (#421)', () => {
+  it('stops it a cap after it took a free lock, as hold-capped', async () => {
+    const machine = holdingMachine(false);
+    const { options, tickAt } = cappedOptions(machine.exec, 'push');
+    const run = runUnderLock(options);
+    await flush();
+    await tickAt(1000, 5999);
+    expect(machine.aborts[0]?.aborted).toBe(false);
+    await tickAt(1000, 6000);
+    expect(await run).toEqual({
+      kind: 'hold-capped',
+      result: { stdout: '', stderr: '', code: 70, timedOut: true },
+      cap: FIVE_SECOND_CAP,
+      heldMs: 5000,
+      timing: { queuedAt: 1000, releasedAt: 6000, depthOnArrival: 0 },
+    });
+  });
+
+  it('counts the cap from when its own locker took a busy lock', async () => {
+    const machine = holdingMachine(true);
+    const { options, tickAt } = cappedOptions(machine.exec, 'push');
+    const run = runUnderLock(options);
+    await flush();
+    await tickAt(1000, 60_000);
+    expect(machine.aborts[0]?.aborted).toBe(false);
+    machine.holdSelf();
+    await tickAt(60_000, 70_000);
+    await tickAt(1000, 74_999);
+    expect(machine.aborts[0]?.aborted).toBe(false);
+    await tickAt(1000, 75_000);
+    expect(await run).toMatchObject({ kind: 'hold-capped', heldMs: 5000 });
+  });
+
+  it('stops the hold watch once the run ends on its own', async () => {
+    const machine = holdingMachine(false);
+    const { options, ticks } = cappedOptions(machine.exec, 'commit');
+    const run = runUnderLock(options);
+    await flush();
+    expect(ticks.keys().toArray()).toEqual([1000]);
+    machine.finish({ stdout: '', stderr: '', code: 0 });
+    expect(await run).toMatchObject({ kind: 'ran' });
+    expect(ticks.size).toBe(0);
+  });
+
+  it('stops both watches once a run that waited for a busy lock ends', async () => {
+    const machine = holdingMachine(true);
+    const { options, ticks } = cappedOptions(machine.exec, 'push');
+    const run = runUnderLock(options);
+    await flush();
+    expect(ticks.has(1000)).toBe(true);
+    machine.finish({ stdout: '', stderr: '', code: 0 });
+    expect(await run).toMatchObject({ kind: 'ran' });
+    expect(ticks.size).toBe(0);
+  });
+
+  it('leaves a run its budget stopped as one that ran, not hold-capped', async () => {
+    const machine = holdingMachine(false);
+    const { options } = cappedOptions(machine.exec, 'commit');
+    const run = runUnderLock({ ...options, timeoutMs: 90_000 });
+    await flush();
+    machine.finish({ stdout: '', stderr: '', code: 70, timedOut: true });
+    expect(await run).toMatchObject({
+      kind: 'ran',
+      result: { timedOut: true },
+    });
+  });
+
+  it('asks for the cap of the lock and the rung it waits by', async () => {
+    const machine = holdingMachine(false);
+    const { options, asked } = cappedOptions(machine.exec, 'ci');
+    const run = runUnderLock({
+      ...options,
+      lock: { ...options.lock, waitAs: 'push' as const },
+    });
+    await flush();
+    machine.finish({ stdout: '', stderr: '', code: 0 });
+    await run;
+    expect(asked).toEqual([['/locks/gate.lock', 'push']]);
+  });
+
+  it('asks for no cap, and watches nothing, on a run that takes no lock', async () => {
+    const machine = holdingMachine(false);
+    const { options, asked, ticks } = cappedOptions(machine.exec, 'ci');
+    await runUnderLock(options);
+    await runUnderLock({ ...options, rung: 'push', canOpenLock: () => false });
+    await runUnderLock({
+      ...options,
+      rung: 'push',
+      environment: { [LOCK_HELD_VARIABLE]: '/locks/gate.lock' },
+    });
+    expect(asked).toEqual([]);
+    expect(ticks.size).toBe(0);
+  });
+
+  it('watches nothing when the cap is none', async () => {
+    const machine = holdingMachine(false);
+    const { options, ticks } = cappedOptions(machine.exec, 'push');
+    const run = runUnderLock({
+      ...options,
+      holdCap: () => Promise.resolve(undefined),
+    });
+    await flush();
+    expect(ticks.size).toBe(0);
+    machine.finish({ stdout: '', stderr: '', code: 0 });
+    expect(await run).toMatchObject({ kind: 'ran' });
   });
 });

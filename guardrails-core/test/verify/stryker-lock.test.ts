@@ -18,6 +18,10 @@ import type { Exec, ExecResult } from '../../src/exec.js';
 import { LOCK_TIMEOUT_MARKER } from '../../src/ship.js';
 import type { Rung } from '../../src/verify/analyzer-policy.js';
 import { runVerify, type VerifyOptions } from '../../src/verify/index.js';
+import {
+  HOLD_CAP_DEFERRAL_MARKER,
+  OVER_BUDGET_MARKER,
+} from '../../src/verify/lock-violations.js';
 import type { Violation } from '../../src/violation.js';
 
 let directory: string;
@@ -164,6 +168,7 @@ function verifyOptions(
         commitWaitSeconds: 60,
         pushWaitSeconds: 10_800,
         stopGraceSeconds: 30,
+        minHoldSeconds: 1200,
       },
     },
   };
@@ -350,5 +355,128 @@ describe('runStryker loads the progress plugin while it holds the lock', () => {
         ),
       },
     ]);
+  });
+});
+
+/**
+A free lockf machine whose locked stryker run goes on until its hold watch
+stops it: on fake timers, a second after it starts. Its report on disk, the
+survivor every `readFile` of a `.json` answers, is a partial one.
+*/
+const cappedMachine: Exec = (command, args, options) => {
+  if (args.includes('--name-only')) return Promise.resolve(ok('src/foo.ts'));
+  const probe = probeCode(command, args, false);
+  if (probe !== undefined) {
+    return Promise.resolve({ stdout: '', stderr: '', code: probe });
+  }
+  if (command !== 'lockf') {
+    return Promise.resolve(ok(''));
+  }
+  return new Promise((resolve) => {
+    options?.abort?.addEventListener('abort', () => {
+      resolve({ stdout: '', stderr: '', code: 130, timedOut: true });
+    });
+    vi.advanceTimersByTime(1000);
+  });
+};
+
+/**
+`verifyOptions` with a hold cap of one second (`mutationLock.maxHoldSeconds`).
+*/
+function cappedOptions(profile: Rung): VerifyOptions {
+  const options = verifyOptions(cappedMachine, profile);
+  const lock = options.mutationLock;
+  return {
+    ...options,
+    ...(lock !== undefined && {
+      mutationLock: { ...lock, config: { ...lock.config, maxHoldSeconds: 1 } },
+    }),
+  };
+}
+
+describe('runStryker stops a run held past its cap (#421)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('defers a commit to push, saying it was the cap, the time held and the cap', async () => {
+    const { violations } = await runVerify(cappedOptions('commit'));
+    const deferred = strykerViolations(violations);
+    expect(deferred).toEqual([
+      expect.objectContaining({
+        ruleId: 'guardrails/mutation-deferred',
+        file: 'src/foo.ts',
+        severity: 'warn',
+        fixable: false,
+      }),
+    ]);
+    const message = deferred[0]?.message ?? '';
+    expect(message.startsWith(HOLD_CAP_DEFERRAL_MARKER)).toBe(true);
+    expect(message).toContain(
+      '(held 1s; cap 1s, set by mutationLock.maxHoldSeconds)',
+    );
+    expect(message).toContain('will be mutation-tested at the push rung');
+  });
+
+  it('blocks a push, as mutation-hold-capped, without reading the partial report', async () => {
+    const { violations } = await runVerify(cappedOptions('push'));
+    const blocked = strykerViolations(violations);
+    expect(blocked).toEqual([
+      expect.objectContaining({
+        ruleId: 'guardrails/mutation-hold-capped',
+        file: 'package.json',
+        severity: 'error',
+        fixable: false,
+        tool: 'guardrails',
+      }),
+    ]);
+    const message = blocked[0]?.message ?? '';
+    expect(message).toContain(
+      'stryker held the gate lock 1s, past its cap (cap 1s, set by ' +
+        'mutationLock.maxHoldSeconds)',
+    );
+    expect(message).toContain('were NOT measured');
+    expect(message).toContain('mutationLock.maxHoldSeconds');
+  });
+
+  it('blocks a local verify, which waits as push does', async () => {
+    const options = cappedOptions('ci');
+    const lock = options.mutationLock;
+    const { violations } = await runVerify({
+      ...options,
+      ...(lock !== undefined && { mutationLock: { ...lock, waitAs: 'push' } }),
+    });
+    expect(strykerViolations(violations)).toEqual([
+      expect.objectContaining({ ruleId: 'guardrails/mutation-hold-capped' }),
+    ]);
+  });
+
+  it('records the run as one that ran, with its cap and no report read', async () => {
+    const { mutationRun } = await runVerify(cappedOptions('push'));
+    expect(mutationRun).toMatchObject({
+      didRun: true,
+      capMs: 1000,
+      stryker: { report: 'missing' },
+      lock: { heldMs: 1000 },
+    });
+  });
+
+  it('is not read as a budget cut, under a budget', async () => {
+    const { violations, mutationRun } = await runVerify({
+      ...cappedOptions('commit'),
+      mutationBudgetEnd: Date.now() + 90_000,
+    });
+    const messages = strykerViolations(violations).map(
+      (violation) => violation.message,
+    );
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.startsWith(HOLD_CAP_DEFERRAL_MARKER)).toBe(true);
+    expect(messages[0]?.startsWith(OVER_BUDGET_MARKER)).toBe(false);
+    expect(mutationRun?.stryker).toMatchObject({ budgetMs: 90_000 });
+    expect(mutationRun?.stryker).not.toHaveProperty('overBudget');
   });
 });

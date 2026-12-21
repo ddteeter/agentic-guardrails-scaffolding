@@ -15,6 +15,8 @@ import path from 'node:path';
 
 import { headOf } from './diff-stat.js';
 import type { Exec } from './exec.js';
+import { gateHoldCapOf } from './hold-cap.js';
+import type { HoldCapReader } from './mutation-lock.js';
 import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 
 import {
@@ -25,6 +27,7 @@ import {
   type GateRow,
   type LockRow,
   parseRuns,
+  type RunRow,
   type ShipRow,
   type MachineSample,
   runLogPath,
@@ -127,12 +130,17 @@ export interface GateRunInput {
 What the gate amounted to: a block or a pass, or -- when stryker never got
 the lock -- a timeout (blocking) or a deferral (passing). A pass whose
 stryker run its hook budget cut or never started is `over-budget` (#317);
-a block is a block whatever its budget did.
+a block is a block whatever its budget did. A gate whose stryker run held
+the lock past its cap is `hold-capped`, block or not (#421): a capped push
+always blocks, and no gate that was stopped may teach the cap a hold.
 */
 function outcomeOf(
   mutationRun: MutationRunRecord | undefined,
   isBlocked: boolean,
 ): string {
+  if (mutationRun?.capMs !== undefined) {
+    return 'hold-capped';
+  }
   if (mutationRun?.stryker.overBudget !== undefined) {
     return isBlocked ? 'block' : 'over-budget';
   }
@@ -234,6 +242,7 @@ export async function logGateRun(input: GateRunInput): Promise<void> {
     diff: checked.diff,
     analyzers: checked.analyzers,
     clones: checked.clones,
+    capMs: mutationRun?.capMs,
     machine: machineSpan(
       clock,
       input.start,
@@ -312,7 +321,13 @@ are its own, with the base and machine parts left to `logLockRun`.
 */
 export type LockRunResult = Pick<
   LockRow,
-  'command' | 'commandHash' | 'exitCode' | 'signal' | 'outcome' | 'lock'
+  | 'command'
+  | 'commandHash'
+  | 'exitCode'
+  | 'signal'
+  | 'outcome'
+  | 'lock'
+  | 'capMs'
 >;
 
 export interface LockRunInput {
@@ -425,6 +440,35 @@ export function readRunLogFrom(
     closeSync(descriptor);
   }
   return undefined;
+}
+
+/**
+How much of the end of the run log `recentRuns` reads: the log is
+machine-wide and never trimmed.
+*/
+const RECENT_BYTES = 1024 * 1024;
+
+/**
+The rows at the end of the run log beside `lockPath`, oldest first: the
+last `bytes` of it, less the row the window cuts. None when there is no log.
+*/
+export function recentRuns(lockPath: string, bytes = RECENT_BYTES): RunRow[] {
+  const offset = Math.max(0, runLogSize(lockPath) - bytes);
+  return parseRuns(readRunLogFrom(runLogPath(lockPath), offset) ?? '');
+}
+
+/**
+How a gate in `repoRoot` reads the hold cap of its mutation run (#421):
+learnt from this project's gate rows at the run's rung, in the log beside
+the lock, read from its tail.
+*/
+export function gateHoldCapReader(exec: Exec, repoRoot: string): HoldCapReader {
+  return async (lock, rung) =>
+    gateHoldCapOf(recentRuns(lock.path), {
+      project: await projectName(exec, repoRoot),
+      rung,
+      config: lock.config,
+    });
 }
 
 /**

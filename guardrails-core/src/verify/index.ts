@@ -60,8 +60,11 @@ import {
   type LockedRun,
 } from '../mutation-lock.js';
 import type { Exec, ExecResult } from '../exec.js';
+import { gateHoldCapReader } from '../gate-run-log.js';
+import { capClause } from '../hold-cap.js';
 import { parseJsonText, readJsonFile } from '../json-file.js';
 import {
+  holdCappedViolations,
   mutationDeferredViolation,
   mutationLockTimeoutViolation,
   mutationOverBudgetViolation,
@@ -1756,13 +1759,15 @@ function recordOf(
       files: context.files,
       cache: context.cache,
       timing: locked.timing,
-      didRun: locked.kind === 'ran',
+      // A run stopped at its hold cap ran, and held the lock (#421).
+      didRun: 'result' in locked,
       ...context.texts,
       retest: context.retest && { ...context.retest, retestCap: planned.cap },
       fromCache: planned.reuse.fromCache,
       budget: context.budget,
     }),
     concurrency: context.concurrency,
+    ...(locked.kind === 'hold-capped' && { capMs: locked.cap.ms }),
   };
 }
 
@@ -1778,15 +1783,22 @@ interface RunTexts {
 Read whether or not stryker ran: `mutationRunRecord` ignores both texts of
 a run that did not. Read before any timeout re-test, which overwrites both.
 `prepare-cache.ts`'s reader, whose `''` for a missing file is pinned by the
-cache outcome there; here no caller could tell `''` from nothing.
+cache outcome there; here no caller could tell `''` from nothing. A run
+stopped at its hold cap (#421) is judged on no report at all: whatever its
+stop left behind is partial, so it is never read.
 */
-async function readRunTexts(seams: {
-  readFile: (filePath: string) => Promise<string>;
-  repoRoot: string;
-}): Promise<RunTexts> {
+async function readRunTexts(
+  seams: {
+    readFile: (filePath: string) => Promise<string>;
+    repoRoot: string;
+  },
+  locked: LockedRun,
+): Promise<RunTexts> {
   const [summaryText, reportText] = await Promise.all([
     readOrEmpty(seams, runSummaryPath(seams.repoRoot)),
-    readOrEmpty(seams, path.join(seams.repoRoot, STRYKER_REPORT_PATH)),
+    locked.kind === 'hold-capped'
+      ? ''
+      : readOrEmpty(seams, path.join(seams.repoRoot, STRYKER_REPORT_PATH)),
   ]);
   return { summaryText, reportText };
 }
@@ -1931,6 +1943,7 @@ function strykerLauncher(
       cwd: repoRoot,
       progress: warn,
       timeoutMs: budgetLeft(options.mutationBudgetEnd),
+      holdCap: gateHoldCapReader(exec, repoRoot),
     });
   };
 }
@@ -2045,10 +2058,11 @@ function settlingLaunch(
 
 /**
 Did a launch leave its cache settled: it ran to its own end, or never ran?
+A run stopped at its hold cap (#421) did neither.
 */
 function isSettled(run: LockedRun): boolean {
   return (
-    run.kind !== 'ran' ||
+    !('result' in run) ||
     (run.result.signal === undefined && run.result.timedOut !== true)
   );
 }
@@ -2213,6 +2227,9 @@ async function settleTimeouts(
 Why a re-test left no report, for the line that says so.
 */
 function unfinishedWhy(second: LockedRun): string {
+  if (second.kind === 'hold-capped') {
+    return `stryker held the gate lock past its cap: ${capClause(second.cap)}`;
+  }
   if (second.kind !== 'ran') {
     return `the mutation lock was busy: ${second.holding}`;
   }
@@ -2278,8 +2295,9 @@ async function retestTimeouts(
     return cutRetest(context, measured);
   }
   if (!isStrykerReportJson(secondReport)) {
+    // A re-test that ran and failed measured nothing, whatever stopped it.
     const isFailed =
-      second.kind === 'ran' && unexaminedSeverity(context.rung) === 'error';
+      'result' in second && unexaminedSeverity(context.rung) === 'error';
     const stays = count === 1 ? 'it stays' : 'they stay';
     const outcome = isFailed
       ? `. ${notCountedKilled(count)}`
@@ -2480,7 +2498,7 @@ async function runStryker(
   );
   setGatePhase(`mutating ${String(inScope.length)} file(s)`);
   const locked = await launch(mutate, []);
-  const texts = await readRunTexts({ readFile, repoRoot });
+  const texts = await readRunTexts({ readFile, repoRoot }, locked);
   // Stopped before it wrote a report: no verdict to read (#317). A run that
   // wrote one as time ran out is judged on it.
   const isRunCut =
@@ -2522,7 +2540,7 @@ async function runStryker(
   if (locked.kind !== 'ran') {
     return [
       ...outOfScope,
-      ...lockNotRanViolations(locked, { inScope, firstInScope, rung }),
+      ...noVerdictViolations(locked, { inScope, firstInScope, rung }),
     ];
   }
   const verdict = await strykerRunVerdict(locked.result, {
@@ -2568,10 +2586,12 @@ function retestPlanOf(
 }
 
 /**
-What a run whose lock never let stryker start reports: a deferral on a rung
-that defers, a lock timeout on one that blocks.
+What a run the lock left without a verdict reports. One whose lock never let
+stryker start: a deferral on a rung that defers, a lock timeout on one that
+blocks. One the lock's hold cap stopped (#421): a deferral at stop and
+commit, a block at push and ci, filed where an analyzer failure is.
 */
-function lockNotRanViolations(
+function noVerdictViolations(
   locked: Exclude<LockedRun, { kind: 'ran' }>,
   scope: { inScope: string[]; firstInScope: string; rung: Rung },
 ): Violation[] {
@@ -2579,6 +2599,13 @@ function lockNotRanViolations(
     return scope.inScope.map((file) =>
       mutationDeferredViolation(file, scope.rung, locked.holding),
     );
+  }
+  if (locked.kind === 'hold-capped') {
+    return holdCappedViolations(locked, {
+      files: scope.inScope,
+      blockOn: 'package.json',
+      rung: scope.rung,
+    });
   }
   return [
     mutationLockTimeoutViolation(

@@ -336,6 +336,7 @@ describe('the gates’ rows in the run log', () => {
     commitWaitSeconds: 60,
     pushWaitSeconds: 60,
     stopGraceSeconds: 1,
+    minHoldSeconds: 1200,
   };
 
   it('is written by the commit gate, with its stryker part', async () => {

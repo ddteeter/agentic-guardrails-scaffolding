@@ -241,6 +241,11 @@ export interface GateRow extends RowBase {
   What an abandoned gate was doing when its hook deadline came (#317).
   */
   phase?: string | undefined;
+  /**
+  The cap its stryker run held the lock to and was stopped at, on a
+  `hold-capped` row (#421), as on a lock row.
+  */
+  capMs?: number | undefined;
 }
 
 export interface ShipRow extends RowBase {
@@ -270,14 +275,18 @@ export interface LockRow extends RowBase {
   exitCode: number;
   signal?: string | undefined;
   /**
-  `ran`, `lock-timeout`, `no-start-mark`, `unserialized`, `already-held` or
-  `killed`.
+  `ran`, `lock-timeout`, `no-start-mark`, `unserialized`, `already-held`,
+  `killed` or `hold-capped` (#421).
   */
   outcome: string;
   /**
   Absent when no lock was taken.
   */
   lock?: LockPart | undefined;
+  /**
+  The cap the hold was stopped at, on a `hold-capped` row (#421).
+  */
+  capMs?: number | undefined;
 }
 
 export type RunRow = GateRow | ShipRow | LockRow;
@@ -590,6 +599,7 @@ function gateOf(fields: Fields, base: RowBase): GateRow | undefined {
         analyzers: analyzersOf(fields.analyzers),
         clones: clonesOf(fields.clones),
         phase: stringOf(fields, 'phase'),
+        capMs: numberOf(fields, 'capMs'),
       };
 }
 
@@ -624,6 +634,7 @@ function lockRowOf(fields: Fields, base: RowBase): LockRow | undefined {
       ...read,
       signal: stringOf(fields, 'signal'),
       lock: lockOf(fields.lock),
+      capMs: numberOf(fields, 'capMs'),
     }
   );
 }

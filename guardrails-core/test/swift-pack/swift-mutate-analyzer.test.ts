@@ -617,6 +617,7 @@ describe('swiftMutateOver', () => {
               commitWaitSeconds: 60,
               pushWaitSeconds: 900,
               stopGraceSeconds: 30,
+              minHoldSeconds: 1200,
             },
           },
         },
@@ -632,6 +633,46 @@ describe('swiftMutateOver', () => {
       'after 900s (w1 is running stryker)',
     );
   });
+
+  it.each([
+    ['push', [['guardrails/mutation-hold-capped', TIER, 'error']]],
+    [
+      'commit',
+      [
+        ['guardrails/mutation-deferred', TIER, 'warn'],
+        ['guardrails/mutation-deferred', VERDICT, 'warn'],
+      ],
+    ],
+  ] as const)(
+    'reads no report of a run held past its cap, at %s (#421)',
+    async (rung, expected) => {
+      const made = world({
+        files: [TIER, VERDICT],
+        runs: [
+          {
+            kind: 'hold-capped',
+            result: { ...RAN, timedOut: true },
+            cap: { ms: 3_600_000, basis: 'no-history', samples: 0 },
+            heldMs: 3_600_400,
+            timing: { queuedAt: 0, releasedAt: 3_600_400, depthOnArrival: 0 },
+          },
+        ],
+        reports: { [CORE_REPORT]: report({ [TIER]: ['Survived'] }) },
+      });
+      made.run.rung = rung;
+
+      const violations = await swiftMutateOver(made.run);
+
+      expect(
+        violations.map(({ ruleId, file, severity }) => [
+          ruleId,
+          file,
+          severity,
+        ]),
+      ).toStrictEqual(expected);
+      expect(violations[0]?.message).toContain('3600s');
+    },
+  );
 
   it('goes on to the next package after one the lock kept from running', async () => {
     const made = world({

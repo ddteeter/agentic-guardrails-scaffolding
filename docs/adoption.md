@@ -1237,7 +1237,8 @@ The cheap shape depends on the host:
   waits with `gh pr checks --watch --fail-fast`, and writes
   `.guardrails/state/ship-status.json` (`--status-file=<f>` to move it):
   `{state, branch, pr, url, failing, tail, finishedAt, warnings, diagnosis}`. `state` is
-  `green`, `preflight-failed` (with the failing command), `gate-blocked`,
+  `green`, `preflight-failed` (with the failing command), `preflight-hung`
+  (with the command `guardrails lock` stopped at its hold cap), `gate-blocked`,
   `lock-timeout`, `ci-red` (with the failing check names), `behind`,
   `conflicting` (with the conflicted files) or `error`. It
   prints one line and exits 0 only on green. The watch ends at the first
@@ -1350,6 +1351,13 @@ The cheap shape depends on the host:
   way it acts on `gate-blocked`: it fixes what the command reported, commits,
   and ships again.
 
+  A command run under `guardrails lock` that held the gate lock past its hold
+  cap exits 124 and prints the hold-cap line last
+  (`guardrails lock: held the gate lock past its cap: …`). ship needs both
+  to report `preflight-hung` rather than `preflight-failed`: `failing`
+  names the command, and `tail` ends with how long it held the lock against
+  its cap.
+
   The scaffolded pre-push hook runs the same list with
   `guardrails preflight --mode=hook`, before its gate line, so a plain
   `git push` checks it too. A pass is recorded in
@@ -1439,7 +1447,12 @@ gate lock`, which `guardrails ship` reports as `lock-timeout` rather than as
   a block. While a run waits it names the holder and its progress -- e.g.
   `dialed-163 (push) is mutating, 62% (160/258), ~4m left` -- and how many
   others queue, once a minute. `guardrails lock-status` shows the same once,
-  from anywhere on the machine.
+  from anywhere on the machine. `guardrails lock --status` shows it one
+  `key: value` per line (`--json` for one object): the state, the holder's
+  checkout, command, pid and process group, how long it has held the lock
+  against its cap, and how many wait. It exits 0 when the lock is free, 1
+  when a live holder is named, and 3 when the lock is held but nothing names
+  a live holder.
 - **Anything else that loads the machine takes the same lock with
   `guardrails lock`.** `guardrails lock [--timeout=<seconds>] -- <cmd> [args…]`
   waits for the gate lock (`mutationLock.pushWaitSeconds` by default;
@@ -1453,6 +1466,27 @@ far` rather than `another checkout holds it`. The command runs with
   `guardrails lock` inside it (`guardrails lock -- git push`) runs at once
   instead of queueing behind its own parent. With no `lockf` or `flock`, or a
   lock file it cannot open, it runs the command unserialized and says so.
+- **A hold of the lock is capped.** Once `guardrails lock` has the lock,
+  its command may hold it for three times the median of its last ten
+  successful holds (the same command line in the same clone, from the run
+  log), and never less than `mutationLock.minHoldSeconds` (1200). With fewer
+  than three such holds the cap is 60 minutes. `--max-hold=<seconds>` or
+  `mutationLock.maxHoldSeconds` fixes the cap instead; `0` means none. The
+  time spent waiting for the lock does not count. At the cap the command's
+  whole process group gets one SIGINT, then a SIGKILL after
+  `mutationLock.stopGraceSeconds`; the lock is freed, and `guardrails lock`
+  exits 124 with `guardrails lock: held the gate lock past its cap: …` as
+  its last line. The run log's row says `hold-capped` and carries `capMs`.
+- **The gate's own mutation run is capped too.** A stryker (or
+  `swift-mutate`) run that holds the lock past its cap is stopped the same
+  way. Its cap is learnt from the gate's own rows for the same clone and
+  rung, with the same floor, the same 60-minute first-run default, and the
+  same `mutationLock.maxHoldSeconds` override; a local `verify` learns from
+  push. Its partial report is never read. At commit each changed file is
+  deferred to push (`mutation testing deferred: stryker held the gate lock
+past its cap …`); at push and in `verify` the gate blocks on
+  `guardrails/mutation-hold-capped`, which names the time held and the cap.
+  The gate's row says `hold-capped` and carries `capMs`.
 - **A stopped mutation run keeps what it tested.** When the gate is stopped
   mid-run (by a signal, at its hook deadline, or at the end of the commit
   rung's mutation budget) it sends the locked stryker
@@ -1633,7 +1667,11 @@ makes pushes take turns, so each lane ships itself:
   `run_in_background`, ends its turn, and is woken once with one status.
 - A lane that is still active fixes its own `preflight-failed`,
   `gate-blocked` or `ci-red` from
-  the status file's `tail` and `failing`. On `lock-timeout` it runs
+  the status file's `tail` and `failing`. On `preflight-hung` it does not
+  ship again blindly: the same hang would hold the lock to its cap again.
+  It runs the command named in `failing` on its own, finds what hangs (a
+  test that waits on a child that never exits, a server left listening), and
+  fixes that first. On `lock-timeout` it runs
   `guardrails ship` again, which re-queues. On `behind` or `conflicting` it
   rebases onto the base and ships again with `--force-with-lease` if the
   branch was already pushed. On `ci-red` it reads `diagnosis.advice`: on

@@ -121,6 +121,10 @@ export interface MutationRunRecord {
   Stryker's configured `concurrency`, set by `runStryker`.
   */
   concurrency?: string;
+  /**
+  The hold cap the run was stopped at (#421); absent on a run that was not.
+  */
+  capMs?: number;
 }
 
 export interface MutationRunInputs {

@@ -761,6 +761,7 @@ const LOCK_CONFIG = {
   commitWaitSeconds: 60,
   pushWaitSeconds: 60,
   stopGraceSeconds: 1,
+  minHoldSeconds: 1200,
 };
 
 function cloneRecord(repoRoot = root): ReturnType<typeof loadCloneRecord> {

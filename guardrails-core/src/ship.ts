@@ -9,7 +9,7 @@ push gate queues behind a machine-wide lock and can take most of an hour;
 CI takes as long again. An agent that watched either in the foreground woke
 every ten minutes on the tool timeout and re-paid its whole context each time
 (see `foreground-wait.ts`). Backgrounded as one command, it is woken once,
-reads one status file, and acts on one of five states.
+reads one status file, and acts on its state.
 
 ship runs the push gate itself, before `git push` (#204). Run from inside
 the pre-push hook, the gate's wait for the lock held the push's connection
@@ -46,6 +46,7 @@ import {
   type RunClock,
   startRun,
 } from './gate-run-log.js';
+import { HOLD_CAP_EXIT, HOLD_CAP_MARKER } from './hold-cap.js';
 import { LOCK_TIMEOUT_EXIT, LOCK_TIMEOUT_MARKER } from './mutation-lock.js';
 import {
   PREFLIGHT_FAILED_MARKER,
@@ -53,6 +54,7 @@ import {
   type PreflightRun,
   runPreflight,
 } from './preflight.js';
+import { duration } from './run-stats.js';
 import {
   splitTitleLine,
   titleTypeMismatch,
@@ -63,6 +65,7 @@ type ShipState =
   | 'green'
   | 'gate-blocked'
   | 'preflight-failed'
+  | 'preflight-hung'
   | 'lock-timeout'
   | 'ci-red'
   | 'behind'
@@ -77,7 +80,8 @@ export interface ShipStatus {
   /**
   The checks that failed or were cancelled, on `ci-red`; the files that
   conflict with the base, on `conflicting`; the command that failed, on
-  `preflight-failed`.
+  `preflight-failed`, or that `guardrails lock` stopped at its hold cap, on
+  `preflight-hung` (#421).
   */
   failing: string[];
   /**
@@ -769,19 +773,53 @@ async function headMoved(
 const PREFLIGHT_STOPPED = 'Nothing was pushed; the gate did not run.';
 
 /**
+The hold-cap line of a command `guardrails lock` stopped at its cap (#421),
+or `undefined`. Both the exit code and the line are needed: a command may
+exit 124 of its own accord, and a test may print the line (#178).
+*/
+function holdCapLineOf(result: ExecResult): string | undefined {
+  return result.code === HOLD_CAP_EXIT
+    ? output(result)
+        .split('\n')
+        .findLast((line) => line.startsWith(HOLD_CAP_MARKER))
+    : undefined;
+}
+
+/**
+`20m03s, past its 20m00s cap`, from the hold-cap line's `after <n>s (cap
+<n>s`; `past its cap` when it names no times.
+*/
+function heldText(capLine: string): string {
+  const times = /after (\d+)s \(cap (\d+)s/u.exec(capLine);
+  return times === null
+    ? 'past its cap'
+    : `${duration(Number(times[1]) * 1000)}, past its ` +
+        `${duration(Number(times[2]) * 1000)} cap`;
+}
+
+/**
 What a preflight run says about going on to the gate: `undefined` to go
 on, or the outcome to stop on. A command that exited non-zero is
-`preflight-failed`; one that reached no verdict is an `error`.
+`preflight-failed` -- or `preflight-hung`, when `guardrails lock` stopped it
+at its hold cap; one that reached no verdict is an `error`.
 */
 function preflightOutcome(run: PreflightRun): Outcome | undefined {
   if (run.verdict === 'failed') {
     const { command, result } = run;
+    const capLine = holdCapLineOf(result);
     return {
-      ...failure(
-        'preflight-failed',
-        `${output(result)}\nguardrails ship: preflight "${command}" exited ` +
-          `${String(result.code)}. ${PREFLIGHT_STOPPED}`,
-      ),
+      ...(capLine === undefined
+        ? failure(
+            'preflight-failed',
+            `${output(result)}\nguardrails ship: preflight "${command}" exited ` +
+              `${String(result.code)}. ${PREFLIGHT_STOPPED}`,
+          )
+        : failure(
+            'preflight-hung',
+            `${output(result)}\nguardrails ship: preflight "${command}" held ` +
+              `the gate lock ${heldText(capLine)}, and was stopped. ` +
+              PREFLIGHT_STOPPED,
+          )),
       failing: [command],
     };
   }

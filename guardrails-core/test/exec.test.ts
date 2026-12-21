@@ -736,6 +736,57 @@ describe('timeoutMs stops a child that runs too long', () => {
   });
 });
 
+describe('abort stops a child when its caller asks (#421)', () => {
+  it('stops a group child with SIGINT, then SIGKILL after its grace, as timed out', async () => {
+    // `guardrails lock`'s hold cap: the timer starts when the lock is taken,
+    // not at the spawn, so the caller owns it and stops the run through this.
+    const ready = path.join(root, 'ready.pid');
+    const controller = new AbortController();
+    const running = spawnExec(node, ['-e', countsInterrupts, ready], {
+      processGroup: true,
+      stopGraceSeconds: 1,
+      abort: controller.signal,
+    });
+    await readPid(ready);
+    controller.abort();
+    const result = await running;
+    expect(result).toMatchObject({
+      stdout: '1',
+      signal: 'SIGKILL',
+      timedOut: true,
+    });
+  });
+
+  it('stops a plain child with SIGTERM', async () => {
+    const controller = new AbortController();
+    const running = spawnExec(node, ['-e', forever], {
+      abort: controller.signal,
+    });
+    controller.abort();
+    expect(await running).toMatchObject({ signal: 'SIGTERM', timedOut: true });
+  });
+
+  it('does nothing once the child has closed', async () => {
+    const controller = new AbortController();
+    const result = await spawnExec(node, ['-e', 'process.exit(0)'], {
+      processGroup: true,
+      abort: controller.signal,
+    });
+    controller.abort();
+    expect(result.timedOut).toBeUndefined();
+    expect(terminateChildren()).toBe(0);
+  });
+
+  it('leaves no listener on the signal after the child closes', async () => {
+    const controller = new AbortController();
+    const listening = vi.spyOn(controller.signal, 'removeEventListener');
+    await spawnExec(node, ['-e', 'process.exit(0)'], {
+      abort: controller.signal,
+    });
+    expect(listening).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+});
+
 /**
 Run `terminateChildren` straight after spawning a binary that does not
 exist, before Node has reported the failure -- in a node of its OWN SESSION,
