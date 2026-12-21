@@ -2177,3 +2177,9 @@ describe('fixerCheck.alwaysRun (#338)', () => {
     expect(fixerCheckOf(fixerCheck)).toEqual({ alwaysRun: [] });
   });
 });
+
+it('keeps structural work with the parent on Antigravity', () => {
+  expect(toGateConfig(defaultConfig(), 'antigravity')).not.toHaveProperty(
+    'structuralFixer',
+  );
+});

@@ -33,6 +33,7 @@ if git diff --quiet "$old" "$new" -- \
   tsconfig.base.json \
   package.json \
   package-lock.json \
+  .agents/hooks.json .agents/guardrails.mts \
   scripts/sync-agents.mjs \
   guardrails-plugin/agents \
   guardrails-plugin/skills; then

@@ -7788,36 +7788,41 @@ describe('the Stop gate also checks the worktrees the main thread edited (#334)'
     expect(hasDecisionsIn(lane)).toBe(false);
   });
 
-  it('tracks a Codex patch through Stop and SessionEnd from the turn cwd', async () => {
-    const agent = ['--dialect=codex'];
-    const context = dependencies({
-      env: { CLAUDE_PROJECT_DIR: lane },
-      readStdin: () =>
-        Promise.resolve(
-          JSON.stringify({
-            cwd: root,
-            session_id: 'sid',
-            tool_name: 'apply_patch',
-            tool_input: {
-              command: `*** Begin Patch\n*** Add File: ${sibling}/src/foo.ts\n+console.log(1);\n*** End Patch`,
-            },
-          }),
-        ),
-    });
-    await runCommand('autofix', agent, context);
-    expect(editedWorktreesAt(root)).toEqual([sibling]);
-    const printed = await stopAtSessionRoot(failingIn([sibling]), {}, [
-      '--mode=stop',
-      ...agent,
-    ]);
-    expect(blockReasonOf(printed)).toContain(
-      path.join(sibling, SID_STOP_MANIFEST),
-    );
-    expect(hasDecisionsIn(sibling)).toBe(true);
-    await runCommand('session-end', agent, context);
-    expect(editedWorktreesAt(root)).toEqual([]);
-    expect(existsSync(sessionFile(stateDirectory(sibling), 'sid'))).toBe(false);
-  });
+  it.each(['codex', 'antigravity'])(
+    'tracks a normalized %s patch through Stop and SessionEnd from the turn cwd',
+    async (dialect) => {
+      const agent = ['--dialect=' + dialect];
+      const context = dependencies({
+        env: { CLAUDE_PROJECT_DIR: lane },
+        readStdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              cwd: root,
+              session_id: 'sid',
+              tool_name: 'apply_patch',
+              tool_input: {
+                command: `*** Begin Patch\n*** Add File: ${sibling}/src/foo.ts\n+console.log(1);\n*** End Patch`,
+              },
+            }),
+          ),
+      });
+      await runCommand('autofix', agent, context);
+      expect(editedWorktreesAt(root)).toEqual([sibling]);
+      const printed = await stopAtSessionRoot(failingIn([sibling]), {}, [
+        '--mode=stop',
+        ...agent,
+      ]);
+      expect(blockReasonOf(printed)).toContain(
+        path.join(sibling, SID_STOP_MANIFEST),
+      );
+      expect(hasDecisionsIn(sibling)).toBe(true);
+      await runCommand('session-end', agent, context);
+      expect(editedWorktreesAt(root)).toEqual([]);
+      expect(existsSync(sessionFile(stateDirectory(sibling), 'sid'))).toBe(
+        false,
+      );
+    },
+  );
 
   it('keeps a main Copilot Stop out of Claude worktree state', async () => {
     recordEdit(lane);
@@ -8119,15 +8124,18 @@ describe('hook gates finish before the host gives up on them', () => {
     expect(out.join('')).not.toContain('It was ');
   });
 
-  it('blocks a Codex Stop once on the internal deadline', async () => {
-    await runCommand(
-      'gate',
-      ['--mode=stop', '--dialect=codex'],
-      deadlined(JSON.stringify({ cwd: root })),
-    );
-    expect(blockReasonOf(out.join(''))).toContain('did not finish');
-    expect(terminated).toBe(1);
-  });
+  it.each(['codex', 'antigravity'])(
+    'blocks a %s Stop once on the internal deadline',
+    async (dialect) => {
+      await runCommand(
+        'gate',
+        ['--mode=stop', '--dialect=' + dialect],
+        deadlined(JSON.stringify({ cwd: root })),
+      );
+      expect(blockReasonOf(out.join(''))).toContain('did not finish');
+      expect(terminated).toBe(1);
+    },
+  );
 
   it('lets a stop end when the gate runs out of time, saying so', async () => {
     await runCommand(
@@ -15700,4 +15708,70 @@ describe('scope-check: a fixer edit that names no readable path (#353)', () => {
       expect(text, tool).toBe('');
     }
   });
+});
+
+describe('Antigravity native bridge', () => {
+  it.each([
+    ['child', 'src/other.ts', true],
+    ['child', 'src/allowed.ts', false],
+    [undefined, 'src/other.ts', false],
+  ] as const)('confines only child %s on %s', async (agentId, file, denied) => {
+    writeActiveViolations('sid', [violation('src/allowed.ts')]);
+    const stdin = JSON.stringify({
+      cwd: root,
+      session_id: 'sid',
+      agent_id: agentId,
+      tool_name: 'Edit',
+      tool_input: { file_path: file },
+    });
+    await runCommand(
+      'scope-check',
+      ['--dialect=antigravity'],
+      dependencies({ readStdin: () => Promise.resolve(stdin) }),
+    );
+    if (denied)
+      expect(JSON.parse(out.join(''))).toMatchObject({
+        decision: 'deny',
+        reason: expect.stringContaining(file),
+      });
+    else expect(out.join('')).toBe('');
+  });
+  it.each([true, false])(
+    'recognizes async shell launch %s',
+    async (background) => {
+      const stdin = JSON.stringify({
+        cwd: root,
+        session_id: 'sid',
+        tool_name: 'Bash',
+        tool_input: { command: 'sleep 9999', run_in_background: background },
+      });
+      await runCommand(
+        'gate',
+        ['--mode=pretooluse', '--dialect=antigravity'],
+        dependencies({ readStdin: () => Promise.resolve(stdin) }),
+      );
+      if (background) expect(out.join('')).toBe('');
+      else
+        expect(JSON.parse(out.join(''))).toMatchObject({
+          decision: 'deny',
+          reason: expect.stringContaining('WaitMsBeforeAsync'),
+        });
+    },
+  );
+});
+
+it('an idle Antigravity retry advances to the thorough fixer and releases after escalation', async () => {
+  const flags = ['--dialect=antigravity'];
+  const retry = () => stopWith({ stop_hook_active: true }, [], flags);
+  expect(await stopWith({}, [], flags)).toContain(
+    'Spawn the guardrail-fixer subagent',
+  );
+  expect(await retry()).toContain('Spawn the guardrail-fixer subagent');
+  expect(await retry()).toContain(
+    'Spawn the guardrail-fixer-thorough subagent',
+  );
+  const escalation = await retry();
+  expect(escalation).toContain('resolve them directly');
+  expect(escalation).not.toContain('may still be running');
+  expect(await retry()).toBe('');
 });

@@ -569,7 +569,7 @@ export function formatStopHookOutput(
   return output;
 }
 
-export type Dialect = 'claude' | 'codex' | 'copilot';
+export type Dialect = 'claude' | 'codex' | 'copilot' | 'antigravity';
 
 /**
 A Copilot `preToolUse` deny: `permissionDecision`/`permissionDecisionReason`
@@ -581,7 +581,9 @@ both shapes, so `formatPreToolUseDeny` returns a union rather than forcing
 the Copilot shape through a cast.
 */
 export type PreToolUseDenyOutput =
-  HookOutput | { permissionDecision: 'deny'; permissionDecisionReason: string };
+  | HookOutput
+  | { decision: 'deny'; reason: string }
+  | { permissionDecision: 'deny'; permissionDecisionReason: string };
 
 /** PreToolUse deny in the requested dialect. Claude nests it under
 hookSpecificOutput (the only shape SyncHookJSONOutput permits); Copilot
@@ -591,6 +593,7 @@ export function formatPreToolUseDeny(
   reason: string,
   dialect: Dialect,
 ): PreToolUseDenyOutput {
+  if (dialect === 'antigravity') return { decision: 'deny', reason };
   if (dialect === 'copilot') {
     return { permissionDecision: 'deny', permissionDecisionReason: reason };
   }

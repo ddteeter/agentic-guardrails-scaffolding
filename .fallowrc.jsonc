@@ -15,10 +15,12 @@
   // nothing reaches them from an entry fallow knows. Keep in sync with
   // knip.json's matching entry.
   "entry": [
+    ".agents/guardrails.mts",
     "guardrails-core/src/stryker-progress-plugin.ts",
     "guardrails-core/test/swift-live/**/*.live.ts",
   ],
   "ignorePatterns": [
+    "!.agents/**",
     "dist/",
     "coverage/",
     "**/*.d.ts",

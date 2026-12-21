@@ -447,6 +447,18 @@ concerns (which paths are shared, and how each one merges) cannot drift
 apart the way two independently maintained lists could.
 */
 export const SHARED_MERGERS = {
+  '.agents/hooks.json': jsonMerger((current, desired) => {
+    if (current === undefined) return desired;
+    const value = parseConsumerJson(current).parsed;
+    if (!isRecord(value)) return current;
+    const group = value['guardrails-core'];
+    const next: unknown = JSON.parse(desired);
+    if (!isRecord(next)) throw new Error('Invalid Antigravity hook template');
+    const hooks = next['guardrails-core'];
+    if (isRecord(group) && group.enabled === false && isRecord(hooks))
+      hooks.enabled = false;
+    return serializeSettings({ ...value, ...next });
+  }),
   'AGENTS.md': textMerger(mergeAgentsInstructions),
   '.claude/settings.json': jsonMerger(mergeClaudeSettings),
   '.codex/hooks.json': jsonMerger(mergeClaudeSettings),

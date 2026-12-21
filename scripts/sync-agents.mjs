@@ -434,6 +434,50 @@ console.log(
 const templates = path.join(root, 'guardrails-core', 'templates');
 rmSync(templates, { recursive: true, force: true });
 
+// Antigravity reports a child ID but no role. Keep the structural
+// grant with the parent and omit shell, delegation and MCP capabilities.
+const native = path.join(root, '.agents');
+const nativeTemplates = path.join(templates, 'antigravity');
+for (const directory of [native, nativeTemplates]) {
+  mkdirSync(path.join(directory, 'agents'), { recursive: true });
+  for (const file of copilotAgentFiles) {
+    const { name, description, body } = parseAgentSource(
+      readFileSync(path.join(from, file), 'utf8'),
+    );
+    const content = [
+      '---',
+      `name: ${name}`,
+      `description: ${description}`,
+      'mainAgent: false',
+      'excludeDefaultComponents: true',
+      'tools: [read_file, edit_file, write_file, send_message]',
+      '---',
+      '',
+      'Use absolute file paths in the inherited workspace. Report to the parent with `send_message`. You have no shell.',
+      '',
+      forHost(body, 'antigravity').trimEnd(),
+      '',
+    ].join('\n');
+    writeFileSync(path.join(directory, 'agents', file), content);
+  }
+}
+copyFileSync(
+  path.join(native, 'guardrails.mts'),
+  path.join(nativeTemplates, 'guardrails.mts.txt'),
+);
+copyFileSync(
+  path.join(native, 'hooks.json'),
+  path.join(nativeTemplates, 'hooks.json'),
+);
+for (const skill of skillList) {
+  const directory = path.join(native, 'skills', skill.name);
+  mkdirSync(directory, { recursive: true });
+  copyFileSync(
+    path.join(skillsFrom, skill.name, 'SKILL.md'),
+    path.join(directory, 'SKILL.md'),
+  );
+}
+
 const claudeAgents = path.join(templates, 'claude', 'agents');
 mkdirSync(claudeAgents, { recursive: true });
 for (const file of agents) {

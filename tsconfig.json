@@ -10,6 +10,7 @@
   },
   // Stop, commit and fixer-check use this project directly (#312).
   "include": [
+    ".agents/guardrails.mts",
     "*.config.ts",
     "guardrails-core/tsup.config.ts",
     "scripts/**/*.ts",

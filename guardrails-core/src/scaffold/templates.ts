@@ -113,6 +113,16 @@ table rather than a directory walk: these destinations are what `plan.ts`
 classifies by exact string, so they are contract, not discovery.
 */
 const TEMPLATE_FILES: readonly DesiredEntry[] = [
+  ['antigravity/hooks.json', '.agents/hooks.json'],
+  ['antigravity/guardrails.mts.txt', '.agents/guardrails.mts'],
+  [
+    'antigravity/agents/guardrail-fixer.md',
+    '.agents/agents/guardrail-fixer.md',
+  ],
+  [
+    'antigravity/agents/guardrail-fixer-thorough.md',
+    '.agents/agents/guardrail-fixer-thorough.md',
+  ],
   ['claude/agents/guardrail-fixer.md', '.claude/agents/guardrail-fixer.md'],
   [
     'claude/agents/guardrail-fixer-thorough.md',
@@ -702,7 +712,12 @@ export function buildDesiredFiles(
   for (const [key, content] of [
     ...templateEntries(facts),
     ...guidanceEntries(guidanceRoot()),
-    ...claudeSkillEntries(guidanceRoot()),
+    ...claudeSkillEntries(guidanceRoot()).flatMap(
+      ([file, body]): DesiredEntry[] => [
+        [file, body],
+        [file.replace('.claude/', '.agents/'), body],
+      ],
+    ),
     [
       '.github/copilot-instructions.md',
       copilotInstructionsBlock(guidanceRoot()),

@@ -222,8 +222,10 @@ wakes on exit. Codex can queue a message in the originating session.
 */
 export function foregroundWaitDenial(
   wait: string,
-  dialect: 'claude' | 'codex' | 'copilot' = 'claude',
+  dialect: 'claude' | 'codex' | 'copilot' | 'antigravity' = 'claude',
 ): string {
+  if (dialect === 'antigravity')
+    return `guardrails: ${wait} waits in the foreground. Use run_command with WaitMsBeforeAsync set to 100 and end the turn. Antigravity reports completion. Do not poll.`;
   if (dialect !== 'claude') {
     // Only `guardrails ship` writes a status file of its own; anything else
     // has to be told to leave its outcome somewhere.

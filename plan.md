@@ -433,6 +433,15 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+**2026-12-21, Antigravity CLI 1.6.1.** In an isolated TypeScript consumer a
+replayed unchanged Stop told the parent to wait for a fixer after the host
+had reported all children finished. Keep the unchanged digest for logging,
+but use the idle signal for the spawn and escalation messages. A separate
+session's lease must still defer a conflicting write. A real run deferred
+once, then dispatched the fixer and finished clean. The host also continued
+after a missing hook command and after malformed output. The workspace
+launcher can translate child failures, but Git and CI remain essential.
+
 - **Stacked PR coverage, 2026-12-18.** Shipping the Codex wake branch on
   `release-0.24.0` passed the push gate but failed 43 coverage tests.
   Fixture repositories inherited `GUARDRAILS_BASE` from `ship --base` and

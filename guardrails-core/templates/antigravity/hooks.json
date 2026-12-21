@@ -1,0 +1,42 @@
+{
+  "guardrails-core": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node guardrails.mts SessionStart",
+        "timeout": 60
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(run_command|read_file|edit_file|write_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node guardrails.mts PreToolUse",
+            "timeout": 300
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(edit_file|write_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node guardrails.mts PostToolUse",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node guardrails.mts Stop",
+        "timeout": 300
+      }
+    ]
+  }
+}

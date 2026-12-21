@@ -68,11 +68,11 @@ code path reads; it is a field a team declares for humans.
 `init` writes three kinds of files, and the difference matters the moment you
 edit one of them by hand.
 
-| Class         | Behavior                                                                                                                                                                                                                                                                                                                                               | Examples                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **OWNED**     | Absent → created. Unmodified since scaffolding (checksum in `.guardrails/scaffold.json` still matches), or only reformatted by your formatter (same words, see below) → silently rewritten on the next `init --apply`, so upgrades land automatically. Edited by you → left alone and reported as `drift` in the plan; `--force` overwrites it anyway. | `.claude/agents/guardrail-fixer*.md`, `.claude/agents/guardrail-refactorer.md`, `.codex/agents/guardrail-fixer*.toml`, `.codex/agents/guardrail-refactorer.toml`, `.github/agents/guardrail-fixer*.agent.md` (no Copilot refactorer), `.github/hooks/guardrails.json`, `.githooks/pre-commit`, `.github/workflows/guardrails.yml`, `docs/guardrails/*.md`, `.claude/skills/*/SKILL.md` |
-| **SHARED**    | Absent → the whole file is created. Present → always `merge`: guardrails splices in only its own entries (a hooks block, a gitignore stanza, the `prepare` script line, a marked doc section) and leaves everything else in your file untouched. Never reports `drift`, never sensitive to `--force`.                                                  | `.claude/settings.json`, `.codex/hooks.json`, `AGENTS.md`, `.gitignore`, `package.json`, `.github/copilot-instructions.md`                                                                                                                                                                                                                                                             |
-| **SEED-ONCE** | Absent → created once. Present → left alone, forever — `--force` included.                                                                                                                                                                                                                                                                             | `guardrails.config.json`, `.dependency-cruiser.cjs` (only if dependency-cruiser is enabled and no config exists yet), `stryker.conf.json` (same, for stryker), `knip.json` (same, for knip), `.fallowrc.jsonc` (same, for dupes)                                                                                                                                                       |
+| Class         | Behavior                                                                                                                                                                                                                                                                                                                                               | Examples                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OWNED**     | Absent → created. Unmodified since scaffolding (checksum in `.guardrails/scaffold.json` still matches), or only reformatted by your formatter (same words, see below) → silently rewritten on the next `init --apply`, so upgrades land automatically. Edited by you → left alone and reported as `drift` in the plan; `--force` overwrites it anyway. | `.agents/guardrails.mts`, `.agents/agents/guardrail-fixer*.md`, `.agents/skills/*/SKILL.md`, `.claude/agents/guardrail-fixer*.md`, `.claude/agents/guardrail-refactorer.md`, `.codex/agents/guardrail-fixer*.toml`, `.codex/agents/guardrail-refactorer.toml`, `.github/agents/guardrail-fixer*.agent.md` (no Copilot refactorer), `.github/hooks/guardrails.json`, `.githooks/pre-commit`, `.github/workflows/guardrails.yml`, `docs/guardrails/*.md`, `.claude/skills/*/SKILL.md` |
+| **SHARED**    | Absent → the whole file is created. Present → always `merge`: guardrails splices in only its own entries (a hooks block, a gitignore stanza, the `prepare` script line, a marked doc section) and leaves everything else in your file untouched. Never reports `drift`, never sensitive to `--force`.                                                  | `.agents/hooks.json`, `.claude/settings.json`, `.codex/hooks.json`, `AGENTS.md`, `.gitignore`, `package.json`, `.github/copilot-instructions.md`                                                                                                                                                                                                                                                                                                                                    |
+| **SEED-ONCE** | Absent → created once. Present → left alone, forever — `--force` included.                                                                                                                                                                                                                                                                             | `guardrails.config.json`, `.dependency-cruiser.cjs` (only if dependency-cruiser is enabled and no config exists yet), `stryker.conf.json` (same, for stryker), `knip.json` (same, for knip), `.fallowrc.jsonc` (same, for dupes)                                                                                                                                                                                                                                                    |
 
 `guardrails.config.json` is the one file `--force` can never touch: it holds
 your policy and your `sanctionedSuppressions`, and losing it is the worst
@@ -922,6 +922,35 @@ edit that changes only punctuation also reads as a reformat and is overwritten.
 Change a word, or move the change out of the owned file, to keep it.
 
 `--json` gives the same information as `{ actions, warnings }` for scripting.
+
+## Antigravity CLI activation and trust
+
+Targeted for 0.28.0 and evaluated on `agy 1.6.1` with Node 24.
+After `init --apply`, review `.agents/hooks.json`, `.agents/guardrails.mts`,
+the two file-only fixer definitions and the runtime skills. The merger owns
+the `guardrails-core` group, preserves other groups and respects an explicit
+`enabled: false`. Instructions come from AGENTS.md.
+
+Start a fresh CLI session from the repository root and inspect `/hooks`.
+Only trust a checkout after reviewing its code. Print mode executed workspace
+hooks without a prompt in the live test. Guardrails never edits global trust.
+If an install is missing, repair it from a trusted terminal and start a fresh
+session. A missing Node binary or launcher, or a host timeout, can leave the
+action unchecked. Keep Git and CI gates enabled.
+
+The launcher accepts native read, edit, write and shell events. A root
+conversation and its children share state. During a fix loop, child file
+calls are confined to repository reads and manifest edits. The two fixer
+roles inherit the selected model and have no shell or MCP tools. The client
+does not identify the role on individual file calls, so siblings may also
+be confined. The parent handles structural findings. No separate agent
+lifecycle or SessionEnd event is assumed.
+
+For a long command, set `WaitMsBeforeAsync` to 100 and return control. Keep
+the CLI running and save an outcome file. The host reports completion. Only
+a fully idle root ending normally requests Stop verification. If the client
+is interrupted, inspect the outcome and existing work before restarting.
+See the [live checks and limitations](antigravity-live-loop-verification.md).
 
 ## Codex CLI activation and trust
 

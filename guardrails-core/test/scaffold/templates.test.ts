@@ -1085,3 +1085,34 @@ describe('buildDesiredFiles — the fixerTools grant (#319)', () => {
     ).toBe(contentOf(buildDesiredFiles(facts(), decisions()), key));
   });
 });
+
+describe('Antigravity workspace', () => {
+  const desired = buildDesiredFiles(facts(), decisions());
+  it('installs native hooks and just the runtime skills', () => {
+    const files = desired;
+    for (const key of ['.agents/hooks.json', '.agents/guardrails.mts']) {
+      expect(contentOf(files, key)).toBe(readFileSync(key, 'utf8'));
+    }
+    expect(contentOf(files, '.agents/skills/crushing-mutants/SKILL.md')).toBe(
+      contentOf(files, '.claude/skills/crushing-mutants/SKILL.md'),
+    );
+    expect(Object.keys(files)).not.toContain(
+      '.agents/skills/adopting-guardrails/SKILL.md',
+    );
+    expect(Object.keys(files)).not.toContain(
+      '.agents/agents/guardrail-refactorer.md',
+    );
+  });
+  it.each(['guardrail-fixer', 'guardrail-fixer-thorough'])(
+    'limits %s to file operations and a reply',
+    (name) => {
+      const body = contentOf(desired, `.agents/agents/${name}.md`);
+      expect(body).toContain(
+        'tools: [read_file, edit_file, write_file, send_message]',
+      );
+      expect(body).toContain('excludeDefaultComponents: true');
+      expect(body).toContain('mainAgent: false');
+      expect(body).not.toContain('<!-- hosts:');
+    },
+  );
+});

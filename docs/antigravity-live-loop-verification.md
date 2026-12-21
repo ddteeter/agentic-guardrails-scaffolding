@@ -1,0 +1,92 @@
+# Antigravity CLI acceptance checks for 0.28.0
+
+The reference client is `agy 1.6.1` on macOS. Keep App, IDE, ACP and remote
+agents outside this result. Google's [native hooks](https://antigravity.google/docs/hooks/?tab=cli)
+and [custom agents](https://antigravity.google/docs/subagents/) describe the
+interfaces. Verify each client separately.
+
+## Reproduce without model calls
+
+Build with Node 24 and run the integration tests from the checkout root.
+
+```sh
+npm run build
+npx --no-install vitest run scripts/antigravity.test.mjs guardrails-core/test/{cli-core,config,gate-decision,hook-io}.test.ts guardrails-core/test/scaffold
+```
+
+The launcher tests run Node on a copy with a disposable local CLI. They cover
+identity, file arguments, background waits, crash recovery, malformed responses,
+and retry handling. The core tests exercise the real scope lock and gate engine.
+To check a real installation, pipe this from the adopted checkout root.
+
+```sh
+echo '{"hookEventName":"PreToolUse","rootConversationId":"probe","conversationId":"probe","toolCall":{"name":"run_command","args":{"CommandLine":"sleep 600","WaitMsBeforeAsync":5000}}}' | node .agents/guardrails.mts PreToolUse
+```
+
+Expect exit zero and a JSON denial naming `WaitMsBeforeAsync`. This asks the
+hook for a decision and never executes the sample command.
+
+## Opt-in live checks
+
+Use an isolated Git checkout, no secrets, no write-capable remote. Record
+`agy --version`, `agy usage`, the exact revision and the model. Check the
+launcher's code and the entire workspace before running print mode. In a
+separate interactive fixture decline trust and confirm no SessionStart marker
+appears. Start a fresh session after changing hooks. Keep every print run on
+a low-effort model from `agy models`, with `--no-server --print-timeout 95s`.
+Give each case one attempt. Record failures before considering another run.
+
+1. Put distinct reply markers in AGENTS.md and a throwaway skill. Invoke
+   that skill. Verify both markers and a native denial. In a disposable
+   observer hook record event names and IDs, without logging user input,
+   transcripts, command output or source text.
+2. Pack guardrails-core and install it in an independent TypeScript package
+   with ESLint and TypeScript required, block enforcement, and a clean main
+   commit. Use a feature branch. Configure ESLint to require semicolons and
+   reject debugger statements. Leave a debugger statement and ask the agent
+   to edit a string without a semicolon. Check the semicolon on disk before
+   the fixer runs. Expect a delegate and clean pair for the same root in
+   `.guardrails/state/decisions.jsonl`. A busy Stop or a child Stop must
+   never start a second verification.
+3. In the same fixture add TS2322 to `looseRules` and assign a number to
+   a string. Stage it, run the generated pre-commit hook and expect a block.
+   Let Stop delegate to the thorough fixer. Restage its correction, then
+   check the Git gate and `guardrails-core verify` again.
+4. With a disposable open manifest, replay child PreToolUse events against
+   the launcher. Use the root's ID and a different conversation ID. Expect
+   an allowed in-scope edit and refusals for a sibling file, a suppression,
+   an outside read and an arbitrary shell command. Repeat with the root ID
+   as caller to check isolation. Replay unchanged idle Stops up to the
+   configured limit and verify escalation followed by release.
+5. In a scratch directory start two short commands with `WaitMsBeforeAsync`
+   set to 100. Return control immediately. Check both an exit 0 and an exit 7,
+   without polling. Count busy and final Stop events. Do not queue a separate
+   wake. Preserve logs for recovery if the provider interrupts the follow-up.
+
+## Observations on 2026-12-21
+
+The installed CLI loaded both markers and exposed the parent and child IDs.
+The read-only probe also reported `manage_task` alongside the two selected
+tools. Hook processes started inside `.agents/`. Print mode ran workspace
+code in a new fixture without a trust prompt. Interactive refusal exited
+before the marker ran. A missing hook module, invalid JSON and a timed-out
+handler allowed execution. Explicit exit-zero deny and continue decisions worked.
+
+Both native background results arrived. The provider returned HTTP 404 during
+a separate forced continuation after completion. No reliable wake across CLI
+exit, cancellation or a provider outage was established.
+
+A packed consumer ran both fixers to clean Stop decisions. The first run
+deferred once for a previously opened session. The staged type error blocked
+the generated Git hook, which passed after correction. The consumer retained
+its existing Git hooks path, so this check invoked the generated hook directly.
+Scope refusals and exhaustion were exercised by replay. No benchmark of model
+tier separation or desktop enforcement is implied.
+
+In the development worktree the native command hook allowed
+`gh run watch --help` and denied `gh run watch --invalid-probe` with a
+foreground wait message. Both sessions reached a clean Stop. The invalid
+flag keeps the test local even if the hook is missing. The final quota
+display showed 97% weekly and 95% five-hour Gemini allowance remaining,
+down from 100% in both windows. These are account readings, not per-test
+billing data.

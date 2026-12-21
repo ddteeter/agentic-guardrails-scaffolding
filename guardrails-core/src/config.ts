@@ -1383,7 +1383,9 @@ export function toGateConfig(config: RepoConfig, dialect: Dialect): GateConfig {
     graduationThreshold: config.graduationThreshold,
     fastFixer: config.fastFixer,
     thoroughFixer: config.thoroughFixer,
-    ...(dialect !== 'copilot' && { structuralFixer: config.structuralFixer }),
+    ...((dialect === 'claude' || dialect === 'codex') && {
+      structuralFixer: config.structuralFixer,
+    }),
     // Built-in loose-rule defaults, extended by the repo's exact rule-ids, so
     // loose-class violations route to the thorough fixer from attempt 1 (§2.3).
     isLoose: makeIsLoose(config.looseRules),
