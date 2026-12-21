@@ -15,6 +15,7 @@ The runners take a structural slice of the orchestrator's options rather
 than importing its types: the orchestrator imports the packs.
 */
 
+import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   globSync,
@@ -140,6 +141,10 @@ export interface MutationSeams {
   beside the module at `moduleUrl`.
   */
   runner: (moduleUrl: string) => RunnerCommand | undefined;
+  /**
+  An id no other run has.
+  */
+  newId: () => string;
 }
 
 export const nodeMutationSeams: MutationSeams = {
@@ -148,6 +153,7 @@ export const nodeMutationSeams: MutationSeams = {
     writeFileSync(file, text);
   },
   runner: runnerBeside,
+  newId: randomUUID,
 };
 
 /**
@@ -1027,6 +1033,8 @@ export function swiftAnalyzers({
       repoRoot,
       stack: tool.stack,
       rung,
+      runId: mutation.newId(),
+      scope: baseBranch === undefined ? 'whole' : 'changed',
       files: tool.files,
       roots: rootsOf(repoRoot),
       developerDir: tool.env.DEVELOPER_DIR,

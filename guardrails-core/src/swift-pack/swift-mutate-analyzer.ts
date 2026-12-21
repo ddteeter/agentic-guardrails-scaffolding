@@ -54,6 +54,14 @@ export interface MutateRun {
   stack: StackConfig;
   rung: Rung;
   /**
+  One id for the whole run, which every package's ledger row carries.
+  */
+  runId: string;
+  /**
+  Whether `files` are changed files, or every file there is.
+  */
+  scope: 'changed' | 'whole';
+  /**
   Every changed file of the stack, repo-relative.
   */
   files: readonly string[];
@@ -285,6 +293,7 @@ async function mutatePackage(
     ),
     settings: run.stack.mutation,
     developerDir: run.developerDir,
+    run: { id: run.runId, rung: run.rung, scope: run.scope },
   });
   const at = (file: string): string => path.join(run.repoRoot, file);
   // The runner's directory ignores itself: sandboxes are copies of the

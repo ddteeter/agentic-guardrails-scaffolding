@@ -29,6 +29,22 @@ interface RequestFile {
 }
 
 /**
+The gate run a request is part of. One run asks for a request a package,
+so the id is what ties their ledger rows together (#395).
+*/
+export interface GateRun {
+  readonly id: string;
+  /**
+  The rung the gate ran at: `push`, `ci`.
+  */
+  readonly rung: string;
+  /**
+  Whether the run mutated the lines a change touched, or whole files.
+  */
+  readonly scope: 'changed' | 'whole';
+}
+
+/**
 What a request file may hold. Only the first four are required.
 */
 export interface RequestInput {
@@ -67,6 +83,10 @@ export interface RequestInput {
   The ledger a row is appended to; absent, none is.
   */
   readonly metricsPath?: string;
+  /**
+  Copied to the ledger row; the runner makes nothing of it.
+  */
+  readonly run?: GateRun;
 }
 
 /**
@@ -142,6 +162,15 @@ function isAtLeast(value: unknown, least: number): boolean {
   return Number.isFinite(value) && (value as number) >= least;
 }
 
+function isGateRun(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isPath(value.id) &&
+    isPath(value.rung) &&
+    (value.scope === 'changed' || value.scope === 'whole')
+  );
+}
+
 const INSIDE = 'a path inside the working directory';
 
 interface Rule {
@@ -203,6 +232,11 @@ const RULES: readonly Rule[] = [
   { key: 'developerDir', isValid: isPath, expected: 'a path' },
   { key: 'reportPath', isRequired: true, isValid: isPath, expected: 'a path' },
   { key: 'metricsPath', isValid: isPath, expected: 'a path' },
+  {
+    key: 'run',
+    isValid: isGateRun,
+    expected: '{ id, rung, scope }, the scope "changed" or "whole"',
+  },
 ];
 
 function problemOf(
@@ -303,6 +337,7 @@ export function parseRequest(
       ...(raw.developerDir !== undefined && { developerDir: raw.developerDir }),
       reportPath: raw.reportPath,
       ...(raw.metricsPath !== undefined && { metricsPath: raw.metricsPath }),
+      ...(raw.run !== undefined && { run: raw.run }),
     },
   };
 }

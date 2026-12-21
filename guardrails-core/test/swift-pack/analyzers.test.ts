@@ -1096,6 +1096,7 @@ describe('swift-build and an iOS-only package (#415)', () => {
           written.push(file);
         },
         runner: () => undefined,
+        newId: () => 'run-1',
       },
       scratch: { withScratch: (use) => use('/scratch') },
     });

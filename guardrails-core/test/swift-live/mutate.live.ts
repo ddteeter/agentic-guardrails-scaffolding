@@ -343,7 +343,10 @@ describe('the swift-mutate analyzer, through the built CLI', () => {
     ]);
     const request = JSON.parse(
       readFileSync(
-        path.join(fixture(), '.guardrails/mutation/Core/request.json'),
+        path.join(
+          fixture(),
+          '.guardrails/mutation/Packages__Core/request.json',
+        ),
         'utf8',
       ),
     ) as Record<string, unknown>;

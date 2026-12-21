@@ -28,8 +28,8 @@ import type { Violation } from '../../src/violation.js';
 
 const XCODE = '/Applications/Xcode.app/Contents/Developer';
 const TIER = 'ios/Packages/Core/Sources/Core/Tier.swift';
-const REQUEST = '.guardrails/mutation/Core/request.json';
-const REPORT = '/repo/.guardrails/mutation/Core/report.json';
+const REQUEST = '.guardrails/mutation/ios__Packages__Core/request.json';
+const REPORT = '/repo/.guardrails/mutation/ios__Packages__Core/report.json';
 
 const STACK: StackConfig = {
   pack: 'swift',
@@ -207,6 +207,7 @@ function world(given: Given = {}) {
     writeFile: (file, text) => {
       written.set(file, text);
     },
+    newId: () => 'run-1',
     runner: (moduleUrl) => {
       askedBeside.push(moduleUrl);
       return given.hasRunner === false
@@ -246,6 +247,12 @@ function world(given: Given = {}) {
 const RUNNER = `/usr/bin/node /pkg/dist/cli.mjs swift-mutate --request ${REQUEST}`;
 
 describe('swift-mutate in the Swift table', () => {
+  it('names each run apart from the last (#395)', () => {
+    const { newId } = nodeMutationSeams;
+    expect(newId()).toMatch(/^[\da-f-]{36}$/);
+    expect(newId()).not.toBe(newId());
+  });
+
   it('is a changed-files analyzer of the toolchain, at the push rung', () => {
     const { tool, provider, minRung, scope } = world().analyzer;
 
@@ -286,6 +293,7 @@ describe('swift-mutate in the Swift table', () => {
       files: [{ path: 'Sources/Core/Tier.swift', ranges: [[5, 6]] }],
       testFilter: ['CoreTests'],
       developerDir: XCODE,
+      run: { id: 'run-1', rung: 'push', scope: 'changed' },
     });
     expect(made.removed).toStrictEqual([REPORT]);
   });
@@ -316,6 +324,7 @@ describe('swift-mutate in the Swift table', () => {
     ).toStrictEqual([]);
     expect(made.request()).toMatchObject({
       files: [{ path: 'Sources/Core/Tier.swift' }],
+      run: { id: 'run-1', rung: 'push', scope: 'whole' },
     });
     expect(JSON.stringify(made.request())).not.toContain('ranges');
   });

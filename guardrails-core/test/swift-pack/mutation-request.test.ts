@@ -239,10 +239,11 @@ describe('mutationRequest', () => {
         buildTimeoutMs: 60_000,
       },
       developerDir: '/Applications/Xcode.app/Contents/Developer',
+      run: { id: 'r1', rung: 'ci', scope: 'whole' },
     });
 
     expect(request).toStrictEqual({
-      path: '.guardrails/mutation/Core/request.json',
+      path: '.guardrails/mutation/ios__Packages__Core/request.json',
       input: {
         packageRoot: 'ios/Packages/Core',
         localDependencies: ['ios/Packages/Base'],
@@ -263,8 +264,9 @@ describe('mutationRequest', () => {
         timeoutMs: 100,
         buildTimeoutMs: 60_000,
         sandboxRoot: '.guardrails/mutation',
+        run: { id: 'r1', rung: 'ci', scope: 'whole' },
         developerDir: '/Applications/Xcode.app/Contents/Developer',
-        reportPath: '.guardrails/mutation/Core/report.json',
+        reportPath: '.guardrails/mutation/ios__Packages__Core/report.json',
         metricsPath: '.guardrails/mutation/ledger.jsonl',
       },
     });
@@ -292,6 +294,24 @@ describe('mutationRequest', () => {
         metricsPath: '.guardrails/mutation/ledger.jsonl',
       },
     });
+  });
+
+  it('keeps two packages with one directory name apart (#395)', () => {
+    const paths = ['ios/Packages/Core', 'tools/Core'].map(
+      (directory) =>
+        mutationRequest({
+          directory,
+          files: [{ path: 'Sources/Core/Tier.swift' }],
+          localDependencies: [],
+          testFilter: [],
+          settings: undefined,
+          developerDir: undefined,
+        }).input.reportPath,
+    );
+    expect(paths).toStrictEqual([
+      '.guardrails/mutation/ios__Packages__Core/report.json',
+      '.guardrails/mutation/tools__Core/report.json',
+    ]);
   });
 
   it('names a package at the repository’s root `root`', () => {
