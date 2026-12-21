@@ -3213,3 +3213,59 @@ edges, directly or through others.
   silicon): the Stop `swift-build` took ~470 ms for the changed package
   alone and ~990 ms with its one dependent: two manifest dumps and one
   incremental build.
+
+## 26. An iOS-only package: built for iOS, not tested: decided (2026-12-20)
+
+#415 step 1a. The pack's host analyzers run SwiftPM on the macOS host, so a
+package whose manifest supports only iOS could not be in a stack: `swift
+build` gives it the default macOS deployment target, and an `import UIKit`
+does not resolve. A consumer worked around it by declaring `.macOS(...)` too,
+which fails at the first iOS-only import.
+
+- **iOS-only** is read from the `platforms` of the package's `dump-package`
+  (the memoised dump of §25): `ios` is among them and `macos` is not. A
+  package that declares no platforms, or declares macOS, is unchanged, and
+  so is any other set without macOS (watchOS-only, say).
+- **`swift-build` builds it for iOS**, at Stop, push and ci:
+  `xcodebuild build-for-testing -scheme <scheme> -destination
+generic/platform=iOS -derivedDataPath <package>/.build/guardrails-ios
+-resultBundlePath <scratch>/build.xcresult CODE_SIGNING_ALLOWED=NO`, in
+  the package's directory and under the stack's `DEVELOPER_DIR`, with a
+  scratch directory of its own per package. Its result is read from `xcrun
+xcresulttool get build-results`, with the reader that `swift-app-build`
+  uses, parameterised by tool; the build and the reading are one function
+  (`device-build.ts`) that both analyzers call. The findings are
+  `swift-build`'s: `swift-build/<issue type>`, filed against the package's
+  `Package.swift` when an issue is in no file.
+- **The scheme** comes from `xcodebuild -list -json`: `<name>-Package` when
+  it is listed (a package with more than one product, or with none),
+  otherwise the package's name (a package with one product, whatever that
+  product is called: measured). With neither, `swift-build/no-scheme` names the schemes
+  that were found, because a build that did not happen is a failed gate.
+- **Not tested, by the owner's ruling.** `swift-test` (and so the coverage
+  floor), Periphery and `swift-mutate` leave an iOS-only package out at every
+  rung, ci included. Each prints one line per package: `guardrails:
+<analyzer>: <package> supports only iOS, and is not tested (#415).`, where
+  `<package>` is the package's directory, or its name when it is the
+  repository's root (`.` names nothing). The exclusion is never silent.
+  Step 1b (a simulator destination, with failures and coverage from the
+  `.xcresult`) waits for a later decision.
+- **Prototype** (Xcode 26.6 on Apple silicon): a one-target package that
+  imports UIKit, with a Swift Testing target. The host build failed with
+  `no such module 'UIKit'`. The xcodebuild build took 1.8 s cold and 0.8 s
+  warm, and the test bundle was built. A type error came back with its file,
+  line and column. A warning in an unchanged file was not re-emitted on the
+  warm build.
+- **Built** (2026-12-20). `PackageManifest.platforms` is absent when the
+  manifest declares none, as `languageModes` is, rather than `[]`: so no
+  existing reading of a manifest changed. Measured through the pack's own
+  runner (`swift-live/pack.live.ts`, Xcode 26.6 on Apple silicon), the
+  Stop `swift-build` of the prototype's package took 7.4–8.7 s cold and
+  1.9–2.4 s warm over three runs. Warm, that is the manifest dump (~0.6 s),
+  `xcodebuild -list -json` (~0.8 s), the incremental build (~1.3 s) and
+  reading the bundle (~30 ms). The listing could be skipped by reading the
+  scheme off the manifest's products (none or several: `<name>-Package`;
+  one: `<name>`), which this section does not decide. A host package's Stop
+  now reads its manifest too, even with no `packages` configured: §25's
+  `Base` alone measured ~605 ms in one run after the change, against
+  ~470 ms before it.

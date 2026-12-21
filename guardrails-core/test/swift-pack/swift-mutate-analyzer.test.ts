@@ -143,6 +143,10 @@ interface Given {
   manifests?: Record<string, PackageManifest | Violation[]>;
   ranges?: Map<string, { start: number; end: number }[]>;
   hasRunner?: boolean;
+  /**
+  The packages the run leaves out, as one that supports only iOS (#415).
+  */
+  untested?: string[];
 }
 
 function world(given: Given = {}) {
@@ -158,6 +162,8 @@ function world(given: Given = {}) {
     roots: ['/repo'],
     developerDir: '/xcode',
     packageOf: (file) => /^ios\/Packages\/\w+/.exec(file)?.[0],
+    isTested: (directory) =>
+      Promise.resolve(given.untested?.includes(directory) !== true),
     manifestOf: (directory) =>
       Promise.resolve(
         given.manifests?.[directory] ??
@@ -328,6 +334,28 @@ describe('swiftMutateOver', () => {
       ],
       testFilter: [],
     });
+  });
+
+  it('mutates no file of a package the run leaves out, and goes on to the next (#415)', async () => {
+    const made = world({
+      files: [TIER, BASE],
+      untested: ['ios/Packages/Core'],
+      reports: {
+        '.guardrails/mutation/Base/report.json': report({
+          [BASE]: ['Survived'],
+        }),
+      },
+    });
+
+    const violations = await swiftMutateOver(made.run);
+
+    expect(made.launched.map((args) => args[2])).toStrictEqual([
+      '.guardrails/mutation/Base/request.json',
+    ]);
+    expect(violations.map(({ file }) => file)).toStrictEqual([BASE]);
+    expect(made.disk.has('/repo/.guardrails/mutation/Core/request.json')).toBe(
+      false,
+    );
   });
 
   it('reports only the files it asked about, whatever else a report holds', async () => {

@@ -19,16 +19,10 @@ import path from 'node:path';
 
 import type { Exec, ExecResult } from '../exec.js';
 import type { AppTarget } from '../packs/pack.js';
-import {
-  analyzerFailedViolation,
-  withExitCodeCheck,
-} from '../verify/analyzer-failure.js';
+import { analyzerFailedViolation } from '../verify/analyzer-failure.js';
 import type { Violation } from '../violation.js';
-import {
-  APP_BUILD,
-  parseBuildResults,
-  projectFrom,
-} from './app-build-adapter.js';
+import { APP_BUILD, projectFrom } from './app-build-adapter.js';
+import { buildForDevice } from './device-build.js';
 
 /**
 Where the gate keeps what an app build leaves, under the stack root.
@@ -116,58 +110,22 @@ async function generate(run: AppBuildRun): Promise<string | Violation[]> {
 }
 
 /**
-Build `project` and read what the build came to. A build with no
-verdict (killed; a bundle that cannot be read; a scheme that is not
-there, so nothing was built) is a failed check that quotes whichever
-command failed.
+Build `project` for a generic iOS device, and read what the build came to.
 */
-async function build(run: AppBuildRun, project: string): Promise<Violation[]> {
-  const spawn = { cwd: run.cwd, env: run.env };
+function build(run: AppBuildRun, project: string): Promise<Violation[]> {
   const home = path.join(run.cwd, BUILD_HOME);
-  const bundle = path.join(run.scratch, 'build.xcresult');
   run.writeFile(path.join(home, '.gitignore'), '*\n');
-  const built = await run.exec(
-    'xcodebuild',
-    [
-      'build',
-      '-project',
-      project,
-      '-scheme',
-      run.app.scheme,
-      '-destination',
-      'generic/platform=iOS',
-      '-derivedDataPath',
-      path.join(home, 'DerivedData'),
-      '-resultBundlePath',
-      bundle,
-      'CODE_SIGNING_ALLOWED=NO',
-    ],
-    spawn,
-  );
-  if (built.spawnFailed === true) {
-    return [];
-  }
-  if (built.signal !== undefined) {
-    return [analyzerFailedViolation(APP_BUILD, built)];
-  }
-  const read = await run.exec(
-    'xcrun',
-    ['xcresulttool', 'get', 'build-results', '--path', bundle, '--compact'],
-    spawn,
-  );
-  if (read.spawnFailed === true) {
-    return [];
-  }
-  const violations =
-    read.signal === undefined
-      ? parseBuildResults(read.stdout, run.roots, run.app.xcodegen)
-      : undefined;
-  if (violations === undefined) {
-    return [
-      analyzerFailedViolation(APP_BUILD, built.code === 0 ? read : built),
-    ];
-  }
-  return withExitCodeCheck(APP_BUILD, built, violations);
+  return buildForDevice({
+    exec: run.exec,
+    env: run.env,
+    cwd: run.cwd,
+    tool: APP_BUILD,
+    action: ['build', '-project', project, '-scheme', run.app.scheme],
+    derivedData: path.join(home, 'DerivedData'),
+    scratch: run.scratch,
+    roots: run.roots,
+    fallbackFile: run.app.xcodegen,
+  });
 }
 
 export async function appBuildOver(run: AppBuildRun): Promise<Violation[]> {

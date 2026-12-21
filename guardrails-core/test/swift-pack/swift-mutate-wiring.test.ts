@@ -121,7 +121,19 @@ interface Given {
   The stack's changed files; one Swift file in scope unless given.
   */
   files?: string[];
+  /**
+  Does the package's manifest support only iOS (#415)?
+  */
+  isIosOnly?: boolean;
 }
+
+/**
+The package's manifest, supporting only iOS.
+*/
+const IOS_ONLY_MANIFEST = JSON.stringify({
+  ...(JSON.parse(MANIFEST) as Record<string, unknown>),
+  platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
+});
 
 function world(given: Given = {}) {
   const spawned: { line: string; cwd: string | undefined }[] = [];
@@ -132,7 +144,9 @@ function world(given: Given = {}) {
     const line = [command, ...args].join(' ');
     spawned.push({ line, cwd: options?.cwd });
     if (command === 'swift') {
-      return Promise.resolve(ok(MANIFEST));
+      return Promise.resolve(
+        ok(given.isIosOnly === true ? IOS_ONLY_MANIFEST : MANIFEST),
+      );
     }
     if (line.startsWith('git merge-base')) {
       return Promise.resolve(ok(`${'a'.repeat(40)}\n`));
@@ -393,6 +407,30 @@ describe('swift-mutate in the Swift table', () => {
     ]);
     expect(violations[0]?.message).toContain('has no Xcode');
   });
+
+  it.each(['push', 'ci'] as const)(
+    'at %s leaves an iOS-only package out, says so, and starts no runner (#415)',
+    async (profile) => {
+      const made = world({ isIosOnly: true });
+      const said: string[] = [];
+
+      const violations = await made.run({
+        profile,
+        baseBranch: 'main',
+        progress: (line) => {
+          said.push(line);
+        },
+      });
+
+      expect(violations).toStrictEqual([]);
+      expect(said).toStrictEqual([
+        'guardrails: swift-mutate: ios/Packages/Core supports only iOS, and ' +
+          'is not tested (#415).',
+      ]);
+      expect(made.spawned.some(({ line }) => line === RUNNER)).toBe(false);
+      expect(made.written.size).toBe(0);
+    },
+  );
 
   it('says there is no runner when the built CLI is not there', async () => {
     const made = world({ hasRunner: false });

@@ -100,8 +100,8 @@ function placeOf(
     : { file };
 }
 
-function ruleOf(issueType: string): string {
-  return `${APP_BUILD}/${issueType.toLowerCase().replaceAll(/[^a-z\d]+/g, '-')}`;
+function ruleOf(tool: string, issueType: string): string {
+  return `${tool}/${issueType.toLowerCase().replaceAll(/[^a-z\d]+/g, '-')}`;
 }
 
 /**
@@ -109,29 +109,36 @@ The violations of a build's report, or `undefined` when `text` is not
 the report of a build that ran to a verdict (the caller then has no
 verdict, and says so).
 
-Every error is a violation, filed against `spec` when it is in no file.
-A warning is one only where it is in a file of the repository: a build
-raises warnings of its own that are in none.
+Every error is a violation, filed against `fallbackFile` (the app's spec,
+a package's manifest) when it is in no file. A warning is one only where
+it is in a file of the repository: a build raises warnings of its own
+that are in none. Each is `tool`'s finding: `swift-app-build`'s, or
+`swift-build`'s for an iOS-only package (#415).
 */
 export function parseBuildResults(
   text: string,
   roots: readonly string[],
-  spec: string,
+  fallbackFile: string,
+  tool = APP_BUILD,
 ): Violation[] | undefined {
   const { parsed } = parseJsonText(text);
   return isRecord(parsed) && BUILT.has(parsed.status)
-    ? violationsOf(parsed, roots, spec)
+    ? violationsOf(parsed, roots, { fallbackFile, tool })
     : undefined;
 }
 
-function violationOf({ issueType, message }: Issue, place: Place): Violation {
+function violationOf(
+  { issueType, message }: Issue,
+  place: Place,
+  tool: string,
+): Violation {
   return {
-    ruleId: ruleOf(issueType),
+    ruleId: ruleOf(tool, issueType),
     ...place,
     message,
     severity: 'error',
     fixable: false,
-    tool: APP_BUILD,
+    tool,
   };
 }
 
@@ -142,7 +149,7 @@ list is not a list of issues.
 function violationsOf(
   report: Record<string, unknown>,
   roots: readonly string[],
-  spec: string,
+  { fallbackFile, tool }: { fallbackFile: string; tool: string },
 ): Violation[] | undefined {
   const seen = new Set<string>();
   const violations: Violation[] = [];
@@ -154,14 +161,14 @@ function violationsOf(
     for (const issue of issues) {
       const place =
         placeOf(issue.sourceURL, roots) ??
-        (isAlwaysFinding ? { file: spec } : undefined);
+        (isAlwaysFinding ? { file: fallbackFile } : undefined);
       const key = JSON.stringify([place, issue.message]);
       if (place === undefined || seen.has(key)) {
         continue;
       }
 
       seen.add(key);
-      violations.push(violationOf(issue, place));
+      violations.push(violationOf(issue, place, tool));
     }
   }
   return violations;

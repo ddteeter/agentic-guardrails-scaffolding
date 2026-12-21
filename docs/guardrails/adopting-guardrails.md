@@ -380,6 +380,27 @@ A worked example, not a contract:
 - **`app`**: the XcodeGen spec and the scheme `swift-app-build` builds.
   Leave it out when there is no app target.
 
+### An iOS-only package
+
+A package whose `platforms` name iOS and not macOS cannot be built by
+SwiftPM on the macOS host: its `import UIKit` does not resolve. The pack
+reads each package's platforms from its manifest and treats such a package
+differently:
+
+- **`swift-build` builds it for iOS** with `xcodebuild build-for-testing`
+  for a generic iOS device, at Stop, push and ci, its test targets
+  included. Its errors are `swift-build/<issue type>` findings at their
+  file and line. The build keeps its derived data in the package's
+  `.build/guardrails-ios`.
+- **It is not tested.** `swift-test` (and so the coverage floor),
+  Periphery and `swift-mutate` leave it out at every rung, ci included,
+  and print one line for each package they leave out:
+  `guardrails: <analyzer>: <package> supports only iOS, and is not tested (#415).`
+- **Drop the `.macOS(...)` workaround.** A consumer that added macOS to
+  such a package's `platforms` so the host could build it should take it
+  out: it fails at the first iOS-only import anyway, and with it the
+  package is a host package again.
+
 ### Files beside the config
 
 - **`sgconfig.yml`** at the stack root (or above it), with `ruleDirs`. With

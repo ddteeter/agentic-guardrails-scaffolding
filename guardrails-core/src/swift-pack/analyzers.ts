@@ -52,7 +52,8 @@ import {
   swiftImportsOver,
   swiftSettingsOver,
 } from './manifest-analyzers.js';
-import { parseDumpPackage, sourcesOf } from './manifest.js';
+import { iosPackageBuildOver } from './ios-package-build.js';
+import { isIosOnly, parseDumpPackage, sourcesOf } from './manifest.js';
 import { parsePeripheryJson } from './periphery-adapter.js';
 import { packageCheckFailed } from './package-failure.js';
 import { isInMutationScope } from './mutation-scope.js';
@@ -224,6 +225,10 @@ interface ToolRun {
   repoRoot: string;
   stack: StackConfig;
   bin: string;
+  /**
+  The toolchain's `swift`, which reads a manifest for any analyzer.
+  */
+  swiftBin: string;
   profile: Rung | undefined;
   /**
   The changed Swift files, relative to the stack root.
@@ -470,6 +475,7 @@ export function swiftAnalyzers({
           repoRoot: options.repoRoot,
           stack,
           bin,
+          swiftBin: resolveBin(TOOLCHAIN),
           profile: options.profile,
           swiftFiles,
           files,
@@ -672,7 +678,7 @@ export function swiftAnalyzers({
     let dumped = manifests.get(absolute);
     if (dumped === undefined) {
       dumped = tool.exec(
-        tool.bin,
+        tool.swiftBin,
         ['package', 'dump-package', '--package-path', absolute],
         { cwd: tool.cwd, env: tool.env },
       );
@@ -687,13 +693,60 @@ export function swiftAnalyzers({
   }
 
   /**
+  Is the package one the host analyzers test? One whose manifest supports
+  only iOS is not (#415): SwiftPM cannot build it on the host. Leaving it
+  out is never silent; the run's progress says so, naming the package by
+  its directory, or by its name when it is the repository's root. A
+  manifest that cannot be read keeps the package in, where the tool's own
+  failure says why.
+  */
+  async function isHostTested(
+    tool: ToolRun,
+    analyzer: string,
+    directory: string,
+  ): Promise<boolean> {
+    const manifest = await manifestOf(tool, analyzer, directory);
+    if (Array.isArray(manifest) || !isIosOnly(manifest)) {
+      return true;
+    }
+    const shown = directory === '.' ? manifest.name : directory;
+    (tool.options.progress ?? writeStderrLine)(
+      `guardrails: ${analyzer}: ${shown} supports only iOS, and is not ` +
+        'tested (#415).',
+    );
+    return false;
+  }
+
+  /**
+  `directories`, without the packages the host analyzers do not test.
+  */
+  async function hostPackages(
+    tool: ToolRun,
+    analyzer: string,
+    directories: readonly string[],
+  ): Promise<string[]> {
+    const tested: string[] = [];
+    for (const directory of directories) {
+      if (await isHostTested(tool, analyzer, directory)) {
+        tested.push(directory);
+      }
+    }
+    return tested;
+  }
+
+  /**
   Periphery over each covered package, from the package's own directory.
   It builds the package itself (an incremental build when `swift-test`
   has just run), so what it indexes is what is on disk now; reading an
   index a past build left would be faster and could be stale.
   */
-  function runPeriphery(tool: ToolRun): Promise<Violation[]> {
-    return overPackages(tool, coveredPackages(tool), {
+  async function runPeriphery(tool: ToolRun): Promise<Violation[]> {
+    const packages = await hostPackages(
+      tool,
+      'periphery',
+      coveredPackages(tool),
+    );
+    return overPackages(tool, packages, {
       args: () => [...PERIPHERY_SCAN],
       cwd: (absolute) => absolute,
       read: (result, roots) => {
@@ -720,12 +773,11 @@ export function swiftAnalyzers({
     };
   }
 
-  async function runSwiftBuild(tool: ToolRun): Promise<Violation[]> {
-    const { packages, failures } = await packagesWithDependents(
-      tool,
-      'swift-build',
-    );
-    const built = await overPackages(tool, packages, {
+  /**
+  Build one package on the host with SwiftPM, tests included.
+  */
+  function hostBuild(tool: ToolRun, directory: string): Promise<Violation[]> {
+    return overPackages(tool, [directory], {
       args: (absolute) => [
         'build',
         '--build-tests',
@@ -742,6 +794,43 @@ export function swiftAnalyzers({
           parseSwiftBuildOutput(result.stdout, result.stderr, roots),
         ),
     });
+  }
+
+  /**
+  Build one package: with xcodebuild for iOS when it supports only iOS
+  (#415), else on the host. A manifest that cannot be read leaves the
+  package to SwiftPM, whose own failure then says why.
+  */
+  async function buildPackage(
+    tool: ToolRun,
+    directory: string,
+  ): Promise<Violation[]> {
+    const manifest = await manifestOf(tool, 'swift-build', directory);
+    if (Array.isArray(manifest) || !isIosOnly(manifest)) {
+      return hostBuild(tool, directory);
+    }
+    return scratch.withScratch((into) =>
+      iosPackageBuildOver({
+        exec: tool.exec,
+        env: tool.env,
+        repoRoot: tool.repoRoot,
+        directory,
+        name: manifest.name,
+        roots: rootsOf(tool.repoRoot),
+        scratch: into,
+        writeFile: mutation.writeFile,
+      }),
+    );
+  }
+
+  async function runSwiftBuild(tool: ToolRun): Promise<Violation[]> {
+    const { packages, failures } = await packagesWithDependents(
+      tool,
+      'swift-build',
+    );
+    const built = await inTurn(packages, (directory) =>
+      buildPackage(tool, directory),
+    );
     return [...failures, ...built];
   }
 
@@ -848,7 +937,8 @@ export function swiftAnalyzers({
       tool,
       'swift-test',
     );
-    const tested = await inTurn(packages, (directory) =>
+    const hosted = await hostPackages(tool, 'swift-test', packages);
+    const tested = await inTurn(hosted, (directory) =>
       testPackage(tool, directory),
     );
     return [...failures, ...tested];
@@ -873,6 +963,7 @@ export function swiftAnalyzers({
       roots: rootsOf(repoRoot),
       developerDir: tool.env.DEVELOPER_DIR,
       packageOf: (file) => packageOf(file, tool.stack.root, hasManifest),
+      isTested: (directory) => isHostTested(tool, 'swift-mutate', directory),
       manifestOf: (directory) => manifestOf(tool, 'swift-mutate', directory),
       lineRanges: () =>
         baseBranch === undefined

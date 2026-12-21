@@ -103,6 +103,12 @@ export interface PackageManifest {
   that cannot be read. Absent when the manifest declares none.
   */
   languageModes?: number[];
+  /**
+  The platforms the package declares (`platforms: [.iOS(.v26)]`), each by
+  its lower-cased name (`ios`, `macos`, `watchos`). Absent when the
+  manifest declares none.
+  */
+  platforms?: string[];
   remote: RemoteDependency[];
   local: LocalDependency[];
   products: ManifestProduct[];
@@ -309,6 +315,21 @@ function languageModesOf(versions: unknown): number[] | undefined {
       );
 }
 
+function platformOf(platform: unknown): string | undefined {
+  return isRecord(platform) && typeof platform.platformName === 'string'
+    ? platform.platformName.toLowerCase()
+    : undefined;
+}
+
+/**
+Does the package support iOS and not macOS (#415)? Then SwiftPM cannot
+build it on the host, which is macOS, and `swift-build` builds it for iOS.
+*/
+export function isIosOnly(manifest: PackageManifest): boolean {
+  const platforms = manifest.platforms ?? [];
+  return platforms.includes('ios') && !platforms.includes('macos');
+}
+
 /**
 The manifest, or `undefined` when `stdout` is not a `dump-package`.
 */
@@ -323,10 +344,12 @@ export function parseDumpPackage(stdout: string): PackageManifest | undefined {
     return undefined;
   }
   const languageModes = languageModesOf(parsed.swiftLanguageVersions);
+  const platforms = readAll(parsed.platforms, platformOf);
   return {
     name: parsed.name,
     toolsMajor: toolsMajorOf(parsed.toolsVersion),
     ...(languageModes !== undefined && { languageModes }),
+    ...(platforms.length > 0 && { platforms }),
     remote: readAll(parsed.dependencies, remoteOf),
     local: readAll(parsed.dependencies, localOf),
     products: readAll(parsed.products, productOf),
