@@ -140,6 +140,11 @@ interface StrykerCall {
   What the run does to the clock while it runs, in milliseconds (#317).
   */
   takesMs?: number;
+  /**
+  The run goes on until its hold watch stops it: on fake timers, a second
+  after it starts (#421).
+  */
+  holdCapped?: true;
 }
 
 /**
@@ -154,6 +159,22 @@ function strykerResult(call: StrykerCall): ExecResult {
     ...(call.signal !== undefined && { signal: call.signal }),
     ...(call.timedOut !== undefined && { timedOut: call.timedOut }),
   };
+}
+
+/**
+A scripted call that goes on until its hold watch aborts it, which the fake
+timers make a second after it starts (#421).
+*/
+function untilStopped(
+  call: StrykerCall,
+  abort: AbortSignal | undefined,
+): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    abort?.addEventListener('abort', () => {
+      resolve(strykerResult({ ...call, timedOut: true }));
+    });
+    vi.advanceTimersByTime(1000);
+  });
 }
 
 /**
@@ -256,6 +277,10 @@ function gate(
     The unsettled-timeouts marker a killed run left behind (#317).
     */
     unsettled?: string;
+    /**
+    `mutationLock.maxHoldSeconds`, with `lockPath` (#421).
+    */
+    maxHoldSeconds?: number;
   } = {},
 ) {
   const isWarm = options.warm === true;
@@ -286,6 +311,7 @@ function gate(
   const stryker = (
     args: string[],
     timeoutMs: number | undefined,
+    abort?: AbortSignal,
   ): Promise<ExecResult> => {
     strykerArguments.push(args);
     cacheAtCall.push(files.get(CACHE));
@@ -294,7 +320,9 @@ function gate(
     budgets.push(timeoutMs);
     const call = calls[strykerArguments.length - 1] ?? {};
     play(call);
-    return Promise.resolve(strykerResult(call));
+    return call.holdCapped === undefined
+      ? Promise.resolve(strykerResult(call))
+      : untilStopped(call, abort);
   };
   let probes = 0;
   // Free for the first run, held by another gate by the re-test.
@@ -314,7 +342,7 @@ function gate(
     if (command === 'lockf') {
       return args.at(-1) === 'true'
         ? probeLock()
-        : stryker(args.slice(6), timeoutMs);
+        : stryker(args.slice(6), timeoutMs, execOptions?.abort);
     }
     return Promise.resolve(gitResult(args, isWarm));
   };
@@ -335,6 +363,10 @@ function gate(
               commitWaitSeconds: 60,
               pushWaitSeconds: 10_800,
               stopGraceSeconds: 30,
+              minHoldSeconds: 1200,
+              ...(options.maxHoldSeconds !== undefined && {
+                maxHoldSeconds: options.maxHoldSeconds,
+              }),
             },
           },
         }),
@@ -1327,6 +1359,55 @@ describe('a killed run’s timeouts are not reused (#317)', () => {
     const run = gate([call], { cache: report(KILLED) });
     await run.result;
     expect(run.files.get(UNSETTLED)).toBe(JSON.stringify({ timeouts: [] }));
+  });
+
+  it('leaves the marker behind for a run stopped at its hold cap (#421)', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-retest-'));
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const run = gate([{ holdCapped: true, cache: report(TIMED_OUT) }], {
+        cache: report(KILLED),
+        lockPath: path.join(directory, 'gate.lock'),
+        maxHoldSeconds: 1,
+      });
+      await run.result;
+      expect(run.files.get(UNSETTLED)).toBe(JSON.stringify({ timeouts: [] }));
+    } finally {
+      vi.useRealTimers();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('does not count the timeouts of a push re-test stopped at its cap as killed (#421)', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'guardrails-retest-'));
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const run = gate(
+        [{ report: report(KILLED, TIMED_OUT) }, { holdCapped: true }],
+        {
+          lockPath: path.join(directory, 'gate.lock'),
+          profile: 'push',
+          busyFromProbe: 99,
+          maxHoldSeconds: 1,
+        },
+      );
+      const { violations } = await run.result;
+      expect(run.progress).toContain(
+        'guardrails: the re-test of 1 timed-out mutant did not finish ' +
+          '(stryker held the gate lock past its cap: cap 1s, set by ' +
+          'mutationLock.maxHoldSeconds). 1 is not counted as killed: ' +
+          'reported as stryker/timeout-unexamined.',
+      );
+      expect(violations).toEqual([
+        expect.objectContaining({
+          ruleId: 'stryker/timeout-unexamined',
+          severity: 'error',
+        }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('leaves no marker when the lock kept stryker from running', async () => {

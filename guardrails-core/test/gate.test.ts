@@ -2511,6 +2511,7 @@ function loggedStop(stop: StopGateOptions): Promise<StopGateResult> {
         commitWaitSeconds: 60,
         pushWaitSeconds: 60,
         stopGraceSeconds: 1,
+        minHoldSeconds: 1200,
       },
     },
   });

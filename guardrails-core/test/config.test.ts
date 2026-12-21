@@ -915,7 +915,49 @@ describe('mutationLock', () => {
       commitWaitSeconds: 60,
       pushWaitSeconds: 10_800,
       stopGraceSeconds: 30,
+      minHoldSeconds: 1200,
     });
+  });
+
+  it('caps a hold from history by default, with a 20-minute floor (#421)', () => {
+    expect(defaultConfig().mutationLock).not.toHaveProperty('maxHoldSeconds');
+    expect(defaultConfig().mutationLock.minHoldSeconds).toBe(1200);
+  });
+
+  it('reads a fixed hold cap, 0 for none, and the floor (#421)', () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        mutationLock: { maxHoldSeconds: 0, minHoldSeconds: 300 },
+      }),
+    );
+    expect(loadConfig(root).mutationLock).toMatchObject({
+      maxHoldSeconds: 0,
+      minHoldSeconds: 300,
+    });
+  });
+
+  it.each([-5, 1.5, 'soon'])(
+    'ignores a hold cap or floor of %s (#421)',
+    (value) => {
+      writeFileSync(
+        path.join(root, 'guardrails.config.json'),
+        JSON.stringify({
+          mutationLock: { maxHoldSeconds: value, minHoldSeconds: value },
+        }),
+      );
+      const { mutationLock } = loadConfig(root);
+      expect(mutationLock).not.toHaveProperty('maxHoldSeconds');
+      expect(mutationLock.minHoldSeconds).toBe(1200);
+    },
+  );
+
+  it('ignores a floor of 0, which would cap every hold at nothing (#421)', () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({ mutationLock: { minHoldSeconds: 0 } }),
+    );
+    expect(loadConfig(root).mutationLock.minHoldSeconds).toBe(1200);
   });
 
   it('reads both waits and the stop grace', () => {
@@ -933,6 +975,7 @@ describe('mutationLock', () => {
       commitWaitSeconds: 30,
       pushWaitSeconds: 600,
       stopGraceSeconds: 90,
+      minHoldSeconds: 1200,
     });
   });
 
@@ -951,6 +994,7 @@ describe('mutationLock', () => {
       commitWaitSeconds: 60,
       pushWaitSeconds: 10_800,
       stopGraceSeconds: 30,
+      minHoldSeconds: 1200,
     });
   });
 

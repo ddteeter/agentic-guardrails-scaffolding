@@ -137,6 +137,13 @@ flaky test, rather than a defect, is a common cause.
    change that, `0` to try once) and exits 75 if the wait runs out. Run a
    wait that long in the background.
 
+   **Once it holds the lock, the run is capped**: at three times the median
+   of the same command's last successful holds, never under 20 minutes, and
+   at 60 minutes for a command with fewer than three. A run past its cap is
+   stopped and exits 124. A whole-repo run that is legitimately longer than
+   that needs `--max-hold=<seconds>` (or `mutationLock.maxHoldSeconds`); a
+   scoped run like the one above never comes near it.
+
    **`--mutate` takes a comma-separated file list**, not just one path. On a
    real paydown that is the difference between ~30 seconds and 20-odd minutes,
    and it is not obvious from the flag's name.

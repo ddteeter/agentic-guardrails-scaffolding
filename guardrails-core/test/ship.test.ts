@@ -22,6 +22,7 @@ import {
 } from 'vitest';
 
 import type { Exec, ExecResult } from '../src/exec.js';
+import { HOLD_CAP_MARKER, holdCapLine } from '../src/hold-cap.js';
 import { isRecord } from '../src/is-record.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { parseRuns } from '../src/run-log.js';
@@ -3995,6 +3996,96 @@ describe('ship: preflight commands (#243)', () => {
     const { exec, calls } = fakeExec(HAPPY);
     await ship(withPreflight(exec, { rerunFailed: true }));
     expect(preflightCalls(calls)).toEqual([]);
+  });
+});
+
+/**
+What `guardrails lock` prints last for a run it stopped at its cap.
+*/
+const CAPPED_LINE = holdCapLine('sh', 1_203_000, {
+  ms: 1_200_000,
+  basis: 'history',
+  samples: 7,
+  medianMs: 300_000,
+});
+
+describe('ship: a preflight stopped at its hold cap (#421)', () => {
+  it('reads exit 124 with the hold-cap line as preflight-hung, with how long it held', async () => {
+    const { exec, calls } = fakeExec({
+      ...HAPPY,
+      'sh -c npm run build': {
+        stdout: 'building',
+        stderr: `${CAPPED_LINE}\n`,
+        code: 124,
+      },
+    });
+    const status = await ship(withPreflight(exec));
+    expect(status).toMatchObject({
+      state: 'preflight-hung',
+      failing: ['npm run build'],
+      pr: 42,
+    });
+    const tail = status.tail.split('\n');
+    expect(tail).toContain(CAPPED_LINE);
+    expect(tail.at(-1)).toBe(
+      'guardrails ship: preflight "npm run build" held the gate lock ' +
+        '20m03s, past its 20m00s cap, and was stopped. Nothing was pushed; ' +
+        'the gate did not run.',
+    );
+    expect(indexOf(calls, GATE_LINE)).toBe(-1);
+    expect(indexOf(calls, 'git push')).toBe(-1);
+  });
+
+  it('says only that it held past its cap when the line names no times', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'sh -c npm run build': failed(HOLD_CAP_MARKER, 124),
+    });
+    const status = await ship(withPreflight(exec));
+    expect(status.state).toBe('preflight-hung');
+    expect(status.tail.split('\n').at(-1)).toBe(
+      'guardrails ship: preflight "npm run build" held the gate lock past ' +
+        'its cap, and was stopped. Nothing was pushed; the gate did not run.',
+    );
+  });
+
+  it('keeps an exit 124 without the hold-cap line as preflight-failed', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'sh -c npm run build': failed('timeout: sending signal', 124),
+    });
+    const status = await ship(withPreflight(exec));
+    expect(status.state).toBe('preflight-failed');
+  });
+
+  it('keeps the hold-cap line with another exit code as preflight-failed', async () => {
+    // A test that prints the line is not a run stopped at its cap.
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'sh -c npm run build': failed(CAPPED_LINE, 1),
+    });
+    const status = await ship(withPreflight(exec));
+    expect(status.state).toBe('preflight-failed');
+  });
+
+  it('names the state and the command on the summary line', () => {
+    const line = shipSummary(
+      {
+        state: 'preflight-hung',
+        branch: 'feat/x',
+        pr: null,
+        url: null,
+        failing: ['npm test'],
+        tail: '',
+        finishedAt: '',
+        warnings: [],
+        diagnosis: null,
+      },
+      's.json',
+    );
+    expect(line).toBe(
+      'guardrails ship: preflight-hung — feat/x, no PR; failing: npm test (status: s.json)',
+    );
   });
 });
 

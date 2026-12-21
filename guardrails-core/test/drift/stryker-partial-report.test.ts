@@ -180,6 +180,7 @@ function startLocked(
         commitWaitSeconds: 60,
         pushWaitSeconds: 600,
         stopGraceSeconds: 60,
+        minHoldSeconds: 1200,
       },
     },
     command: strykerBin,

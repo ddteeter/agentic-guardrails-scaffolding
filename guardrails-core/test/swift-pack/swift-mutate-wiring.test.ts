@@ -101,6 +101,7 @@ beforeEach(() => {
       commitWaitSeconds: 0,
       pushWaitSeconds: 900,
       stopGraceSeconds: 30,
+      minHoldSeconds: 1200,
     },
   };
 });
