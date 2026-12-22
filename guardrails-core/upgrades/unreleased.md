@@ -40,12 +40,19 @@ version: unreleased
   and what kills it, and Swift Testing idioms. It says what the finding does
   not: a Swift line no test runs is reported as a survivor.
 
+- **A Swift package with no targets passes (#433).** A package that only
+  pins a build tool failed `periphery`, and `swift-build` when it had no
+  dependencies, as `guardrails/analyzer-failed`. Both now leave it out and
+  say so in the run's progress. The checks on its manifest still run.
+
 ## What to wire
 
 - Anything that reads ship's output as exactly one line should read the first
   line, or the status file.
 - On `gate-blocked`, follow `pointer` when it is there, commit the fix, and
   ship again.
+- If a stack's `exclude` names a package only because it has no targets,
+  take that entry out: it also turns off the checks on the manifest.
 - To mutate a whole Swift stack in CI, copy
   `node_modules/guardrails-core/templates/workflows/guardrails-swift-mutation.yml`
   into `.github/workflows/`. It runs on `main` and by hand, never on a pull

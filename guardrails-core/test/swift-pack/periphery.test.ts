@@ -199,23 +199,36 @@ function stack(keys: Partial<StackConfig> = {}): StackConfig {
 
 /**
 What `swift package dump-package` answers for the package at `directory`:
-a manifest that supports only iOS for each of `iosOnly`, and for any
-other no manifest at all, which keeps the package in.
+the one `manifests` has for it, and for any other no manifest at all,
+which keeps the package in.
 */
-function dumped(directory: string, iosOnly: readonly string[]): ExecResult {
+function dumped(
+  directory: string,
+  manifests: Readonly<Record<string, object>>,
+): ExecResult {
+  const manifest = manifests[directory];
   return {
     code: 0,
     stderr: '',
-    stdout: iosOnly.includes(directory)
-      ? JSON.stringify({
-          name: 'Shell',
-          platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
-          dependencies: [],
-          targets: [],
-        })
-      : '',
+    stdout: manifest === undefined ? '' : JSON.stringify(manifest),
   };
 }
+
+const TARGET = { name: 'Core', type: 'regular' };
+
+const IOS_ONLY = {
+  name: 'Shell',
+  platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
+  dependencies: [],
+  targets: [TARGET],
+};
+
+const HOST = { name: 'Core', dependencies: [], targets: [TARGET] };
+
+/**
+A package that only pins a build tool (#433).
+*/
+const TARGETLESS = { name: 'Pins', dependencies: [], targets: [] };
 
 async function scan(
   answer: Partial<ExecResult>,
@@ -223,7 +236,7 @@ async function scan(
     files?: string[];
     profile?: Rung;
     stack?: StackConfig;
-    iosOnly?: string[];
+    manifests?: Record<string, object>;
     progress?: (line: string) => void;
   } = {},
 ): Promise<{
@@ -248,7 +261,7 @@ async function scan(
     if (command === 'swift') {
       const directory = args.at(-1) ?? '';
       dumps.push(directory);
-      return Promise.resolve(dumped(directory, over.iosOnly ?? []));
+      return Promise.resolve(dumped(directory, over.manifests ?? {}));
     }
     calls.push({
       line: [command, ...args].join(' '),
@@ -406,9 +419,34 @@ describe('the periphery analyzer', () => {
     expect(calls).toStrictEqual([]);
   });
 
-  it.each(['commit', 'ci'] as const)(
-    'at %s leaves an iOS-only package out, says so, and scans a host package beside it (#415)',
-    async (profile) => {
+  it.each([
+    {
+      profile: 'commit',
+      kind: 'an iOS-only package',
+      left: IOS_ONLY,
+      why: 'supports only iOS, and is not tested (#415)',
+    },
+    {
+      profile: 'ci',
+      kind: 'an iOS-only package',
+      left: IOS_ONLY,
+      why: 'supports only iOS, and is not tested (#415)',
+    },
+    {
+      profile: 'commit',
+      kind: 'a package with no targets',
+      left: TARGETLESS,
+      why: 'has no targets, so there is nothing to check (#433)',
+    },
+    {
+      profile: 'ci',
+      kind: 'a package with no targets',
+      left: TARGETLESS,
+      why: 'has no targets, so there is nothing to check (#433)',
+    },
+  ] as const)(
+    'at $profile leaves $kind out, says so, and scans a host package beside it',
+    async ({ profile, left, why }) => {
       const said: string[] = [];
       const { violations, calls, dumps } = await scan(
         recorded('periphery-clean'),
@@ -419,7 +457,10 @@ describe('the periphery analyzer', () => {
             'ios/Sources/Core/Core.swift',
           ],
           stack: stack({ packages: ['ios/Packages/*'] }),
-          iosOnly: ['/repo/ios/Packages/Other'],
+          manifests: {
+            '/repo/ios/Packages/Other': left,
+            '/repo/ios': HOST,
+          },
           progress: (line) => {
             said.push(line);
           },
@@ -429,8 +470,7 @@ describe('the periphery analyzer', () => {
       expect(calls.slice(1).map(({ cwd }) => cwd)).toStrictEqual(['/repo/ios']);
       expect(dumps).toContain('/repo/ios/Packages/Other');
       expect(said).toStrictEqual([
-        'guardrails: periphery: ios/Packages/Other supports only iOS, and is ' +
-          'not tested (#415).',
+        `guardrails: periphery: ios/Packages/Other ${why}.`,
       ]);
     },
   );

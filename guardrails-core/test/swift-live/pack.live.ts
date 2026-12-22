@@ -44,6 +44,7 @@ import {
   PARTLY_COVERED,
   PATH_DEPENDENTS,
   RICH_MANIFEST,
+  TARGETLESS_PACKAGES,
   UNUSED_VALUE,
 } from '../swift-tools/scenarios.js';
 
@@ -342,6 +343,32 @@ describe('the floor over packages that depend on one another (#427, #428)', () =
       'swift-test/untested-target Exports/Package.swift:undefined',
     ]);
   });
+});
+
+describe('packages with no targets (#433)', () => {
+  const repo = packageOnDisk(TARGETLESS_PACKAGES);
+
+  it.each(['swift-build', 'swift-test', 'periphery'])(
+    '%s passes both, and says it left each out',
+    async (tool) => {
+      const said: string[] = [];
+      const violations = await analyze(
+        tool,
+        repo(),
+        ['Pins/Package.swift', 'Bare/Package.swift'],
+        stack(),
+        'commit',
+        (line) => {
+          said.push(line);
+        },
+      );
+      expect(violations).toStrictEqual([]);
+      expect(said).toStrictEqual([
+        expect.stringMatching(`^guardrails: ${tool}: Pins has no `),
+        expect.stringMatching(`^guardrails: ${tool}: Bare has no `),
+      ]);
+    },
+  );
 });
 
 /**

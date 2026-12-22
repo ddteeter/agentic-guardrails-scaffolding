@@ -908,6 +908,13 @@ A package whose manifest has no test target is not run (#428, 2026-12-21):
 so, and the floor is read over an empty export, so a target with files in
 scope is an untested target and one with none passes.
 
+A package whose manifest declares no targets at all, one that only pins a
+build tool, is built by nothing and scanned by nothing (#433, 2026-12-22).
+`swift build` refuses it when it has no dependencies either, and with some
+it builds nothing, so Periphery finds no index store. `swift-build` and
+`periphery` leave it out, and the run's progress says so. The manifest
+analyzers still cover it: its dependencies are what it holds.
+
 The floor is over the whole package, not the diff: deleting a test
 uncovers code in files the change did not touch. It assumes a baseline at
 100%, as `tsc` assumes a clean type-check.

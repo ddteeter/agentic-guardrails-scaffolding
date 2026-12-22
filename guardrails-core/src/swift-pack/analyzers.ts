@@ -307,6 +307,29 @@ function sayNotTested(
 }
 
 /**
+Does the package declare a target? One that declares none only pins its
+dependencies (#433): there is nothing in it to build, so `swift build`
+can fail on it and Periphery finds no index. Leaving it out is never
+silent; the run's progress says so.
+*/
+function hasTargets(
+  tool: ToolRun,
+  analyzer: string,
+  directory: string,
+  manifest: PackageManifest,
+): boolean {
+  if (manifest.targets.length > 0) {
+    return true;
+  }
+  sayNotTested(tool, analyzer, {
+    directory,
+    name: manifest.name,
+    why: 'has no targets, so there is nothing to check (#433)',
+  });
+  return false;
+}
+
+/**
 A package whose tests passed and whose coverage could not be read. The
 floor was not applied, which must not read as the floor being met.
 */
@@ -764,18 +787,32 @@ export function swiftAnalyzers({
   }
 
   /**
+  The packages Periphery scans: the host packages that hold a target. A
+  manifest that cannot be read keeps the package in, as `isHostTested` does.
+  */
+  async function packagesToScan(tool: ToolRun): Promise<string[]> {
+    const hosted = await hostPackages(tool, 'periphery', coveredPackages(tool));
+    const scanned: string[] = [];
+    for (const directory of hosted) {
+      const manifest = await manifestOf(tool, 'periphery', directory);
+      if (
+        Array.isArray(manifest) ||
+        hasTargets(tool, 'periphery', directory, manifest)
+      ) {
+        scanned.push(directory);
+      }
+    }
+    return scanned;
+  }
+
+  /**
   Periphery over each covered package, from the package's own directory.
   It builds the package itself (an incremental build when `swift-test`
   has just run), so what it indexes is what is on disk now; reading an
   index a past build left would be faster and could be stale.
   */
   async function runPeriphery(tool: ToolRun): Promise<Violation[]> {
-    const packages = await hostPackages(
-      tool,
-      'periphery',
-      coveredPackages(tool),
-    );
-    return overPackages(tool, packages, {
+    return overPackages(tool, await packagesToScan(tool), {
       args: () => [...PERIPHERY_SCAN],
       cwd: (absolute) => absolute,
       read: (result, roots) => {
@@ -827,15 +864,22 @@ export function swiftAnalyzers({
 
   /**
   Build one package: with xcodebuild for iOS when it supports only iOS
-  (#415), else on the host. A manifest that cannot be read leaves the
-  package to SwiftPM, whose own failure then says why.
+  (#415), else on the host; one with no targets is not built (#433). A
+  manifest that cannot be read leaves the package to SwiftPM, whose own
+  failure then says why.
   */
   async function buildPackage(
     tool: ToolRun,
     directory: string,
   ): Promise<Violation[]> {
     const manifest = await manifestOf(tool, 'swift-build', directory);
-    if (Array.isArray(manifest) || !isIosOnly(manifest)) {
+    if (Array.isArray(manifest)) {
+      return hostBuild(tool, directory);
+    }
+    if (!hasTargets(tool, 'swift-build', directory, manifest)) {
+      return [];
+    }
+    if (!isIosOnly(manifest)) {
       return hostBuild(tool, directory);
     }
     return scratch.withScratch((into) =>

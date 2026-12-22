@@ -586,6 +586,28 @@ let package = Package(
 };
 
 /**
+Two packages with no targets (#433): `Pins` only pins a dependency, and
+`Bare` holds nothing at all. SwiftPM builds the first, to nothing, and
+refuses the second.
+*/
+export const TARGETLESS_PACKAGES: Readonly<Record<string, string>> = {
+  ...PATH_DEPENDENTS,
+  'Pins/Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Pins",
+    dependencies: [.package(path: "../Base")]
+)
+`,
+  'Bare/Package.swift': `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(name: "Bare")
+`,
+};
+
+/**
 A small Swift adopter that the CI recipe's macOS job should pass (#393):
 one package that carries the default strict settings, a test for its one
 function, ast-grep's project with its two rules, the SwiftLint seed
