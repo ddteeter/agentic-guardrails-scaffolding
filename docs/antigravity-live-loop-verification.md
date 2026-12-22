@@ -213,3 +213,32 @@ was missing. It cannot return a decision if the host stops the handler.
 Keep `run_command` out of the distributed fixer definitions. Reconsider it
 only with enforcement that survives an outer hook failure and confines
 helper execution to the intended checkout.
+
+## Read-only MCP search
+
+Two disposable marker tools tested CLI 1.6.1 workspace MCP discovery.
+The parent reached a local stdio server. A restricted child failed to
+start with either `call_mcp_tool` or `mcp_grtest_lookup` in its explicit
+tool list. With both tools set to eager, a child declaring just file
+operations and messaging saw both tools and retrieved a fresh marker.
+The server request and child PostToolUse agreed. A child with explicit
+`find_by_name`, `grep_search` and `list_dir` still could not use them.
+
+To reproduce the repair, follow the [optional search setup](adoption.md#optional-read-only-search-for-antigravity-fixers)
+in a disposable TypeScript consumer with a clean baseline. Export
+`const defaultFee = 83` from `src/pricing.ts`. Stage a new `src/total.ts`
+containing only `export const total = defaultFee + 3;`. Let Stop delegate
+TS2304 with only the manifest path. Record native tool names and results
+in the fixture and inspect the resulting diff.
+
+In the packed consumer, the fast fixer used all three tools. Search
+returned the definition and the failing reference. The fixer imported
+`defaultFee` from `./pricing.js` and changed only `src/total.ts`.
+Stop recorded a clean decision. TypeScript and ESLint passed independently
+and a second scaffold apply wrote nothing. This is one successful repair,
+not a reliability benchmark.
+
+Replaying the installed hook for a registered fixer allowed the three
+grants, rejected an unrelated eager and lazy call and refused both resource
+tools. The same inputs for the parent passed. The account displayed 97%
+remaining in both Gemini windows after the probes.

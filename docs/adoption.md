@@ -927,7 +927,7 @@ Change a word, or move the change out of the owned file, to keep it.
 
 Targeted for 0.28.0 and evaluated on `agy 1.6.1` with Node 24.
 After `init --apply`, review `.agents/hooks.json`, `.agents/guardrails.mts`,
-the three file-only fixer definitions and the runtime skills. The merger owns
+the three shell-free fixer definitions and the runtime skills. The merger owns
 the `guardrails-core` group, preserves other groups and respects an explicit
 `enabled: false`. Instructions come from AGENTS.md.
 
@@ -987,6 +987,84 @@ the log and worktree before retrying. A `.reported` marker records a hook
 delivery attempt, which can precede a provider failure. The recorder never
 starts an agent, retries the command or overrides cancellation. A print
 timeout can terminate the command. Allow time for verification and follow-up.
+
+### Optional read-only search for Antigravity fixers
+
+The bundled local [MCP](https://antigravity.google/docs/mcp/?tab=cli)
+server uses Node, Git and the existing Guardrails read helpers. It has no
+network listener, index, language server or additional npm dependencies.
+`init` leaves MCP configuration and permissions alone. Without search,
+fixers use the manifest, `relatedTests` and known imports, then report
+missing context.
+
+**Review access before enabling it.** The server exposes the granted tools
+to any connected caller, including the parent. Search and list include
+untracked files and exclude ignored files. Read accepts explicitly named
+files in the checkout, including ignored files that could contain secrets.
+The helpers reject paths outside the checkout or in Git metadata. See the
+[limits and command semantics](#what-a-confined-fixer-can-run).
+Grant only the tools you need. For example, omit `read` if native file
+reads suffice.
+
+1. A developer reviews and adds the chosen entries to
+   [`fixerTools`](#granting-fixers-mcp-tools-fixertools) in
+   `guardrails.config.json`. These grants apply across hosts. Run
+   `guardrails-core init --plan` and review other hosts' changes before
+   applying. Keep the server name `guardrails` reserved for this package.
+
+   ```json
+   {
+     "fixerTools": [
+       {
+         "name": "mcp__guardrails__search",
+         "reason": "Find symbol references in this checkout."
+       },
+       {
+         "name": "mcp__guardrails__list",
+         "reason": "Locate source and test files by glob."
+       },
+       {
+         "name": "mcp__guardrails__read",
+         "reason": "Read numbered source ranges in this checkout."
+       }
+     ]
+   }
+   ```
+
+2. Merge the server into the workspace's `.agents/mcp_config.json`.
+   Start the CLI at the Git root. The stdio server binds to that checkout
+   at startup. It rechecks grants on each request, honors revocations and
+   requires a restart for new grants.
+
+   ```json
+   {
+     "mcpServers": {
+       "guardrails": {
+         "command": "node",
+         "args": ["node_modules/guardrails-core/dist/fixer-mcp.mjs"],
+         "tools": {
+           "search": { "eager": true },
+           "list": { "eager": true },
+           "read": { "eager": true }
+         }
+       }
+     }
+   }
+   ```
+
+3. Review all configured servers and permissions. Restart the CLI and check
+   `/mcp`. For headless runs, allow just the approved tools in the session.
+   For example, pass `--settings '{"permissions":{"allow":["mcp(guardrails/search)","mcp(guardrails/list)","mcp(guardrails/read)"]}}'`
+   for all three. Test the setup in a disposable checkout using the
+   [missing import exercise](antigravity-live-loop-verification.md#read-only-mcp-search).
+
+On CLI 1.6.1 an eager tool was callable even when omitted from a restricted
+child's tool list. Adding the tool name directly to the list prevented
+startup. The launcher checks eager and lazy calls against the three names
+above and denies other MCP calls and resource access for confined fixers.
+The host can still skip a failed hook. Disable unrelated servers or remove
+their permissions before using a restricted child. The server's own grant
+and path checks cover only its three tools.
 
 ### Optional recovery for headless commands
 
@@ -1082,11 +1160,12 @@ inside `.git` is refused, symlinks included. Output stops at 200 lines (400
 for `read`) or 64 KiB. `search` and `list` exit 1 when nothing is found,
 and every command exits 2 on bad input or a refused path.
 
-| host            | the fixer declares        | it reads files with | it searches with  | its shell runs                   |
-| --------------- | ------------------------- | ------------------- | ----------------- | -------------------------------- |
-| **Claude Code** | `Read, Edit, Write, Bash` | `Read`, or `read`   | `search`, `list`  | the four lines                   |
-| **Codex**       | no tool list              | `read`              | `search`, `list`  | the four lines                   |
-| **Copilot**     | `[read, edit, search]`    | its `read` tool     | its `search` tool | nothing: it has no `execute` yet |
+| host                | the fixer declares        | it reads files with              | it searches with                 | its shell runs                     |
+| ------------------- | ------------------------- | -------------------------------- | -------------------------------- | ---------------------------------- |
+| **Claude Code**     | `Read, Edit, Write, Bash` | `Read`, or `read`                | `search`, `list`                 | the four lines                     |
+| **Codex**           | no tool list              | `read`                           | `search`, `list`                 | the four lines                     |
+| **Copilot**         | `[read, edit, search]`    | its `read` tool                  | its `search` tool                | nothing: it has no `execute` yet   |
+| **Antigravity CLI** | file tools and messaging  | `read_file`, optional MCP `read` | optional MCP `search` and `list` | no shell, Stop runs the self-check |
 
 A Claude fixer does not declare `Grep` or `Glob`. On macOS, Linux and WSL,
 declaring `Bash` removes them, so the fixer searches through `Bash` instead.
@@ -1277,9 +1356,8 @@ need one, for a docs server or a code-search server, grant it by name:
   dropped, and the lock stays closed for it. `sanctions-check` and every rung
   report it as `guardrails/malformed-sanction`.
 
-The hook allows a confined fixer's call to a granted tool on every host. `init`
-also writes the grant into the fixer files, because a host only offers a
-subagent the tools its file names:
+Hosts expose granted tools differently. Review the changes from `init`
+alongside each host's own MCP configuration.
 
 - each Claude fixer's `tools:` line gains `mcp__<server>__<tool>`;
 - each Copilot fixer's `tools:` list gains `<server>/<tool>`. GitHub's
@@ -1289,6 +1367,9 @@ subagent the tools its file names:
   a tool name it does not know without a word.
 - Codex files do not change: Codex has no tool list, so the hook alone
   decides.
+- Antigravity inherits eager tools. Its restricted agents use only the
+  [three Guardrails lookup tools](#optional-read-only-search-for-antigravity-fixers)
+  with matching grants. The agent files stay unchanged.
 
 `init` reads the grant from an existing `guardrails.config.json`, so add the
 entry and re-run `init --apply`. A changed grant updates every fixer file you

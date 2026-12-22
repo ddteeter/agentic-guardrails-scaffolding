@@ -464,6 +464,13 @@ also accepted a sibling working directory. Keep shell access disabled and
 require a checkout-bound interface for any future search support. See the
 [restricted shell experiment](docs/antigravity-live-loop-verification.md#restricted-shell-experiment).
 
+A restricted Antigravity child inherited eager MCP tools despite its file
+tool list. Naming the tools explicitly prevented startup. Include both MCP
+call forms and resources in the capability lock, and check the developer's
+grants inside the optional local server. In the packed consumer a fixer
+found a missing import and reached a clean Stop using the
+[read-only search tools](docs/antigravity-live-loop-verification.md#read-only-mcp-search).
+
 The first mutation dry run failed because Stryker prepended a type-check
 directive to the sandbox's TypeScript launcher while the text template
 stayed unchanged. Compare scaffold output to packaged text in the unit

@@ -303,6 +303,44 @@ run(
   [path.join(installed, 'dist/antigravity.mjs'), 'check'],
   fixture,
 );
+// A packed consumer without grants must get an empty catalog. This also
+// checks that the stdio entry and its shared chunks survived npm packing.
+const discovery = [
+  {
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'smoke', version: '1' },
+    },
+  },
+  { method: 'notifications/initialized' },
+  { id: 2, method: 'tools/list' },
+]
+  .map((request) => JSON.stringify({ jsonrpc: '2.0', ...request }))
+  .join('\n');
+const catalog = execFileSync(
+  process.execPath,
+  [path.join(installed, 'dist/fixer-mcp.mjs')],
+  {
+    cwd: fixture,
+    encoding: 'utf8',
+    input: discovery + '\n',
+    timeout: 15000,
+  },
+)
+  .trim()
+  .split('\n')
+  .map((line) => JSON.parse(line));
+if (
+  catalog.length !== 2 ||
+  catalog[1].id !== 2 ||
+  catalog[1].result.tools.length !== 0 ||
+  existsSync(path.join(fixture, '.agents/mcp_config.json'))
+) {
+  fail('MCP access must be opt-in in a fresh consumer');
+}
 const claudeSettings = readFileSync(
   path.join(fixture, '.claude', 'settings.json'),
   'utf8',

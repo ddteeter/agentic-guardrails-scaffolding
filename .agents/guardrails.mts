@@ -66,7 +66,8 @@ function shellLine(raw: unknown, isChild: boolean) {
 }
 
 function tool(value: unknown, isChild: boolean) {
-  const { name, args: raw } = fields(value);
+  const { name: toolName, args: raw } = fields(value);
+  const name = string(toolName);
   const args = fields(raw);
   if (name === 'run_command') {
     return {
@@ -78,7 +79,25 @@ function tool(value: unknown, isChild: boolean) {
       },
     };
   }
+  if (/^(mcp_.*|call_mcp_tool|list_resources|read_resource)$/.test(name)) {
+    return { tool_name: mcpName(name, args), tool_input: {} };
+  }
   return fileTool(name, args);
+}
+// Even a file-only agent can inherit MCP tools. Eager names join server
+// and tool with an ambiguous underscore. Recognize only these exact pairs.
+// The bare prefix enters the capability lock but cannot match a valid grant.
+const lookupNames = new Map<unknown, string>([
+  ['search', 'mcp__guardrails__search'],
+  ['list', 'mcp__guardrails__list'],
+  ['read', 'mcp__guardrails__read'],
+]);
+function mcpName(name: string, args: Fields) {
+  const action =
+    name === 'call_mcp_tool' && args.ServerName === 'guardrails'
+      ? args.ToolName
+      : name.replace(/^mcp_guardrails_/, '');
+  return lookupNames.get(action) ?? 'mcp__';
 }
 function fileTool(name: unknown, args: Fields) {
   const file = required(args.Path);

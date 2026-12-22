@@ -1138,6 +1138,10 @@ describe('Antigravity workspace', () => {
       name === 'guardrail-fixer' ? 'model: flash' : 'model: pro',
     );
     expect(body).toContain('automatic self-check');
+    expect(body).toContain('mcp_guardrails_search');
+    expect(body).toContain('Report missing context');
+    expect(body).not.toContain('npx --no-install');
+    expect(body).not.toContain('typed exactly as your caller');
     expect(body).not.toContain('<!-- hosts:');
   });
 });

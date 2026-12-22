@@ -502,3 +502,45 @@ it.each([
     'fixer-check',
   );
 });
+
+it.each([
+  ['mcp_guardrails_search', {}, 'mcp__guardrails__search'],
+  ['mcp_guardrails_read', {}, 'mcp__guardrails__read'],
+  ['mcp_guardrails_list', {}, 'mcp__guardrails__list'],
+  [
+    'call_mcp_tool',
+    { ServerName: 'guardrails', ToolName: 'search' },
+    'mcp__guardrails__search',
+  ],
+  ['call_mcp_tool', { ServerName: 'other', ToolName: 'search' }, 'mcp__'],
+  ['call_mcp_tool', {}, 'mcp__'],
+  ['mcp_guardrails_search_more', {}, 'mcp__'],
+  ['mcp_external_lookup', {}, 'mcp__'],
+  ['read_resource', {}, 'mcp__'],
+  ['list_resources', {}, 'mcp__'],
+])(
+  'routes inherited %s through the shared lock without guessing server names',
+  (name, args, normalized) => {
+    const group = JSON.parse(readFileSync('.agents/hooks.json', 'utf8'))[
+      'guardrails-core'
+    ];
+    expect(name).toMatch(new RegExp(group.PreToolUse[0].matcher));
+    hook('PostToolUse', launch('guardrail-fixer'));
+    const denial = { decision: 'deny', reason: 'ungranted' };
+    expect(
+      hook(
+        'PreToolUse',
+        { conversationId: childId, ...tool(name, args) },
+        JSON.stringify(denial),
+      ),
+    ).toEqual(denial);
+    expect(call()).toMatchObject({
+      args: ['scope-check', '--dialect=antigravity'],
+      input: {
+        agent_id: childId,
+        agent_type: 'guardrail-fixer',
+        tool_name: normalized,
+      },
+    });
+  },
+);

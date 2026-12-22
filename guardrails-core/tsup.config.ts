@@ -9,6 +9,7 @@ export default defineConfig({
   // Explicit output names keep the existing bins at the root of dist/.
   entry: {
     antigravity: 'antigravity.mts',
+    'fixer-mcp': 'fixer-mcp.mts',
     index: 'src/index.ts',
     cli: 'src/cli.ts',
     'stryker-progress-plugin': 'src/stryker-progress-plugin.ts',
