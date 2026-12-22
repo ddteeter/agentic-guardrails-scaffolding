@@ -8660,6 +8660,10 @@ describe('gate --mode=push: run by a ship from a session (#422)', () => {
       { GUARDRAILS_SHIP_ID: 'ship-1', CLAUDE_CODE_SESSION_ID: '../sid' },
     ],
     [
+      'the id only starts as one',
+      { GUARDRAILS_SHIP_ID: 'ship-1', CLAUDE_CODE_SESSION_ID: 'sid/../x' },
+    ],
+    [
       'the session id is empty',
       { GUARDRAILS_SHIP_ID: 'ship-1', CLAUDE_CODE_SESSION_ID: '' },
     ],
