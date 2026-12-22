@@ -2952,7 +2952,10 @@ for the owner or a later package:
 - **Tripwires (GR-16):** the ledger row is written
   (`.guardrails/mutation/ledger.jsonl`), nothing reads it.
 - **Whole-scope runs at ci (GR-19):** at ci the analyzer mutates the
-  branch's changed lines, as at push.
+  branch's changed lines, as at push. Since #395 (GR-25) a command of its
+  own, `swift-mutate --all`, hands the same analyzer every tracked file in
+  scope and no base branch; the gate is unchanged. A CI recipe for it is in
+  `guardrails-plugin/templates/workflows/`. Sharding is still GR-19's.
 - **No incremental cache**, no entry in the machine-wide run log, and no holder file while it holds the lock (a
   waiting run sees "another checkout holds it", not a progress line).
 - **It has never run over a real package**, only the fixture. The first

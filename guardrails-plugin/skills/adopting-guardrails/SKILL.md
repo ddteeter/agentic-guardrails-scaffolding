@@ -408,6 +408,22 @@ differently:
   out: it fails at the first iOS-only import anyway, and with it the
   package is a host package again.
 
+### Mutating the whole stack
+
+A gate mutates the lines a change touched, and only when
+`analyzers["swift-mutate"]` turns it on. `guardrails swift-mutate --all`
+mutates every file in `mutate` minus `mutateExclude`, whatever that key
+says, so it is how to learn where a stack stands before the gate is turned
+on. On a developer's machine it waits for the machine's lock as a push
+does, and holds it package by package.
+
+For CI, copy
+`node_modules/guardrails-core/templates/workflows/guardrails-swift-mutation.yml`
+into `.github/workflows/`. It runs on `main` and by hand, never on a pull
+request, and uploads each package's report, the ledger, and a table that is
+also on the job's summary page. **Ask the owner before you add it**: a full
+run can hold a macOS runner for hours. `init` never writes it.
+
 ### Files beside the config
 
 - **`sgconfig.yml`** at the stack root (or above it), with `ruleDirs`. With

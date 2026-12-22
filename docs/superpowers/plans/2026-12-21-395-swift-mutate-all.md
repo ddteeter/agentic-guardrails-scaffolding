@@ -40,13 +40,13 @@ Each is test-first, and a commit of its own.
    Failures, none of them silent: no Swift stack; a stack with no in-scope
    file; git failing; a tool that could not be started.
    `--all` with `--request` is refused.
-4. **What a workflow uploads.** `.guardrails/mutation/run/` holds this
+4. **What a workflow uploads.** `.guardrails/mutation/.run/` holds this
    run's rows (`rows.jsonl`) and a table of them (`summary.md`), emptied at
    the start; the table is also appended to `$GITHUB_STEP_SUMMARY` when
    that is set. The reports stay where the runner writes them.
 5. **The recipe**: `templates/workflows/guardrails-swift-mutation.yml`, on
    pushes to `main` and `workflow_dispatch`, never `pull_request`; uploads
-   the reports and `run/` with `if: always()`. It is documented and copied
+   the reports and `.run/` with `if: always()`. It is documented and copied
    by hand: `init` does not write it, because an adopter's macOS minutes
    are the owner's to spend.
 6. **Docs**: the adoption skill's source (never its generated copies),

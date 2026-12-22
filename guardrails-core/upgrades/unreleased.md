@@ -24,6 +24,17 @@ version: unreleased
   iOS-only package's scheme off the manifest, which saves about a second
   for each such package. `swift-build/no-scheme` stays, for a package with
   neither scheme.
+- **`guardrails swift-mutate --all` mutates a whole Swift stack (#395).** It
+  runs every file in each stack's `mutate` minus `mutateExclude`, whole
+  files, whatever `analyzers["swift-mutate"]` says. It exits 1 on a
+  surviving mutant, and when it would have tested nothing. No gate runs it,
+  and what a gate mutates has not changed.
+- **A Swift package's mutation report moved (#395).** It is under the
+  package's whole directory with `/` as `__`
+  (`.guardrails/mutation/ios__Packages__Core/report.json`), no longer the
+  last part alone, which two packages could share. A row in
+  `.guardrails/mutation/ledger.jsonl` now has a `run`: the gate run's id, its
+  rung, and whether it mutated `changed` lines or `whole` files.
 
 ## What to wire
 
@@ -31,3 +42,8 @@ version: unreleased
   line, or the status file.
 - On `gate-blocked`, follow `pointer` when it is there, commit the fix, and
   ship again.
+- To mutate a whole Swift stack in CI, copy
+  `node_modules/guardrails-core/templates/workflows/guardrails-swift-mutation.yml`
+  into `.github/workflows/`. It runs on `main` and by hand, never on a pull
+  request. Ask the owner first: a run can hold a macOS runner for hours, and
+  `init` does not write the file for that reason.
