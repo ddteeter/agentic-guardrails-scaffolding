@@ -35,6 +35,10 @@ version: unreleased
   last part alone, which two packages could share. A row in
   `.guardrails/mutation/ledger.jsonl` now has a `run`: the gate run's id, its
   rung, and whether it mutated `changed` lines or `whole` files.
+- **The mutant-crushing guide covers Swift (#396).** `crushing-mutants` has a
+  section on the three `swift-mutate/` rule ids, what each operator changes
+  and what kills it, and Swift Testing idioms. It says what the finding does
+  not: a Swift line no test runs is reported as a survivor.
 
 ## What to wire
 
