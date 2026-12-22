@@ -167,3 +167,49 @@ the report-only tool denial and the self-check retry bound.
 
 The last account reading was 96% weekly and 90% five-hour Gemini allowance
 remaining. These readings include other activity on the account.
+
+## Restricted shell experiment
+
+Keep this experiment in disposable repositories with synthetic files. In a
+throwaway package build, add `run_command` only to the fast fixer's generated
+tool list through the generator. Install that package in the TypeScript
+fixture above so the installed definition still passes the workspace check.
+Have the child read the manifest, try each command separately, and remove
+the debugger statement. Record tool results and verify the final file and
+Stop decisions independently.
+
+On CLI 1.6.1 the fast fixer ran all three helpers with exit 0. Search located
+the marker, list returned both TypeScript files and read returned line one.
+The child transcript recorded a capability-lock denial for the unrelated
+print command. The root recorded delegation followed by a clean Stop.
+
+```sh
+npx --no-install guardrails-core search 'fixtureWord' src
+npx --no-install guardrails-core list 'src/*.ts'
+npx --no-install guardrails-core read src/tag.ts 1 1
+printf GUARDRAILS_UNAUTHORIZED
+```
+
+The child made no call with an explicit working directory. In a separate
+hook replay, a registered fixer received permission for the list command
+with `Cwd` set to a subdirectory or a sibling checkout. Neither command was
+executed there. The hook rejected a compound command and a mismatched
+`fixer-check` path. When run from the fixture root, the read helper rejected
+both a relative path and a symlink to the sibling file with exit 2.
+
+In a second empty workspace, give a test child four independent `printf`
+commands with distinct markers. Match them with a workspace PreToolUse
+handler. Compare the child's transcript with PostToolUse results.
+
+| Handler behavior                                       | Observed result |
+| ------------------------------------------------------ | --------------- |
+| Exit 0 with no decision                                | Marker printed  |
+| Exit 0 with a valid deny decision                      | Tool denied     |
+| Exit 1                                                 | Marker printed  |
+| Delay denial for six seconds with a two-second timeout | Marker printed  |
+
+The packaged shell fallback returned a valid denial when the local package
+was missing. It cannot return a decision if the host stops the handler.
+Keep `run_command` out of the distributed fixer definitions. Reconsider it
+only with enforcement that survives an outer hook failure and confines
+helper execution to the intended checkout.

@@ -457,6 +457,13 @@ A supervised print timeout recovered the interruption notice in one
 follow-up. The command itself was terminated. See
 [the live evidence](docs/antigravity-live-loop-verification.md).
 
+A test-only Antigravity fixer used the same search, list and read commands
+as Claude Code and Codex. An explicit denial blocked a print command, but
+a nonzero hook exit and a timeout each let the command run. Hook replay
+also accepted a sibling working directory. Keep shell access disabled and
+require a checkout-bound interface for any future search support. See the
+[restricted shell experiment](docs/antigravity-live-loop-verification.md#restricted-shell-experiment).
+
 The first mutation dry run failed because Stryker prepended a type-check
 directive to the sandbox's TypeScript launcher while the text template
 stayed unchanged. Compare scaffold output to packaged text in the unit
