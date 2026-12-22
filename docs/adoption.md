@@ -931,22 +931,43 @@ the three file-only fixer definitions and the runtime skills. The merger owns
 the `guardrails-core` group, preserves other groups and respects an explicit
 `enabled: false`. Instructions come from AGENTS.md.
 
-Start a fresh CLI session from the repository root and inspect `/hooks`.
-Only trust a checkout after reviewing its code. Print mode executed workspace
-hooks without a prompt in the live test. Guardrails never edits global trust.
-If an install is missing, repair it from a trusted terminal and start a fresh
-session. A missing Node binary or launcher, or a host timeout, can leave the
-action unchecked. Keep Git and CI gates enabled.
+Review the entire checkout first. Print mode ran workspace code without a
+trust prompt. Guardrails never edits global trust. From a trusted terminal
+at the checkout root, check the installation before opening a fresh CLI
+session and inspecting `/hooks`.
 
-The launcher accepts native read, edit, write, shell and child launch events.
-The fast fixer, thorough fixer and structural refactorer inherit the selected
-model. Their tool lists omit shell, delegation and MCP. The parent gate
-re-verifies edits. A successful parent launch in this checkout binds the
-requested role to a child ID until its idle Stop. Only the identified
-refactorer in a structural loop can add files or insert lines beyond the
-manifest. If a hook rewrites the launch result or a client changes its format,
-the child may lose that grant. Unidentified siblings also face the manifest
-lock during an active loop. Keep workspace hooks and local state trusted.
+```sh
+node node_modules/guardrails-core/dist/antigravity.mjs check
+```
+
+The package checks for the CLI entry, compares the launcher and three fixer
+files to its templates byte for byte, and compares the enabled Guardrails
+hook group by value. Other hook groups remain yours to review. Each managed
+handler runs this check before loading the workspace launcher. A failed check
+terminates the next model invocation and denies covered tool calls. Inspect
+the difference and the `init --plan` output before repairing drift. Rebuild
+after editing the source in a development worktree.
+
+The fallback commands require a POSIX shell. A disabled or missing hook group,
+a shell failure or an outer host timeout can leave a turn unchecked.
+Keep Git and CI gates enabled. This check does not certify the checkout,
+other hooks, the integrity of the installed package or the client's settings.
+
+The fast fixer requests Antigravity's `flash` tier. The thorough fixer and
+structural refactorer request `pro`. The client picks the actual models, so
+cost can differ from the parent's. All three have file tools and a reply
+channel. The first normal idle child Stop runs `fixer-check` for up to 90
+seconds when exactly one active lease matches the child, role and session.
+A failed check can request one correction with a bounded diagnostic excerpt.
+The parent gate still re-verifies edits.
+
+A successful parent launch binds the child ID to the requested role in
+this checkout. Only an identified refactorer in a structural loop gets the
+wider add-only grant. A local sibling with a matching definition under
+`.agents/agents/` can work independently. Its file must start with the
+frontmatter delimiter followed by `name: <filename-without-extension>`.
+Unknown children remain confined during the loop. A format change or
+another hook rewriting a launch result can prevent recognition.
 
 For a long command, use `run_command` with `WaitMsBeforeAsync` set to 100 and
 return control. Keep the CLI running for native completion. To retain private
@@ -966,6 +987,35 @@ the log and worktree before retrying. A `.reported` marker records a hook
 delivery attempt, which can precede a provider failure. The recorder never
 starts an agent, retries the command or overrides cancellation. A print
 timeout can terminate the command. Allow time for verification and follow-up.
+
+### Optional recovery for headless commands
+
+From a trusted terminal outside Antigravity, use `supervise` to authorize
+one new headless session and at most one paid recovery turn. Choose a
+model listed by `agy models` and a timeout in seconds. The supervisor picks
+an executable from absolute PATH entries outside the checkout. For example, in a
+package with a coverage script, run
+
+```sh
+node node_modules/guardrails-core/dist/antigravity.mjs supervise \
+  --model gemini-4-neon-low --timeout 1800 -p \
+  'Use run_command once with WaitMsBeforeAsync=100 to run node .agents/guardrails.mts record -- npm run test:coverage. Return control and report completion. Do not poll.'
+```
+
+The supervisor holds an exclusive checkout lock and waits for its own
+`agy --no-server` process to exit. Only a structured print timeout with
+unreported records from this run and no live recorders permits recovery.
+The installation is checked again. The same conversation gets a status
+request, limited to 60 seconds or the original timeout, whichever is shorter.
+A catch-all tool hook denies actions during this report. The supervisor
+prints one JSON result per turn and preserves the first exit status.
+
+Cancellation, authentication errors, provider failures and ambiguous records
+do not authorize another turn. The supervisor cannot keep a command alive
+when the client kills it or exclude independently started clients. Avoid
+other writers in the checkout. If the supervisor itself crashes, inspect
+the PID in `.guardrails/state/antigravity/supervisor.lock` and any live
+commands before removing a stale lock.
 
 See the [live checks and limitations](antigravity-live-loop-verification.md).
 

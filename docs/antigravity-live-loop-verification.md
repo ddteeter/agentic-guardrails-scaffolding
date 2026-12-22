@@ -11,7 +11,7 @@ Build with Node 24 and run the integration tests from the checkout root.
 
 ```sh
 npm run build
-npx --no-install vitest run scripts/antigravity.test.mjs guardrails-core/test/{cli-core,config,gate-decision,hook-io}.test.ts guardrails-core/test/scaffold
+npx --no-install vitest run scripts/antigravity*.test.mjs guardrails-core/test/{cli-core,config,gate-decision,hook-io}.test.ts guardrails-core/test/scaffold
 ```
 
 The launcher tests run Node on a copy with a disposable local CLI. They cover
@@ -137,3 +137,33 @@ place credentials or production data in the command or log.
   13 seconds with exit 7. The CLI reported that code and the correct file
   without polling. The account displayed 97% weekly and 92% five-hour
   Gemini allowance remaining at the end of this round.
+
+## Hardening and supervised recovery
+
+In a disposable checkout run the [installation check](adoption.md#antigravity-cli-activation-and-trust).
+Change a generated fixer file and expect the check to fail. In the live
+CLI test a changed fixer stopped PreInvocation with exit 3 and zero tokens.
+A separate missing-module test confirmed that the shell fallback returned
+the intended termination decision. The client still
+[fails open on hook execution failures](https://antigravity.google/docs/hooks/?tab=cli).
+
+Two marker readers with different [model tiers](https://antigravity.google/docs/subagents/?tab=cli)
+ran together under a low-effort parent. Hook metadata showed
+`gemini-4-hydrogen-tiered-high` for flash and `gemini-helium-tiered-xhigh`
+for pro. Each child honored a single Stop continuation. Model identifiers
+can change. An explicit list of `list_dir` and `grep_search` did not give
+a restricted child either tool. The package keeps the file allowlist.
+A refreshed TypeScript consumer delegated a debugger statement to the
+fast fixer and reached a clean Stop.
+
+For a controlled interruption, use the [headless supervisor](adoption.md#optional-recovery-for-headless-commands)
+with a throwaway script that prints a marker, sleeps 22 seconds and exits.
+Set the initial timeout to 15 seconds. In the packed consumer the initial
+CLI terminated the recorded command. The supervisor used the exact
+conversation ID for one automatic follow-up, which reported an unknown
+outcome. The process preserved the initial exit 3. The launcher tests also
+exercise overlapping supervisors, owner mismatch, live PIDs, cancellation,
+the report-only tool denial and the self-check retry bound.
+
+The last account reading was 96% weekly and 90% five-hour Gemini allowance
+remaining. These readings include other activity on the account.

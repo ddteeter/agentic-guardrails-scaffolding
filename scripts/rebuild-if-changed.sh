@@ -27,6 +27,7 @@ fi
 if git diff --quiet "$old" "$new" -- \
   guardrails-core/src \
   guardrails-core/package.json \
+  guardrails-core/antigravity.mts \
   guardrails-core/tsup.config.ts \
   guardrails-core/tsconfig.json \
   guardrails-core/tsconfig.build.json \

@@ -1116,9 +1116,11 @@ describe('Antigravity workspace', () => {
     const group = JSON.parse(contentOf(files, '.agents/hooks.json'))[
       'guardrails-core'
     ];
-    expect(group.PreInvocation[0].command).toBe(
+    expect(group.PreInvocation[0].command).toContain(
       'node guardrails.mts PreInvocation',
     );
+    expect(group.PreInvocation[0].command).toContain('terminationBehavior');
+    expect(group.PreInvocation[0].command).toContain('antigravity.mjs hook');
     expect('invoke_subagent').toMatch(new RegExp(group.PostToolUse[0].matcher));
   });
   it.each([
@@ -1132,6 +1134,10 @@ describe('Antigravity workspace', () => {
     );
     expect(body).toContain('excludeDefaultComponents: true');
     expect(body).toContain('mainAgent: false');
+    expect(body).toContain(
+      name === 'guardrail-fixer' ? 'model: flash' : 'model: pro',
+    );
+    expect(body).toContain('automatic self-check');
     expect(body).not.toContain('<!-- hosts:');
   });
 });

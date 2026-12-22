@@ -117,7 +117,7 @@ turn, and be woken once when it exits. On Codex CLI with native queue support,
 use [codex-run](./docs/adoption.md#codex-completion-notifications)
 to queue a follow-up in the originating thread. On Antigravity CLI, use
 `run_command` with `WaitMsBeforeAsync` set to 100 and let the CLI deliver the result.
-For a recoverable log and exit status, use the [Antigravity recorder](./docs/adoption.md#antigravity-cli-activation-and-trust).
+For logs, receipts and optional timeout recovery, see [Antigravity setup](./docs/adoption.md#antigravity-cli-activation-and-trust).
 On older Codex versions and
 Copilot CLI, arrange a coordinator or an authorized completion trigger
 before detaching the job. The

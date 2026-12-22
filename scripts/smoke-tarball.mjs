@@ -298,6 +298,11 @@ if (
   fail('the installed Antigravity launcher differs from the workspace source');
 }
 
+run(
+  process.execPath,
+  [path.join(installed, 'dist/antigravity.mjs'), 'check'],
+  fixture,
+);
 const claudeSettings = readFileSync(
   path.join(fixture, '.claude', 'settings.json'),
   'utf8',

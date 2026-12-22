@@ -450,6 +450,13 @@ which lets Guardrails bind a fixer role despite its absence on file events.
 An interrupted structural fixer left its child ID on the lease after a second
 fixer had finished. Reconcile missed child ends at the fully idle root Stop.
 
+The CLI accepted a shell fallback when a Node module was missing and
+honored an explicit PreInvocation termination before using tokens. It
+assigned distinct models to flash and pro and honored child Stop retries.
+A supervised print timeout recovered the interruption notice in one
+follow-up. The command itself was terminated. See
+[the live evidence](docs/antigravity-live-loop-verification.md).
+
 The first mutation dry run failed because Stryker prepended a type-check
 directive to the sandbox's TypeScript launcher while the text template
 stayed unchanged. Compare scaffold output to packaged text in the unit

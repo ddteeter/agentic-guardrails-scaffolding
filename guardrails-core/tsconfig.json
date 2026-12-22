@@ -5,7 +5,7 @@
     "rootDir": ".",
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "include": ["antigravity.mts", "src/**/*.ts", "test/**/*.ts"],
   // Self-contained knip drift-probe fixture, excluded the same way it's
   // excluded from knip.json/eslint.config.js/.fallowrc.jsonc — keep the four
   // exclusions in sync.

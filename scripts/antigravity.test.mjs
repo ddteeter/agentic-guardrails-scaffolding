@@ -418,3 +418,87 @@ it('checks the recorded command itself for foreground waits and commits only at 
   hook('PreToolUse', { ...shell, conversationId: 'child' });
   expect(call().input.tool_input.command).toBe(command);
 });
+
+it('keeps a confirmed local sibling distinct without trusting labels or unrelated children', () => {
+  mkdirSync(path.join(root, '.agents/agents'));
+  writeFileSync(
+    path.join(root, '.agents/agents/reader.md'),
+    '---\nname: reader\nmainAgent: false\n---\nRead the marker.\n',
+  );
+  hook('PostToolUse', launch('reader'));
+  expect(() => call()).toThrow(/ENOENT/);
+  hook('PreToolUse', childCall);
+  expect(call().input.agent_type).toBe('reader');
+  hook('Stop', { ...idle, conversationId: childId });
+  expect(call().args[0]).toBe('scope-check');
+  hook('PreToolUse', childCall);
+  expect(call().input).not.toHaveProperty('agent_type');
+});
+
+function activeLease(extra = {}) {
+  const manifestPath = '.guardrails/state/parent-commit.last.json';
+  writeFileSync(
+    path.join(root, '.guardrails/state/leases.json'),
+    JSON.stringify([
+      {
+        owner: 'commit:parent-commit',
+        manifestPath,
+        fixerAgent: refactorer,
+        activeAgents: [childId],
+        ...extra,
+      },
+    ]),
+  );
+  return manifestPath;
+}
+function checkingCLI() {
+  writeFileSync(
+    cli,
+    `import fs from 'node:fs';
+    fs.appendFileSync('checks',JSON.stringify(process.argv.slice(2))+'\\n');
+    if (process.argv[2]==='fixer-check'){console.log('still failing');process.exit(1);}`,
+  );
+}
+it('rechecks the child lease without shell access and permits one bounded correction', () => {
+  hook('PostToolUse', launch(refactorer));
+  const manifest = activeLease();
+  checkingCLI();
+  expect(
+    hook('Stop', { ...idle, conversationId: childId }, null),
+  ).toMatchObject({
+    decision: 'continue',
+    reason: expect.stringContaining('still failing'),
+  });
+  expect(
+    hook(
+      'Stop',
+      { ...idle, conversationId: childId, continuationActive: true },
+      null,
+    ),
+  ).toBeUndefined();
+  expect(
+    readFileSync(path.join(root, 'checks'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((x) => JSON.parse(x)),
+  ).toEqual([
+    ['fixer-check', path.join(root, manifest)],
+    ['fixer-end', '--dialect=antigravity'],
+  ]);
+});
+it.each([
+  { activeAgents: ['other'] },
+  { manifestPath: '../../other.last.json' },
+  { fixerAgent: 'guardrail-fixer' },
+  { owner: 'commit:other-commit' },
+])('never self-checks a mismatched lease %j', (extra) => {
+  hook('PostToolUse', launch(refactorer));
+  activeLease(extra);
+  checkingCLI();
+  expect(
+    hook('Stop', { ...idle, conversationId: childId }, null),
+  ).toBeUndefined();
+  expect(readFileSync(path.join(root, 'checks'), 'utf8')).not.toContain(
+    'fixer-check',
+  );
+});

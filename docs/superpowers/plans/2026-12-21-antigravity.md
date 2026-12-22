@@ -15,3 +15,7 @@ Follow [the CLI design](../specs/2026-12-21-antigravity.md).
    with recorded starts and exits. Verify a single notification and no retry.
 7. Correlate parent launches with child events. Test mismatches, lifecycle
    and sibling isolation. Exercise the structural role in a packed consumer.
+8. Probe model selection, child Stop and host execution errors. Add
+   integrity checks, sibling identity and a lease-bound self-check.
+9. Exercise a supervised timeout with an embedded server. Verify the
+   conversation ID, no command replay and the original failure status.

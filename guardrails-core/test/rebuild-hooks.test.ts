@@ -46,6 +46,7 @@ const BUILD_INPUTS = [
   'guardrails-core/src/index.ts',
   'guardrails-core/package.json',
   'guardrails-core/tsup.config.ts',
+  'guardrails-core/antigravity.mts',
   'guardrails-core/tsconfig.json',
   'guardrails-core/tsconfig.build.json',
   'tsconfig.base.json',
