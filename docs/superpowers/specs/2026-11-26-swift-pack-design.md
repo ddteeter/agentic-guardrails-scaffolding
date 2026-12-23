@@ -3248,11 +3248,17 @@ xcresulttool get build-results`, with the reader that `swift-app-build`
   (`device-build.ts`) that both analyzers call. The findings are
   `swift-build`'s: `swift-build/<issue type>`, filed against the package's
   `Package.swift` when an issue is in no file.
-- **The scheme** comes from `xcodebuild -list -json`: `<name>-Package` when
-  it is listed (a package with more than one product, or with none),
-  otherwise the package's name (a package with one product, whatever that
-  product is called: measured). With neither, `swift-build/no-scheme` names the schemes
-  that were found, because a build that did not happen is a failed gate.
+- **The scheme** is read off the manifest (#419, 2026-12-21; at first it
+  came from `xcodebuild -list -json`). It is the package's name when the
+  package has exactly one product, whatever that is called, and otherwise
+  `<name>-Package`. Measured on Xcode 26.6 over 16 packages: a plugin does
+  not count as a product, and an executable target that no product names
+  counts as one. A plain target with a `main.swift` counts too, and the
+  manifest does not show it; so when xcodebuild says that the first scheme
+  does not exist, the other is built. With neither,
+  `swift-build/no-scheme`, because a build that did not happen is a failed
+  gate. Each attempt has its own result bundle: a build with no scheme
+  leaves one, and xcodebuild refuses a path that is taken.
 - **Not tested, by the owner's ruling.** `swift-test` (and so the coverage
   floor), Periphery and `swift-mutate` leave an iOS-only package out at every
   rung, ci included. Each prints one line per package: `guardrails:
@@ -3283,9 +3289,7 @@ xcresulttool get build-results`, with the reader that `swift-app-build`
   Stop `swift-build` of the prototype's package took 7.4–8.7 s cold and
   1.9–2.4 s warm over three runs. Warm, that is the manifest dump (~0.6 s),
   `xcodebuild -list -json` (~0.8 s), the incremental build (~1.3 s) and
-  reading the bundle (~30 ms). The listing could be skipped by reading the
-  scheme off the manifest's products (none or several: `<name>-Package`;
-  one: `<name>`), which this section does not decide. A host package's Stop
+  reading the bundle (~30 ms). #419 has since dropped the listing. A host package's Stop
   now reads its manifest too, even with no `packages` configured: §25's
   `Base` alone measured ~605 ms in one run after the change, against
   ~470 ms before it.

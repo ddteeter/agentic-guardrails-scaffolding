@@ -122,7 +122,7 @@ function build(run: AppBuildRun, project: string): Promise<Violation[]> {
     tool: APP_BUILD,
     action: ['build', '-project', project, '-scheme', run.app.scheme],
     derivedData: path.join(home, 'DerivedData'),
-    scratch: run.scratch,
+    bundle: path.join(run.scratch, 'build.xcresult'),
     roots: run.roots,
     fallbackFile: run.app.xcodegen,
   });

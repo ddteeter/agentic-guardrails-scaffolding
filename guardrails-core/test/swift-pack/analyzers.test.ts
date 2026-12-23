@@ -1086,10 +1086,7 @@ describe('swift-build and an iOS-only package (#415)', () => {
     const written: string[] = [];
     const { exec, calls, ran } = machine({
       swift: layers({}, answers.broken, answers.iosOnly ?? [SHELL]),
-      xcodebuild: (args) =>
-        args[0] === '-list'
-          ? recorded('ios-package-list')
-          : (answers.build ?? {}),
+      xcodebuild: answers.build ?? {},
       xcrun: answers.results ?? recorded('ios-package-build-clean'),
     });
     const table = swiftAnalyzers({
@@ -1122,20 +1119,15 @@ describe('swift-build and an iOS-only package (#415)', () => {
     expect(violations).toStrictEqual([]);
     expect(ran).toStrictEqual([
       `swift package dump-package --package-path ${SHELL}`,
-      'xcodebuild -list -json',
-      'xcodebuild build-for-testing -scheme Shell ' +
+      'xcodebuild build-for-testing -scheme Shell-Package ' +
         'SWIFT_SUPPRESS_WARNINGS=NO ' +
         '-destination generic/platform=iOS ' +
         `-derivedDataPath ${SHELL}/.build/guardrails-ios ` +
-        '-resultBundlePath /scratch/build.xcresult CODE_SIGNING_ALLOWED=NO',
-      'xcrun xcresulttool get build-results --path /scratch/build.xcresult ' +
+        '-resultBundlePath /scratch/Shell-Package.xcresult CODE_SIGNING_ALLOWED=NO',
+      'xcrun xcresulttool get build-results --path /scratch/Shell-Package.xcresult ' +
         '--compact',
     ]);
-    expect(calls.slice(1).map(({ cwd }) => cwd)).toStrictEqual([
-      SHELL,
-      SHELL,
-      SHELL,
-    ]);
+    expect(calls.slice(1).map(({ cwd }) => cwd)).toStrictEqual([SHELL, SHELL]);
     expect(
       new Set(calls.map(({ developerDir }) => developerDir)),
     ).toStrictEqual(new Set([XCODE]));
@@ -1155,7 +1147,9 @@ describe('swift-build and an iOS-only package (#415)', () => {
       ),
     ).toStrictEqual([
       `${BUILD} /repo/ios`,
-      expect.stringMatching(/^xcodebuild build-for-testing -scheme Shell /),
+      expect.stringMatching(
+        /^xcodebuild build-for-testing -scheme Shell-Package /,
+      ),
     ]);
   });
 

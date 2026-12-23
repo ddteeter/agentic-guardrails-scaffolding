@@ -38,18 +38,41 @@ function recordingExec(result: ExecResult): {
 }
 
 describe('resolveRepoRoot', () => {
-  it('returns the git toplevel, not the working directory', async () => {
-    const exec = constantExec(ok('/repo\n'));
-    await expect(
-      resolveRepoRoot(exec, '/repo/packages/api', () => false),
-    ).resolves.toBe('/repo');
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'guardrails-root-'));
   });
 
-  it('trims trailing whitespace from git output', async () => {
-    const exec = constantExec(ok('/repo\n\n'));
-    await expect(resolveRepoRoot(exec, '/repo', () => false)).resolves.toBe(
-      '/repo',
-    );
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('returns the git toplevel, not the working directory, without the trailing newlines', async () => {
+    const exec = constantExec(ok(`${root}\n\n`));
+    await expect(
+      resolveRepoRoot(exec, path.join(root, 'packages/api'), () => false),
+    ).resolves.toBe(root);
+  });
+
+  it.each([
+    ['output that is no path', '[{"filePath":"/repo/src/a.ts"}]'],
+    ['a path that is not there', '/no/such/guardrails/root'],
+    ['a directory named relatively', '.'],
+  ])('falls back when git answers %s (#425)', async (_what, stdout) => {
+    // A root taken on trust is written under: the caches make every missing
+    // directory of it.
+    await expect(
+      resolveRepoRoot(constantExec(ok(stdout)), '/somewhere', () => false),
+    ).resolves.toBe('/somewhere');
+  });
+
+  it('falls back when git answers a file (#425)', async () => {
+    const file = path.join(root, 'file');
+    writeFileSync(file, '');
+    await expect(
+      resolveRepoRoot(constantExec(ok(file)), '/somewhere', () => false),
+    ).resolves.toBe('/somewhere');
   });
 
   it('asks git from the given working directory', async () => {
@@ -103,7 +126,7 @@ describe('resolveRepoRoot', () => {
     // failing exit code with non-empty stdout proves the early return itself
     // is load-bearing.
     const exec = constantExec({
-      stdout: '/should-be-ignored\n',
+      stdout: `${root}\n`,
       stderr: 'not a git repository',
       code: 128,
     });
@@ -117,7 +140,7 @@ describe('resolveRepoRoot', () => {
     // code is (implausibly) reported as 0, so only the spawnFailed flag can be
     // driving the fallback.
     const exec = constantExec({
-      stdout: '/should-be-ignored\n',
+      stdout: `${root}\n`,
       stderr: 'ENOENT',
       code: 0,
       spawnFailed: true,

@@ -22,6 +22,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import type { Exec } from './exec.js';
+import { isDirectory } from './is-directory.js';
 import { upwardFrom } from './path-walk.js';
 
 /**
@@ -67,6 +68,9 @@ export async function resolveRepoRoot(
   if (result.spawnFailed === true || result.code !== 0) {
     return cwd;
   }
+  // Taken only when it is a root there is: a git that prints something else
+  // (a wrapper's banner, a test fake) would otherwise name a directory that
+  // the caches then make, wherever the process is running (#425).
   const toplevel = result.stdout.trim();
-  return toplevel === '' ? cwd : toplevel;
+  return path.isAbsolute(toplevel) && isDirectory(toplevel) ? toplevel : cwd;
 }

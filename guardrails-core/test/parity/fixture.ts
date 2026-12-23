@@ -101,7 +101,13 @@ under the pre-push hook, and those variables override `cwd` (#223).
 */
 export function cleanEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !key.startsWith('GIT_') &&
+        // `ship` marks the push gate it starts, and this suite runs inside
+        // that gate's hook: a fixture's gate is no part of the ship (#422).
+        key !== 'GUARDRAILS_SHIP_ID',
+    ),
   );
 }
 

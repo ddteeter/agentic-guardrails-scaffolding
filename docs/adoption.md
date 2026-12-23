@@ -1236,7 +1236,7 @@ The cheap shape depends on the host:
   pull request or opens one (`--body-file=<f>`, else `gh pr create --fill`),
   waits with `gh pr checks --watch --fail-fast`, and writes
   `.guardrails/state/ship-status.json` (`--status-file=<f>` to move it):
-  `{state, branch, pr, url, failing, tail, finishedAt, warnings, diagnosis}`. `state` is
+  `{state, branch, pr, url, failing, tail, finishedAt, warnings, diagnosis, pointer}`. `state` is
   `green`, `preflight-failed` (with the failing command), `preflight-hung`
   (with the command `guardrails lock` stopped at its hold cap), `gate-blocked`,
   `lock-timeout`, `ci-red` (with the failing check names), `behind`,
@@ -1252,7 +1252,11 @@ The cheap shape depends on the host:
   connection to the remote open: a remote that drops an idle connection
   cannot turn a gate verdict into a transport error. The gate's exit decides:
   a block is `gate-blocked`, with each finding in `failing` as
-  `<file>:<line> <rule>` or `<file>:<line> added <kind>`; a lock timeout is
+  `<file>:<line> <rule>` or `<file>:<line> added <kind>`. When ship was run
+  from a Claude Code session, the block opens that session's fix loop as a
+  commit block does, and `pointer` holds the same pointer: the fixer to
+  spawn, its manifest, and the one check line it may run. ship prints it on
+  a second line. Otherwise `pointer` is `null`. A lock timeout is
   `lock-timeout`; a gate that was killed, could not start or exited oddly is
   `error`. Nothing is pushed on any of them, and HEAD must not move while the
   gate runs. On a pass the pre-push hook's gate finds that pass recorded

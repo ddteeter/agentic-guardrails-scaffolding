@@ -203,7 +203,13 @@ import {
   preflightFailedLine,
   runPreflight,
 } from './preflight.js';
-import { type PushGate, ship, shipSummary, writeShipStatus } from './ship.js';
+import {
+  type PushGate,
+  ship,
+  SHIP_POINTER_MARKER,
+  shipSummary,
+  writeShipStatus,
+} from './ship.js';
 import {
   type FixerLease,
   findHonouredWait,
@@ -1241,6 +1247,45 @@ function printCommitHookPointer(
   }
 }
 
+/**
+A session id that is safe in a file name.
+*/
+const SESSION_ID = /^[\w-]+$/;
+
+/**
+The Claude Code session whose ship runs this push gate (#422), or
+`undefined`. Claude Code puts the session's id, the one its hooks carry, in
+the environment of the commands it runs, and ship marks its gate's with its
+own id. Both are needed: a push from a terminal, or a hook's own gate, has
+nobody to hand a fixer to.
+*/
+function shippingSession(
+  dependencies: CliDependencies,
+  profile: Rung,
+): string | undefined {
+  const env = dependencies.env ?? process.env;
+  const session = env.CLAUDE_CODE_SESSION_ID ?? '';
+  return profile === 'push' &&
+    env.GUARDRAILS_SHIP_ID !== undefined &&
+    SESSION_ID.test(session)
+    ? session
+    : undefined;
+}
+
+/**
+The line a shipped gate's block ends on (#422): the pointer a commit block
+gives the agent, which ship reads back into its status. One line, whatever
+the pointer holds, because ship reads one.
+*/
+function printShipPointer(
+  dependencies: CliDependencies,
+  pointer: string,
+): void {
+  dependencies.stderr(
+    `${SHIP_POINTER_MARKER} ${pointer.replaceAll('\n', ' ')} Then ship again.\n`,
+  );
+}
+
 async function gateCommitCommand(
   dependencies: CliDependencies,
   changedScope: 'branch' | 'staged',
@@ -1261,6 +1306,7 @@ async function gateCommitCommand(
     );
     return 1;
   }
+  const sessionId = shippingSession(dependencies, profile);
   const {
     violations,
     findings,
@@ -1271,6 +1317,7 @@ async function gateCommitCommand(
     unreadable,
     direct,
     cached,
+    loopAdditions,
   } = await runCommitGate({
     ...commitGateOptionsFromConfig(
       repoRoot,
@@ -1282,6 +1329,9 @@ async function gateCommitCommand(
     ),
     changedScope,
     profile,
+    sessionId,
+    // The session's checkout is often not the one being shipped.
+    isPointerAbsolute: sessionId !== undefined,
     stack: flag(rest, 'stack'),
     mutationTimeoutRetestAll: rest.includes(RETEST_ALL_FLAG),
   });
@@ -1334,7 +1384,21 @@ async function gateCommitCommand(
   // an agent committing through Bash has already been stopped at the
   // PreToolUse gate before reaching here. So this surface gains the pointer
   // rather than trading the detail for it (#49).
-  if (direct === undefined) {
+  if (sessionId !== undefined) {
+    printShipPointer(
+      dependencies,
+      direct === undefined
+        ? delegatedCommitReason({
+            violations,
+            findingCount: findings.length,
+            delegation,
+            repoRoot,
+            dialect: 'claude',
+            loopAdditions,
+          })
+        : directPointer(direct, loopAdditions),
+    );
+  } else if (direct === undefined) {
     printCommitHookPointer(dependencies, repoRoot, {
       violations,
       findingCount: findings.length,
@@ -3581,7 +3645,10 @@ const SHIP_HELP =
   'preflight-hung: a preflight command run under guardrails lock held the\n' +
   'gate lock past its hold cap and was stopped; failing names it.\n' +
   'gate-blocked lists each finding in failing as <file>:<line> <rule>\n' +
-  '(or <file>:<line> added <kind> for a suppression). A connection that\n' +
+  '(or <file>:<line> added <kind> for a suppression). Run from a Claude\n' +
+  'Code session, it also gives "pointer": the fixer to spawn, its manifest\n' +
+  'and the check line it may run, printed under the summary line.\n' +
+  'A connection that\n' +
   'drops after the gate passed is an error that says so: ship again.\n' +
   'ci-red also covers a workflow run that failed to start, and a required\n' +
   'check that never reported, and is reported at the first failed check.\n' +

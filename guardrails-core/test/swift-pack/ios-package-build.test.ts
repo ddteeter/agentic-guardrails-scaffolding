@@ -1,6 +1,6 @@
 /**
-`swift-build` over an iOS-only package (#415): the scheme is picked from
-`xcodebuild -list -json`, built for testing for a generic iOS device, and
+`swift-build` over an iOS-only package (#415): the scheme is read off
+the manifest, built for testing for a generic iOS device, and
 the verdict read from the result bundle. The tools' answers are the
 recordings under `fixtures/swift-tools/ios-package-*`, read as if the
 package were at `/repo/ios/Shell`.
@@ -12,7 +12,9 @@ import type { Exec, ExecResult } from '../../src/exec.js';
 import {
   type IosPackageRun,
   iosPackageBuildOver,
+  packageSchemes,
 } from '../../src/swift-pack/ios-package-build.js';
+import type { PackageManifest } from '../../src/swift-pack/manifest.js';
 import { readRecording } from '../swift-tools/recording.js';
 
 const PACKAGE = '/repo/ios/Shell';
@@ -23,19 +25,47 @@ function recorded(name: string): Partial<ExecResult> {
 }
 
 /**
-What each of the three commands answers; a command with no answer throws.
+What each command answers, and the build of a scheme in `schemes` in place
+of `build`; a command with no answer throws.
 */
 interface Answers {
-  list?: Partial<ExecResult>;
+  schemes?: Record<string, Partial<ExecResult>>;
   build?: Partial<ExecResult>;
   results?: Partial<ExecResult>;
 }
 
 const CLEAN: Answers = {
-  list: recorded('ios-package-list'),
   build: {},
   results: recorded('ios-package-build-clean'),
 };
+
+const NO_SCHEME = recorded('ios-package-no-scheme');
+
+/**
+A manifest with the given products and targets: `[name, targets]` and
+`[name, type]`.
+*/
+function manifestOf(
+  products: [string, string[]][],
+  targets: [string, string][],
+): PackageManifest {
+  return {
+    name: 'Shell',
+    toolsMajor: 6,
+    remote: [],
+    local: [],
+    products: products.map(([name, vended]) => ({ name, targets: vended })),
+    targets: targets.map(([name, type]) => ({
+      name,
+      type,
+      dependencies: [],
+      plugins: [],
+      settings: [],
+    })),
+  };
+}
+
+const ONE_PRODUCT = manifestOf([['Shell', ['Shell']]], [['Shell', 'regular']]);
 
 interface Spawned {
   line: string;
@@ -43,16 +73,15 @@ interface Spawned {
   developerDir: string | undefined;
 }
 
-function answerOf(answers: Answers, command: string, first: string) {
-  if (command === 'xcrun') {
-    return answers.results;
-  }
-  return first === '-list' ? answers.list : answers.build;
+function answerOf(answers: Answers, command: string, scheme: string) {
+  return command === 'xcrun'
+    ? answers.results
+    : (answers.schemes?.[scheme] ?? answers.build);
 }
 
 async function built(
   answers: Answers,
-  name = 'Shell',
+  manifest = ONE_PRODUCT,
 ): Promise<{
   violations: Awaited<ReturnType<typeof iosPackageBuildOver>>;
   spawned: Spawned[];
@@ -66,7 +95,7 @@ async function built(
       cwd: options?.cwd,
       developerDir: options?.env?.DEVELOPER_DIR,
     });
-    const answer = answerOf(answers, command, String(args[0]));
+    const answer = answerOf(answers, command, String(args[2]));
     if (answer === undefined) {
       throw new Error(`unexpected command: ${command} ${args.join(' ')}`);
     }
@@ -77,7 +106,7 @@ async function built(
     env: { DEVELOPER_DIR: '/xcode' },
     repoRoot: '/repo',
     directory: 'ios/Shell',
-    name,
+    manifest,
     roots: ['/private/repo', '/repo'],
     scratch: '/scratch',
     writeFile: (file, text) => {
@@ -88,28 +117,85 @@ async function built(
   return { violations, spawned, written };
 }
 
-const LIST = 'xcodebuild -list -json';
-
 function buildOf(scheme: string): string {
   return (
     `xcodebuild build-for-testing -scheme ${scheme} ` +
     'SWIFT_SUPPRESS_WARNINGS=NO ' +
     '-destination generic/platform=iOS ' +
     '-derivedDataPath /repo/ios/Shell/.build/guardrails-ios ' +
-    '-resultBundlePath /scratch/build.xcresult CODE_SIGNING_ALLOWED=NO'
+    `-resultBundlePath /scratch/${scheme}.xcresult CODE_SIGNING_ALLOWED=NO`
   );
 }
 
-const RESULTS =
-  'xcrun xcresulttool get build-results --path /scratch/build.xcresult ' +
-  '--compact';
+function resultsOf(scheme: string): string {
+  return (
+    'xcrun xcresulttool get build-results --path ' +
+    `/scratch/${scheme}.xcresult --compact`
+  );
+}
+
+const LIBRARY: [string, string] = ['Lib', 'regular'];
+const TOOL: [string, string] = ['Tool', 'executable'];
+const PLUGIN: [string, string] = ['Plug', 'plugin'];
+
+// Each is a package `xcodebuild -list` was asked about on Xcode 26.6; the
+// live suite asks it again.
+describe('packageSchemes', () => {
+  it.each<[string, [string, string[]][], [string, string][]]>([
+    ['one library, whatever it is called', [['Other', ['Lib']]], [LIBRARY]],
+    ['one executable product', [['run-it', ['Tool']]], [TOOL]],
+    ['an executable target that no product names', [], [TOOL]],
+    [
+      'one library and a plugin',
+      [
+        ['Lib', ['Lib']],
+        ['Plug', ['Plug']],
+      ],
+      [LIBRARY, PLUGIN],
+    ],
+    ['an executable target and a plugin', [['Plug', ['Plug']]], [TOOL, PLUGIN]],
+  ])('is the package’s name for %s', (_what, products, targets) => {
+    expect(packageSchemes(manifestOf(products, targets))).toStrictEqual([
+      'Shell',
+      'Shell-Package',
+    ]);
+  });
+
+  it.each<[string, [string, string[]][], [string, string][]]>([
+    ['no product', [], [LIBRARY]],
+    [
+      'two libraries',
+      [
+        ['A', ['Lib']],
+        ['B', ['Lib']],
+      ],
+      [LIBRARY],
+    ],
+    ['only a plugin', [['Plug', ['Plug']]], [PLUGIN]],
+    [
+      'a library and an executable target no product names',
+      [['Lib', ['Lib']]],
+      [LIBRARY, TOOL],
+    ],
+    [
+      'two executable targets, one of them a product',
+      [['run', ['Tool']]],
+      [TOOL, ['Tool2', 'executable']],
+    ],
+  ])('is `<name>-Package` for %s', (_what, products, targets) => {
+    expect(packageSchemes(manifestOf(products, targets))).toStrictEqual([
+      'Shell-Package',
+      'Shell',
+    ]);
+  });
+});
 
 describe('iosPackageBuildOver', () => {
-  it('lists the schemes, builds the package for testing and reads the bundle, in the package with the developer directory', async () => {
+  it('builds the package for testing and reads the bundle, in the package with the developer directory', async () => {
     const { violations, spawned, written } = await built(CLEAN);
     expect(violations).toStrictEqual([]);
     expect(spawned).toStrictEqual(
-      [LIST, buildOf('Shell'), RESULTS].map((line) => ({
+      [buildOf('Shell'), resultsOf('Shell')].map((line) => ({
         line,
         cwd: PACKAGE,
         developerDir: '/xcode',
@@ -122,11 +208,17 @@ describe('iosPackageBuildOver', () => {
   });
 
   it('builds the package’s own scheme, `<name>-Package`, when the package has several products', async () => {
-    const { spawned } = await built({
-      ...CLEAN,
-      list: recorded('ios-package-list-products'),
-    });
-    expect(spawned[1]?.line).toBe(buildOf('Shell-Package'));
+    const { spawned } = await built(
+      CLEAN,
+      manifestOf(
+        [
+          ['Shell', ['Shell']],
+          ['ShellKit', ['Shell']],
+        ],
+        [['Shell', 'regular']],
+      ),
+    );
+    expect(spawned[0]?.line).toBe(buildOf('Shell-Package'));
   });
 
   it('reports nothing for a package whose local dependency treats warnings as errors (#426)', async () => {
@@ -182,57 +274,57 @@ describe('iosPackageBuildOver', () => {
     ]);
   });
 
-  it('reports a package with neither scheme, naming the ones listed, and builds nothing', async () => {
-    const { violations, spawned } = await built(CLEAN, 'Other');
+  it('reports a package with neither scheme, naming both and how to see the rest, and reads no bundle', async () => {
+    const { violations, spawned } = await built({ build: NO_SCHEME });
     expect(violations).toStrictEqual([
       {
         ruleId: 'swift-build/no-scheme',
         file: 'ios/Shell/Package.swift',
         message:
           'ios/Shell supports only iOS, so swift-build builds it with ' +
-          'xcodebuild, but `xcodebuild -list` names neither its package ' +
-          'scheme, Other-Package, nor Other, so it was NOT built. The schemes ' +
-          'it lists: Shell. A build that did not happen is a failed gate, ' +
-          'not a clean one.',
+          'xcodebuild, but xcodebuild finds neither of the schemes a ' +
+          'package gets, Shell and Shell-Package, so it was NOT built. ' +
+          '`xcodebuild -list` in ios/Shell names the schemes there are. A ' +
+          'build that did not happen is a failed gate, not a clean one.',
         severity: 'error',
         fixable: false,
         tool: 'swift-build',
       },
     ]);
-    expect(spawned.map(({ line }) => line)).toStrictEqual([LIST]);
+    expect(spawned.map(({ line }) => line)).toStrictEqual([
+      buildOf('Shell'),
+      buildOf('Shell-Package'),
+    ]);
   });
 
-  it('says so when the list holds no scheme at all', async () => {
-    const { violations } = await built({
-      list: { stdout: '{"workspace":{"name":"x","schemes":[]}}' },
+  it('builds the other scheme, into a bundle of its own, when the first is not there', async () => {
+    const { violations, spawned } = await built({
+      ...CLEAN,
+      schemes: { Shell: NO_SCHEME },
     });
-    expect(violations[0]?.message).toContain('The schemes it lists: none.');
+    expect(violations).toStrictEqual([]);
+    expect(spawned.map(({ line }) => line)).toStrictEqual([
+      buildOf('Shell'),
+      buildOf('Shell-Package'),
+      resultsOf('Shell-Package'),
+    ]);
   });
 
-  it.each([
-    ['exits non-zero', { code: 74, stderr: 'xcodebuild: error: no package\n' }],
-    [
-      'exits non-zero after printing a good list',
-      { ...recorded('ios-package-list'), code: 74 },
-    ],
-    ['prints no list', { stdout: 'not json' }],
-    ['prints a list with no workspace', { stdout: '{"project":{}}' }],
-    [
-      'prints schemes that are not names',
-      { stdout: '{"workspace":{"schemes":[3]}}' },
-    ],
-    ['is killed', { ...recorded('ios-package-list'), signal: 'SIGTERM' }],
-  ] as const)(
-    'fails the check when the listing %s, and builds nothing',
-    async (_how, list) => {
-      const { violations, spawned } = await built({ list });
-      expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
-        'guardrails/analyzer-failed',
-      ]);
-      expect(violations[0]?.message).toContain('swift-build');
-      expect(spawned).toHaveLength(1);
-    },
-  );
+  it('does not take the words in a build’s own output for a missing scheme', async () => {
+    const { spawned } = await built({
+      ...CLEAN,
+      build: {
+        stderr: String(NO_SCHEME.stderr).replace(
+          'xcodebuild: error:',
+          'note: xcodebuild: error:',
+        ),
+      },
+    });
+    expect(spawned.map(({ line }) => line)).toStrictEqual([
+      buildOf('Shell'),
+      resultsOf('Shell'),
+    ]);
+  });
 
   it('reports a killed build as killed, and reads no bundle', async () => {
     const { violations, spawned } = await built({
@@ -242,10 +334,7 @@ describe('iosPackageBuildOver', () => {
     expect(violations.map(({ message }) => message)).toStrictEqual([
       expect.stringContaining('swift-build was killed by SIGTERM'),
     ]);
-    expect(spawned.map(({ line }) => line)).toStrictEqual([
-      LIST,
-      buildOf('Shell'),
-    ]);
+    expect(spawned.map(({ line }) => line)).toStrictEqual([buildOf('Shell')]);
   });
 
   it('fails the check when the bundle cannot be read, with why', async () => {
@@ -259,15 +348,12 @@ describe('iosPackageBuildOver', () => {
     expect(violations[0]?.message).toContain('File or directory doesn’t exist');
   });
 
-  it.each([
-    ['the listing', { list: { code: 127, spawnFailed: true } }, 1],
-    ['the build', { ...CLEAN, build: { code: 127, spawnFailed: true } }, 2],
-  ] as const)(
-    'leaves %s that could not be started to the orchestrator, and stops there',
-    async (_which, answers, count) => {
-      const { violations, spawned } = await built(answers);
-      expect(violations).toStrictEqual([]);
-      expect(spawned).toHaveLength(count);
-    },
-  );
+  it('leaves a build that could not be started to the orchestrator, and stops there', async () => {
+    const { violations, spawned } = await built({
+      ...CLEAN,
+      build: { code: 127, spawnFailed: true },
+    });
+    expect(violations).toStrictEqual([]);
+    expect(spawned).toHaveLength(1);
+  });
 });
