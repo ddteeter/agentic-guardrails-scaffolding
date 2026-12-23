@@ -253,6 +253,7 @@ function parseBundle(value: unknown, label: string): Parsed<BundleContract> {
   }
   const { entitlements, maxMegabytes } = value;
   const libraries = parseNames(value.libraries);
+  const debugStubs = parseNames(value.debugStubs);
   const hasBudget = typeof maxMegabytes === 'number' && maxMegabytes > 0;
   const problems = [
     libraries === undefined &&
@@ -264,12 +265,16 @@ function parseBundle(value: unknown, label: string): Parsed<BundleContract> {
     !hasBudget &&
       maxMegabytes !== undefined &&
       'maxMegabytes is not a number above 0',
+    debugStubs === undefined &&
+      value.debugStubs !== undefined &&
+      'debugStubs is not a list',
   ].filter((problem) => problem !== false);
   return {
     value: {
       ...(libraries !== undefined && { libraries }),
       ...(isRecord(entitlements) && { entitlements }),
       ...(hasBudget && { maxMegabytes }),
+      ...(debugStubs !== undefined && { debugStubs }),
     },
     warnings: problems.map(
       (problem) => `${label}: app.bundle.${problem}; ignored`,

@@ -84,6 +84,11 @@ export interface BundleContract {
   The most the app's files may add up to, in millions of bytes.
   */
   maxMegabytes?: number;
+  /**
+  The declarations of a debug module that Release keeps on purpose, each as
+  `Module.Name`: the inert half of an `#if DEBUG … #else`.
+  */
+  debugStubs?: readonly string[];
 }
 
 /**

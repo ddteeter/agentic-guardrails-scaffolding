@@ -54,28 +54,58 @@ export function swiftSymbolsIn(nm: string): string {
 }
 
 /**
-A name in a demangled symbol: `DialedDebugHooks` in
-`(extension in DialedDebugHooks):Core.Thing.probe() -> Swift.Int`.
+A module in a demangled symbol, and the declaration of it that is named
+(`Hooks.Settings`), when one is. A name after a dot is a declaration of
+that name in another module.
 */
-const NAMES = /[\w$]+/g;
+const NAMED = /(?<![\w$.])([\w$]+)(?:\.(\w+))?/g;
 
 /**
-The first symbol that names each of `modules`, for those that one does.
+Is `symbol` code of `module` beyond the declarations in `stubs`? An
+extension the module makes of another's type is. The module's own
+descriptor is not, when it has a stub: the stub is what emits it.
+*/
+function isCodeOf(
+  symbol: string,
+  module: string,
+  stubs: readonly string[],
+): boolean {
+  const named = Array.from(symbol.matchAll(NAMED), ([, of, what]) => ({
+    of,
+    what,
+  })).filter(({ of }) => of === module);
+  if (named.length === 0) {
+    return false;
+  }
+  const declarations = named.filter(({ what }) => what !== undefined);
+  if (declarations.length === 0) {
+    const hasStub = stubs.some((stub) => stub.startsWith(`${module}.`));
+    return !hasStub || symbol !== `module descriptor ${module}`;
+  }
+  return (
+    symbol.includes(`(extension in ${module})`) ||
+    declarations.some(
+      ({ what }) => !stubs.includes(`${module}.${String(what)}`),
+    )
+  );
+}
+
+/**
+The first symbol that is code of each of `modules`, for those that have
+one. `stubs` are the declarations (`Hooks.Settings`) that may be there.
 */
 export function modulesNamed(
   demangled: string,
   modules: readonly string[],
+  stubs: readonly string[],
 ): Map<string, string> {
-  const wanted = new Set(modules);
-  const found = new Map<string, string>();
-  for (const symbol of demangled.split('\n')) {
-    for (const [name] of symbol.matchAll(NAMES)) {
-      if (wanted.has(name) && !found.has(name)) {
-        found.set(name, symbol);
-      }
-    }
-  }
-  return found;
+  const symbols = demangled.split('\n');
+  return new Map(
+    modules.flatMap((module) => {
+      const symbol = symbols.find((each) => isCodeOf(each, module, stubs));
+      return symbol === undefined ? [] : [[module, symbol] as const];
+    }),
+  );
 }
 
 /**

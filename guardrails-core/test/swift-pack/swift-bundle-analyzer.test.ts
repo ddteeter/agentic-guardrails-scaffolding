@@ -423,8 +423,19 @@ describe('swift-bundle: debug modules', () => {
     ).resolves.toStrictEqual([
       `swift-bundle/debug-module ${SPEC} the archived app holds code of the ` +
         'debug module Hooks: Hooks.hook() -> Swift.String. Put the code ' +
-        'inside `#if DEBUG`, or take the module out of the app.',
+        'inside `#if DEBUG`, or take the module out of the app. If it is an ' +
+        'inert Release stub, ask the developer to list it in ' +
+        'app.bundle.debugStubs.',
     ]);
+  });
+
+  it('passes a stub the stack lists', async () => {
+    await expect(
+      found({
+        answers: { 'xcrun swift-demangle': { stdout: 'Hooks.hook() -> ()\n' } },
+        bundle: { ...CLEAN, debugStubs: ['Hooks.hook'] },
+      }),
+    ).resolves.toStrictEqual([]);
   });
 
   it('fails an app with no debug symbols, since it cannot look, and reads none', async () => {
