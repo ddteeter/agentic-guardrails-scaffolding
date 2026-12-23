@@ -2,7 +2,8 @@
 The Swift pack's analyzers: `swift-build`, `swiftlint`, `swiftformat` and
 `ast-grep` (GR-07), `swift-test` with the coverage floor (GR-09), the
 manifest analyzers and Periphery (GR-08), `swift-dupes`,
-`swift-app-build` (GR-10) and `swift-mutate` (GR-15).
+`swift-app-build` (GR-10), `swift-bundle` (GR-20) and `swift-mutate`
+(GR-15).
 
 Every one runs from the stack root with no `--config`, so each tool finds
 the consumer's own configuration the way it does on the command line, and
@@ -78,7 +79,9 @@ import {
   touchedPackages,
 } from './packages.js';
 import { sharedPackagesPath, withSharedPackages } from './shared-packages.js';
+import { filesUnder } from './archived-files.js';
 import { appBuildOver, appDerivedData } from './swift-app-build-analyzer.js';
+import { type ArchivedFile, swiftBundleOver } from './swift-bundle-analyzer.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
 import { jscpdPinMismatch, swiftDupesOver } from './swift-dupes-analyzer.js';
 import {
@@ -461,10 +464,12 @@ export function swiftAnalyzers({
   seams = nodeSwiftSeams,
   mutation = nodeMutationSeams,
   scratch = nodeScratchSeams,
+  archivedFiles = filesUnder,
 }: {
   seams?: SwiftSeams;
   mutation?: MutationSeams;
   scratch?: ScratchSeams;
+  archivedFiles?: (directory: string) => ArchivedFile[];
 } = {}): SwiftAnalyzer[] {
   const memos = new WeakMap<Exec, RunMemo>();
 
@@ -1216,6 +1221,34 @@ export function swiftAnalyzers({
     );
   }
 
+  /**
+  The stack's app as it ships, when the stack says what that may hold:
+  archived into a directory that is gone afterwards, and checked.
+  */
+  function runSwiftBundle(tool: ToolRun): Promise<Violation[]> {
+    const { app, debugTargets } = tool.stack;
+    if (app?.bundle === undefined) {
+      return Promise.resolve([]);
+    }
+    const { bundle } = app;
+    return scratch.withScratch((directory) =>
+      swiftBundleOver({
+        exec: tool.exec,
+        env: tool.env,
+        bin: tool.bin,
+        repoRoot: tool.repoRoot,
+        cwd: tool.cwd,
+        app,
+        bundle,
+        debugTargets,
+        roots: rootsOf(tool.repoRoot),
+        scratch: directory,
+        writeFile: mutation.writeFile,
+        filesUnder: archivedFiles,
+      }),
+    );
+  }
+
   return [
     analyzer({
       tool: 'swift-build',
@@ -1325,6 +1358,14 @@ export function swiftAnalyzers({
       scope: 'whole-project',
       needsSwiftFiles: false,
       run: runAppBuild,
+    }),
+    analyzer({
+      tool: 'swift-bundle',
+      provider: 'xcodegen',
+      minRung: 'ci',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: runSwiftBundle,
     }),
     analyzer({
       tool: 'swift-mutate',
