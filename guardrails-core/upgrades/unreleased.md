@@ -46,6 +46,10 @@ version: unreleased
   `.periphery.yml` said. A finding now comes from its own package's scan.
   Below ci that is a change that touches the dependency. At ci, a package
   that no `packages` glob names is still reported, from a dependent's scan.
+- **The Swift tools no longer inherit a hook's git variables (#439).** In a
+  linked worktree git gives a hook `GIT_DIR`, which sent SwiftPM's own git
+  commands to the repository being committed to. A package's dependencies
+  could not be fetched, and the commit failed as `guardrails/analyzer-failed`.
 - **A Swift package with no targets passes (#433).** A package that only
   pins a build tool failed `periphery`, and `swift-build` when it had no
   dependencies, as `guardrails/analyzer-failed`. Both now leave it out and
