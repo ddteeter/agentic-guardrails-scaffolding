@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -28,6 +29,7 @@ import {
   withSharedPackages,
 } from '../../src/swift-pack/shared-packages.js';
 
+const MARKER = '.made-by-guardrails';
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 11, 23);
 const FRAMEWORK = 'sentry/Sentry/Sentry.xcframework';
@@ -147,6 +149,30 @@ async function build(
     return Promise.resolve('built');
   });
   return { result, clones, said, wasSeeded };
+}
+
+/**
+A directory in the store, last used `ms` before now; `isMarked` false for
+one that was not made here.
+*/
+function putCopy(name: string, ms: number, isMarked = true): void {
+  put(`store/${name}/SourcePackages/x`, '');
+  const time = new Date(NOW - ms);
+  if (isMarked) {
+    put(`store/${name}/${MARKER}`, '');
+    utimesSync(at('store', name, MARKER), time, time);
+  }
+  utimesSync(at('store', name), time, time);
+}
+
+/**
+Make a new copy, which is when old ones are removed.
+*/
+async function keepOne(): Promise<string> {
+  const before = new Set(copies());
+  unpack('a');
+  await build('a');
+  return copies().find((name) => !before.has(name)) ?? '';
 }
 
 describe('sharedPackagesPath', () => {
@@ -343,29 +369,63 @@ describe('withSharedPackages', () => {
     await expect(build('b')).resolves.toHaveProperty('wasSeeded', true);
   });
 
-  it('removes a copy no build started from for two weeks, and nothing else', async () => {
-    unpack('a');
-    await build('a');
-    const [used = ''] = copies();
-    put('store/0123456789abcdef/SourcePackages/x', '');
-    put('store/not-a-copy/x', '');
-    const old = new Date(NOW - 14 * DAY - 1);
-    const recent = new Date(NOW - 14 * DAY);
-    utimesSync(at('store/0123456789abcdef'), old, old);
-    utimesSync(at('store/not-a-copy'), old, old);
-    utimesSync(at('store', used), old, old);
-    await build('b');
-    put('store/fedcba9876543210/SourcePackages/x', '');
-    utimesSync(at('store/fedcba9876543210'), recent, recent);
+  it('removes a copy no build started from for over two weeks', async () => {
+    putCopy('0123456789abcdef', 14 * DAY + 1);
+    putCopy('fedcba9876543210', 14 * DAY);
+    const made = await keepOne();
+    expect(new Set(copies())).toStrictEqual(
+      new Set(['fedcba9876543210', made]),
+    );
+  });
 
+  it('keeps a copy that a build started from since', async () => {
+    const used = await keepOne();
+    const old = new Date(NOW - 15 * DAY);
+    utimesSync(at('store', used, MARKER), old, old);
+    await build('b');
     put('Package.resolved', 'new pins');
-    unpack('c', 'two');
-    await build('c');
+    await keepOne();
     expect(copies()).toContain(used);
-    expect(copies()).toContain('not-a-copy');
-    expect(copies()).toContain('fedcba9876543210');
-    expect(copies()).not.toContain('0123456789abcdef');
-    expect(copies()).toHaveLength(4);
+  });
+
+  it('never removes anything it did not make, however old', async () => {
+    // Named as a copy is, but with no marker.
+    putCopy('0123456789abcdef', 90 * DAY, false);
+    // Marked, but not named as a copy is.
+    putCopy('my-files', 90 * DAY);
+    putCopy('0123456789abcdef0', 90 * DAY);
+    putCopy('x0123456789abcdef', 90 * DAY);
+    // A file, and a link to a directory that looks like a copy.
+    put('store/aaaaaaaaaaaaaaaa', 'a file');
+    put(`elsewhere/${MARKER}`, '');
+    const old = new Date(NOW - 90 * DAY);
+    utimesSync(at('elsewhere', MARKER), old, old);
+    symlinkSync(at('elsewhere'), at('store/bbbbbbbbbbbbbbbb'));
+    const theirs = copies();
+
+    const made = await keepOne();
+    expect(new Set(copies())).toStrictEqual(new Set([...theirs, made]));
+    expect(existsSync(at('elsewhere', MARKER))).toBe(true);
+    expect(existsSync(at('store/0123456789abcdef/SourcePackages/x'))).toBe(
+      true,
+    );
+  });
+
+  it('neither fills nor starts from a directory of the copy’s name that it did not make', async () => {
+    const name = await keepOne();
+    rmSync(at('store', name), { recursive: true });
+    put(`store/${name}/theirs`, '');
+    const filled = await build('a');
+    expect(filled.clones).toStrictEqual([]);
+    expect(filled.said).toStrictEqual([
+      expect.stringContaining('was not made by guardrails'),
+    ]);
+    expect(readdirSync(at('store', name))).toStrictEqual(['theirs']);
+
+    unpack(`store/${name}`);
+    const started = await build('b');
+    expect(started.wasSeeded).toBe(false);
+    expect(started.said).toHaveLength(1);
   });
 });
 

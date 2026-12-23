@@ -15,6 +15,7 @@ fails costs the room, never the build.
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -44,9 +45,17 @@ How long a copy no build has started from is kept.
 const UNUSED_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
-A name this gives a copy. Nothing else in the store is touched.
+A name this gives a copy.
 */
 const COPY_NAME = /^[\da-f]{16}$/;
+
+/**
+The file that says a copy's directory was made here, written when it is
+made and at no other time. A directory without one is someone else's: it
+is not started from, added to or removed. Its time is when a build last
+started from the copy.
+*/
+const MARKER = '.made-by-guardrails';
 
 /**
 Where the machine's copies are: `GUARDRAILS_SWIFT_PACKAGES`, or one
@@ -203,7 +212,7 @@ async function seed(
     return;
   }
   const used = new Date(share.now());
-  utimesSync(copy, used, used);
+  utimesSync(path.join(copy, MARKER), used, used);
   const has = new Set(
     stateOf(packages)?.artifacts.map(({ checksum }) => checksum),
   );
@@ -213,18 +222,45 @@ async function seed(
 }
 
 /**
+When a build last started from the copy at `copy`; `undefined` when that
+is not a directory made here. A link is not one, wherever it leads.
+*/
+function lastUsedMs(copy: string): number | undefined {
+  const marker = path.join(copy, MARKER);
+  return COPY_NAME.test(path.basename(copy)) &&
+    lstatSync(copy).isDirectory() &&
+    existsSync(marker)
+    ? statSync(marker).mtimeMs
+    : undefined;
+}
+
+/**
 Remove the copies no build has started from for `UNUSED_MS`: each pin
 that ever was would otherwise keep its own.
 */
 function prune(share: PackageShare): void {
   for (const name of readdirSync(share.store)) {
-    if (!COPY_NAME.test(name)) {
-      continue;
-    }
     const copy = path.join(share.store, name);
-    if (share.now() - statSync(copy).mtimeMs > UNUSED_MS) {
+    const usedMs = lastUsedMs(copy);
+    if (usedMs !== undefined && share.now() - usedMs > UNUSED_MS) {
       rmSync(copy, { recursive: true, force: true });
     }
+  }
+}
+
+/**
+Make the directory of a new copy, and mark it. One that is there already
+is used only when it was made here.
+*/
+function makeCopy(share: PackageShare, copy: string): void {
+  if (!existsSync(copy)) {
+    mkdirSync(copy, { recursive: true });
+    const made = new Date(share.now());
+    writeFileSync(path.join(copy, MARKER), '');
+    utimesSync(path.join(copy, MARKER), made, made);
+  }
+  if (lastUsedMs(copy) === undefined) {
+    throw new Error(`${copy} was not made by guardrails`);
   }
 }
 
@@ -245,6 +281,7 @@ async function keep(
   if (!isWhole || artifacts.length === 0 || existsSync(kept)) {
     return;
   }
+  makeCopy(share, copy);
   await clonePackages(share, packages, kept);
   prune(share);
 }

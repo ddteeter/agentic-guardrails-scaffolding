@@ -3332,7 +3332,9 @@ checksum, is replaced with a clone of it.
 - **No config key.** The place is a fact about the machine, like the lock's:
   `GUARDRAILS_SWIFT_PACKAGES`.
 - **Removed after 14 days** without a build that started from it, when
-  another copy is made. No clone depends on it.
+  another copy is made. No clone depends on it. Only a directory that this
+  made is ever removed: it must be a real directory, have a copy's name, and
+  hold the marker file (`.made-by-guardrails`) written when it was made.
 
 **Not covered.**
 
