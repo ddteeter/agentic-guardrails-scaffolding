@@ -825,9 +825,11 @@ export function swiftAnalyzers({
   ): (finding: Violation, directory: string) => boolean {
     const hasManifest = manifestProbe(tool.repoRoot);
     const taken = new Set<string>();
+    // A file in no package has no owner, which no scanned package matches.
+    const owners: readonly (string | undefined)[] = scanned;
     return (finding, directory) => {
       const owner = packageOf(finding.file, tool.stack.root, hasManifest);
-      if (owner !== undefined && scanned.includes(owner)) {
+      if (owners.includes(owner)) {
         return owner === directory;
       }
       const key = JSON.stringify(finding);
