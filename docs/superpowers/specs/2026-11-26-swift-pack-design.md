@@ -3309,7 +3309,7 @@ xcresulttool get build-results`, with the reader that `swift-app-build`
   `Base` alone measured ~605 ms in one run after the change, against
   ~470 ms before it.
 
-## 27. The built product: `swift-bundle` (GR-20): designed (2026-12-23)
+## 27. The built product: `swift-bundle` (GR-20): designed and built (2026-12-23)
 
 `swift-app-build` says the app compiles in Debug. Nothing reads what a
 Release archive holds. `swift-bundle` archives the app at ci and checks the
@@ -3406,6 +3406,22 @@ against the spec, since a built file is in no source file.
 - A framework that comes prebuilt with no dSYM is searched by its exported
   symbols only.
 - What the privacy manifest declares, and an SDK's own manifest.
+
+### As built
+
+- `swift-pack/bundle-adapter.ts` reads the tools' text,
+  `swift-pack/swift-bundle-analyzer.ts` is the run and its five checks, and
+  `swift-pack/archived-files.ts` walks the archive. XcodeGen's step moved to
+  `swift-pack/app-project.ts`, which `swift-app-build` shares.
+- `bundle` was first a key of the stack. It moved into `app`, which made "a
+  bundle with no app" impossible to write.
+- A privacy manifest `plutil` cannot read is `guardrails/analyzer-failed` with
+  what `plutil` said. One it reads and that is no dictionary is
+  `swift-bundle/no-privacy-manifest`.
+- No recordings were added. `swift-live/pack.live.ts` runs the analyzer over
+  two real archives instead: an app that passes, and one that fails every
+  check, its debug package holding only an extension of another module's
+  type. The two take about 25 s.
 
 ## 28. Unpacked packages: one copy for the machine (2026-12-23)
 

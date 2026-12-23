@@ -375,12 +375,9 @@ describe('swift-bundle: the privacy manifest', () => {
     ]);
   });
 
-  it.each([
-    ['plutil refuses', { code: 1, stderr: 'not a property list' }],
-    ['is a list', { stdout: '[]' }],
-  ])('fails one that %s', async (_name, answer) => {
+  it('fails one that is a property list with no dictionary at its top', async () => {
     await expect(
-      found({ answers: { 'plutil PrivacyInfo.xcprivacy': answer } }),
+      found({ answers: { 'plutil PrivacyInfo.xcprivacy': { stdout: '[]' } } }),
     ).resolves.toStrictEqual([
       `swift-bundle/no-privacy-manifest ${SPEC} the archived app’s ` +
         'PrivacyInfo.xcprivacy is not a property list with a dictionary at ' +
@@ -531,6 +528,7 @@ describe('swift-bundle: a tool that gives no answer', () => {
     'xcrun swift-demangle',
     'xcodebuild archive -showBuildSettings',
     'plutil App.entitlements',
+    'plutil PrivacyInfo.xcprivacy',
   ] as const;
 
   it.each(READERS)(
@@ -548,7 +546,7 @@ describe('swift-bundle: a tool that gives no answer', () => {
     },
   );
 
-  it.each([...READERS, 'plutil PrivacyInfo.xcprivacy'] as const)(
+  it.each(READERS)(
     'leaves a %s that could not be started to the orchestrator',
     async (key) => {
       await expect(
