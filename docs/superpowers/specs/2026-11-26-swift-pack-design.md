@@ -3308,3 +3308,38 @@ xcresulttool get build-results`, with the reader that `swift-app-build`
   now reads its manifest too, even with no `packages` configured: §25's
   `Base` alone measured ~605 ms in one run after the change, against
   ~470 ms before it.
+
+## 28. Unpacked packages: one copy for the machine (2026-12-23)
+
+Xcode unpacks every binary artifact of a package again for each derived data
+folder, whether or not a target uses it. Sentry's package brings 3.4 GB, so
+each worktree of an app that has it paid that twice: once for the iOS-only
+package that declares it (`swift-build`), once for the app (`swift-app-build`).
+
+**What is built.** `shared-packages.ts` wraps both builds. After a build that
+unpacked something, its `SourcePackages` is cloned (`cp -Rc`, copy-on-write)
+to `~/.guardrails-swift-packages/<hash of the Package.resolved files>`.
+Before a build, a folder that lacks one of that copy's artifacts, by
+checksum, is replaced with a clone of it.
+
+- **By checksum, not by whether the folder is there:** a worktree that built
+  before the package was added has a `SourcePackages` with no artifacts.
+- **The recorded artifact paths are rewritten to the clone's own.** They are
+  absolute, and SwiftPM keeps a path that no longer exists (measured), so an
+  unwritten one would name a worktree that may be gone.
+- **It never fails a build.** A clone that fails is said in the progress, and
+  the build unpacks as before. SwiftPM still holds the clone to the pins.
+- **No config key.** The place is a fact about the machine, like the lock's:
+  `GUARDRAILS_SWIFT_PACKAGES`.
+- **Removed after 14 days** without a build that started from it, when
+  another copy is made. No clone depends on it.
+
+**Not covered.**
+
+- Two first builds at once each unpack, and the one that loses keeps its own.
+- A build folder that had the artifacts already keeps its own blocks.
+- The host builds (`swift build`, `swift test`, Periphery, and
+  `swift-mutate`'s sandboxes) still unpack a **host** package's artifacts per
+  folder. An iOS-only package is in none of them (#415), so Sentry's is not.
+- `xcodebuild` still downloads through SwiftPM's own cache
+  (`~/Library/Caches/org.swift.swiftpm`), which keeps the archives.
