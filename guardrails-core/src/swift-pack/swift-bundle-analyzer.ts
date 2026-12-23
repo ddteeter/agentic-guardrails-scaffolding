@@ -273,10 +273,10 @@ async function checkPrivacyManifest(archived: Archived): Promise<Violation[]> {
     ];
   }
   const text = await plistAsJson(run, path.join(archive, manifest));
-  if (typeof text === 'string' && isRecord(parseJsonText(text).parsed)) {
-    return [];
+  if (typeof text !== 'string') {
+    return text;
   }
-  return Array.isArray(text) && text.length === 0
+  return isRecord(parseJsonText(text).parsed)
     ? []
     : [
         finding(
