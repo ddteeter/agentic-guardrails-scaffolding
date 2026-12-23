@@ -3341,13 +3341,17 @@ empty-in-Release package and an embedded framework:
 
 ### Config
 
-One key on a Swift stack that has an `app`:
+One key inside a Swift stack's `app`:
 
 ```jsonc
-"bundle": {
-  "libraries": ["SwiftUI", "UIKit", "libsqlite3"],
-  "entitlements": { "com.apple.developer.healthkit": true },
-  "maxMegabytes": 20
+"app": {
+  "xcodegen": "ios/project.yml",
+  "scheme": "App",
+  "bundle": {
+    "libraries": ["SwiftUI", "UIKit", "libsqlite3"],
+    "entitlements": { "com.apple.developer.healthkit": true },
+    "maxMegabytes": 20
+  }
 }
 ```
 
@@ -3358,7 +3362,8 @@ included. No list ships with guardrails.
 
 A part that is missing or malformed is the strictest one: no library, no
 entitlement, no budget. So `"bundle": {}` fails with the values to write.
-A `bundle` on a stack with no usable `app` is a failed check, not silence.
+It is inside `app` because there is nothing to archive without one. An
+`app` with no `bundle` is not archived.
 
 ### The run
 
