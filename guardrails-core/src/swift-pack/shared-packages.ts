@@ -129,7 +129,7 @@ function stateOf(packages: string): PackagesState | undefined {
   try {
     whole = JSON.parse(readFileSync(path.join(packages, STATE), 'utf8'));
   } catch {
-    return undefined;
+    // It says nothing, as a file with no artifacts list does.
   }
   const object = isRecord(whole) ? whole.object : undefined;
   const records = isRecord(object) ? object.artifacts : undefined;
@@ -182,7 +182,7 @@ async function clonePackages(
     if (statSync(from).dev !== statSync(parent).dev) {
       throw new Error(`${from} and ${parent} are on different volumes`);
     }
-    const cloned = await share.exec('cp', ['-Rc', from, part], { cwd: parent });
+    const cloned = await share.exec('cp', ['-Rc', from, part]);
     const state = stateOf(part);
     if (state === undefined || cloned.code !== 0) {
       throw new Error(`cp could not clone ${from}: ${cloned.stderr.trim()}`);
@@ -222,16 +222,14 @@ async function seed(
 }
 
 /**
-When a build last started from the copy at `copy`; `undefined` when that
-is not a directory made here. A link is not one, wherever it leads.
+Was the directory at `copy` made here? A link was not, wherever it leads.
 */
-function lastUsedMs(copy: string): number | undefined {
-  const marker = path.join(copy, MARKER);
-  return COPY_NAME.test(path.basename(copy)) &&
+function isOurs(copy: string): boolean {
+  return (
+    COPY_NAME.test(path.basename(copy)) &&
     lstatSync(copy).isDirectory() &&
-    existsSync(marker)
-    ? statSync(marker).mtimeMs
-    : undefined;
+    existsSync(path.join(copy, MARKER))
+  );
 }
 
 /**
@@ -241,9 +239,11 @@ that ever was would otherwise keep its own.
 function prune(share: PackageShare): void {
   for (const name of readdirSync(share.store)) {
     const copy = path.join(share.store, name);
-    const usedMs = lastUsedMs(copy);
-    if (usedMs !== undefined && share.now() - usedMs > UNUSED_MS) {
-      rmSync(copy, { recursive: true, force: true });
+    if (
+      isOurs(copy) &&
+      share.now() - statSync(path.join(copy, MARKER)).mtimeMs > UNUSED_MS
+    ) {
+      rmSync(copy, { recursive: true });
     }
   }
 }
@@ -259,7 +259,7 @@ function makeCopy(share: PackageShare, copy: string): void {
     writeFileSync(path.join(copy, MARKER), '');
     utimesSync(path.join(copy, MARKER), made, made);
   }
-  if (lastUsedMs(copy) === undefined) {
+  if (!isOurs(copy)) {
     throw new Error(`${copy} was not made by guardrails`);
   }
 }

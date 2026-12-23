@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -19,7 +20,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Exec, ExecResult } from '../../src/exec.js';
 import { swiftAnalyzers } from '../../src/swift-pack/analyzers.js';
@@ -32,6 +33,23 @@ import {
 const MARKER = '.made-by-guardrails';
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 11, 23);
+/**
+The directories that `statSync` says are on a volume of their own.
+*/
+const elsewhere = vi.hoisted(() => new Set<string>());
+
+vi.mock('node:fs', async (load) => {
+  const real = await load<typeof import('node:fs')>();
+  return {
+    ...real,
+    statSync: (file: string) => {
+      const stats = real.statSync(file);
+      stats.dev = elsewhere.has(file) ? -1 : stats.dev;
+      return stats;
+    },
+  };
+});
+
 const FRAMEWORK = 'sentry/Sentry/Sentry.xcframework';
 
 let root: string;
@@ -42,6 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  elsewhere.clear();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -83,6 +102,18 @@ function unpack(folder: string, checksum = 'one'): void {
 }
 
 /**
+Add a second artifact to what `a` says it unpacked.
+*/
+function addArtifact(artifact: unknown): void {
+  const file = 'a/SourcePackages/workspace-state.json';
+  const [before = '', after = ''] = readFileSync(at(file), 'utf8').split(
+    '],"dependencies"',
+    2,
+  );
+  put(file, `${before},${JSON.stringify(artifact)}],"dependencies"${after}`);
+}
+
+/**
 A folder whose build had no binary artifact.
 */
 function resolveNothing(folder: 'a' | 'b'): void {
@@ -118,7 +149,7 @@ async function build(
   }: {
     act?: () => void;
     pins?: string[];
-    cp?: Partial<ExecResult>;
+    cp?: Partial<ExecResult> | 'nothing';
   } = {},
 ) {
   const clones: string[][] = [];
@@ -129,8 +160,12 @@ async function build(
     if (from === undefined || to === undefined) {
       throw new Error('cp was given no paths');
     }
+    const done = { code: 0, stdout: '', stderr: '' };
+    if (cp === 'nothing') {
+      return Promise.resolve(done);
+    }
     cpSync(from, to, { recursive: true });
-    return Promise.resolve({ code: 0, stdout: '', stderr: '', ...cp });
+    return Promise.resolve({ ...done, ...cp });
   };
   const share: PackageShare = {
     exec,
@@ -331,18 +366,71 @@ describe('withSharedPackages', () => {
   });
 
   it.each([
-    ['is no record', 7],
-    ['has no source', { path: '/x/SourcePackages/artifacts/a' }],
-    ['has no checksum', { path: '/x/SourcePackages/artifacts/a', source: {} }],
-    ['has no path', { source: { checksum: 'one' } }],
-    ['is somewhere else', { path: '/local/a', source: { checksum: 'one' } }],
-  ])('keeps nothing when an artifact %s', async (_, artifact) => {
+    ['is no record', () => 7],
+    ['has no source', (unpacked: string) => ({ path: unpacked })],
+    ['has no checksum', (unpacked: string) => ({ path: unpacked, source: {} })],
+    ['has no path', () => ({ source: { checksum: 'one' } })],
+    [
+      'is somewhere else',
+      () => ({ path: '/local/a', source: { checksum: 'one' } }),
+    ],
+  ])(
+    'keeps nothing when an artifact %s, whatever the others are',
+    async (_, artifact) => {
+      unpack('a');
+      addArtifact(artifact(at('a/SourcePackages/artifacts', FRAMEWORK)));
+      const { clones, said } = await build('a');
+      expect({ clones, said }).toStrictEqual({ clones: [], said: [] });
+    },
+  );
+
+  it('keeps nothing when one of the artifacts is not unpacked', async () => {
     unpack('a');
-    put(
-      'a/SourcePackages/workspace-state.json',
-      JSON.stringify({ object: { artifacts: [artifact] } }),
-    );
-    await expect(build('a')).resolves.toHaveProperty('clones', []);
+    addArtifact({
+      path: at('a/SourcePackages/artifacts/sentry/Missing'),
+      source: { checksum: 'two' },
+    });
+    const { clones, said } = await build('a');
+    expect({ clones, said }).toStrictEqual({ clones: [], said: [] });
+  });
+
+  it('starts from the copy a folder that has only some of its artifacts', async () => {
+    unpack('a');
+    addArtifact({
+      path: at('a/SourcePackages/artifacts', FRAMEWORK, 'Info.plist'),
+      source: { checksum: 'two' },
+    });
+    await build('a');
+    unpack('b');
+    const { clones } = await build('b');
+    expect(clones).toHaveLength(1);
+  });
+
+  it('makes the store when there is none, and dates the copy', async () => {
+    rmSync(at('store'), { recursive: true });
+    unpack('a');
+    const { said } = await build('a');
+    expect(said).toStrictEqual([]);
+    const [name = ''] = copies();
+    expect(statSync(at('store', name, MARKER)).mtimeMs).toBe(NOW);
+  });
+
+  it('copies nothing from one volume to another, and says so', async () => {
+    unpack('a');
+    elsewhere.add(at('a/SourcePackages'));
+    const { result, clones, said } = await build('a');
+    expect({ result, clones }).toStrictEqual({ result: 'built', clones: [] });
+    expect(said).toStrictEqual([
+      expect.stringMatching(/ are on different volumes\)$/),
+    ]);
+  });
+
+  it('says so when cp left nothing', async () => {
+    unpack('a');
+    const { said } = await build('a', { cp: 'nothing' });
+    expect(said).toStrictEqual([
+      expect.stringMatching(/cp could not clone .*: \)$/),
+    ]);
   });
 
   it('still builds when the clone fails, says so, and leaves no part of one', async () => {
