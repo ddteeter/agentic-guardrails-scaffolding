@@ -3309,6 +3309,99 @@ xcresulttool get build-results`, with the reader that `swift-app-build`
   `Base` alone measured ~605 ms in one run after the change, against
   ~470 ms before it.
 
+## 27. The built product: `swift-bundle` (GR-20): designed (2026-12-23)
+
+`swift-app-build` says the app compiles in Debug. Nothing reads what a
+Release archive holds. `swift-bundle` archives the app at ci and checks the
+`.app`: what it links, whether debug code is in it, its privacy manifest,
+the entitlements it asks for, and its size.
+
+### What the tools were measured to do
+
+Xcode 26.6 on Apple silicon, over a small app with two static packages, an
+empty-in-Release package and an embedded framework:
+
+- `xcodebuild archive … CODE_SIGNING_ALLOWED=NO` works: 15 s cold. The app
+  is under `Products/Applications/`, with a dSYM for each binary.
+- **An unsigned archive carries no entitlements.** `codesign -d` says "code
+  object is not signed at all". Ad hoc signing is refused for iOS ("requires
+  a provisioning profile"), also with `PROVISIONING_PROFILE_REQUIRED=NO`,
+  and `ENTITLEMENTS_DESTINATION=__entitlements` writes no section when
+  signing is off.
+- `xcodebuild archive -showBuildSettings -json` names the entitlements file
+  (`CODE_SIGN_ENTITLEMENTS`) in about 5 s.
+- The app's binary is stripped, so its own symbols name no module. The
+  dSYM's do. A package whose files are all `#if DEBUG` leaves none there in
+  Release; one with code does.
+- **Mangled names abbreviate.** An extension that `DialedDebugHooks` makes
+  of a `DialedCore` type is `$s10DialedCore0A5ThingV0A10DebugHooksE…`, so
+  the module's name is not in the text. `swift-demangle` prints it whole.
+- `otool -L` lists some fifteen `/usr/lib/swift/` libraries for a one-file
+  SwiftUI app, most of them weak: the compiler links them, nobody asks.
+
+### Config
+
+One key on a Swift stack that has an `app`:
+
+```jsonc
+"bundle": {
+  "libraries": ["SwiftUI", "UIKit", "libsqlite3"],
+  "entitlements": { "com.apple.developer.healthkit": true },
+  "maxMegabytes": 20
+}
+```
+
+It is in the stack entry, so it is already protected: every added line in
+`stacks` is a `tool-config-escape` finding, the file is on the fixer
+denylist, and `sanctions-check` prints a change to it, a deleted line
+included. No list ships with guardrails.
+
+A part that is missing or malformed is the strictest one: no library, no
+entitlement, no budget. So `"bundle": {}` fails with the values to write.
+A `bundle` on a stack with no usable `app` is a failed check, not silence.
+
+### The run
+
+| analyzer       | provider   | rung | scope         |
+| -------------- | ---------- | ---- | ------------- |
+| `swift-bundle` | `xcodegen` | ci   | whole-project |
+
+It generates the project and archives the scheme, as `swift-app-build`
+does, into derived data of its own
+(`<stack root>/.build/guardrails-bundle/`), because two xcodebuilds cannot
+share one. The archive goes to a scratch directory. Every finding is filed
+against the spec, since a built file is in no source file.
+
+| rule                               | when                                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| `swift-bundle/<issue type>`        | the Release build failed or warned                                                       |
+| `swift-bundle/unexpected-library`  | a library is linked or embedded and not in `libraries`                                   |
+| `swift-bundle/stale-library`       | `libraries` names one that is neither                                                    |
+| `swift-bundle/debug-module`        | a symbol belongs to one of the stack's `debugTargets`                                    |
+| `swift-bundle/no-symbols`          | the stack has `debugTargets` and the app has no dSYM, so they could not be looked for    |
+| `swift-bundle/no-privacy-manifest` | the app has no `PrivacyInfo.xcprivacy` at its top level, or it is not a plist dictionary |
+| `swift-bundle/entitlements`        | an entitlement is not expected, is missing, or has another value                         |
+| `swift-bundle/size`                | the app's files add up to more than `maxMegabytes`, or there is no budget                |
+
+- A library is named by its file, without `.dylib` and version:
+  `SwiftUI`, `libsqlite3`. `/usr/lib/swift/`, `libSystem` and `libobjc` are
+  the runtime and are not listed.
+- Test code is caught by what it links: `XCTest` and `Testing` are
+  libraries like any other.
+- A megabyte is 1,000,000 bytes, and size is the sum of the files in the
+  unsigned `.app`. It is a trend line, not the App Store's download size.
+
+### Not covered
+
+- **The entitlements in a signature.** This compares the file that signing
+  will read, with its `$(…)` variables unexpanded. What a signed archive
+  carries needs the paid account and is a later check.
+- App extensions' own entitlements: only the app's are read. Their
+  libraries, debug modules and size are checked with the app's.
+- A framework that comes prebuilt with no dSYM is searched by its exported
+  symbols only.
+- What the privacy manifest declares, and an SDK's own manifest.
+
 ## 28. Unpacked packages: one copy for the machine (2026-12-23)
 
 Xcode unpacks every binary artifact of a package again for each derived data
