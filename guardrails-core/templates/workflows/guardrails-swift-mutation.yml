@@ -1,0 +1,58 @@
+# Whole-scope Swift mutation testing (#395). `guardrails init` does NOT write
+# this file: a full run can hold a macOS runner for hours, and those minutes
+# are the repository owner's to spend. Copy it to
+# `.github/workflows/guardrails-swift-mutation.yml` once the owner says so.
+#
+# It never runs on a pull request, where the gate mutates the lines the pull
+# request changed. It mutates every file in each Swift stack's `mutate` minus
+# `mutateExclude`, whatever `analyzers["swift-mutate"]` says, and fails on a
+# surviving mutant.
+#
+# Floating major tags, for the reason `guardrails.yml` gives.
+name: Guardrails Swift mutation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time, and a run that has started finishes. A push that lands
+# meanwhile waits, and takes the place of one already waiting.
+concurrency:
+  group: guardrails-swift-mutation
+  cancel-in-progress: false
+
+jobs:
+  swift-mutation:
+    # A STANDARD hosted runner: free for a public repository, billed for a
+    # private one. GitHub stops a hosted job at six hours; this stops it a
+    # little sooner, so there is time left to upload what it has.
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: bash .github/guardrails/swift-ci-setup.sh "$RUNNER_TEMP/swift-tools"
+      # Its table is added to the job's summary page.
+      - run: node ./node_modules/guardrails-core/dist/cli.mjs swift-mutate --all
+        timeout-minutes: 330
+      # The reports of a run that failed are the ones worth reading.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: swift-mutation
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .guardrails/mutation/*/report.json
+            .guardrails/mutation/ledger.jsonl
+            .guardrails/mutation/.run/

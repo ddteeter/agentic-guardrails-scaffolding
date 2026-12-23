@@ -15,6 +15,7 @@ The runners take a structural slice of the orchestrator's options rather
 than importing its types: the orchestrator imports the packs.
 */
 
+import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   globSync,
@@ -140,6 +141,10 @@ export interface MutationSeams {
   beside the module at `moduleUrl`.
   */
   runner: (moduleUrl: string) => RunnerCommand | undefined;
+  /**
+  An id no other run has.
+  */
+  newId: () => string;
 }
 
 export const nodeMutationSeams: MutationSeams = {
@@ -148,6 +153,7 @@ export const nodeMutationSeams: MutationSeams = {
     writeFileSync(file, text);
   },
   runner: runnerBeside,
+  newId: randomUUID,
 };
 
 /**
@@ -298,6 +304,29 @@ function sayNotTested(
   (tool.options.progress ?? writeStderrLine)(
     `guardrails: ${analyzer}: ${shown} ${left.why}.`,
   );
+}
+
+/**
+Does the package declare a target? One that declares none only pins its
+dependencies (#433): there is nothing in it to build, so `swift build`
+can fail on it and Periphery finds no index. Leaving it out is never
+silent; the run's progress says so.
+*/
+function hasTargets(
+  tool: ToolRun,
+  analyzer: string,
+  directory: string,
+  manifest: PackageManifest,
+): boolean {
+  if (manifest.targets.length > 0) {
+    return true;
+  }
+  sayNotTested(tool, analyzer, {
+    directory,
+    name: manifest.name,
+    why: 'has no targets, so there is nothing to check (#433)',
+  });
+  return false;
 }
 
 /**
@@ -584,7 +613,8 @@ export function swiftAnalyzers({
 
   /**
   One spawn of the tool per package, and what `read` makes of each
-  answer. `args` and `cwd` are handed the package's absolute directory.
+  answer. `args` and `cwd` are handed the package's absolute directory,
+  and `read` the one the repository knows it by.
   */
   function overPackages(
     tool: ToolRun,
@@ -592,7 +622,11 @@ export function swiftAnalyzers({
     spawn: {
       args: (absolute: string) => string[];
       cwd: (absolute: string) => string;
-      read: (result: ExecResult, roots: readonly string[]) => Violation[];
+      read: (
+        result: ExecResult,
+        roots: readonly string[],
+        directory: string,
+      ) => Violation[];
     },
   ): Promise<Violation[]> {
     const roots = rootsOf(tool.repoRoot);
@@ -602,7 +636,7 @@ export function swiftAnalyzers({
         cwd: spawn.cwd(absolute),
         env: tool.env,
       });
-      return spawn.read(result, roots);
+      return spawn.read(result, roots, directory);
     });
   }
 
@@ -758,29 +792,77 @@ export function swiftAnalyzers({
   }
 
   /**
+  The packages Periphery scans: the host packages that hold a target. A
+  manifest that cannot be read keeps the package in, as `isHostTested` does.
+  */
+  async function packagesToScan(tool: ToolRun): Promise<string[]> {
+    const hosted = await hostPackages(tool, 'periphery', coveredPackages(tool));
+    const scanned: string[] = [];
+    for (const directory of hosted) {
+      const manifest = await manifestOf(tool, 'periphery', directory);
+      if (
+        Array.isArray(manifest) ||
+        hasTargets(tool, 'periphery', directory, manifest)
+      ) {
+        scanned.push(directory);
+      }
+    }
+    return scanned;
+  }
+
+  /**
+  Which package's scan a finding is taken from (#438). A scan reports the
+  files of every local package the scanned one depends on too, and does not
+  read their `.periphery.yml`, so a finding is its own package's scan's to
+  report: below ci that is left to the change that touches the package. At
+  ci a file that no scan of the run owns (its package is on no `packages`
+  glob, say) is taken from the first scan to find it, or nothing would ever
+  report it.
+  */
+  function findingOwner(
+    tool: ToolRun,
+    scanned: readonly string[],
+  ): (finding: Violation, directory: string) => boolean {
+    const hasManifest = manifestProbe(tool.repoRoot);
+    const taken = new Set<string>();
+    // A file in no package has no owner, which no scanned package matches.
+    const owners: readonly (string | undefined)[] = scanned;
+    return (finding, directory) => {
+      const owner = packageOf(finding.file, tool.stack.root, hasManifest);
+      if (owners.includes(owner)) {
+        return owner === directory;
+      }
+      const key = JSON.stringify(finding);
+      const isTaken = taken.has(key);
+      taken.add(key);
+      return tool.profile === 'ci' && !isTaken;
+    };
+  }
+
+  /**
   Periphery over each covered package, from the package's own directory.
   It builds the package itself (an incremental build when `swift-test`
   has just run), so what it indexes is what is on disk now; reading an
   index a past build left would be faster and could be stale.
   */
   async function runPeriphery(tool: ToolRun): Promise<Violation[]> {
-    const packages = await hostPackages(
-      tool,
-      'periphery',
-      coveredPackages(tool),
-    );
-    return overPackages(tool, packages, {
+    const scanned = await packagesToScan(tool);
+    const isTakenFrom = findingOwner(tool, scanned);
+    return overPackages(tool, scanned, {
       args: () => [...PERIPHERY_SCAN],
       cwd: (absolute) => absolute,
-      read: (result, roots) => {
+      read: (result, roots, directory) => {
         const report = parsePeripheryJson(result.stdout, roots);
+        const found = report.violations.filter((finding) =>
+          isTakenFrom(finding, directory),
+        );
         // Periphery exits 0 with or without findings, so a scan that
         // printed no report did not run, whatever it exited with. One that
         // could not be started is the orchestrator's to report.
         const hasFailed = result.signal !== undefined || !report.isReport;
         return hasFailed && result.spawnFailed !== true
-          ? [...report.violations, analyzerFailedViolation('periphery', result)]
-          : report.violations;
+          ? [...found, analyzerFailedViolation('periphery', result)]
+          : found;
       },
     });
   }
@@ -821,15 +903,22 @@ export function swiftAnalyzers({
 
   /**
   Build one package: with xcodebuild for iOS when it supports only iOS
-  (#415), else on the host. A manifest that cannot be read leaves the
-  package to SwiftPM, whose own failure then says why.
+  (#415), else on the host; one with no targets is not built (#433). A
+  manifest that cannot be read leaves the package to SwiftPM, whose own
+  failure then says why.
   */
   async function buildPackage(
     tool: ToolRun,
     directory: string,
   ): Promise<Violation[]> {
     const manifest = await manifestOf(tool, 'swift-build', directory);
-    if (Array.isArray(manifest) || !isIosOnly(manifest)) {
+    if (Array.isArray(manifest)) {
+      return hostBuild(tool, directory);
+    }
+    if (!hasTargets(tool, 'swift-build', directory, manifest)) {
+      return [];
+    }
+    if (!isIosOnly(manifest)) {
       return hostBuild(tool, directory);
     }
     return scratch.withScratch((into) =>
@@ -1027,6 +1116,8 @@ export function swiftAnalyzers({
       repoRoot,
       stack: tool.stack,
       rung,
+      runId: mutation.newId(),
+      scope: baseBranch === undefined ? 'whole' : 'changed',
       files: tool.files,
       roots: rootsOf(repoRoot),
       developerDir: tool.env.DEVELOPER_DIR,

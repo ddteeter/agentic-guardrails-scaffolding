@@ -8,6 +8,7 @@ hanging mutant whose test helper has to be stopped.
 */
 
 import {
+  cpSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -293,6 +294,68 @@ describe('swift-mutate over a package whose tests fail', () => {
   });
 });
 
+describe('swift-mutate --all, as its own process (#395)', () => {
+  const fixture = onDisk(() =>
+    materialise(
+      {
+        ...MUTATION_FIXTURE,
+        '.gitignore': 'node_modules/\n',
+        'guardrails.config.json': JSON.stringify({
+          stacks: [
+            {
+              pack: 'swift',
+              root: '.',
+              developerDir: XCODE_DEVELOPER_DIR,
+              mutate: ['Packages/*/Sources/**'],
+              mutateExclude: ['Packages/Base/**'],
+              mutation: { operators: REQUEST.operators, workers: 2 },
+            },
+          ],
+        }),
+      },
+      {},
+    ),
+  );
+
+  itHasTheBuiltCli();
+
+  it('mutates every file git tracks in scope, with no base branch, and leaves its record', async () => {
+    const root = fixture();
+    const git = (...args: string[]) => spawnExec('git', args, { cwd: root });
+    await git('init', '-q');
+    await git('add', '-A');
+    // Installed in the repository: the CLI refuses to gate one it is outside.
+    const installed = path.join(root, 'node_modules/guardrails-core/dist');
+    cpSync(path.dirname(BUILT_CLI), installed, { recursive: true });
+
+    const run = await spawnExec(
+      process.execPath,
+      [path.join(installed, 'cli.mjs'), 'swift-mutate', '--all'],
+      { cwd: root, env: { ...process.env, CI: 'true' } },
+    );
+
+    expect(run.stderr).toContain(`${TIER}:4 [swift-mutate/survived]`);
+    expect(run.stderr).toContain('guardrails: 1 error(s), 0 warning(s).');
+    expect(run.code).toBe(1);
+    const kept = (file: string): string =>
+      readFileSync(path.join(root, '.guardrails/mutation', file), 'utf8');
+    const report = JSON.parse(kept('Packages__Core/report.json')) as Report;
+    expect(new Set(Object.keys(report.files))).toStrictEqual(
+      new Set([COUNT, TIER]),
+    );
+    expect(JSON.parse(kept('.run/rows.jsonl'))).toMatchObject({
+      packageRoot: 'Packages/Core',
+      files: 2,
+      survived: 1,
+      run: { rung: 'ci', scope: 'whole' },
+    });
+    expect(kept('.run/summary.md')).toContain('| Packages/Core | 2 |');
+    // Nothing the run wrote is for git to see.
+    const untracked = await git('ls-files', '--others', '--exclude-standard');
+    expect(untracked.stdout).toBe('');
+  });
+});
+
 describe('the swift-mutate analyzer, through the built CLI', () => {
   const builtCli = BUILT_CLI;
   const fixture = onDisk(() => materialise(MUTATION_FIXTURE, {}));
@@ -343,7 +406,10 @@ describe('the swift-mutate analyzer, through the built CLI', () => {
     ]);
     const request = JSON.parse(
       readFileSync(
-        path.join(fixture(), '.guardrails/mutation/Core/request.json'),
+        path.join(
+          fixture(),
+          '.guardrails/mutation/Packages__Core/request.json',
+        ),
         'utf8',
       ),
     ) as Record<string, unknown>;

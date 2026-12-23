@@ -106,6 +106,7 @@ function table(written: [string, string][] = []): SwiftAnalyzer[] {
       writeFile: (file, text) => {
         written.push([file, text]);
       },
+      newId: () => 'run-1',
       runner: () => {
         throw new Error('swift-app-build starts no mutation runner');
       },

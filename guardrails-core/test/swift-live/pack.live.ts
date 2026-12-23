@@ -44,6 +44,8 @@ import {
   PARTLY_COVERED,
   PATH_DEPENDENTS,
   RICH_MANIFEST,
+  TARGETLESS_PACKAGES,
+  UNUSED_IN_DEPENDENCY,
   UNUSED_VALUE,
 } from '../swift-tools/scenarios.js';
 
@@ -342,6 +344,61 @@ describe('the floor over packages that depend on one another (#427, #428)', () =
       'swift-test/untested-target Exports/Package.swift:undefined',
     ]);
   });
+});
+
+describe('an unused type in a package that another depends on (#438)', () => {
+  const repo = packageOnDisk(UNUSED_IN_DEPENDENCY);
+  const BASE = 'Base/Sources/Base/Base.swift';
+  const FEATURE = 'Feature/Sources/Feature/Feature.swift';
+  const SPARE = 'periphery/unused Base/Sources/Base/Spare.swift:1';
+
+  async function scan(
+    files: string[],
+    packages: string[],
+    profile: Rung,
+  ): Promise<string[]> {
+    const over = stack({ packages });
+    return places(await analyze('periphery', repo(), files, over, profile));
+  }
+
+  it('is not the dependent’s to answer for at commit', async () => {
+    expect(await scan([FEATURE], ['*'], 'commit')).toStrictEqual([]);
+  });
+
+  it('is reported once, by its own package’s scan and as its own settings say', async () => {
+    expect(await scan([FEATURE, BASE], ['*'], 'commit')).toStrictEqual([SPARE]);
+    expect(await scan([], ['*'], 'ci')).toStrictEqual([SPARE]);
+  });
+
+  it('is reported at ci from the dependent when no glob names its package', async () => {
+    expect(await scan([], ['Feature'], 'ci')).toContain(SPARE);
+  });
+});
+
+describe('packages with no targets (#433)', () => {
+  const repo = packageOnDisk(TARGETLESS_PACKAGES);
+
+  it.each(['swift-build', 'swift-test', 'periphery'])(
+    '%s passes both, and says it left each out',
+    async (tool) => {
+      const said: string[] = [];
+      const violations = await analyze(
+        tool,
+        repo(),
+        ['Pins/Package.swift', 'Bare/Package.swift'],
+        stack(),
+        'commit',
+        (line) => {
+          said.push(line);
+        },
+      );
+      expect(violations).toStrictEqual([]);
+      expect(said).toStrictEqual([
+        expect.stringMatching(`^guardrails: ${tool}: Pins has no `),
+        expect.stringMatching(`^guardrails: ${tool}: Bare has no `),
+      ]);
+    },
+  );
 });
 
 /**

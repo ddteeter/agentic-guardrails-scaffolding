@@ -158,6 +158,8 @@ function world(given: Given = {}) {
     repoRoot: '/repo',
     stack: given.stack ?? STACK,
     rung: 'push',
+    runId: 'run-1',
+    scope: 'changed',
     files: given.files ?? [TIER],
     roots: ['/repo'],
     developerDir: '/xcode',
@@ -208,7 +210,7 @@ function world(given: Given = {}) {
   return { run, launched, disk, log, rangesAsked: () => asked };
 }
 
-const CORE_REPORT = '.guardrails/mutation/Core/report.json';
+const CORE_REPORT = '.guardrails/mutation/ios__Packages__Core/report.json';
 
 describe('swiftMutateOver', () => {
   it('writes the package’s request, runs the runner on it, and reports the survivors as its own', async () => {
@@ -250,11 +252,17 @@ describe('swiftMutateOver', () => {
       },
     ]);
     expect(made.launched).toStrictEqual([
-      ['swift-mutate', '--request', '.guardrails/mutation/Core/request.json'],
+      [
+        'swift-mutate',
+        '--request',
+        '.guardrails/mutation/ios__Packages__Core/request.json',
+      ],
     ]);
     expect(
       JSON.parse(
-        made.disk.get('/repo/.guardrails/mutation/Core/request.json') ?? '',
+        made.disk.get(
+          '/repo/.guardrails/mutation/ios__Packages__Core/request.json',
+        ) ?? '',
       ),
     ).toStrictEqual({
       packageRoot: 'ios/Packages/Core',
@@ -269,6 +277,7 @@ describe('swiftMutateOver', () => {
       developerDir: '/xcode',
       reportPath: CORE_REPORT,
       metricsPath: '.guardrails/mutation/ledger.jsonl',
+      run: { id: 'run-1', rung: 'push', scope: 'changed' },
     });
   });
 
@@ -281,7 +290,7 @@ describe('swiftMutateOver', () => {
     expect(made.disk.get('/repo/.guardrails/mutation/.gitignore')).toBe('*\n');
     expect(made.log).toStrictEqual([
       'write /repo/.guardrails/mutation/.gitignore',
-      'write /repo/.guardrails/mutation/Core/request.json',
+      'write /repo/.guardrails/mutation/ios__Packages__Core/request.json',
       `remove /repo/${CORE_REPORT}`,
       'launch with 0 report(s) on disk',
     ]);
@@ -307,7 +316,7 @@ describe('swiftMutateOver', () => {
       files: [BASE, TIER, 'ios/Packages/Base/Sources/Base/More.swift'],
       reports: {
         [CORE_REPORT]: report({ [TIER]: ['Survived'] }),
-        '.guardrails/mutation/Base/report.json': report({
+        '.guardrails/mutation/ios__Packages__Base/report.json': report({
           [BASE]: ['Survived'],
         }),
       },
@@ -316,14 +325,16 @@ describe('swiftMutateOver', () => {
     const violations = await swiftMutateOver(made.run);
 
     expect(made.launched.map((args) => args[2])).toStrictEqual([
-      '.guardrails/mutation/Base/request.json',
-      '.guardrails/mutation/Core/request.json',
+      '.guardrails/mutation/ios__Packages__Base/request.json',
+      '.guardrails/mutation/ios__Packages__Core/request.json',
     ]);
     expect(violations.map(({ file }) => file)).toStrictEqual([BASE, TIER]);
     expect(made.rangesAsked()).toBe(1);
     expect(
       JSON.parse(
-        made.disk.get('/repo/.guardrails/mutation/Base/request.json') ?? '',
+        made.disk.get(
+          '/repo/.guardrails/mutation/ios__Packages__Base/request.json',
+        ) ?? '',
       ),
     ).toMatchObject({
       packageRoot: 'ios/Packages/Base',
@@ -341,7 +352,7 @@ describe('swiftMutateOver', () => {
       files: [TIER, BASE],
       untested: ['ios/Packages/Core'],
       reports: {
-        '.guardrails/mutation/Base/report.json': report({
+        '.guardrails/mutation/ios__Packages__Base/report.json': report({
           [BASE]: ['Survived'],
         }),
       },
@@ -350,12 +361,14 @@ describe('swiftMutateOver', () => {
     const violations = await swiftMutateOver(made.run);
 
     expect(made.launched.map((args) => args[2])).toStrictEqual([
-      '.guardrails/mutation/Base/request.json',
+      '.guardrails/mutation/ios__Packages__Base/request.json',
     ]);
     expect(violations.map(({ file }) => file)).toStrictEqual([BASE]);
-    expect(made.disk.has('/repo/.guardrails/mutation/Core/request.json')).toBe(
-      false,
-    );
+    expect(
+      made.disk.has(
+        '/repo/.guardrails/mutation/ios__Packages__Core/request.json',
+      ),
+    ).toBe(false);
   });
 
   it('reports only the files it asked about, whatever else a report holds', async () => {

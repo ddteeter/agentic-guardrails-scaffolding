@@ -14,6 +14,7 @@ import path from 'node:path';
 import { CONFIG_FILE_NAME } from '../config.js';
 import type { Exec } from '../exec.js';
 import type { StackConfig } from '../packs/pack.js';
+import { withoutGitVariables } from '../tree-fingerprint.js';
 import type { Violation } from '../violation.js';
 
 export interface ToolchainSeams {
@@ -109,5 +110,12 @@ export async function resolveToolchain(
   return found === undefined ||
     !seams.exists(path.join(found.directory, XCODEBUILD))
     ? { missing: noXcodeViolation(stack, found) }
-    : { env: { ...seams.env, DEVELOPER_DIR: found.directory } };
+    : {
+        // SwiftPM fetches packages with git, which a hook's `GIT_DIR` would
+        // point at the repository being committed to (#439).
+        env: {
+          ...withoutGitVariables(seams.env),
+          DEVELOPER_DIR: found.directory,
+        },
+      };
 }

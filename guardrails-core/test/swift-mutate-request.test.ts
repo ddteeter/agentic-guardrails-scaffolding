@@ -38,6 +38,7 @@ const FULL = {
   developerDir: '/Applications/Xcode.app/Contents/Developer',
   reportPath: 'out/report.json',
   metricsPath: 'out/ledger.jsonl',
+  run: { id: 'r1', rung: 'ci', scope: 'whole' },
 };
 
 function problemsOf(overrides: Record<string, unknown>): string[] {
@@ -122,6 +123,7 @@ describe('parseRequest', () => {
     'buildTimeoutMs',
     'developerDir',
     'metricsPath',
+    'run',
   ])('does not require %s', (key) => {
     expect(problemsOf({ [key]: undefined })).toStrictEqual([]);
   });
@@ -158,6 +160,16 @@ describe('parseRequest', () => {
     ['developerDir', 1, 'a path'],
     ['metricsPath', '', 'a path'],
     ['metricsPath', false, 'a path'],
+    ...[
+      'r1',
+      { rung: 'ci', scope: 'whole' },
+      { id: 'r1', scope: 'whole' },
+      { id: 'r1', rung: 'ci', scope: 'all' },
+    ].map((run): [string, unknown, string] => [
+      'run',
+      run,
+      '{ id, rung, scope }, the scope "changed" or "whole"',
+    ]),
   ])('refuses %s %j', (key, value, expected) => {
     expect(problemsOf({ [key]: value })).toStrictEqual([
       `${key} must be ${expected}`,
@@ -165,6 +177,7 @@ describe('parseRequest', () => {
   });
 
   it.each([
+    ['run', { id: 'r1', rung: 'push', scope: 'changed' }],
     ['workers', 1],
     ['timeoutFactor', 1],
     ['timeoutMs', 0],

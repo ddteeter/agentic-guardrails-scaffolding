@@ -42,7 +42,7 @@ The provider of the app build, which a stack asks for by naming an app.
 */
 const XCODEGEN = 'xcodegen';
 
-function installHint(provider: string): string {
+export function swiftInstallHint(provider: string): string {
   if (provider === TOOLCHAIN) {
     return (
       `install Xcode, and point the stack’s "developerDir" in ` +
@@ -86,7 +86,7 @@ export function swiftPack<Analyzer extends PackAnalyzer>(
         : provider === TOOLCHAIN ||
           stack.tools?.[provider] !== undefined ||
           (provider === XCODEGEN && stack.app !== undefined),
-    installHint,
+    installHint: swiftInstallHint,
     // The format first, so the lint corrections are made to formatted code.
     // Neither is pin-checked or held to an Xcode here: autofix is silent and
     // best-effort, and the Stop rung's own run of both tools is where a

@@ -662,12 +662,14 @@ describe('ast-grep', () => {
 /**
 `swift`'s answers for a machine whose packages depend on each other by
 path: `dump-package` prints a manifest whose local dependencies are
-`uses[package]` (absolute), and any other command succeeds quietly.
+`uses[package]` (absolute), and any other command succeeds quietly. Each
+package holds a target but those of `targetless`.
 */
 function layers(
   uses: Record<string, string[]>,
   broken: readonly string[] = [],
   iosOnly: readonly string[] = [],
+  targetless: readonly string[] = [],
 ): (args: string[]) => Partial<ExecResult> {
   return (args) => {
     if (args[0] !== 'package') {
@@ -683,7 +685,9 @@ function layers(
         ...(iosOnly.includes(directory) && {
           platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
         }),
-        targets: [],
+        targets: targetless.includes(directory)
+          ? []
+          : [{ name: path.basename(directory), type: 'regular' }],
         dependencies: (uses[directory] ?? []).map((used) => ({
           fileSystem: [{ identity: path.basename(used), path: used }],
         })),
@@ -1057,6 +1061,84 @@ describe('swift-build and the packages that depend on a changed one (GR-22)', ()
   });
 });
 
+/**
+`swift-build` at Stop over a stack at `root` whose package at
+`targetless` declares no target.
+*/
+async function stopWithTargetless(
+  files: string[],
+  over: { root: string; targetless: string; iosOnly?: string[] },
+) {
+  const said: string[] = [];
+  const { exec, ran } = machine({
+    swift: layers({}, [], over.iosOnly ?? [], [over.targetless]),
+  });
+  const violations = await analyzer(
+    'swift-build',
+    seams({
+      exists: (file) =>
+        [
+          `${XCODE}/usr/bin/xcodebuild`,
+          '/repo/ios/Package.swift',
+          `${over.targetless}/Package.swift`,
+        ].includes(file),
+    }),
+  ).run(
+    {
+      exec,
+      repoRoot: '/repo',
+      profile: 'stop',
+      progress: (line) => {
+        said.push(line);
+      },
+    },
+    asIs,
+    files,
+    stack({ root: over.root }),
+  );
+  return { violations, said, ran: ran() };
+}
+
+describe('swift-build and a package with no targets (#433)', () => {
+  const PINS = '/repo/ios/Tools/Pins';
+
+  it.each([
+    { platforms: 'any platform', iosOnly: [] },
+    { platforms: 'only iOS', iosOnly: [PINS] },
+  ])(
+    'does not build one for $platforms, says so, and builds the package beside it',
+    async ({ iosOnly }) => {
+      const { violations, said, ran } = await stopWithTargetless(
+        ['ios/Tools/Pins/Package.swift', 'ios/Sources/Demo/Tier.swift'],
+        { root: 'ios', targetless: PINS, iosOnly },
+      );
+      expect(violations).toStrictEqual([]);
+      expect(
+        ran.filter((line) => !line.includes('dump-package')),
+      ).toStrictEqual([
+        'swift build --build-tests -Xswiftc -diagnostic-style=llvm ' +
+          '--package-path /repo/ios',
+      ]);
+      expect(said).toStrictEqual([
+        'guardrails: swift-build: ios/Tools/Pins has no targets, so there is ' +
+          'nothing to check (#433).',
+      ]);
+    },
+  );
+
+  it('is named by its name at the repository root', async () => {
+    const { said, ran } = await stopWithTargetless(['Package.swift'], {
+      root: '.',
+      targetless: '/repo',
+    });
+    expect(builds(ran)).toStrictEqual([]);
+    expect(said).toStrictEqual([
+      'guardrails: swift-build: repo has no targets, so there is nothing to ' +
+        'check (#433).',
+    ]);
+  });
+});
+
 describe('swift-build and an iOS-only package (#415)', () => {
   const BUILD =
     'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
@@ -1096,6 +1178,7 @@ describe('swift-build and an iOS-only package (#415)', () => {
           written.push(file);
         },
         runner: () => undefined,
+        newId: () => 'run-1',
       },
       scratch: { withScratch: (use) => use('/scratch') },
     });

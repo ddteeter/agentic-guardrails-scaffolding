@@ -215,6 +215,14 @@ const EMPTY_MEASURE = {
 };
 
 describe('ledgerRow', () => {
+  it('says which gate run it is of, and what that run covered, when the request did (#395)', () => {
+    const run = { id: 'r1', rung: 'ci', scope: 'whole' } as const;
+    expect(ledgerRow(buildReport([]), { ...EMPTY_MEASURE, run })).toMatchObject(
+      { run },
+    );
+    expect(ledgerRow(buildReport([]), EMPTY_MEASURE)).not.toHaveProperty('run');
+  });
+
   it('counts the report by status beside what the run measured', () => {
     const measured = {
       at: '2026-11-27T10:00:00.000Z',

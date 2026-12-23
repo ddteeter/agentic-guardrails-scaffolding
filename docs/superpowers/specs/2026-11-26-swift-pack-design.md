@@ -908,6 +908,13 @@ A package whose manifest has no test target is not run (#428, 2026-12-21):
 so, and the floor is read over an empty export, so a target with files in
 scope is an untested target and one with none passes.
 
+A package whose manifest declares no targets at all, one that only pins a
+build tool, is built by nothing and scanned by nothing (#433, 2026-12-22).
+`swift build` refuses it when it has no dependencies either, and with some
+it builds nothing, so Periphery finds no index store. `swift-build` and
+`periphery` leave it out, and the run's progress says so. The manifest
+analyzers still cover it: its dependencies are what it holds.
+
 The floor is over the whole package, not the diff: deleting a test
 uncovers code in files the change did not touch. It assumes a baseline at
 100%, as `tsc` assumes a clean type-check.
@@ -1096,7 +1103,12 @@ when `swift-test` has just run, and reading an index a past build left
 on disk. Output that is not a JSON list fails the gate whatever the exit
 code, because Periphery exits 0 with or without findings. Each
 result is `periphery/<hint>` at its location, the message naming the kind
-and the declaration. `periphery/` is a loose prefix, as `knip/` is: deleting
+and the declaration. A scan also reports the local packages the scanned
+one depends on, without their `.periphery.yml`, so a finding is kept only
+from the scan of the package that owns its file (#438, 2026-12-22). At ci a
+file that no scan of the run owns is kept once, from the first scan to find
+it: its package is on no `packages` glob, and nothing else would report it.
+`periphery/` is a loose prefix, as `knip/` is: deleting
 "unused" code that is reached through a path the indexer cannot see is green
 and wrong.
 
@@ -2952,7 +2964,10 @@ for the owner or a later package:
 - **Tripwires (GR-16):** the ledger row is written
   (`.guardrails/mutation/ledger.jsonl`), nothing reads it.
 - **Whole-scope runs at ci (GR-19):** at ci the analyzer mutates the
-  branch's changed lines, as at push.
+  branch's changed lines, as at push. Since #395 (GR-25) a command of its
+  own, `swift-mutate --all`, hands the same analyzer every tracked file in
+  scope and no base branch; the gate is unchanged. A CI recipe for it is in
+  `guardrails-plugin/templates/workflows/`. Sharding is still GR-19's.
 - **No incremental cache**, no entry in the machine-wide run log, and no holder file while it holds the lock (a
   waiting run sees "another checkout holds it", not a progress line).
 - **It has never run over a real package**, only the fixture. The first

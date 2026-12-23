@@ -3158,7 +3158,10 @@ cannot carry that distinction — eslint exits 1 on findings, tsc on type errors
 commands hit it. Whether a failure becomes a violation is the opt-in policy's
 call — see `analyzer-policy.ts`.
 */
-function trackSpawnFailures(exec: Exec): { exec: Exec; failures: string[] } {
+export function trackSpawnFailures(exec: Exec): {
+  exec: Exec;
+  failures: string[];
+} {
   const failures: string[] = [];
   const tracked: Exec = async (command, args, execOptions) => {
     const result = await exec(command, args, execOptions);
@@ -3173,7 +3176,10 @@ function trackSpawnFailures(exec: Exec): { exec: Exec; failures: string[] } {
 /**
 `installHint` is the command that installs the tool, as its pack words it.
 */
-function missingToolViolation(tool: string, installHint: string): Violation {
+export function missingToolViolation(
+  tool: string,
+  installHint: string,
+): Violation {
   return {
     ruleId: 'guardrails/analyzer-missing',
     file: 'package.json',
@@ -3372,7 +3378,7 @@ of its files (the TypeScript stack beside it excludes them), and a tool
 whose pin is not a version does not run. Said on stderr alone it read as a
 pass at every rung.
 */
-function malformedStackViolation(problem: string): Violation {
+export function malformedStackViolation(problem: string): Violation {
   return {
     ruleId: 'guardrails/stack-malformed',
     file: CONFIG_FILE_NAME,

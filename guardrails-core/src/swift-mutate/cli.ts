@@ -1,6 +1,7 @@
 /**
 The runner's command line (GR-15): `swift-mutate --request <file>`, and
-the three ways a run ends. Also the file operations the runner uses when
+the three ways a run ends. `--all` (`swift-mutate-all.ts`) is not the
+runner: it starts one for each package. Also the file operations the runner uses when
 its caller hands it none.
 */
 
@@ -15,7 +16,7 @@ import path from 'node:path';
 
 import type { Files } from './sandbox.js';
 
-export const USAGE = 'usage: guardrails swift-mutate --request <file>';
+export const USAGE = 'usage: guardrails swift-mutate --request <file> | --all';
 
 /**
 A report was written, whatever is in it.
@@ -36,9 +37,13 @@ const FLAG = '--request';
 
 /**
 The request file the arguments name, as `--request <file>` or
-`--request=<file>`; `undefined` when they name none.
+`--request=<file>`; `undefined` when they name none, or name `--all`
+beside it: a request is one package's run and `--all` is every one's.
 */
 export function requestPathIn(args: readonly string[]): string | undefined {
+  if (args.includes('--all')) {
+    return undefined;
+  }
   const at = args.indexOf(FLAG);
   const named =
     at === -1

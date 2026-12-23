@@ -84,6 +84,7 @@ for (const relative of [
   'githooks/pre-commit',
   'workflows/guardrails.yml',
   'workflows/guardrails-two-stacks.yml',
+  'workflows/guardrails-swift-mutation.yml',
   'github/guardrails/swift-ci-setup.sh',
 ]) {
   if (!existsSync(path.join(installed, 'templates', relative))) {
