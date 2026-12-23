@@ -3,9 +3,11 @@
 analyzer, and that it never reads clean having mutated nothing.
 */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { Exec, ExecResult } from '../src/exec.js';
 import type { StackConfig } from '../src/packs/pack.js';
@@ -92,6 +94,24 @@ async function ran({ tracked = [], git, mutate, ...given }: Given = {}) {
 
 const rulesOf = (violations: readonly Violation[]): string[] =>
   violations.map(({ ruleId }) => ruleId);
+
+/**
+A developer directory that holds an `xcodebuild`, so that a test of the
+real analyzer needs no Xcode: CI runs this suite on Linux.
+*/
+let developerDirectory = '';
+
+beforeAll(() => {
+  developerDirectory = mkdtempSync(
+    path.join(tmpdir(), 'guardrails-mutate-all-'),
+  );
+  mkdirSync(path.join(developerDirectory, 'usr', 'bin'), { recursive: true });
+  writeFileSync(path.join(developerDirectory, 'usr', 'bin', 'xcodebuild'), '');
+});
+
+afterAll(() => {
+  rmSync(developerDirectory, { recursive: true, force: true });
+});
 
 describe('swiftMutateAll', () => {
   it('hands the analyzer every tracked file in scope, at ci, with the lock and no base branch', async () => {
@@ -238,7 +258,8 @@ describe('swiftMutateAll', () => {
   it('runs the Swift pack’s own analyzer unless it is handed another', async () => {
     const { violations } = await ran({
       tracked: ['ios/Sources/A.swift'],
-      repoRoot: tmpdir(),
+      repoRoot: developerDirectory,
+      stacks: [stackAt('ios', { developerDir: developerDirectory })],
       analyzers: undefined,
     });
 
