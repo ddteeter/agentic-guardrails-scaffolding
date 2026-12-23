@@ -96,6 +96,11 @@ describe('analyzerMode', () => {
     expect(analyzerMode({}, 'swift-app-build', false)).toBe('off');
   });
 
+  it('defaults swift-bundle to on for a stack that declares it, and off otherwise', () => {
+    expect(analyzerMode({}, 'swift-bundle', true)).toBe('auto');
+    expect(analyzerMode({}, 'swift-bundle', false)).toBe('off');
+  });
+
   it('defaults swift-mutate to off, whatever is declared, until the repository turns it on', () => {
     expect(analyzerMode({}, 'swift-mutate', true)).toBe('off');
     expect(analyzerMode({}, 'swift-mutate', false)).toBe('off');

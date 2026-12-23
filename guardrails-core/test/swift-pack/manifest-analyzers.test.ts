@@ -152,7 +152,7 @@ async function pluginRules(allowPluginsIn: string[]): Promise<number> {
 }
 
 describe('the manifest analyzers in the Swift table', () => {
-  it('are whole-project analyzers of the toolchain, at the commit rung, and the app build is the only other one', () => {
+  it('are whole-project analyzers of the toolchain, at the commit rung, and the two app analyzers are the only other ones', () => {
     const table = swiftAnalyzers({ seams: world({}).seams });
     expect(
       table
@@ -166,6 +166,7 @@ describe('the manifest analyzers in the Swift table', () => {
       'swift-imports swift commit',
       'periphery periphery commit',
       'swift-app-build xcodegen push',
+      'swift-bundle xcodegen ci',
     ]);
   });
 });

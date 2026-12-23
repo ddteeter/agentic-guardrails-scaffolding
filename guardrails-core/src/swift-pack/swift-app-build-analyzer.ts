@@ -17,11 +17,10 @@ repository's own, and Xcode checks remote packages out under it.
 
 import path from 'node:path';
 
-import type { Exec, ExecResult } from '../exec.js';
 import type { AppTarget } from '../packs/pack.js';
-import { analyzerFailedViolation } from '../verify/analyzer-failure.js';
 import type { Violation } from '../violation.js';
-import { APP_BUILD, projectFrom } from './app-build-adapter.js';
+import { APP_BUILD } from './app-build-adapter.js';
+import { type ProjectRun, generateProject } from './app-project.js';
 import { buildForDevice } from './device-build.js';
 
 /**
@@ -36,18 +35,7 @@ export function appDerivedData(cwd: string): string {
   return path.join(cwd, BUILD_HOME, 'DerivedData');
 }
 
-export interface AppBuildRun {
-  exec: Exec;
-  env: NodeJS.ProcessEnv;
-  /**
-  XcodeGen's binary.
-  */
-  bin: string;
-  repoRoot: string;
-  /**
-  The stack root, absolute: every command's working directory.
-  */
-  cwd: string;
+export interface AppBuildRun extends ProjectRun {
   app: AppTarget;
   /**
   Every absolute form of the repository root.
@@ -61,59 +49,6 @@ export interface AppBuildRun {
   Write a file, making its directory first.
   */
   writeFile: (file: string, text: string) => void;
-}
-
-function specRefused(spec: string, generated: ExecResult): Violation {
-  const said = `${generated.stderr.trim()}\n${generated.stdout.trim()}`.trim();
-  return {
-    ruleId: `${APP_BUILD}/project-spec`,
-    file: spec,
-    message:
-      `XcodeGen could not generate the project from ${spec}, so the app ` +
-      `was NOT built. It said: ${said === '' ? 'nothing' : said}`,
-    severity: 'error',
-    fixable: false,
-    tool: APP_BUILD,
-  };
-}
-
-function projectUnnamed(spec: string, generated: ExecResult): Violation {
-  return {
-    ruleId: 'guardrails/analyzer-failed',
-    file: spec,
-    message:
-      '`xcodegen generate` exited 0 without a "Created project at" line, ' +
-      'so where the project is is not known and the app was NOT built. A ' +
-      'build that did not happen is a failed gate, not a clean one. ' +
-      `XcodeGen printed: ${generated.stdout.trim()}`,
-    severity: 'error',
-    fixable: false,
-    tool: 'guardrails',
-  };
-}
-
-/**
-Generate the project: where it was written, or the violations that say
-why there is none (none at all when XcodeGen could not be started, which
-is the orchestrator's to report).
-*/
-async function generate(run: AppBuildRun): Promise<string | Violation[]> {
-  const spec = run.app.xcodegen;
-  const generated = await run.exec(
-    run.bin,
-    ['generate', '--spec', path.join(run.repoRoot, spec)],
-    { cwd: run.cwd, env: run.env },
-  );
-  if (generated.spawnFailed === true) {
-    return [];
-  }
-  if (generated.signal !== undefined) {
-    return [analyzerFailedViolation('xcodegen', generated)];
-  }
-  if (generated.code !== 0) {
-    return [specRefused(spec, generated)];
-  }
-  return projectFrom(generated.stdout) ?? [projectUnnamed(spec, generated)];
 }
 
 /**
@@ -136,6 +71,6 @@ function build(run: AppBuildRun, project: string): Promise<Violation[]> {
 }
 
 export async function appBuildOver(run: AppBuildRun): Promise<Violation[]> {
-  const project = await generate(run);
+  const project = await generateProject(run, APP_BUILD, run.app.xcodegen);
   return typeof project === 'string' ? build(run, project) : project;
 }

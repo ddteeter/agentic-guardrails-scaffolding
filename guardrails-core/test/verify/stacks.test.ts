@@ -214,6 +214,7 @@ describe('the pack registry', () => {
         'periphery',
         'swift-dupes',
         'swift-app-build',
+        'swift-bundle',
         'swift-mutate',
       ],
     );

@@ -742,6 +742,114 @@ export const APP: Readonly<Record<string, string>> = {
 };
 
 /**
+A package of one library and one file, for an app to link.
+*/
+function linkedPackage(name: string, source: string): Record<string, string> {
+  return {
+    [`Packages/${name}/Package.swift`]: `// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+  name: "${name}",
+  platforms: [.iOS(.v26)],
+  products: [.library(name: "${name}", targets: ["${name}"])],
+  targets: [.target(name: "${name}")]
+)
+`,
+    [`Packages/${name}/Sources/${name}/${name}.swift`]: source,
+  };
+}
+
+/**
+An app that ships (GR-20): it links a package, and a debug package whose
+one file is empty in Release; it has a privacy manifest and one entitlement.
+*/
+export const SHIPPED_APP: Readonly<Record<string, string>> = {
+  'project.yml': APP_SPEC.replace(
+    'targets:\n',
+    () =>
+      'packages:\n  Core:\n    path: Packages/Core\n' +
+      '  Hooks:\n    path: Packages/Hooks\ntargets:\n',
+  ).replace(
+    'sources: [App]\n',
+    `sources: [App]
+    dependencies:
+      - package: Core
+      - package: Hooks
+    entitlements:
+      path: Demo.entitlements
+      properties:
+        com.apple.security.application-groups: [group.run.example.demo]
+`,
+  ),
+  'App/DemoApp.swift': APP_MAIN.replace(
+    'import SwiftUI',
+    'import Core\nimport Hooks\nimport SwiftUI',
+  ).replace('Text("demo")', 'Text(Greeting().text)'),
+  'App/PrivacyInfo.xcprivacy': `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>NSPrivacyTracking</key>
+  <false/>
+</dict>
+</plist>
+`,
+  ...linkedPackage(
+    'Core',
+    `public struct Greeting {
+    public init() {}
+    public var text: String { "demo" }
+}
+`,
+  ),
+  ...linkedPackage(
+    'Hooks',
+    `#if DEBUG
+public func hook() -> String { "hook" }
+#endif
+`,
+  ),
+};
+
+/**
+The same app gone wrong in every way `swift-bundle` looks for: a debug
+package whose code (an extension of another module's type, which a mangled
+name abbreviates) is not under `#if DEBUG`, a framework nobody listed, no
+privacy manifest, and another entitlement.
+*/
+export const LEAKY_APP: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    Object.entries(SHIPPED_APP).filter(
+      ([file]) => file !== 'App/PrivacyInfo.xcprivacy',
+    ),
+  ),
+  'project.yml': String(SHIPPED_APP['project.yml']).replace(
+    'com.apple.security.application-groups: [group.run.example.demo]',
+    'com.apple.developer.healthkit: true',
+  ),
+  'App/DemoApp.swift': String(SHIPPED_APP['App/DemoApp.swift'])
+    .replace('import SwiftUI', 'import StoreKit\nimport SwiftUI')
+    .replace(
+      'Text(Greeting().text)',
+      'Text(Greeting().probe() + "\\(AppStore.canMakePayments)")',
+    ),
+  'Packages/Hooks/Package.swift': String(
+    SHIPPED_APP['Packages/Hooks/Package.swift'],
+  ).replace(
+    '  targets: [.target(name: "Hooks")]',
+    () =>
+      '  dependencies: [.package(path: "../Core")],\n' +
+      '  targets: [.target(name: "Hooks", dependencies: ["Core"])]',
+  ),
+  'Packages/Hooks/Sources/Hooks/Hooks.swift': `import Core
+
+extension Greeting {
+    public func probe() -> String { text + "!" }
+}
+`,
+};
+
+/**
 A type error on line 3.
 */
 export const APP_TYPE_ERROR = `func broken() -> Int {
