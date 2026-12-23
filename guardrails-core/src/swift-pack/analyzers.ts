@@ -613,7 +613,8 @@ export function swiftAnalyzers({
 
   /**
   One spawn of the tool per package, and what `read` makes of each
-  answer. `args` and `cwd` are handed the package's absolute directory.
+  answer. `args` and `cwd` are handed the package's absolute directory,
+  and `read` the one the repository knows it by.
   */
   function overPackages(
     tool: ToolRun,
@@ -621,7 +622,11 @@ export function swiftAnalyzers({
     spawn: {
       args: (absolute: string) => string[];
       cwd: (absolute: string) => string;
-      read: (result: ExecResult, roots: readonly string[]) => Violation[];
+      read: (
+        result: ExecResult,
+        roots: readonly string[],
+        directory: string,
+      ) => Violation[];
     },
   ): Promise<Violation[]> {
     const roots = rootsOf(tool.repoRoot);
@@ -631,7 +636,7 @@ export function swiftAnalyzers({
         cwd: spawn.cwd(absolute),
         env: tool.env,
       });
-      return spawn.read(result, roots);
+      return spawn.read(result, roots, directory);
     });
   }
 
@@ -806,24 +811,56 @@ export function swiftAnalyzers({
   }
 
   /**
+  Which package's scan a finding is taken from (#438). A scan reports the
+  files of every local package the scanned one depends on too, and does not
+  read their `.periphery.yml`, so a finding is its own package's scan's to
+  report: below ci that is left to the change that touches the package. At
+  ci a file that no scan of the run owns (its package is on no `packages`
+  glob, say) is taken from the first scan to find it, or nothing would ever
+  report it.
+  */
+  function findingOwner(
+    tool: ToolRun,
+    scanned: readonly string[],
+  ): (finding: Violation, directory: string) => boolean {
+    const hasManifest = manifestProbe(tool.repoRoot);
+    const taken = new Set<string>();
+    return (finding, directory) => {
+      const owner = packageOf(finding.file, tool.stack.root, hasManifest);
+      if (owner !== undefined && scanned.includes(owner)) {
+        return owner === directory;
+      }
+      const key = JSON.stringify(finding);
+      const isTaken = taken.has(key);
+      taken.add(key);
+      return tool.profile === 'ci' && !isTaken;
+    };
+  }
+
+  /**
   Periphery over each covered package, from the package's own directory.
   It builds the package itself (an incremental build when `swift-test`
   has just run), so what it indexes is what is on disk now; reading an
   index a past build left would be faster and could be stale.
   */
   async function runPeriphery(tool: ToolRun): Promise<Violation[]> {
-    return overPackages(tool, await packagesToScan(tool), {
+    const scanned = await packagesToScan(tool);
+    const isTakenFrom = findingOwner(tool, scanned);
+    return overPackages(tool, scanned, {
       args: () => [...PERIPHERY_SCAN],
       cwd: (absolute) => absolute,
-      read: (result, roots) => {
+      read: (result, roots, directory) => {
         const report = parsePeripheryJson(result.stdout, roots);
+        const found = report.violations.filter((finding) =>
+          isTakenFrom(finding, directory),
+        );
         // Periphery exits 0 with or without findings, so a scan that
         // printed no report did not run, whatever it exited with. One that
         // could not be started is the orchestrator's to report.
         const hasFailed = result.signal !== undefined || !report.isReport;
         return hasFailed && result.spawnFailed !== true
-          ? [...report.violations, analyzerFailedViolation('periphery', result)]
-          : report.violations;
+          ? [...found, analyzerFailedViolation('periphery', result)]
+          : found;
       },
     });
   }

@@ -586,6 +586,25 @@ let package = Package(
 };
 
 /**
+`PATH_DEPENDENTS` with an unused type in `Base` that `Base` leaves out of
+its own report, and one that it does not (#438).
+*/
+export const UNUSED_IN_DEPENDENCY: Readonly<Record<string, string>> = {
+  ...PATH_DEPENDENTS,
+  'Base/.periphery.yml': `report_exclude:
+  - "**/Generated/**"
+`,
+  'Base/Sources/Base/Generated/Client.swift': `struct UnusedClient {
+    let value: Int
+}
+`,
+  'Base/Sources/Base/Spare.swift': `struct UnusedSpare {
+    let value: Int
+}
+`,
+};
+
+/**
 Two packages with no targets (#433): `Pins` only pins a dependency, and
 `Bare` holds nothing at all. SwiftPM builds the first, to nothing, and
 refuses the second.

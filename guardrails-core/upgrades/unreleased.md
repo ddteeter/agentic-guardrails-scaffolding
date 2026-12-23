@@ -40,6 +40,12 @@ version: unreleased
   and what kills it, and Swift Testing idioms. It says what the finding does
   not: a Swift line no test runs is reported as a survivor.
 
+- **Unused code in a Swift dependency is reported once (#438).** Periphery
+  also reports the local packages that the scanned one depends on, and the
+  gate blocked every dependent on them, whatever the dependency's own
+  `.periphery.yml` said. A finding now comes from its own package's scan.
+  Below ci that is a change that touches the dependency. At ci, a package
+  that no `packages` glob names is still reported, from a dependent's scan.
 - **A Swift package with no targets passes (#433).** A package that only
   pins a build tool failed `periphery`, and `swift-build` when it had no
   dependencies, as `guardrails/analyzer-failed`. Both now leave it out and
@@ -51,6 +57,8 @@ version: unreleased
   line, or the status file.
 - On `gate-blocked`, follow `pointer` when it is there, commit the fix, and
   ship again.
+- A `.periphery.yml` that a package holds only to leave out a dependency's
+  files can go, and its `sanctionedFiles` grant with it.
 - If a stack's `exclude` names a package only because it has no targets,
   take that entry out: it also turns off the checks on the manifest.
 - To mutate a whole Swift stack in CI, copy

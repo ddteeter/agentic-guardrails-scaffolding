@@ -1103,7 +1103,12 @@ when `swift-test` has just run, and reading an index a past build left
 on disk. Output that is not a JSON list fails the gate whatever the exit
 code, because Periphery exits 0 with or without findings. Each
 result is `periphery/<hint>` at its location, the message naming the kind
-and the declaration. `periphery/` is a loose prefix, as `knip/` is: deleting
+and the declaration. A scan also reports the local packages the scanned
+one depends on, without their `.periphery.yml`, so a finding is kept only
+from the scan of the package that owns its file (#438, 2026-12-22). At ci a
+file that no scan of the run owns is kept once, from the first scan to find
+it: its package is on no `packages` glob, and nothing else would report it.
+`periphery/` is a loose prefix, as `knip/` is: deleting
 "unused" code that is reached through a path the indexer cannot see is green
 and wrong.
 
