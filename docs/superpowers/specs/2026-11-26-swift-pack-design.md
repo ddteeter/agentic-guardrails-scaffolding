@@ -3418,6 +3418,11 @@ against the spec, since a built file is in no source file.
 - A privacy manifest `plutil` cannot read is `guardrails/analyzer-failed` with
   what `plutil` said. One it reads and that is no dictionary is
   `swift-bundle/no-privacy-manifest`.
+- **`debugStubs`** came from the first real app (dialed.run, 2026-12-23): its
+  one debug package has an inert `#else` that the app calls in Release too,
+  so 42 of its symbols are there by design. The stub's declarations are
+  listed; an extension by the module, or any other declaration, still fails.
+  Code added inside a listed declaration is not seen.
 - No recordings were added. `swift-live/pack.live.ts` runs the analyzer over
   two real archives instead: an app that passes, and one that fails every
   check, its debug package holding only an extension of another module's

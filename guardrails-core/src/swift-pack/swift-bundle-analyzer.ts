@@ -245,14 +245,15 @@ async function checkDebugModules(archived: Archived): Promise<Violation[]> {
   );
   return typeof demangled === 'string'
     ? Array.from(
-        modulesNamed(demangled, run.debugTargets),
+        modulesNamed(demangled, run.debugTargets, run.bundle.debugStubs ?? []),
         ([module, symbol]) =>
           finding(
             'debug-module',
             app.xcodegen,
             `the archived app holds code of the debug module ${module}: ` +
               `${symbol}. Put the code inside \`#if DEBUG\`, or take the ` +
-              `module out of the app.`,
+              `module out of the app. If it is an inert Release stub, ask ` +
+              `the developer to list it in app.bundle.debugStubs.`,
           ),
       )
     : demangled;

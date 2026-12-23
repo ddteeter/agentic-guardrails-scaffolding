@@ -1928,6 +1928,7 @@ describe('stacks: the Swift keys (GR-07)', () => {
               libraries: [' SwiftUI ', 3, ''],
               entitlements,
               maxMegabytes: 0.5,
+              debugStubs: [' Hooks.Settings '],
             },
           },
         },
@@ -1939,7 +1940,12 @@ describe('stacks: the Swift keys (GR-07)', () => {
           ...ios,
           app: {
             ...app,
-            bundle: { libraries: ['SwiftUI'], entitlements, maxMegabytes: 0.5 },
+            bundle: {
+              libraries: ['SwiftUI'],
+              entitlements,
+              maxMegabytes: 0.5,
+              debugStubs: ['Hooks.Settings'],
+            },
           },
         },
         { ...ios, root: 'mac', app: { ...app, bundle: {} } },
@@ -1964,7 +1970,7 @@ describe('stacks: the Swift keys (GR-07)', () => {
         {
           pack: 'swift',
           root: 'mac',
-          app: { ...app, bundle: { maxMegabytes: '20' } },
+          app: { ...app, bundle: { maxMegabytes: '20', debugStubs: 'A.b' } },
         },
         { pack: 'swift', root: 'tv', app: { ...app, bundle: ['UIKit'] } },
       ]),
@@ -1979,6 +1985,7 @@ describe('stacks: the Swift keys (GR-07)', () => {
         'stacks entry 1: app.bundle.entitlements is not an object; ignored',
         'stacks entry 1: app.bundle.maxMegabytes is not a number above 0; ignored',
         'stacks entry 2: app.bundle.maxMegabytes is not a number above 0; ignored',
+        'stacks entry 2: app.bundle.debugStubs is not a list; ignored',
         'stacks entry 3: app.bundle is not an object; read as an empty one',
       ],
     });

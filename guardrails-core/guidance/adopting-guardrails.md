@@ -443,6 +443,10 @@ holds it to `app.bundle`:
 - Two checks need no setting: the app has a `PrivacyInfo.xcprivacy`, and no
   code of the stack's `debugTargets` is in it. The second one reads the
   archive's dSYM.
+- **`debugStubs`**: the declarations a debug target keeps in Release on
+  purpose, as `Module.Name`: the inert `#else` of an `#if DEBUG`. Anything
+  else of that module is still a finding. What a listed declaration does is
+  not checked.
 
 To adopt it, set `"bundle": {}` and run `guardrails gate --mode=ci
 --stack=swift` once. A missing part expects nothing, so the findings name

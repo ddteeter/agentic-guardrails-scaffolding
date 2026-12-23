@@ -95,6 +95,7 @@ describe('modulesNamed', () => {
           'Leak.leak() -> Swift.String',
         ].join('\n'),
         ['Hooks', 'Leak', 'Absent'],
+        [],
       ),
     ).toStrictEqual(
       new Map([
@@ -109,6 +110,7 @@ describe('modulesNamed', () => {
       modulesNamed(
         'DebugHooks.a() -> ()\nHooksUI.b() -> ()\nCore.$Hooks.getter\nCore.Hooks_1.c',
         ['Hooks'],
+        [],
       ),
     ).toStrictEqual(new Map());
   });
@@ -116,6 +118,36 @@ describe('modulesNamed', () => {
 
 const settings = (...targets: unknown[]): string =>
   JSON.stringify(targets.map((buildSettings) => ({ buildSettings })));
+
+describe('modulesNamed, with stubs', () => {
+  const STUBS = ['Hooks.Hooks', 'Hooks.Settings'];
+  const hasCode = (symbol: string, stubs = STUBS): boolean =>
+    modulesNamed(symbol, ['Hooks'], stubs).has('Hooks');
+
+  it.each([
+    'static Hooks.Hooks.configure([Swift.String : Swift.String]) -> Hooks.Settings',
+    'protocol conformance descriptor for Hooks.Settings : Swift.Equatable in Hooks',
+    'module descriptor Hooks',
+    'Core.Hooks.a() -> ()',
+  ])('passes %s', (symbol) => {
+    expect(hasCode(symbol)).toBe(false);
+  });
+
+  it.each([
+    'Hooks.Menu.open() -> ()',
+    'Hooks.Settings.load(Hooks.Menu) -> ()',
+    '(extension in Hooks):Core.Thing.probe() -> Swift.Int',
+    '(extension in Hooks):Core.Thing.probe() -> Hooks.Settings',
+    'protocol witness table for Core.Thing : Core.P in Hooks',
+  ])('still finds %s', (symbol) => {
+    expect(hasCode(symbol)).toBe(true);
+  });
+
+  it('takes the module’s descriptor as code when none of its stubs is listed', () => {
+    expect(hasCode('module descriptor Hooks', [])).toBe(true);
+    expect(hasCode('module descriptor Hooks', ['HooksUI.A'])).toBe(true);
+  });
+});
 
 describe('entitlementsFileOf', () => {
   it('resolves the file of the target that builds the app', () => {
