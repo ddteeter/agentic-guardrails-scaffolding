@@ -4,6 +4,7 @@ JSON schema, the format Stryker writes, so whatever reads a Stryker report
 reads this one; and one row for the ledger, which is what a run cost.
 */
 
+import type { GateRun } from './request.js';
 import type { Location, Mutant } from './types.js';
 
 /**
@@ -156,6 +157,10 @@ export interface RunMeasure {
   readonly rebuilt: number;
   readonly rebuiltAgain: number;
   readonly totalMs: number;
+  /**
+  The gate run this is one package of, when the request named it.
+  */
+  readonly run?: GateRun | undefined;
 }
 
 /**

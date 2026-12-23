@@ -498,6 +498,21 @@ describe('swiftMutate', () => {
     expect(lines[0]).toContain(`could not put ${TIER} back in the sandbox`);
   });
 
+  it('says in the row which gate run the request is of, and nothing when it does not say (#395)', async () => {
+    const run = { id: 'r1', rung: 'ci', scope: 'whole' };
+    const files = { [`pkgs/Core/${TIER}`]: COMPARE };
+    const named = harness(withRequest({ ...REQUEST, run }, files));
+    const unnamed = harness(withRequest(REQUEST, files));
+
+    await swiftMutate(ARGS, named.seams);
+    await swiftMutate(ARGS, unnamed.seams);
+
+    expect(JSON.parse(named.read('out/ledger.jsonl') ?? '')).toMatchObject({
+      run,
+    });
+    expect(unnamed.read('out/ledger.jsonl')).not.toContain('"run"');
+  });
+
   it('adds a row to a ledger that already has some', async () => {
     const { seams, read } = harness(
       withRequest(REQUEST, {
@@ -871,7 +886,7 @@ describe('swiftMutate', () => {
 
       expect(code).toBe(3);
       expect(lines).toStrictEqual([
-        'usage: guardrails swift-mutate --request <file>',
+        'usage: guardrails swift-mutate --request <file> | --all',
       ]);
     },
   );

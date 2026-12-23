@@ -199,22 +199,57 @@ function stack(keys: Partial<StackConfig> = {}): StackConfig {
 
 /**
 What `swift package dump-package` answers for the package at `directory`:
-a manifest that supports only iOS for each of `iosOnly`, and for any
-other no manifest at all, which keeps the package in.
+the one `manifests` has for it, and for any other no manifest at all,
+which keeps the package in.
 */
-function dumped(directory: string, iosOnly: readonly string[]): ExecResult {
+function dumped(
+  directory: string,
+  manifests: Readonly<Record<string, object>>,
+): ExecResult {
+  const manifest = manifests[directory];
   return {
     code: 0,
     stderr: '',
-    stdout: iosOnly.includes(directory)
-      ? JSON.stringify({
-          name: 'Shell',
-          platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
-          dependencies: [],
-          targets: [],
-        })
-      : '',
+    stdout: manifest === undefined ? '' : JSON.stringify(manifest),
   };
+}
+
+const TARGET = { name: 'Core', type: 'regular' };
+
+const IOS_ONLY = {
+  name: 'Shell',
+  platforms: [{ platformName: 'ios', version: '26.0', options: [] }],
+  dependencies: [],
+  targets: [TARGET],
+};
+
+const HOST = { name: 'Core', dependencies: [], targets: [TARGET] };
+
+/**
+A package that only pins a build tool (#433).
+*/
+const TARGETLESS = { name: 'Pins', dependencies: [], targets: [] };
+
+function scanAt(
+  scans: Readonly<Record<string, string>> = {},
+  directory = '',
+): Partial<ExecResult> {
+  const stdout = scans[directory];
+  return stdout === undefined ? {} : { stdout };
+}
+
+/**
+A report of one unused declaration in each of `files`, on line 3.
+*/
+function unusedIn(...files: string[]): string {
+  return JSON.stringify(
+    files.map((file) => ({
+      kind: 'struct',
+      name: 'Unused',
+      hints: ['unused'],
+      location: `/repo/${file}:3:8`,
+    })),
+  );
 }
 
 async function scan(
@@ -223,8 +258,13 @@ async function scan(
     files?: string[];
     profile?: Rung;
     stack?: StackConfig;
-    iosOnly?: string[];
+    manifests?: Record<string, object>;
     progress?: (line: string) => void;
+    /**
+    What the scan run in a directory prints, for one that is not to answer
+    as the others do.
+    */
+    scans?: Record<string, string>;
   } = {},
 ): Promise<{
   violations: Violation[];
@@ -248,7 +288,7 @@ async function scan(
     if (command === 'swift') {
       const directory = args.at(-1) ?? '';
       dumps.push(directory);
-      return Promise.resolve(dumped(directory, over.iosOnly ?? []));
+      return Promise.resolve(dumped(directory, over.manifests ?? {}));
     }
     calls.push({
       line: [command, ...args].join(' '),
@@ -260,6 +300,7 @@ async function scan(
       stdout: '',
       stderr: '',
       ...(args[0] === 'version' ? { stdout: '3.8.0\n' } : answer),
+      ...scanAt(over.scans, options?.cwd),
     });
   };
   const seams: SwiftSeams = {
@@ -348,6 +389,77 @@ describe('the periphery analyzer', () => {
     ]);
   });
 
+  describe('a dependency’s file in a dependent’s scan (#438)', () => {
+    const OWN = 'ios/Sources/Core/Core.swift';
+    const DEPENDENCY = 'ios/Packages/Other/Sources/Other/A.swift';
+    const OUTSIDE = 'shared/Lib/Sources/Lib/B.swift';
+
+    async function reported(over: {
+      profile: Rung;
+      files?: string[];
+      packages?: string[];
+      other?: string;
+    }): Promise<string[]> {
+      const { violations } = await scan(
+        {},
+        {
+          profile: over.profile,
+          files: over.files ?? [OWN],
+          stack: stack({ packages: over.packages ?? ['ios/Packages/*'] }),
+          manifests: { '/repo/ios': HOST, '/repo/ios/Packages/Other': HOST },
+          scans: {
+            '/repo/ios': unusedIn(OWN, DEPENDENCY, OUTSIDE),
+            '/repo/ios/Packages/Other': over.other ?? unusedIn(DEPENDENCY),
+          },
+        },
+      );
+      return violations.map(({ file }) => file);
+    }
+
+    it('is left to the change that touches the dependency, below ci', async () => {
+      expect(await reported({ profile: 'commit' })).toStrictEqual([OWN]);
+      expect(await reported({ profile: 'push' })).toStrictEqual([OWN]);
+    });
+
+    it('is reported once when both are touched, by the dependency’s own scan', async () => {
+      expect(
+        await reported({ profile: 'commit', files: [OWN, DEPENDENCY] }),
+      ).toStrictEqual([OWN, DEPENDENCY]);
+    });
+
+    it('is not reported when the dependency’s own scan leaves it out', async () => {
+      expect(
+        await reported({
+          profile: 'commit',
+          files: [OWN, DEPENDENCY],
+          other: '[]',
+        }),
+      ).toStrictEqual([OWN]);
+    });
+
+    it('is reported once at ci, with a file no scanned package owns', async () => {
+      expect(await reported({ profile: 'ci' })).toStrictEqual([
+        OWN,
+        OUTSIDE,
+        DEPENDENCY,
+      ]);
+    });
+
+    it('is reported at ci when no scan of its own covers the dependency', async () => {
+      expect(await reported({ profile: 'ci', packages: [] })).toStrictEqual([
+        DEPENDENCY,
+        OWN,
+        OUTSIDE,
+      ]);
+    });
+
+    it('is reported once at ci when two dependents’ scans find it', async () => {
+      expect(
+        await reported({ profile: 'ci', other: unusedIn(DEPENDENCY, OUTSIDE) }),
+      ).toStrictEqual([OWN, OUTSIDE, DEPENDENCY]);
+    });
+  });
+
   it('reports a scan that did not print a report, whatever its exit code', async () => {
     const failed = await scan(recorded('periphery-no-index-store'));
     expect(failed.violations.map(({ ruleId }) => ruleId)).toStrictEqual([
@@ -406,9 +518,34 @@ describe('the periphery analyzer', () => {
     expect(calls).toStrictEqual([]);
   });
 
-  it.each(['commit', 'ci'] as const)(
-    'at %s leaves an iOS-only package out, says so, and scans a host package beside it (#415)',
-    async (profile) => {
+  it.each([
+    {
+      profile: 'commit',
+      kind: 'an iOS-only package',
+      left: IOS_ONLY,
+      why: 'supports only iOS, and is not tested (#415)',
+    },
+    {
+      profile: 'ci',
+      kind: 'an iOS-only package',
+      left: IOS_ONLY,
+      why: 'supports only iOS, and is not tested (#415)',
+    },
+    {
+      profile: 'commit',
+      kind: 'a package with no targets',
+      left: TARGETLESS,
+      why: 'has no targets, so there is nothing to check (#433)',
+    },
+    {
+      profile: 'ci',
+      kind: 'a package with no targets',
+      left: TARGETLESS,
+      why: 'has no targets, so there is nothing to check (#433)',
+    },
+  ] as const)(
+    'at $profile leaves $kind out, says so, and scans a host package beside it',
+    async ({ profile, left, why }) => {
       const said: string[] = [];
       const { violations, calls, dumps } = await scan(
         recorded('periphery-clean'),
@@ -419,7 +556,10 @@ describe('the periphery analyzer', () => {
             'ios/Sources/Core/Core.swift',
           ],
           stack: stack({ packages: ['ios/Packages/*'] }),
-          iosOnly: ['/repo/ios/Packages/Other'],
+          manifests: {
+            '/repo/ios/Packages/Other': left,
+            '/repo/ios': HOST,
+          },
           progress: (line) => {
             said.push(line);
           },
@@ -429,8 +569,7 @@ describe('the periphery analyzer', () => {
       expect(calls.slice(1).map(({ cwd }) => cwd)).toStrictEqual(['/repo/ios']);
       expect(dumps).toContain('/repo/ios/Packages/Other');
       expect(said).toStrictEqual([
-        'guardrails: periphery: ios/Packages/Other supports only iOS, and is ' +
-          'not tested (#415).',
+        `guardrails: periphery: ios/Packages/Other ${why}.`,
       ]);
     },
   );

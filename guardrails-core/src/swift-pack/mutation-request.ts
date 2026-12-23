@@ -9,7 +9,11 @@ mirrored beside the package for it to build at all.
 
 import path from 'node:path';
 
-import type { RequestInput, RunnerSettings } from '../swift-mutate/request.js';
+import type {
+  GateRun,
+  RequestInput,
+  RunnerSettings,
+} from '../swift-mutate/request.js';
 import type { LineRange } from '../verify/line-range.js';
 import type { Violation } from '../violation.js';
 import { repoPathOf } from './diagnostic-paths.js';
@@ -21,6 +25,11 @@ Where the runner's files are kept, repo-relative: each package's request
 and report, the workers' sandboxes, and the ledger.
 */
 export const MUTATION_DIRECTORY = '.guardrails/mutation';
+
+/**
+Where every run adds a row for each package it mutated.
+*/
+export const LEDGER = `${MUTATION_DIRECTORY}/ledger.jsonl`;
 
 /**
 The test targets that test `files` (each relative to the package): those
@@ -146,8 +155,9 @@ export interface FileToMutate {
 
 /**
 The request for one package, and where it is written. The runner's files
-for a package are kept under its directory's name (`root` for a package
-at the repository's own root, whose directory has none).
+for a package are kept under its whole directory, `/` written as `__`
+(`root` for a package at the repository's own root): two packages can
+share a last name, and a run that keeps its reports needs both (#395).
 */
 export function mutationRequest(given: {
   /**
@@ -159,9 +169,10 @@ export function mutationRequest(given: {
   testFilter: readonly string[];
   settings: RunnerSettings | undefined;
   developerDir: string | undefined;
+  run?: GateRun;
 }): { path: string; input: RequestInput } {
   const name =
-    given.directory === '.' ? 'root' : path.posix.basename(given.directory);
+    given.directory === '.' ? 'root' : given.directory.replaceAll('/', '__');
   const home = path.posix.join(MUTATION_DIRECTORY, name);
   return {
     path: path.posix.join(home, 'request.json'),
@@ -184,7 +195,8 @@ export function mutationRequest(given: {
         developerDir: given.developerDir,
       }),
       reportPath: path.posix.join(home, 'report.json'),
-      metricsPath: path.posix.join(MUTATION_DIRECTORY, 'ledger.jsonl'),
+      metricsPath: LEDGER,
+      ...(given.run !== undefined && { run: given.run }),
     },
   };
 }

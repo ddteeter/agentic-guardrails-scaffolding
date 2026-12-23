@@ -44,6 +44,20 @@ function messageOf(toolchain: Toolchain): string | undefined {
 }
 
 describe('resolveToolchain', () => {
+  it('hands no tool the git variables a hook inherits (#439)', async () => {
+    expect(
+      await resolveToolchain(stack({ developerDir: XCODE }), {
+        exec: () => Promise.reject(new Error('nothing is run')),
+        exists: () => true,
+        env: {
+          HOME: '/h',
+          GIT_DIR: '/repo/.git/worktrees/w',
+          GIT_INDEX_FILE: '/repo/.git/worktrees/w/index',
+        },
+      }),
+    ).toStrictEqual({ env: { HOME: '/h', DEVELOPER_DIR: XCODE } });
+  });
+
   it('takes the stack’s developerDir before anything else, and asks nobody', async () => {
     const { exec, exists, calls } = machine({ stdout: TOOLS_ONLY }, XCODEBUILD);
     await expect(

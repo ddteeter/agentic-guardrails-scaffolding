@@ -245,6 +245,8 @@ import { STACK_PACK_IDS, isStackPackId } from './packs/stacks.js';
 import { parseRuns, runLogPath } from './run-log.js';
 import { formatStats, parseSince, summarizeRuns } from './run-stats.js';
 import { nestedWorktreePaths, resolveBaseReference } from './verify/git.js';
+import { swiftMutateAll } from './swift-mutate-all.js';
+import { recordWholeRun } from './swift-mutate-record.js';
 import { swiftMutate } from './swift-mutate/run.js';
 import {
   type ImportCountDrift,
@@ -4518,6 +4520,41 @@ function statsCommand(dependencies: CliDependencies, rest: string[]): number {
 }
 
 /**
+`swift-mutate --all` (#395). On a CI runner it takes no lock, as the ci
+gate does not: nothing else contends for the machine, and a whole run can
+outlast the longest hold the lock allows. Anywhere else it waits its turn
+as a push does.
+*/
+async function swiftMutateAllCommand(
+  dependencies: CliDependencies,
+): Promise<number> {
+  const repoRoot = await commandRepoRoot(dependencies);
+  const config = loadConfig(repoRoot);
+  const environment = dependencies.env ?? process.env;
+  const finishRecord = recordWholeRun(
+    repoRoot,
+    environment.GITHUB_STEP_SUMMARY,
+  );
+  const violations = await swiftMutateAll({
+    exec: dependencies.exec,
+    repoRoot,
+    resolveBin: binResolver(repoRoot),
+    stacks: config.stacks.configured ?? [],
+    stackProblems: config.stacks.warnings,
+    mutationLock: environment.CI
+      ? undefined
+      : { ...machineLock(config.mutationLock), waitAs: 'push' },
+  });
+  finishRecord();
+  printViolations(dependencies, violations);
+  dependencies.stderr(`guardrails: ${verdictLine(violations)}\n`);
+  if (violations.some(({ ruleId }) => ruleId === MUTATION_LOCK_TIMEOUT_RULE)) {
+    return LOCK_TIMEOUT_EXIT;
+  }
+  return hasErrors(violations) ? 1 : 0;
+}
+
+/**
 `swift-mutate --request <file>`: the Swift mutation runner (GR-15), which
 the `swift-mutate` analyzer starts as a process of its own so that it can
 hold the machine's lock around it. The runner imports no `child_process`;
@@ -4525,10 +4562,14 @@ this hands it the CLI's `exec`, with every command in a process group of
 its own: one that runs out of time is then stopped with an interrupt
 first, and only an interrupted `swift test` stops its test helper.
 */
-function swiftMutateCommand(
+async function swiftMutateCommand(
   dependencies: CliDependencies,
   rest: string[],
 ): Promise<number> {
+  // With anything beside it, `--all` is the runner's to refuse.
+  if (rest.length === 1 && rest[0] === '--all') {
+    return swiftMutateAllCommand(dependencies);
+  }
   return swiftMutate(rest, {
     cwd: dependencies.cwd,
     env: dependencies.env ?? process.env,
@@ -4662,7 +4703,7 @@ export async function runCommand(
           '  lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
           '  lock --status [--json] | lock-status | mutation-fingerprint\n' +
           '  stats [--since=7d|24h|90m] [--project=<name>] [--repo=<folder>] [--json]\n' +
-          '  swift-mutate --request <file>\n' +
+          '  swift-mutate --request <file> | --all\n' +
           '  autofix | audit | sanctions-check | install-hooks\n' +
           '  state | report | scope-check | session-start | session-end\n',
       );

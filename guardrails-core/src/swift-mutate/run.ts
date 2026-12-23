@@ -184,6 +184,7 @@ async function runRequest(
     baselineTestMs: Math.max(0, ...done.map((each) => each.baselineTestMs)),
     ...rerunsOf(request, ranIn(first), ranIn(done)),
     totalMs: seams.now() - started,
+    run: request.run,
   });
   return { kind: 'report', report, row };
 }
@@ -318,4 +319,4 @@ export async function swiftMutate(
 }
 
 export { EXIT_BASELINE_FAILED } from './cli.js';
-export { isUnbuilt } from './report.js';
+export { type LedgerRow, isUnbuilt } from './report.js';
