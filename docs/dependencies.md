@@ -46,11 +46,29 @@ it on Dependabot's branch, or close it and let next week's run try again.
 **When a family can't move yet**, close its PR with a comment, or add an
 `ignore` for that major in `dependabot.yml` saying why and until when.
 **When a review failed** (before the key existed, say), re-run its failed
-job; a push to the branch does not rerun it.
+job; a push to the branch does not rerun it. One that fails within 2 seconds
+at $0 was refused by the API: check billing in the Claude Console, then the
+key.
 
-**Bumping claude-code-action** moves the Bun and Claude Code versions and
-their SHA-256 sums in the `review` job together. The comment on the
-"Fetch Bun and Claude Code, checked" step says where each value comes from.
+**Bumping the review's Agent SDK** is by hand: Dependabot does not watch
+`scripts/dependabot-review/`, and its pin is separate from the root's
+devDependency on the same SDK, which is only for types. Move all of it in one
+commit:
+
+1. Set the exact version in `scripts/dependabot-review/package.json` and run
+   `npm install --package-lock-only` in that folder.
+2. Set `CLAUDE_CODE_VERSION` in the `review` job to what
+   `npm view @anthropic-ai/claude-agent-sdk@<version> claudeCodeVersion`
+   prints.
+3. Set `CLAUDE_CODE_SHA256` to the `linux-x64` checksum in
+   `https://downloads.claude.ai/claude-code-releases/<claude-code-version>/manifest.json`.
+4. Check that the SDK loads as the job installs it, since nothing in CI does.
+   In that folder: `npm ci --ignore-scripts --omit=optional`, then
+   `node -e 'import("./review-core.ts").then((m) => m.loadQuery())'`, which
+   prints nothing.
+
+The review runs Claude Code's `opus` alias, so a new Opus model arrives with
+this bump.
 
 ## Security review
 
@@ -68,9 +86,10 @@ are never set.
 
 **No PR code runs where a secret is.** `pull_request_target` runs main's copy
 of the workflow with this repo's secrets, so those jobs check out nothing
-but main, run no npm, and treat what they are handed as data. The PR's code
-runs only in CI's `pull_request` jobs, which Dependabot runs with a read-only
-token and no secrets.
+but main, run no npm but the review's one install of main's own locked Agent
+SDK, and treat what they are handed as data. The PR's code runs only in CI's
+`pull_request` jobs, which Dependabot runs with a read-only token and no
+secrets.
 
 **The App is a credential.** Its key in the wrong hands can merge arbitrary
 code to main, so it is kept small: two permissions, no `workflows`, one
@@ -93,16 +112,20 @@ limits what one can do:
   structured output, handed as a job output to a separate job, with no model,
   that posts it.
 - **No outbound network but a short list**: `harden-runner` blocks
-  everything except the hosts the action installs from and Claude reads from
+  everything except the hosts the job installs from and Claude reads from
   (GitHub and the npm registry), none of which shows a stranger what was
   requested. `harden-runner` itself fails open, so the job proves the fence
   before the key reaches any step, and again just before Claude runs: two
   hosts off the list must be unreachable and `sudo` gone, or the job stops.
-- **Checked programs, the workflow's settings only**: the job fetches the
-  Bun and Claude Code the action runs, checks each against a SHA-256 in the
-  workflow, and hands them to the action. Claude starts with
-  `--setting-sources user`, so only the settings the workflow writes are
-  loaded, and this repo's own Claude hooks do not run.
+- **Checked programs, the script's settings only**: the job installs the
+  Agent SDK from the lockfile in `scripts/dependabot-review/`, with no install
+  script and before any step has the key. It fetches Claude Code, checks it
+  against a SHA-256 in the workflow, and the script starts that one. This
+  repo's own Claude settings are not loaded (setting sources: `user` only), so
+  its hooks do not run and the Read rules in `options.ts` are the ones that
+  hold.
+- **The key and nothing else**: the script gives Claude an environment of its
+  own, with the key and no GitHub token.
 - **Narrow tools**: Read, Grep and Glob over the repo; web reads from GitHub
   and the npm registry only. No shell at all: a command runs with the
   process's environment, where the key is. No edits, no web search. The Read
@@ -116,11 +139,20 @@ limits what one can do:
   the summary itself, escaped, and labels the comment advisory.
 - **Main only**: the job checks out main, so no file a PR controls
   (`.claude/`, `CLAUDE.md`, hooks) is in its workspace.
-- `show_full_output` stays off, since these logs are public. No workflow in
-  this repo triggers on comments, so nobody can summon Claude.
+- The logs are public, so the script prints the model and the result's
+  numbers, never a message or an error's text. No workflow in this repo
+  triggers on comments, so nobody can summon Claude.
 
 What an injection can still do is write a misleading verdict on a PR that
 you merge yourself. No automation reads the verdict.
+
+The review calls the Agent SDK itself, rather than claude-code-action.
+Anthropic's page on
+[API credits for subscribers](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers)
+lists "the Claude Agent SDK" under what they cover and "Claude Code" under
+what they don't, and the action sets its runs' entrypoint to
+`claude-code-github-action`. `claude-code-review.yml` still uses the action:
+it runs on a subscription token.
 
 **What auto-merge does and doesn't change.** The real risk is a compromised
 release that survives the cooldown: it would merge and run in CI and on
