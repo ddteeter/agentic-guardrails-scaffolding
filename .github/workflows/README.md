@@ -47,7 +47,9 @@ the auto-review.)
 
 3. **Environment `dependabot-review`**: deployment branches **`main` only**.
    Environment secret `ANTHROPIC_API_KEY`: a key from its own Anthropic
-   Console workspace, with a monthly spend limit.
+   Console workspace, with a monthly spend limit. A review that fails within
+   2 seconds at $0 was refused by the API: check billing in the Claude
+   Console, then the key.
 
 4. **Secret `CLAUDE_CODE_OAUTH_TOKEN`** (Settings → Secrets and variables →
    Actions) for `claude-code-review.yml`. Not exposed to fork PR runs, so it
@@ -74,9 +76,9 @@ the auto-review.)
      never approves.
    - If actions are restricted to an allow-list, allow
      `step-security/harden-runner`, `dependabot/fetch-metadata`,
-     `actions/create-github-app-token`, `anthropics/claude-code-action`, and
-     `oven-sh/setup-bun`, which claude-code-action names inside itself (it is
-     skipped here, since the job hands it a checked Bun).
+     `actions/create-github-app-token`, `anthropics/claude-code-action` (only
+     `claude-code-review.yml` uses it), and `oven-sh/setup-bun`, which
+     claude-code-action runs inside itself.
    - **Fork pull request workflows**: **"Require approval for all outside
      collaborators"** (tighter than the first-time-contributor default). A
      fork PR's CI run won't execute until you approve it — important because
@@ -99,17 +101,18 @@ the auto-review.)
   branch therefore fails `classify`, and `disarm` turns auto-merge off.
 - **No PR code runs where a secret is.** Every `dependabot-pr.yml` job checks
   out `main` only (the classifier is a sparse checkout of the script), runs no
-  `npm`, and treats the PR's lockfiles and Dependabot's metadata as data.
+  `npm` but the review's install of `main`'s own locked Agent SDK, and treats
+  the PR's lockfiles and Dependabot's metadata as data.
 - **What merges itself**: npm minor (≥ 1.0) and patch (not 0.0.x) updates,
   outside the `analyzers` group, every moved lockfile version ≥ 7 days old and
   published by an account that published the package before. Majors, 0.x
   minors, Actions bumps, analyzers, young versions, new publishers, and
   anything the classifier can't read wait for a person.
 - **The Claude review assumes a prompt injection succeeds**: an egress-blocking
-  fence it proves is up (twice) before the key is used, a Bun and Claude Code
-  binary checked against a SHA-256, no shell, no write tools, a read-only
-  token, structured output screened in a step with no key, and a separate
-  `post` job that holds the only write token. Details in
+  fence it proves is up (twice) before the key is used, a locked Agent SDK
+  and a Claude Code binary checked against a SHA-256, no shell, no write
+  tools, a read-only token, structured output screened in a step with no key,
+  and a separate `post` job that holds the only write token. Details in
   `docs/dependencies.md`.
 - **All third-party actions are pinned to a full commit SHA**, with the version
   in a comment on the same line, so a moved tag can't swap in malicious code.
