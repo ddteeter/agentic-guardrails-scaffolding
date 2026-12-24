@@ -15,6 +15,7 @@ version: unreleased
   copy-on-write clone of it. **The gate deletes its own copies there** once
   no build has started from one for 14 days, when it next makes another. It
   deletes nothing it did not make. You can delete the directory at any time.
+  A copy that is damaged is not used, and is replaced after a later build.
   `GUARDRAILS_SWIFT_PACKAGES` names another place, best on the same volume
   as the worktrees. There is no config key.
 

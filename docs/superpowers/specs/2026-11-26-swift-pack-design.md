@@ -3329,9 +3329,12 @@ checksum, is replaced with a clone of it.
   unwritten one would name a worktree that may be gone.
 - **It never fails a build.** A clone that fails is said in the progress, and
   the build unpacks as before. SwiftPM still holds the clone to the pins.
-- **A damaged copy is made again.** One whose state cannot be read, or that
-  lost an artifact it names, is replaced after the next build that unpacked a
-  whole set. Left alone, every later build would unpack its own in silence.
+- **A damaged copy is not started from, and is made again.** One whose state
+  cannot be read, or that lost an artifact it names, is replaced after the
+  next build that unpacked a whole set. SwiftPM does not notice the loss
+  (measured): it unpacks nothing that the state it was handed says is
+  unpacked. A build started from such a copy would have the same damage, and
+  could never replace it.
 - **No config key.** The place is a fact about the machine, like the lock's:
   `GUARDRAILS_SWIFT_PACKAGES`.
 - **Removed after 14 days** without a build that started from it, when
