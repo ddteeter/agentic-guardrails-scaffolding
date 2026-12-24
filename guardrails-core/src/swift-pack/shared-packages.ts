@@ -7,9 +7,10 @@ the first build to unpack some leaves a copy-on-write clone of its
 `SourcePackages` in the home directory, and a build folder without them
 starts from a clone of that, which takes no room until it is written to.
 
-It is only a head start. SwiftPM holds what it finds to the pins and to
-the manifests' checksums, and gets whatever is missing; a clone that
-fails costs the room, never the build.
+It is only a head start: a clone that fails costs the room, never the
+build. SwiftPM holds what a folder says it has to the pins and to the
+manifests' checksums, but does not look whether it is there. So a build
+starts only from a copy that holds all it says it does.
 */
 
 import { createHash } from 'node:crypto';
@@ -210,15 +211,16 @@ async function clonePackages(
 }
 
 /**
-Start the build folder from the machine's copy, when there is one with an
-artifact the folder does not have.
+Start the build folder from the machine's copy, when there is a whole one
+with an artifact the folder does not have.
 */
 async function seed(
   share: PackageShare,
   copy: string,
   packages: string,
 ): Promise<void> {
-  const shared = stateOf(path.join(copy, PACKAGES));
+  const kept = path.join(copy, PACKAGES);
+  const shared = isWhole(kept) ? stateOf(kept) : undefined;
   if (shared === undefined) {
     return;
   }
@@ -228,7 +230,7 @@ async function seed(
     stateOf(packages)?.artifacts.map(({ checksum }) => checksum),
   );
   if (shared.artifacts.some(({ checksum }) => !has.has(checksum))) {
-    await clonePackages(share, path.join(copy, PACKAGES), packages);
+    await clonePackages(share, kept, packages);
   }
 }
 
@@ -269,18 +271,18 @@ function prune(share: PackageShare): void {
 
 /**
 Make the directory of a new copy, and mark it. One that is there already
-is used only when it was made here.
+is used only when it was made here, and is dated as a new one is.
 */
 function makeCopy(share: PackageShare, copy: string): void {
   if (!existsSync(copy)) {
     mkdirSync(copy, { recursive: true });
-    const made = new Date(share.now());
     writeFileSync(path.join(copy, MARKER), '');
-    utimesSync(path.join(copy, MARKER), made, made);
   }
   if (!isOurs(copy)) {
     throw new Error(`${copy} was not made by guardrails`);
   }
+  const made = new Date(share.now());
+  utimesSync(path.join(copy, MARKER), made, made);
 }
 
 /**

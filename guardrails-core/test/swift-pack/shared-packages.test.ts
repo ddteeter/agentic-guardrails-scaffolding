@@ -114,6 +114,16 @@ function unpack(folder: string, checksum = 'one'): void {
 }
 
 /**
+What Xcode does with `b`: it takes the word of a state file that is
+there, and unpacks nothing that file says is unpacked, there or not.
+*/
+function resolve(): void {
+  if (!existsSync(at('b', 'SourcePackages/workspace-state.json'))) {
+    unpack('b');
+  }
+}
+
+/**
 Add a second artifact to what `a` says it unpacked.
 */
 function addArtifact(artifact: unknown): void {
@@ -485,16 +495,28 @@ describe('withSharedPackages', () => {
   ])('makes the copy again when it %s', async (_, damage) => {
     const name = await keepOne();
     damage(at('store', name, 'SourcePackages'));
-    // What Xcode unpacks for itself when it was handed nothing it can use.
     const mended = await build('b', {
       act: () => {
-        unpack('b');
+        resolve();
       },
     });
     expect(mended.said).toStrictEqual([]);
     expect(copies()).toStrictEqual([name]);
     await expect(build('c')).resolves.toHaveProperty('wasSeeded', true);
     expect(plistOf('c')).toBe('one');
+  });
+
+  it('keeps a copy it made again, however long ago the first was used', async () => {
+    const name = await keepOne();
+    rmSync(at('store', name, 'SourcePackages/artifacts'), { recursive: true });
+    const old = new Date(NOW - 15 * DAY);
+    utimesSync(at('store', name, MARKER), old, old);
+    await build('b', {
+      act: () => {
+        resolve();
+      },
+    });
+    await expect(build('c')).resolves.toHaveProperty('wasSeeded', true);
   });
 
   it('says which old copy it could not remove, and still removes the others', async () => {
