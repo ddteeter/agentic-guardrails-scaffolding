@@ -1,6 +1,6 @@
 # Agent Guardrails
 
-A TypeScript guardrail pack for Claude Code, ChatGPT Codex CLI, [Google Antigravity CLI](./docs/adoption.md#antigravity-cli-activation-and-trust) (targeting 0.28.0), and a
+A TypeScript guardrail pack for Claude Code, ChatGPT Codex CLI, [Google Antigravity CLI](./docs/adoption.md#antigravity-cli-activation-and-trust), and a
 headless GitHub Copilot channel, with Java support on the roadmap. Mechanically-fixable violations
 are corrected silently; judgment-requiring violations are diverted to disk and
 the main agent is handed a **terse pointer** to delegate the fix to a restricted
@@ -25,14 +25,14 @@ analyzer costs, and the clean-baseline prerequisite.
 `guardrails-core` is delivered as a GitHub Release asset, not from npm:
 
 ```bash
-npm i -D https://github.com/ddteeter/agentic-guardrails-scaffolding/releases/download/v0.27.1/guardrails-core-0.27.1.tgz
+npm i -D https://github.com/ddteeter/agentic-guardrails-scaffolding/releases/download/v0.28.0/guardrails-core-0.28.0.tgz
 ```
 
 Each release is a pushed `v*` tag: `.github/workflows/release.yml` verifies the
 tag matches `guardrails-core`'s version, runs the tarball smoke test, and
 attaches the `.tgz`. Cutting one renames `guardrails-core/upgrades/unreleased.md`
 to `<version>.md` and starts a fresh `unreleased.md`; the build fails on a
-version with no notes. The URL above resolves once `v0.27.1` has been through that.
+version with no notes. The URL above resolves once `v0.28.0` has been through that.
 
 **What a URL dependency costs you, stated plainly:** no semver range, no dedupe,
 and Dependabot will not track it. Upgrading means editing the URL by hand. This
