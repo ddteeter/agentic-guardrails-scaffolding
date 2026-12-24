@@ -100,10 +100,17 @@ function noScheme(
   };
 }
 
+/**
+Where the build of the package at `absolute` keeps its derived data.
+*/
+export function iosPackageDerivedData(absolute: string): string {
+  return path.join(absolute, '.build', 'guardrails-ios');
+}
+
 export function iosPackageBuildOver(run: IosPackageRun): Promise<Violation[]> {
   const absolute = path.join(run.repoRoot, run.directory);
   const manifest = path.posix.join(run.directory, 'Package.swift');
-  const derivedData = path.join(absolute, '.build', 'guardrails-ios');
+  const derivedData = iosPackageDerivedData(absolute);
   run.writeFile(path.join(derivedData, '.gitignore'), '*\n');
   const schemes = packageSchemes(run.manifest);
   const buildOf = (

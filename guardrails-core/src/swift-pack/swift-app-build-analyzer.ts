@@ -29,6 +29,13 @@ Where the gate keeps what an app build leaves, under the stack root.
 */
 const BUILD_HOME = path.join('.build', 'guardrails-app-build');
 
+/**
+Where the build of the app under the stack root `cwd` keeps its derived data.
+*/
+export function appDerivedData(cwd: string): string {
+  return path.join(cwd, BUILD_HOME, 'DerivedData');
+}
+
 export interface AppBuildRun {
   exec: Exec;
   env: NodeJS.ProcessEnv;
@@ -121,7 +128,7 @@ function build(run: AppBuildRun, project: string): Promise<Violation[]> {
     cwd: run.cwd,
     tool: APP_BUILD,
     action: ['build', '-project', project, '-scheme', run.app.scheme],
-    derivedData: path.join(home, 'DerivedData'),
+    derivedData: appDerivedData(run.cwd),
     bundle: path.join(run.scratch, 'build.xcresult'),
     roots: run.roots,
     fallbackFile: run.app.xcodegen,

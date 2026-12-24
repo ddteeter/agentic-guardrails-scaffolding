@@ -58,7 +58,10 @@ import {
   swiftImportsOver,
   swiftSettingsOver,
 } from './manifest-analyzers.js';
-import { iosPackageBuildOver } from './ios-package-build.js';
+import {
+  iosPackageBuildOver,
+  iosPackageDerivedData,
+} from './ios-package-build.js';
 import {
   isIosOnly,
   type PackageManifest,
@@ -74,7 +77,8 @@ import {
   sourcePackages,
   touchedPackages,
 } from './packages.js';
-import { appBuildOver } from './swift-app-build-analyzer.js';
+import { sharedPackagesPath, withSharedPackages } from './shared-packages.js';
+import { appBuildOver, appDerivedData } from './swift-app-build-analyzer.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
 import { jscpdPinMismatch, swiftDupesOver } from './swift-dupes-analyzer.js';
 import {
@@ -422,6 +426,31 @@ async function inTurn(
     violations.push(...(await each(directory)));
   }
   return violations;
+}
+
+/**
+Run an Xcode build whose packages are those of `directories`, sharing
+what it unpacks with the machine's other build folders.
+*/
+function sharingPackages(
+  tool: ToolRun,
+  derivedData: string,
+  directories: readonly string[],
+  build: () => Promise<Violation[]>,
+): Promise<Violation[]> {
+  return withSharedPackages(
+    {
+      exec: tool.exec,
+      store: sharedPackagesPath(tool.env),
+      derivedData,
+      pins: directories.map((directory) =>
+        path.join(tool.repoRoot, directory, 'Package.resolved'),
+      ),
+      progress: tool.options.progress ?? writeStderrLine,
+      now: Date.now,
+    },
+    build,
+  );
 }
 
 /**
@@ -922,16 +951,22 @@ export function swiftAnalyzers({
       return hostBuild(tool, directory);
     }
     return scratch.withScratch((into) =>
-      iosPackageBuildOver({
-        exec: tool.exec,
-        env: tool.env,
-        repoRoot: tool.repoRoot,
-        directory,
-        manifest,
-        roots: rootsOf(tool.repoRoot),
-        scratch: into,
-        writeFile: mutation.writeFile,
-      }),
+      sharingPackages(
+        tool,
+        iosPackageDerivedData(path.join(tool.repoRoot, directory)),
+        [directory],
+        () =>
+          iosPackageBuildOver({
+            exec: tool.exec,
+            env: tool.env,
+            repoRoot: tool.repoRoot,
+            directory,
+            manifest,
+            roots: rootsOf(tool.repoRoot),
+            scratch: into,
+            writeFile: mutation.writeFile,
+          }),
+      ),
     );
   }
 
@@ -1160,17 +1195,24 @@ export function swiftAnalyzers({
       return Promise.resolve([]);
     }
     return scratch.withScratch((directory) =>
-      appBuildOver({
-        exec: tool.exec,
-        env: tool.env,
-        bin: tool.bin,
-        repoRoot: tool.repoRoot,
-        cwd: tool.cwd,
-        app,
-        roots: rootsOf(tool.repoRoot),
-        scratch: directory,
-        writeFile: mutation.writeFile,
-      }),
+      sharingPackages(
+        tool,
+        appDerivedData(tool.cwd),
+        // Every one, whatever changed: they are all the app's.
+        packagesToBuild({ ...tool, profile: 'ci' }),
+        () =>
+          appBuildOver({
+            exec: tool.exec,
+            env: tool.env,
+            bin: tool.bin,
+            repoRoot: tool.repoRoot,
+            cwd: tool.cwd,
+            app,
+            roots: rootsOf(tool.repoRoot),
+            scratch: directory,
+            writeFile: mutation.writeFile,
+          }),
+      ),
     );
   }
 

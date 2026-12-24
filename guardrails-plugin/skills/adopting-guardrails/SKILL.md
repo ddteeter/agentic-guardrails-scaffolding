@@ -399,6 +399,12 @@ differently:
   file and line. A warning in a local package it depends on is a finding
   too, in that package's file. The build keeps its derived data in the
   package's `.build/guardrails-ios`.
+  The builds that use Xcode (this one and `swift-app-build`) share one
+  unpacked copy of the packages' binary artifacts for the whole machine, in
+  `~/.guardrails-swift-packages` (`GUARDRAILS_SWIFT_PACKAGES` names another
+  place). A build folder starts from a copy-on-write clone of it, so commit
+  each package's `Package.resolved`: a build with no pins shares nothing.
+  The directory is safe to delete.
 - **It is not tested.** `swift-test` (and so the coverage floor),
   Periphery and `swift-mutate` leave it out at every rung, ci included,
   and print one line for each package they leave out:
