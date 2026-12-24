@@ -1085,3 +1085,63 @@ describe('buildDesiredFiles — the fixerTools grant (#319)', () => {
     ).toBe(contentOf(buildDesiredFiles(facts(), decisions()), key));
   });
 });
+
+describe('Antigravity workspace', () => {
+  const desired = buildDesiredFiles(facts(), decisions());
+  it('installs native hooks and just the runtime skills', () => {
+    const files = desired;
+    expect(contentOf(files, '.agents/hooks.json')).toBe(
+      readFileSync('.agents/hooks.json', 'utf8'),
+    );
+    // Stryker instruments .mts in its sandbox. The package smoke test
+    // compares the installed launcher to the original workspace source.
+    expect(contentOf(files, '.agents/guardrails.mts')).toBe(
+      readFileSync(
+        path.join(templatesRoot(), 'antigravity', 'guardrails.mts.txt'),
+        'utf8',
+      ),
+    );
+    expect(contentOf(files, '.agents/skills/crushing-mutants/SKILL.md')).toBe(
+      contentOf(files, '.claude/skills/crushing-mutants/SKILL.md'),
+    );
+    expect(Object.keys(files)).not.toContain(
+      '.agents/skills/adopting-guardrails/SKILL.md',
+    );
+    const structural = contentOf(
+      files,
+      '.agents/agents/guardrail-refactorer.md',
+    );
+    expect(structural).toContain('Create up to 3 new source or test files');
+    expect(structural).not.toContain('npx --no-install');
+    const group = JSON.parse(contentOf(files, '.agents/hooks.json'))[
+      'guardrails-core'
+    ];
+    expect(group.PreInvocation[0].command).toContain(
+      'node guardrails.mts PreInvocation',
+    );
+    expect(group.PreInvocation[0].command).toContain('terminationBehavior');
+    expect(group.PreInvocation[0].command).toContain('antigravity.mjs hook');
+    expect('invoke_subagent').toMatch(new RegExp(group.PostToolUse[0].matcher));
+  });
+  it.each([
+    'guardrail-fixer',
+    'guardrail-fixer-thorough',
+    'guardrail-refactorer',
+  ])('limits %s to file operations and a reply', (name) => {
+    const body = contentOf(desired, `.agents/agents/${name}.md`);
+    expect(body).toContain(
+      'tools: [read_file, edit_file, write_file, send_message]',
+    );
+    expect(body).toContain('excludeDefaultComponents: true');
+    expect(body).toContain('mainAgent: false');
+    expect(body).toContain(
+      name === 'guardrail-fixer' ? 'model: flash' : 'model: pro',
+    );
+    expect(body).toContain('automatic self-check');
+    expect(body).toContain('mcp_guardrails_search');
+    expect(body).toContain('Report missing context');
+    expect(body).not.toContain('npx --no-install');
+    expect(body).not.toContain('typed exactly as your caller');
+    expect(body).not.toContain('<!-- hosts:');
+  });
+});

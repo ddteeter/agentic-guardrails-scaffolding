@@ -68,11 +68,11 @@ code path reads; it is a field a team declares for humans.
 `init` writes three kinds of files, and the difference matters the moment you
 edit one of them by hand.
 
-| Class         | Behavior                                                                                                                                                                                                                                                                                                                                               | Examples                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **OWNED**     | Absent → created. Unmodified since scaffolding (checksum in `.guardrails/scaffold.json` still matches), or only reformatted by your formatter (same words, see below) → silently rewritten on the next `init --apply`, so upgrades land automatically. Edited by you → left alone and reported as `drift` in the plan; `--force` overwrites it anyway. | `.claude/agents/guardrail-fixer*.md`, `.claude/agents/guardrail-refactorer.md`, `.codex/agents/guardrail-fixer*.toml`, `.codex/agents/guardrail-refactorer.toml`, `.github/agents/guardrail-fixer*.agent.md` (no Copilot refactorer), `.github/hooks/guardrails.json`, `.githooks/pre-commit`, `.github/workflows/guardrails.yml`, `docs/guardrails/*.md`, `.claude/skills/*/SKILL.md` |
-| **SHARED**    | Absent → the whole file is created. Present → always `merge`: guardrails splices in only its own entries (a hooks block, a gitignore stanza, the `prepare` script line, a marked doc section) and leaves everything else in your file untouched. Never reports `drift`, never sensitive to `--force`.                                                  | `.claude/settings.json`, `.codex/hooks.json`, `AGENTS.md`, `.gitignore`, `package.json`, `.github/copilot-instructions.md`                                                                                                                                                                                                                                                             |
-| **SEED-ONCE** | Absent → created once. Present → left alone, forever — `--force` included.                                                                                                                                                                                                                                                                             | `guardrails.config.json`, `.dependency-cruiser.cjs` (only if dependency-cruiser is enabled and no config exists yet), `stryker.conf.json` (same, for stryker), `knip.json` (same, for knip), `.fallowrc.jsonc` (same, for dupes)                                                                                                                                                       |
+| Class         | Behavior                                                                                                                                                                                                                                                                                                                                               | Examples                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OWNED**     | Absent → created. Unmodified since scaffolding (checksum in `.guardrails/scaffold.json` still matches), or only reformatted by your formatter (same words, see below) → silently rewritten on the next `init --apply`, so upgrades land automatically. Edited by you → left alone and reported as `drift` in the plan; `--force` overwrites it anyway. | `.agents/guardrails.mts`, `.agents/agents/guardrail-fixer*.md`, `.agents/agents/guardrail-refactorer.md`, `.agents/skills/*/SKILL.md`, `.claude/agents/guardrail-fixer*.md`, `.claude/agents/guardrail-refactorer.md`, `.codex/agents/guardrail-fixer*.toml`, `.codex/agents/guardrail-refactorer.toml`, `.github/agents/guardrail-fixer*.agent.md` (no Copilot refactorer), `.github/hooks/guardrails.json`, `.githooks/pre-commit`, `.github/workflows/guardrails.yml`, `docs/guardrails/*.md`, `.claude/skills/*/SKILL.md` |
+| **SHARED**    | Absent → the whole file is created. Present → always `merge`: guardrails splices in only its own entries (a hooks block, a gitignore stanza, the `prepare` script line, a marked doc section) and leaves everything else in your file untouched. Never reports `drift`, never sensitive to `--force`.                                                  | `.agents/hooks.json`, `.claude/settings.json`, `.codex/hooks.json`, `AGENTS.md`, `.gitignore`, `package.json`, `.github/copilot-instructions.md`                                                                                                                                                                                                                                                                                                                                                                              |
+| **SEED-ONCE** | Absent → created once. Present → left alone, forever — `--force` included.                                                                                                                                                                                                                                                                             | `guardrails.config.json`, `.dependency-cruiser.cjs` (only if dependency-cruiser is enabled and no config exists yet), `stryker.conf.json` (same, for stryker), `knip.json` (same, for knip), `.fallowrc.jsonc` (same, for dupes)                                                                                                                                                                                                                                                                                              |
 
 `guardrails.config.json` is the one file `--force` can never touch: it holds
 your policy and your `sanctionedSuppressions`, and losing it is the worst
@@ -923,6 +923,180 @@ Change a word, or move the change out of the owned file, to keep it.
 
 `--json` gives the same information as `{ actions, warnings }` for scripting.
 
+## Antigravity CLI activation and trust
+
+Targeted for 0.28.0 and evaluated on `agy 1.6.1` with Node 24.
+After `init --apply`, review `.agents/hooks.json`, `.agents/guardrails.mts`,
+the three shell-free fixer definitions and the runtime skills. The merger owns
+the `guardrails-core` group, preserves other groups and respects an explicit
+`enabled: false`. Instructions come from AGENTS.md.
+
+Review the entire checkout first. Print mode ran workspace code without a
+trust prompt. Guardrails never edits global trust. From a trusted terminal
+at the checkout root, check the installation before opening a fresh CLI
+session and inspecting `/hooks`.
+
+```sh
+node node_modules/guardrails-core/dist/antigravity.mjs check
+```
+
+The package checks for the CLI entry, compares the launcher and three fixer
+files to its templates byte for byte, and compares the enabled Guardrails
+hook group by value. Other hook groups remain yours to review. Each managed
+handler runs this check before loading the workspace launcher. A failed check
+terminates the next model invocation and denies covered tool calls. Inspect
+the difference and the `init --plan` output before repairing drift. Rebuild
+after editing the source in a development worktree.
+
+The fallback commands require a POSIX shell. A disabled or missing hook group,
+a shell failure or an outer host timeout can leave a turn unchecked.
+Keep Git and CI gates enabled. This check does not certify the checkout,
+other hooks, the integrity of the installed package or the client's settings.
+
+The fast fixer requests Antigravity's `flash` tier. The thorough fixer and
+structural refactorer request `pro`. The client picks the actual models, so
+cost can differ from the parent's. All three have file tools and a reply
+channel. The first normal idle child Stop runs `fixer-check` for up to 90
+seconds when exactly one active lease matches the child, role and session.
+A failed check can request one correction with a bounded diagnostic excerpt.
+The parent gate still re-verifies edits.
+
+A successful parent launch binds the child ID to the requested role in
+this checkout. Only an identified refactorer in a structural loop gets the
+wider add-only grant. A local sibling with a matching definition under
+`.agents/agents/` can work independently. Its file must start with the
+frontmatter delimiter followed by `name: <filename-without-extension>`.
+Unknown children remain confined during the loop. A format change or
+another hook rewriting a launch result can prevent recognition.
+
+For a long command, use `run_command` with `WaitMsBeforeAsync` set to 100 and
+return control. Keep the CLI running for native completion. To retain private
+logs and a receipt across interruptions, run this form from the checkout root.
+
+```sh
+node .agents/guardrails.mts record -- npm run test:coverage
+```
+
+The recorder runs one executable with its arguments and prints the planned
+receipt path. It uses the conversation ID supplied by the CLI. Output goes
+to the sibling `.log` under `.guardrails/state/antigravity/<conversation-id>/`.
+The next model invocation in the same root, including a manual resume, gets
+the exit status, signal, launch error or an interruption notice. It receives no log contents.
+A `.running` file without a receipt means the result is unconfirmed. Inspect
+the log and worktree before retrying. A `.reported` marker records a hook
+delivery attempt, which can precede a provider failure. The recorder never
+starts an agent, retries the command or overrides cancellation. A print
+timeout can terminate the command. Allow time for verification and follow-up.
+
+### Optional read-only search for Antigravity fixers
+
+The bundled local [MCP](https://antigravity.google/docs/mcp/?tab=cli)
+server uses Node, Git and the existing Guardrails read helpers. It has no
+network listener, index, language server or additional npm dependencies.
+`init` leaves MCP configuration and permissions alone. Without search,
+fixers use the manifest, `relatedTests` and known imports, then report
+missing context.
+
+**Review access before enabling it.** The server exposes the granted tools
+to any connected caller, including the parent. Search and list include
+untracked files and exclude ignored files. Read accepts explicitly named
+files in the checkout, including ignored files that could contain secrets.
+The helpers reject paths outside the checkout or in Git metadata. See the
+[limits and command semantics](#what-a-confined-fixer-can-run).
+Grant only the tools you need. For example, omit `read` if native file
+reads suffice.
+
+1. A developer reviews and adds the chosen entries to
+   [`fixerTools`](#granting-fixers-mcp-tools-fixertools) in
+   `guardrails.config.json`. These grants apply across hosts. Run
+   `guardrails-core init --plan` and review other hosts' changes before
+   applying. Keep the server name `guardrails` reserved for this package.
+
+   ```json
+   {
+     "fixerTools": [
+       {
+         "name": "mcp__guardrails__search",
+         "reason": "Find symbol references in this checkout."
+       },
+       {
+         "name": "mcp__guardrails__list",
+         "reason": "Locate source and test files by glob."
+       },
+       {
+         "name": "mcp__guardrails__read",
+         "reason": "Read numbered source ranges in this checkout."
+       }
+     ]
+   }
+   ```
+
+2. Merge the server into the workspace's `.agents/mcp_config.json`.
+   Start the CLI at the Git root. The stdio server binds to that checkout
+   at startup. It rechecks grants on each request, honors revocations and
+   requires a restart for new grants.
+
+   ```json
+   {
+     "mcpServers": {
+       "guardrails": {
+         "command": "node",
+         "args": ["node_modules/guardrails-core/dist/fixer-mcp.mjs"],
+         "tools": {
+           "search": { "eager": true },
+           "list": { "eager": true },
+           "read": { "eager": true }
+         }
+       }
+     }
+   }
+   ```
+
+3. Review all configured servers and permissions. Restart the CLI and check
+   `/mcp`. For headless runs, allow just the approved tools in the session.
+   For example, pass `--settings '{"permissions":{"allow":["mcp(guardrails/search)","mcp(guardrails/list)","mcp(guardrails/read)"]}}'`
+   for all three. Test the setup in a disposable checkout using the
+   [missing import exercise](antigravity-live-loop-verification.md#read-only-mcp-search).
+
+On CLI 1.6.1 an eager tool was callable even when omitted from a restricted
+child's tool list. Adding the tool name directly to the list prevented
+startup. The launcher checks eager and lazy calls against the three names
+above and denies other MCP calls and resource access for confined fixers.
+The host can still skip a failed hook. Disable unrelated servers or remove
+their permissions before using a restricted child. The server's own grant
+and path checks cover only its three tools.
+
+### Optional recovery for headless commands
+
+From a trusted terminal outside Antigravity, use `supervise` to authorize
+one new headless session and at most one paid recovery turn. Choose a
+model listed by `agy models` and a timeout in seconds. The supervisor picks
+an executable from absolute PATH entries outside the checkout. For example, in a
+package with a coverage script, run
+
+```sh
+node node_modules/guardrails-core/dist/antigravity.mjs supervise \
+  --model gemini-4-neon-low --timeout 1800 -p \
+  'Use run_command once with WaitMsBeforeAsync=100 to run node .agents/guardrails.mts record -- npm run test:coverage. Return control and report completion. Do not poll.'
+```
+
+The supervisor holds an exclusive checkout lock and waits for its own
+`agy --no-server` process to exit. Only a structured print timeout with
+unreported records from this run and no live recorders permits recovery.
+The installation is checked again. The same conversation gets a status
+request, limited to 60 seconds or the original timeout, whichever is shorter.
+A catch-all tool hook denies actions during this report. The supervisor
+prints one JSON result per turn and preserves the first exit status.
+
+Cancellation, authentication errors, provider failures and ambiguous records
+do not authorize another turn. The supervisor cannot keep a command alive
+when the client kills it or exclude independently started clients. Avoid
+other writers in the checkout. If the supervisor itself crashes, inspect
+the PID in `.guardrails/state/antigravity/supervisor.lock` and any live
+commands before removing a stale lock.
+
+See the [live checks and limitations](antigravity-live-loop-verification.md).
+
 ## Codex CLI activation and trust
 
 Use Codex CLI 0.173 or newer for enforcement. The synchronous PreToolUse
@@ -986,11 +1160,12 @@ inside `.git` is refused, symlinks included. Output stops at 200 lines (400
 for `read`) or 64 KiB. `search` and `list` exit 1 when nothing is found,
 and every command exits 2 on bad input or a refused path.
 
-| host            | the fixer declares        | it reads files with | it searches with  | its shell runs                   |
-| --------------- | ------------------------- | ------------------- | ----------------- | -------------------------------- |
-| **Claude Code** | `Read, Edit, Write, Bash` | `Read`, or `read`   | `search`, `list`  | the four lines                   |
-| **Codex**       | no tool list              | `read`              | `search`, `list`  | the four lines                   |
-| **Copilot**     | `[read, edit, search]`    | its `read` tool     | its `search` tool | nothing: it has no `execute` yet |
+| host                | the fixer declares        | it reads files with              | it searches with                 | its shell runs                     |
+| ------------------- | ------------------------- | -------------------------------- | -------------------------------- | ---------------------------------- |
+| **Claude Code**     | `Read, Edit, Write, Bash` | `Read`, or `read`                | `search`, `list`                 | the four lines                     |
+| **Codex**           | no tool list              | `read`                           | `search`, `list`                 | the four lines                     |
+| **Copilot**         | `[read, edit, search]`    | its `read` tool                  | its `search` tool                | nothing: it has no `execute` yet   |
+| **Antigravity CLI** | file tools and messaging  | `read_file`, optional MCP `read` | optional MCP `search` and `list` | no shell, Stop runs the self-check |
 
 A Claude fixer does not declare `Grep` or `Glob`. On macOS, Linux and WSL,
 declaring `Bash` removes them, so the fixer searches through `Bash` instead.
@@ -1181,9 +1356,8 @@ need one, for a docs server or a code-search server, grant it by name:
   dropped, and the lock stays closed for it. `sanctions-check` and every rung
   report it as `guardrails/malformed-sanction`.
 
-The hook allows a confined fixer's call to a granted tool on every host. `init`
-also writes the grant into the fixer files, because a host only offers a
-subagent the tools its file names:
+Hosts expose granted tools differently. Review the changes from `init`
+alongside each host's own MCP configuration.
 
 - each Claude fixer's `tools:` line gains `mcp__<server>__<tool>`;
 - each Copilot fixer's `tools:` list gains `<server>/<tool>`. GitHub's
@@ -1193,6 +1367,9 @@ subagent the tools its file names:
   a tool name it does not know without a word.
 - Codex files do not change: Codex has no tool list, so the hook alone
   decides.
+- Antigravity inherits eager tools. Its restricted agents use only the
+  [three Guardrails lookup tools](#optional-read-only-search-for-antigravity-fixers)
+  with matching grants. The agent files stay unchanged.
 
 `init` reads the grant from an existing `guardrails.config.json`, so add the
 entry and re-run `init --apply`. A changed grant updates every fixer file you

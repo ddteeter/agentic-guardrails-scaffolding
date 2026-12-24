@@ -2177,3 +2177,10 @@ describe('fixerCheck.alwaysRun (#338)', () => {
     expect(fixerCheckOf(fixerCheck)).toEqual({ alwaysRun: [] });
   });
 });
+
+it('routes structural findings to the identified Antigravity refactorer', () => {
+  expect(toGateConfig(defaultConfig(), 'antigravity')).toHaveProperty(
+    'structuralFixer',
+    'guardrail-refactorer',
+  );
+});

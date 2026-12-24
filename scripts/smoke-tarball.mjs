@@ -78,6 +78,11 @@ for (const relative of [
   'codex/agents/guardrail-fixer-thorough.toml',
   'codex/agents/guardrail-refactorer.toml',
   'codex/hooks.json',
+  'antigravity/hooks.json',
+  'antigravity/agents/guardrail-refactorer.md',
+  'antigravity/guardrails.mts.txt',
+  'antigravity/agents/guardrail-fixer.md',
+  'antigravity/agents/guardrail-fixer-thorough.md',
   'copilot/agents/guardrail-fixer.agent.md',
   'copilot/agents/guardrail-fixer-thorough.agent.md',
   'copilot/hooks/guardrails.json',
@@ -283,6 +288,60 @@ if (readHookPath() !== chain)
   fail('install-hooks replaced the foreign hook chain');
 console.log('smoke-tarball: OK — a scaffolded repo can still `npm ci`');
 
+// Check the whole path from the live workspace through build, tarball
+// and init. Neither side here has been instrumented by the test runner.
+const launcher = path.join('.agents', 'guardrails.mts');
+if (
+  !readFileSync(path.join(fixture, launcher)).equals(
+    readFileSync(path.join(root, launcher)),
+  )
+) {
+  fail('the installed Antigravity launcher differs from the workspace source');
+}
+
+run(
+  process.execPath,
+  [path.join(installed, 'dist/antigravity.mjs'), 'check'],
+  fixture,
+);
+// A packed consumer without grants must get an empty catalog. This also
+// checks that the stdio entry and its shared chunks survived npm packing.
+const discovery = [
+  {
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'smoke', version: '1' },
+    },
+  },
+  { method: 'notifications/initialized' },
+  { id: 2, method: 'tools/list' },
+]
+  .map((request) => JSON.stringify({ jsonrpc: '2.0', ...request }))
+  .join('\n');
+const catalog = execFileSync(
+  process.execPath,
+  [path.join(installed, 'dist/fixer-mcp.mjs')],
+  {
+    cwd: fixture,
+    encoding: 'utf8',
+    input: discovery + '\n',
+    timeout: 15000,
+  },
+)
+  .trim()
+  .split('\n')
+  .map((line) => JSON.parse(line));
+if (
+  catalog.length !== 2 ||
+  catalog[1].id !== 2 ||
+  catalog[1].result.tools.length !== 0 ||
+  existsSync(path.join(fixture, '.agents/mcp_config.json'))
+) {
+  fail('MCP access must be opt-in in a fresh consumer');
+}
 const claudeSettings = readFileSync(
   path.join(fixture, '.claude', 'settings.json'),
   'utf8',

@@ -1,6 +1,6 @@
 # Agent Guardrails
 
-An initial TypeScript guardrail pack for Claude Code, ChatGPT Codex CLI, and a
+A TypeScript guardrail pack for Claude Code, ChatGPT Codex CLI, [Google Antigravity CLI](./docs/adoption.md#antigravity-cli-activation-and-trust) (targeting 0.28.0), and a
 headless GitHub Copilot channel, with Java support on the roadmap. Mechanically-fixable violations
 are corrected silently; judgment-requiring violations are diverted to disk and
 the main agent is handed a **terse pointer** to delegate the fix to a restricted
@@ -67,7 +67,7 @@ copied into your repo — and covers the judgement calls `init` does not make fo
 you, including the configs (`eslint.config.js`, `tsconfig.json`) it never
 writes. `init` prints this path too.
 
-`init` is re-runnable: on a fresh repo it creates the Claude, Codex, and Copilot
+`init` is re-runnable: on a fresh repo it creates the Claude, Codex, Antigravity, and Copilot
 fixer agents, `.githooks/pre-commit`, host hook configuration, and a seeded
 `guardrails.config.json`; on a repo it already scaffolded, an untouched file
 is upgraded in place (so is one your formatter only reformatted), and a file
@@ -115,10 +115,13 @@ can take most of an hour. Agents should not watch them: run
 `.guardrails/state/ship-status.json` — with `run_in_background: true`, end the
 turn, and be woken once when it exits. On Codex CLI with native queue support,
 use [codex-run](./docs/adoption.md#codex-completion-notifications)
-to queue a follow-up in the originating thread. On older versions and
+to queue a follow-up in the originating thread. On Antigravity CLI, use
+`run_command` with `WaitMsBeforeAsync` set to 100 and let the CLI deliver the result.
+For logs, receipts and optional timeout recovery, see [Antigravity setup](./docs/adoption.md#antigravity-cli-activation-and-trust).
+On older Codex versions and
 Copilot CLI, arrange a coordinator or an authorized completion trigger
 before detaching the job. The
-PreToolUse hook denies the foreground versions on all three hosts (`gh pr
+PreToolUse hook denies the foreground versions across hosts (`gh pr
 checks --watch`, `gh run watch`, `kill -0`/`pgrep` wait loops, long `sleep`s)
 with a message for that host; `"denyForegroundWaits": false` turns that off.
 Each lane ships itself this way and fixes its own failure while it is still

@@ -27,12 +27,15 @@ fi
 if git diff --quiet "$old" "$new" -- \
   guardrails-core/src \
   guardrails-core/package.json \
+  guardrails-core/fixer-mcp.mts \
+  guardrails-core/antigravity.mts \
   guardrails-core/tsup.config.ts \
   guardrails-core/tsconfig.json \
   guardrails-core/tsconfig.build.json \
   tsconfig.base.json \
   package.json \
   package-lock.json \
+  .agents/hooks.json .agents/guardrails.mts \
   scripts/sync-agents.mjs \
   guardrails-plugin/agents \
   guardrails-plugin/skills; then

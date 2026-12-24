@@ -433,6 +433,50 @@ directories in one command. Unchanged, and still outside the matcher:
 
 ## Roadmap: fixer-loop hardening (from the dogfooding live proof)
 
+**2026-12-21, Antigravity CLI 1.6.1.** In an isolated TypeScript consumer a
+replayed unchanged Stop told the parent to wait for a fixer after the host
+had reported all children finished. Keep the unchanged digest for logging,
+but use the idle signal for the spawn and escalation messages. A separate
+session's lease must still defer a conflicting write. A real run deferred
+once, then dispatched the fixer and finished clean. The host also continued
+after a missing hook command and after malformed output. The workspace
+launcher can translate child failures, but Git and CI remain essential.
+
+A CLI print timeout terminated the command and even its detached worker.
+Resuming the conversation did not replay SessionStart. Use PreInvocation to
+surface completed receipts and distinguish a dead recorder from a successful
+command. The parent launch result identifies the child and its workspace,
+which lets Guardrails bind a fixer role despite its absence on file events.
+An interrupted structural fixer left its child ID on the lease after a second
+fixer had finished. Reconcile missed child ends at the fully idle root Stop.
+
+The CLI accepted a shell fallback when a Node module was missing and
+honored an explicit PreInvocation termination before using tokens. It
+assigned distinct models to flash and pro and honored child Stop retries.
+A supervised print timeout recovered the interruption notice in one
+follow-up. The command itself was terminated. See
+[the live evidence](docs/antigravity-live-loop-verification.md).
+
+A test-only Antigravity fixer used the same search, list and read commands
+as Claude Code and Codex. An explicit denial blocked a print command, but
+a nonzero hook exit and a timeout each let the command run. Hook replay
+also accepted a sibling working directory. Keep shell access disabled and
+require a checkout-bound interface for any future search support. See the
+[restricted shell experiment](docs/antigravity-live-loop-verification.md#restricted-shell-experiment).
+
+A restricted Antigravity child inherited eager MCP tools despite its file
+tool list. Naming the tools explicitly prevented startup. Include both MCP
+call forms and resources in the capability lock, and check the developer's
+grants inside the optional local server. In the packed consumer a fixer
+found a missing import and reached a clean Stop using the
+[read-only search tools](docs/antigravity-live-loop-verification.md#read-only-mcp-search).
+
+The first mutation dry run failed because Stryker prepended a type-check
+directive to the sandbox's TypeScript launcher while the text template
+stayed unchanged. Compare scaffold output to packaged text in the unit
+test and the installed launcher to the original source in the tarball
+smoke test. This keeps the byte check across the full install path.
+
 - **Stacked PR coverage, 2026-12-18.** Shipping the Codex wake branch on
   `release-0.24.0` passed the push gate but failed 43 coverage tests.
   Fixture repositories inherited `GUARDRAILS_BASE` from `ship --base` and

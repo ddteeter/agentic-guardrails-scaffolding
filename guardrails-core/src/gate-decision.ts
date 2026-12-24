@@ -44,6 +44,10 @@ import {
 } from './violation.js';
 
 export interface GateConfig {
+  /**
+  The host only forwards Stop once all of this session's children have finished.
+  */
+  isIdleStop?: boolean;
   maxAttempts: number;
   recurThreshold: number;
   graduationThreshold: number;
@@ -1250,7 +1254,8 @@ function spentLadderDecision(step: LadderStep): GateDecision {
     );
   }
   // Only a fixer that may have run can still be running (#348).
-  const isInFlight = isStalled && input.isFixerSeen !== false;
+  const isInFlight =
+    isStalled && input.isFixerSeen !== false && !input.config.isIdleStop;
   return withOptional(
     {
       outcome: 'escalate',
@@ -1326,7 +1331,7 @@ function delegateDecision(step: LadderStep): GateDecision {
           manifestPath: input.manifestPath,
           checkPath: checkLinePath(input, route),
           fixerAgent,
-          isStalled: step.isStalled,
+          isStalled: step.isStalled && !input.config.isIdleStop,
           regression: step.regression,
           overlap: input.leaseOverlap,
           isNoFixerRun: step.isNoFixerRun,

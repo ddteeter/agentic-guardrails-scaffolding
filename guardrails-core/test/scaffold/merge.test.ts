@@ -674,3 +674,45 @@ describe('isSharedPath', () => {
     expect(isSharedPath('some/owned-file.md')).toBe(false);
   });
 });
+
+it('preserves foreign Antigravity hooks and an explicit opt-out on refresh', () => {
+  const merge = SHARED_MERGERS['.agents/hooks.json'];
+  const block = JSON.stringify({
+    'guardrails-core': { Stop: [{ command: 'new' }] },
+  });
+  const current = JSON.stringify({
+    team: {},
+    'guardrails-core': { enabled: false, Stop: [] },
+  });
+  const result = merge(current, block);
+  expect(JSON.parse(result.content)).toEqual({
+    team: {},
+    'guardrails-core': { enabled: false, Stop: [{ command: 'new' }] },
+  });
+  expect(merge(result.content, block)).toEqual(result);
+  expect(merge('bad', block)).toEqual({ content: 'bad', parseFailed: true });
+  expect(JSON.parse(merge(undefined, block).content)).toEqual(
+    JSON.parse(block),
+  );
+  expect(JSON.parse(merge('{}', block).content)).toEqual(JSON.parse(block));
+});
+
+it('retains enabled and unrelated native groups and rejects an invalid template', () => {
+  const merge = SHARED_MERGERS['.agents/hooks.json'];
+  const group = 'guardrails-core';
+  const current = JSON.stringify({
+    [group]: { enabled: true },
+    foreign: { enabled: false },
+  });
+  const desired = JSON.stringify({ [group]: { Stop: [] } });
+  expect(JSON.parse(merge(current, desired).content)).toEqual({
+    [group]: { Stop: [] },
+    foreign: { enabled: false },
+  });
+  expect(() => merge('{}', 'false')).toThrow(
+    'Invalid Antigravity hook template',
+  );
+  expect(
+    merge(JSON.stringify({ [group]: { enabled: false } }), '{}').content,
+  ).toContain('false');
+});

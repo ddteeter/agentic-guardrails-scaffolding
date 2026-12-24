@@ -6,7 +6,14 @@ import { defineConfig } from 'tsup';
 export default defineConfig({
   // The stryker progress plugin is its own entry: stryker loads it by path
   // (`--appendPlugins`), so it must exist as a file in dist, not inside cli.
-  entry: ['src/index.ts', 'src/cli.ts', 'src/stryker-progress-plugin.ts'],
+  // Explicit output names keep the existing bins at the root of dist/.
+  entry: {
+    antigravity: 'antigravity.mts',
+    'fixer-mcp': 'fixer-mcp.mts',
+    index: 'src/index.ts',
+    cli: 'src/cli.ts',
+    'stryker-progress-plugin': 'src/stryker-progress-plugin.ts',
+  },
   format: ['esm'],
   outExtension: () => ({ js: '.mjs' }),
   target: 'node24',

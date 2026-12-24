@@ -779,7 +779,7 @@ function mainSessionRoot(
 ): string | undefined {
   if (dialect === 'copilot' || input.agentId !== undefined) return undefined;
   const directory =
-    dialect === 'codex'
+    dialect === 'codex' || dialect === 'antigravity'
       ? (input.cwd ?? dependencies.cwd)
       : (dependencies.env ?? process.env).CLAUDE_PROJECT_DIR;
   return directory === undefined ? undefined : findGitRoot(directory);
@@ -905,7 +905,10 @@ async function gateCheckout(
     sessionId: call.sessionId,
     baseBranch: base.base,
     exec: dependencies.exec,
-    config: toGateConfig(config, dialect),
+    config: {
+      ...toGateConfig(config, dialect),
+      isIdleStop: dialect === 'antigravity',
+    },
     resolveBin: binResolver(checkout),
     ...verifySettingsOf(config),
     isRetry: input.stopHookActive,
@@ -1655,9 +1658,9 @@ function didDenyForegroundWait(
   input: HookInput,
   dialect: Dialect,
 ): boolean {
-  const isClaude = dialect === 'claude';
+  const hasBackgroundLaunch = dialect === 'claude' || dialect === 'antigravity';
   if (
-    isClaude
+    hasBackgroundLaunch
       ? input.toolName !== 'Bash' || input.runInBackground === true
       : !SHELL_TOOLS.test(input.toolName ?? '')
   ) {
@@ -2962,7 +2965,11 @@ function isMainThreadWhenAbsent(
   directory: string,
   sessionId: string,
 ): boolean {
-  return dialect === 'claude' || isAgentIdentityReported(directory, sessionId);
+  return (
+    dialect === 'claude' ||
+    dialect === 'antigravity' ||
+    isAgentIdentityReported(directory, sessionId)
+  );
 }
 
 /**
@@ -3833,7 +3840,11 @@ function flag(rest: string[], name: string): string | undefined {
 
 function resolveDialect(rest: string[]): Dialect {
   const dialect = flag(rest, 'dialect');
-  return dialect === 'copilot' || dialect === 'codex' ? dialect : 'claude';
+  return dialect === 'copilot' ||
+    dialect === 'codex' ||
+    dialect === 'antigravity'
+    ? dialect
+    : 'claude';
 }
 
 /**
@@ -4119,7 +4130,8 @@ function abandonGate(
     );
   } else {
     const reason = `guardrails: the stop gate did not finish within ${seconds}s, so this turn was not checked. The commit and push gates still apply.`;
-    if (dialect === 'codex') blockStopOnce(dependencies, input, reason);
+    if (dialect === 'codex' || dialect === 'antigravity')
+      blockStopOnce(dependencies, input, reason);
     else dependencies.stderr(reason + '\n');
   }
   stopAnalyzers(dependencies, 0);
@@ -4679,7 +4691,7 @@ export async function runCommand(
         'usage: guardrails-core <command>\n' +
           '  init [--plan|--apply] [--json] [--force] [--enforcement=warn|block]\n' +
           '       [--analyzers=<tool>=<off|auto|required>[,...]] [--distribution=solo|team]\n' +
-          '  gate --mode=stop|commit|push|ci|pretooluse [--dialect=codex|copilot]\n' +
+          '  gate --mode=stop|commit|push|ci|pretooluse [--dialect=codex|copilot|antigravity]\n' +
           '       [--base=<ref>] [--retest-all]\n' +
           '  verify [--base=<ref>] [--retest-all]\n' +
           '  sanction [--from=<violations manifest>]\n' +

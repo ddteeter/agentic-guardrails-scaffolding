@@ -2,6 +2,8 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
+      // Antigravity launches this directly from .agents/hooks.json.
+      "entry": [".agents/guardrails.mts"],
       // jscpd IS used: test/drift/swift-dupes-runner.test.ts runs its binary
       // from node_modules/.bin, by a path it builds, to hold the Swift
       // duplication analyzer to the real tool. Neither knip nor fallow can
