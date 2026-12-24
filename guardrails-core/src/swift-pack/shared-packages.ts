@@ -294,8 +294,8 @@ async function keep(
   packages: string,
 ): Promise<void> {
   const kept = path.join(copy, PACKAGES);
-  const artifacts = stateOf(packages)?.artifacts ?? [];
-  if (artifacts.length === 0 || !isWhole(packages) || isWhole(kept)) {
+  const isEmpty = stateOf(packages)?.artifacts.length === 0;
+  if (isEmpty || !isWhole(packages) || isWhole(kept)) {
     return;
   }
   makeCopy(share, copy);
