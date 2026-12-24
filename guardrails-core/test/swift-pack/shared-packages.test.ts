@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  type RmOptions,
   rmSync,
   statSync,
   symlinkSync,
@@ -37,6 +38,10 @@ const NOW = Date.UTC(2026, 11, 23);
 The directories that `statSync` says are on a volume of their own.
 */
 const elsewhere = vi.hoisted(() => new Set<string>());
+/**
+The directories that `rmSync` cannot remove.
+*/
+const stuck = vi.hoisted(() => new Set<string>());
 
 vi.mock('node:fs', async (load) => {
   const real = await load<typeof import('node:fs')>();
@@ -46,6 +51,12 @@ vi.mock('node:fs', async (load) => {
       const stats = real.statSync(file);
       stats.dev = elsewhere.has(file) ? -1 : stats.dev;
       return stats;
+    },
+    rmSync: (file: string, options?: RmOptions) => {
+      if (stuck.has(file)) {
+        throw new Error(`EACCES: ${file}`);
+      }
+      real.rmSync(file, options);
     },
   };
 });
@@ -61,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
   elsewhere.clear();
+  stuck.clear();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -454,6 +466,50 @@ describe('withSharedPackages', () => {
     const [name = ''] = copies();
     rmSync(at('store', name, 'SourcePackages'), { recursive: true });
     await build('a');
+    await expect(build('b')).resolves.toHaveProperty('wasSeeded', true);
+  });
+
+  it.each([
+    [
+      'says nothing that can be read',
+      (kept: string) => {
+        writeFileSync(path.join(kept, 'workspace-state.json'), '{');
+      },
+    ],
+    [
+      'lost what it unpacked',
+      (kept: string) => {
+        rmSync(path.join(kept, 'artifacts'), { recursive: true });
+      },
+    ],
+  ])('makes the copy again when it %s', async (_, damage) => {
+    const name = await keepOne();
+    damage(at('store', name, 'SourcePackages'));
+    // What Xcode unpacks for itself when it was handed nothing it can use.
+    const mended = await build('b', {
+      act: () => {
+        unpack('b');
+      },
+    });
+    expect(mended.said).toStrictEqual([]);
+    expect(copies()).toStrictEqual([name]);
+    await expect(build('c')).resolves.toHaveProperty('wasSeeded', true);
+    expect(plistOf('c')).toBe('one');
+  });
+
+  it('says which old copy it could not remove, and still removes the others', async () => {
+    putCopy('0123456789abcdef', 15 * DAY);
+    putCopy('1123456789abcdef', 15 * DAY);
+    stuck.add(at('store/0123456789abcdef'));
+    unpack('a');
+    const { said } = await build('a');
+    expect(said).toStrictEqual([
+      `guardrails: an unused copy of a build's packages could not be ` +
+        `removed, so it still takes room (Error: EACCES: ` +
+        `${at('store/0123456789abcdef')})`,
+    ]);
+    expect(copies()).toContain('0123456789abcdef');
+    expect(copies()).not.toContain('1123456789abcdef');
     await expect(build('b')).resolves.toHaveProperty('wasSeeded', true);
   });
 

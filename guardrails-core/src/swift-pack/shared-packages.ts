@@ -143,6 +143,17 @@ function stateOf(packages: string): PackagesState | undefined {
 }
 
 /**
+Does the packages folder hold every artifact it says it has unpacked?
+*/
+function isWhole(packages: string): boolean {
+  return (
+    stateOf(packages)?.artifacts.every(({ place }) =>
+      existsSync(path.join(packages, 'artifacts', place)),
+    ) === true
+  );
+}
+
+/**
 The name of the copy for these pins, or `undefined` when nothing is
 pinned. The same pins give the same name whichever build asks.
 */
@@ -234,7 +245,8 @@ function isOurs(copy: string): boolean {
 
 /**
 Remove the copies no build has started from for `UNUSED_MS`: each pin
-that ever was would otherwise keep its own.
+that ever was would otherwise keep its own. One that cannot be removed is
+said, and costs neither the others nor the copy just made.
 */
 function prune(share: PackageShare): void {
   for (const name of readdirSync(share.store)) {
@@ -243,7 +255,14 @@ function prune(share: PackageShare): void {
       isOurs(copy) &&
       share.now() - statSync(path.join(copy, MARKER)).mtimeMs > UNUSED_MS
     ) {
-      rmSync(copy, { recursive: true });
+      try {
+        rmSync(copy, { recursive: true });
+      } catch (error) {
+        share.progress(
+          `guardrails: an unused copy of a build's packages could not be ` +
+            `removed, so it still takes room (${String(error)})`,
+        );
+      }
     }
   }
 }
@@ -266,7 +285,8 @@ function makeCopy(share: PackageShare, copy: string): void {
 
 /**
 Leave the machine a copy of what the build unpacked, when it unpacked
-something and there is none.
+something and there is none, or the one there is damaged: nothing else
+would mend it, and every later build would unpack its own.
 */
 async function keep(
   share: PackageShare,
@@ -275,10 +295,7 @@ async function keep(
 ): Promise<void> {
   const kept = path.join(copy, PACKAGES);
   const artifacts = stateOf(packages)?.artifacts ?? [];
-  const isWhole = artifacts.every(({ place }) =>
-    existsSync(path.join(packages, 'artifacts', place)),
-  );
-  if (!isWhole || artifacts.length === 0 || existsSync(kept)) {
+  if (artifacts.length === 0 || !isWhole(packages) || isWhole(kept)) {
     return;
   }
   makeCopy(share, copy);
