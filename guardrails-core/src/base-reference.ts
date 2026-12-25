@@ -17,7 +17,7 @@ Three sources, in this order:
 
   1. `--base <ref>`, when the caller says so. Explicit, costs nothing, and is
      the answer for any situation the other two get wrong.
-  2. The pull request's own base, read from `gh`. A stacked PR knows what it
+  2. The open pull request's own base, read from GitHub. A stacked PR knows what it
      targets; nothing in the local repository does.
   3. The configured `baseBranch`. Today's behaviour, and the fallback for
      everything else.
@@ -29,12 +29,19 @@ pushed tip and the scope collapses to unpushed commits only — on a branch
 that is pushed and current, to nothing at all. That is fast because it checks
 nothing, which is the precise failure this package exists to prevent.
 
-The fallback is silent but never narrowing. Every failure path here — no
-`gh`, no authentication, no pull request, a detached HEAD, an unparseable
-answer — lands on the configured base, which is WIDER than the PR base. A
-wrong answer therefore costs time, never coverage. The one thing this must
-never do is return a ref that scopes to less than the truth, which is why a
-blank or missing `baseRefName` is treated as no answer at all.
+The fallback never narrows. Every failure path here — no `gh`, no
+authentication, no pull request, a detached HEAD, an unparseable answer —
+lands on the configured base, which is WIDER than the PR base. A wrong
+answer therefore costs time, never coverage. The one thing this must never
+do is return a ref that scopes to less than the truth, which is why a pull
+request with a blank or missing base is one that could not be read.
+
+Having no pull request is an answer; a question GitHub did not answer is
+not. The first falls back in silence. The second is carried as `unread`, so
+the commands a person or a git hook runs can say that a stacked branch may
+be verified against more than its own work. A `gh` that is not installed is
+the first kind, and so is a repository that is not on GitHub: neither ever
+had a pull request base to read.
 
 Cost is bounded by caching, because the Stop rung runs this on every turn.
 One host call per branch per TTL, and a MISS is cached too: a branch with no
@@ -42,9 +49,8 @@ pull request must not pay a network round-trip once a turn to rediscover
 that.
 */
 
-import { parseJsonText } from './json-file.js';
-import { isRecord } from './is-record.js';
 import type { Exec } from './exec.js';
+import { type GitHub, pullRequestsOf, type Refusal } from './github-rest.js';
 
 /**
 A resolved base, and which of the three sources answered.
@@ -54,6 +60,11 @@ type BaseSource = 'flag' | 'pr' | 'config';
 export interface EffectiveBase {
   base: string;
   source: BaseSource;
+  /**
+  Why the pull request's base could not be read, when it could not: `base`
+  is then the configured one, and may be wider than it need be.
+  */
+  unread?: string | undefined;
 }
 
 /**
@@ -63,6 +74,11 @@ pull request base — which is as worth caching as a hit.
 export interface BaseReferenceEntry {
   base: string | null;
   at: number;
+  /**
+  Why there is no answer, when GitHub gave none. Remembered like a miss, so
+  a host that cannot be reached is not asked every turn, and said each time.
+  */
+  unread?: string | undefined;
 }
 
 export interface BaseReferenceCache {
@@ -126,34 +142,55 @@ async function currentBranch(
 }
 
 /**
-The pull request's base branch, or `undefined` when nothing can say.
+How gh begins when none of the remotes is a repository on GitHub.
+*/
+const NO_GITHUB_REPOSITORY = 'unable to expand placeholder';
 
-Every failure is the same answer on purpose. "gh is not installed", "not
-authenticated", "this branch has no PR" and "the answer did not parse" differ
-in cause and not in consequence: none of them narrows the scope, and none of
-them is worth a message on a rung that runs every turn.
+/**
+Whether there was nothing to ask: no `gh`, or no repository on GitHub. The
+remotes are read as well, because a gh that is not logged in says only that.
+*/
+async function hasNothingToAsk(
+  { exec, repoRoot }: GitHub,
+  refusal: Refusal,
+): Promise<boolean> {
+  if (refusal.isMissing || refusal.text.startsWith(NO_GITHUB_REPOSITORY)) {
+    return true;
+  }
+  const remotes = await exec('git', ['remote'], { cwd: repoRoot });
+  return remotes.code === 0 && remotes.stdout.trim() === '';
+}
+
+/**
+What the branch's open pull request says its base is: `null` when it has no
+open pull request, or there is nowhere to ask for one.
 */
 async function pullRequestBase(
-  exec: Exec,
-  repoRoot: string,
-): Promise<string | undefined> {
-  const result = await exec('gh', ['pr', 'view', '--json', 'baseRefName'], {
-    cwd: repoRoot,
-  });
-  if (result.spawnFailed === true || result.code !== 0) {
-    return undefined;
+  github: GitHub,
+  branch: string,
+): Promise<Omit<BaseReferenceEntry, 'at'>> {
+  const open = await pullRequestsOf(github, branch, 'open');
+  if (!('refusal' in open)) {
+    return { base: open.value[0]?.base ?? null };
   }
-  const { parsed } = parseJsonText(result.stdout);
-  if (!isRecord(parsed)) {
-    return undefined;
+  return (await hasNothingToAsk(github, open.refusal))
+    ? { base: null }
+    : { base: null, unread: open.refusal.text };
+}
+
+/**
+A remembered or fresh answer as the base to use.
+*/
+function effective(
+  { base, unread }: Omit<BaseReferenceEntry, 'at'>,
+  configBase: string,
+): EffectiveBase {
+  if (base !== null) {
+    return { base, source: 'pr' };
   }
-  const { baseRefName } = parsed;
-  if (typeof baseRefName !== 'string') {
-    return undefined;
-  }
-  // A blank ref would make the diff scope to nothing. Treated as no answer.
-  const trimmed = baseRefName.trim();
-  return trimmed === '' ? undefined : trimmed;
+  return unread === undefined
+    ? { base: configBase, source: 'config' }
+    : { base: configBase, source: 'config', unread };
 }
 
 function isFresh(entry: BaseReferenceEntry, now: number): boolean {
@@ -174,16 +211,12 @@ export async function resolveEffectiveBase(
   }
   const remembered = cache?.read()[branch];
   if (remembered !== undefined && isFresh(remembered, now)) {
-    // `null` is a remembered MISS -- this branch had no pull request when we
-    // last asked -- which answers with the configured base just as a fresh
-    // miss does.
-    return remembered.base === null
-      ? { base: configBase, source: 'config' }
-      : { base: remembered.base, source: 'pr' };
+    return effective(remembered, configBase);
   }
-  const found = await pullRequestBase(exec, repoRoot);
-  cache?.write(branch, { base: found ?? null, at: now });
-  return found === undefined
-    ? { base: configBase, source: 'config' }
-    : { base: found, source: 'pr' };
+  const found = await pullRequestBase(
+    { exec, repoRoot, now: () => now },
+    branch,
+  );
+  cache?.write(branch, { ...found, at: now });
+  return effective(found, configBase);
 }

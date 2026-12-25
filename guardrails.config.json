@@ -139,6 +139,10 @@
     {
       "key": "guardrails-core/src/decision-log.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
       "reason": "False clone, approved by the developer for #279 (unicorn 80). unicorn/prefer-logical-operator-over-ternary rewrote isDecisionRecord from a ternary to an && chain, which matched isFixerLease in state.ts: runtime validators for two unrelated persisted formats (decision-log rows, leases.json) that share no fields and will not change together; extracting a helper would couple them. The directive sits on the validator's first line. It costs clone detection on that one function; a real future copy of it would not be reported."
+    },
+    {
+      "key": "guardrails-core/src/ci-evidence.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
+      "reason": "type definitions for GitHub checks and for mutation timeouts that only share a layout"
     }
   ],
   "distribution": "solo",

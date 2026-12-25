@@ -303,6 +303,10 @@ export interface CliDependencies {
   process outlives any hook deadline.
   */
   startedAt?: number;
+  /**
+  How `ship` waits between looks at CI; defaults to a real wait.
+  */
+  delay?: (ms: number) => Promise<void>;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }
@@ -526,12 +530,12 @@ async function resolveBase(
 The resolved base, plus a line saying so when it is not the configured one
 (#104).
 
-Silent fallback, visible resolution. Every failure path inside
-`resolveEffectiveBase` lands on `config.baseBranch`, which is WIDER than a
-pull request's base -- so a wrong answer costs time, never coverage, and is
-not worth a message. A base that is NOT the configured one IS worth one,
-because it is the difference between a 30-second run and one you kill at 30
-minutes, and nobody should have to guess which they are getting.
+Every failure path inside `resolveEffectiveBase` lands on
+`config.baseBranch`, which is WIDER than a pull request's base, so a wrong
+answer costs time, never coverage. Two things are worth a line all the
+same, because each is the difference between a 30-second run and one you
+kill at 30 minutes: a base that is not the configured one, and a pull
+request that could not be read. A branch with no pull request is neither.
 
 The hook rungs (stop, pretooluse) call `resolveBase` directly instead: they
 answer a hook with a JSON decision, and an advisory line on stderr is noise
@@ -554,6 +558,14 @@ async function reportedBase(
     dependencies.stderr(
       `guardrails: verifying against ${resolved.base} (${why}), not the ` +
         `configured ${config.baseBranch}.\n`,
+    );
+  }
+  if (resolved.unread !== undefined) {
+    dependencies.stderr(
+      "guardrails: could not read this branch's pull request, so it is " +
+        `verified against the configured ${resolved.base}. If the branch is ` +
+        'stacked on another, that takes in the other one too; --base=<ref> ' +
+        `names its base. (${resolved.unread})\n`,
     );
   }
   return resolved;
@@ -3629,7 +3641,7 @@ const SHIP_HELP =
   'Before the gate it runs ship.preflight from guardrails.config.json, if\n' +
   'set: cheap commands, in order, the first failure stopping the ship as\n' +
   'preflight-failed, with the command in failing and no wait for the lock.\n\n' +
-  '  --body-file=<f>    open a missing PR with this body (default: gh --fill)\n' +
+  '  --body-file=<f>    open a missing PR with this body (default: its commits)\n' +
   '  --title=<t>        open a missing PR with this title; otherwise the body\n' +
   '                     file\'s first line when it is "# <title>" (stripped\n' +
   "                     from the body), else the last commit's subject\n" +
@@ -3733,6 +3745,7 @@ async function shipCommand(
     },
     labelGatedChecks: config.ship.labelGatedChecks,
     lockPath: machineLock(config.mutationLock).path,
+    ...(dependencies.delay !== undefined && { delay: dependencies.delay }),
   });
   writeShipStatus(statusPath, status);
   dependencies.stdout(

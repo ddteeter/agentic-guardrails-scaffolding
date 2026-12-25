@@ -961,6 +961,7 @@ describe('baseReferenceCache', () => {
     ['a numeric base', { base: 5, at: 1 }],
     ['a non-numeric timestamp', { base: 'main', at: 'soon' }],
     ['a missing timestamp', { base: 'main' }],
+    ['a reason that is not text', { base: null, at: 1, unread: 5 }],
     ['an array', [{ base: 'main', at: 1 }]],
   ])('rejects %s', (_label, entry) => {
     // Each clause of the entry guard gets its own rejection: a guard that is
@@ -987,6 +988,13 @@ describe('baseReferenceCache', () => {
     expect(baseReferenceCache(repoRoot).read()).toEqual({
       solo: { base: null, at: 3 },
     });
+  });
+
+  it('keeps why a base could not be read', () => {
+    const repoRoot = mkdtempSync(path.join(tmpdir(), 'guardrails-base-ref-'));
+    const entry = { base: null, at: 3, unread: 'HTTP 403' };
+    baseReferenceCache(repoRoot).write('solo', entry);
+    expect(baseReferenceCache(repoRoot).read()).toEqual({ solo: entry });
   });
 
   it('preserves entries for other branches when writing one', () => {

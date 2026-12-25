@@ -1,14 +1,28 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Exec, ExecResult } from '../src/exec.js';
+import { included, pullRow } from './github-fixture.js';
 import {
   type BaseReferenceCache,
+  type BaseReferenceEntry,
   resolveEffectiveBase,
   BASE_REFERENCE_TTL_MS,
 } from '../src/base-reference.js';
 
 const ok = (stdout: string): ExecResult => ({ stdout, stderr: '', code: 0 });
 const fails = (): ExecResult => ({ stdout: '', stderr: '', code: 1 });
+
+/**
+GitHub's list of the branch's open pull requests, one on each of `bases`.
+*/
+const pulls = (...bases: string[]): ExecResult =>
+  ok(
+    included(
+      JSON.stringify(
+        bases.map((base, index) => pullRow({ number: index, url: 'u', base })),
+      ),
+    ),
+  );
 
 /**
 An `Exec` that answers by the command it is given and records every call, so
@@ -41,9 +55,9 @@ function fakeExec(answers: Record<string, ExecResult> = {}): {
 }
 
 function memoryCache(
-  seed: Record<string, { base: string | null; at: number }> = {},
+  seed: Record<string, BaseReferenceEntry> = {},
 ): BaseReferenceCache & {
-  store: Record<string, { base: string | null; at: number }>;
+  store: Record<string, BaseReferenceEntry>;
 } {
   const store = { ...seed };
   return {
@@ -91,7 +105,7 @@ describe('resolveEffectiveBase', () => {
 
   it('reads the PR base when the host can answer', async () => {
     const { exec } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/parent' })),
+      '/pulls?': pulls('feature/parent'),
     });
     const resolved = await resolveEffectiveBase({
       exec,
@@ -107,7 +121,7 @@ describe('resolveEffectiveBase', () => {
     // The silent fallback is safe in the direction that matters: the config
     // base is WIDER, so the run verifies more than it needed to, never less.
     const { exec } = fakeExec({
-      'pr view': { stdout: '', stderr: '', code: 1, spawnFailed: true },
+      '/pulls?': { stdout: '', stderr: '', code: 1, spawnFailed: true },
     });
     const resolved = await resolveEffectiveBase({
       exec,
@@ -119,8 +133,8 @@ describe('resolveEffectiveBase', () => {
     expect(resolved).toEqual({ base: 'main', source: 'config' });
   });
 
-  it('falls back when the branch has no pull request', async () => {
-    const { exec } = fakeExec({ 'pr view': fails() });
+  it('falls back in silence when the branch has no open pull request', async () => {
+    const { exec, calls } = fakeExec({ '/pulls?': pulls() });
     const resolved = await resolveEffectiveBase({
       exec,
       repoRoot: '/repo',
@@ -129,10 +143,76 @@ describe('resolveEffectiveBase', () => {
       now: NOW,
     });
     expect(resolved).toEqual({ base: 'main', source: 'config' });
+    expect(calls).toContain(
+      'gh api --include repos/{owner}/{repo}/pulls?state=open' +
+        '&head={owner}:feature%2Fchild&per_page=100&page=1',
+    );
   });
 
-  it('falls back when gh answers with something unparseable', async () => {
-    const { exec } = fakeExec({ 'pr view': ok('not json at all') });
+  it.each<[string, ExecResult, string]>([
+    ['nothing', fails(), 'GitHub gave no usable answer'],
+    [
+      'a refusal',
+      {
+        stdout: included('{}', { status: 403 }),
+        stderr: 'HTTP 403: no',
+        code: 1,
+      },
+      'HTTP 403: no',
+    ],
+    [
+      'something unparseable',
+      ok(included('not json')),
+      'GitHub gave no usable answer',
+    ],
+    [
+      'something not a list',
+      ok(included('{}')),
+      "GitHub's answer is not a list",
+    ],
+    [
+      'a blank base',
+      pulls(' '.repeat(3)),
+      'GitHub listed a pull request that cannot be read',
+    ],
+  ])(
+    'falls back, and says why, when GitHub answers with %s',
+    async (_label, answer, unread) => {
+      const { exec } = fakeExec({ '/pulls?': answer });
+      const resolved = await resolveEffectiveBase({
+        exec,
+        repoRoot: '/repo',
+        configBase: 'main',
+        cache: memoryCache(),
+        now: NOW,
+      });
+      expect(resolved).toEqual({ base: 'main', source: 'config', unread });
+    },
+  );
+
+  it.each<[string, Record<string, ExecResult>]>([
+    [
+      'no remote is on GitHub',
+      {
+        '/pulls?': {
+          stdout: '',
+          stderr:
+            'unable to expand placeholder in path: none of the git remotes ' +
+            'configured for this repository point to a known GitHub host.',
+          code: 1,
+        },
+      },
+    ],
+    [
+      'there is no remote, and gh says only that it is not logged in',
+      {
+        '/pulls?': { stdout: '', stderr: 'please run: gh auth login', code: 4 },
+        'git remote get-url': fails(),
+        'git remote': ok('\n'),
+      },
+    ],
+  ])('falls back in silence when %s', async (_label, answers) => {
+    const { exec, cwds } = fakeExec(answers);
     const resolved = await resolveEffectiveBase({
       exec,
       repoRoot: '/repo',
@@ -141,11 +221,14 @@ describe('resolveEffectiveBase', () => {
       now: NOW,
     });
     expect(resolved).toEqual({ base: 'main', source: 'config' });
+    expect(new Set(cwds)).toEqual(new Set(['/repo']));
   });
 
-  it('falls back when gh answers with a blank base', async () => {
+  it('says why when there is a remote and gh is not logged in', async () => {
     const { exec } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: ' '.repeat(3) })),
+      '/pulls?': { stdout: '', stderr: 'please run: gh auth login', code: 4 },
+      'git remote get-url': fails(),
+      'git remote': ok('origin\n'),
     });
     const resolved = await resolveEffectiveBase({
       exec,
@@ -154,14 +237,32 @@ describe('resolveEffectiveBase', () => {
       cache: memoryCache(),
       now: NOW,
     });
-    expect(resolved).toEqual({ base: 'main', source: 'config' });
+    expect(resolved.unread).toBe('please run: gh auth login');
+  });
+
+  it('remembers that it could not read the base, and goes on saying so', async () => {
+    const cache = memoryCache();
+    const first = fakeExec({ '/pulls?': fails() });
+    const second = fakeExec();
+    const ask = (exec: Exec) =>
+      resolveEffectiveBase({
+        exec,
+        repoRoot: '/repo',
+        configBase: 'main',
+        cache,
+        now: NOW,
+      });
+    const asked = await ask(first.exec);
+    expect(await ask(second.exec)).toEqual(asked);
+    expect(asked.unread).toBe('GitHub gave no usable answer');
+    expect(second.calls.some((line) => line.includes('/pulls?'))).toBe(false);
   });
 
   it('caches a hit, so the next run does not reach the host', async () => {
     // The Stop rung runs every turn. One network call per branch is the budget.
     const cache = memoryCache();
     const first = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/parent' })),
+      '/pulls?': pulls('feature/parent'),
     });
     await resolveEffectiveBase({
       exec: first.exec,
@@ -179,12 +280,12 @@ describe('resolveEffectiveBase', () => {
       now: NOW + 1000,
     });
     expect(resolved).toEqual({ base: 'feature/parent', source: 'pr' });
-    expect(second.calls.some((line) => line.includes('pr view'))).toBe(false);
+    expect(second.calls.some((line) => line.includes('/pulls?'))).toBe(false);
   });
 
   it('caches a MISS too, so a branch with no PR costs one call, not one per turn', async () => {
     const cache = memoryCache();
-    const first = fakeExec({ 'pr view': fails() });
+    const first = fakeExec({ '/pulls?': pulls() });
     await resolveEffectiveBase({
       exec: first.exec,
       repoRoot: '/repo',
@@ -201,7 +302,7 @@ describe('resolveEffectiveBase', () => {
       now: NOW + 1000,
     });
     expect(resolved).toEqual({ base: 'main', source: 'config' });
-    expect(second.calls.some((line) => line.includes('pr view'))).toBe(false);
+    expect(second.calls.some((line) => line.includes('/pulls?'))).toBe(false);
   });
 
   it('re-asks once the cached answer has expired', async () => {
@@ -209,7 +310,7 @@ describe('resolveEffectiveBase', () => {
       'feature/child': { base: 'feature/old-parent', at: NOW },
     });
     const { exec, calls } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/new-parent' })),
+      '/pulls?': pulls('feature/new-parent'),
     });
     const resolved = await resolveEffectiveBase({
       exec,
@@ -219,7 +320,7 @@ describe('resolveEffectiveBase', () => {
       now: NOW + BASE_REFERENCE_TTL_MS + 1,
     });
     expect(resolved).toEqual({ base: 'feature/new-parent', source: 'pr' });
-    expect(calls.some((line) => line.includes('pr view'))).toBe(true);
+    expect(calls.some((line) => line.includes('/pulls?'))).toBe(true);
   });
 
   it('keys the cache by branch, so a sibling branch is not served the wrong base', async () => {
@@ -227,7 +328,7 @@ describe('resolveEffectiveBase', () => {
       'some/other-branch': { base: 'feature/unrelated', at: NOW },
     });
     const { exec } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/parent' })),
+      '/pulls?': pulls('feature/parent'),
     });
     const resolved = await resolveEffectiveBase({
       exec,
@@ -241,7 +342,7 @@ describe('resolveEffectiveBase', () => {
 
   it('does not consult the host on a detached HEAD', async () => {
     // A detached checkout has no branch to key a cache by and no branch for
-    // `gh pr view` to resolve. CI checks a pull request out exactly this way,
+    // a pull request to be found by. CI checks a pull request out exactly this way,
     // and there the configured base is already the right answer.
     const calls: string[] = [];
     const recording: Exec = (command, args) => {
@@ -260,21 +361,7 @@ describe('resolveEffectiveBase', () => {
       now: NOW,
     });
     expect(resolved).toEqual({ base: 'main', source: 'config' });
-    expect(calls.some((line) => line.includes('pr view'))).toBe(false);
-  });
-
-  it('never resolves to an empty base', async () => {
-    // An empty ref would make `git diff ""` scope to nothing, which is the
-    // silent fail-open this whole module has to avoid.
-    const { exec } = fakeExec({ 'pr view': ok('{}') });
-    const resolved = await resolveEffectiveBase({
-      exec,
-      repoRoot: '/repo',
-      configBase: 'main',
-      cache: memoryCache(),
-      now: NOW,
-    });
-    expect(resolved.base).toBe('main');
+    expect(calls.some((line) => line.includes('/pulls?'))).toBe(false);
   });
 });
 
@@ -326,66 +413,6 @@ describe('resolveEffectiveBase failure paths', () => {
       }),
     ).toEqual({ base: 'main', source: 'config' });
   });
-
-  it('separates a gh that cannot start from a gh that answers non-zero', async () => {
-    // The `&&` mutant on the gh guard survives any fixture where both halves
-    // are true at once, so each half gets its own run.
-    const cannotStart = fakeExec({
-      'pr view': { stdout: '', stderr: '', code: 0, spawnFailed: true },
-    });
-    const whenUnstartable = await resolveEffectiveBase({
-      exec: cannotStart.exec,
-      repoRoot: '/repo',
-      configBase: 'main',
-      cache: memoryCache(),
-      now: NOW,
-    });
-    expect(whenUnstartable.base).toBe('main');
-
-    const answersNonZero = fakeExec({
-      'pr view': {
-        stdout: '{"baseRefName":"feature/parent"}',
-        stderr: '',
-        code: 1,
-      },
-    });
-    const whenNonZero = await resolveEffectiveBase({
-      exec: answersNonZero.exec,
-      repoRoot: '/repo',
-      configBase: 'main',
-      cache: memoryCache(),
-      now: NOW,
-    });
-    expect(whenNonZero.base).toBe('main');
-  });
-
-  it('treats a JSON array from gh as no answer', async () => {
-    // A JSON array answers property reads with `undefined` rather than
-    // throwing, so without the record guard it would read as a blank base.
-    const { exec } = fakeExec({ 'pr view': ok('[]') });
-    const resolved = await resolveEffectiveBase({
-      exec,
-      repoRoot: '/repo',
-      configBase: 'main',
-      cache: memoryCache(),
-      now: NOW,
-    });
-    expect(resolved.base).toBe('main');
-  });
-
-  it('treats a non-string baseRefName as no answer', async () => {
-    const { exec } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 7 })),
-    });
-    const resolved = await resolveEffectiveBase({
-      exec,
-      repoRoot: '/repo',
-      configBase: 'main',
-      cache: memoryCache(),
-      now: NOW,
-    });
-    expect(resolved.base).toBe('main');
-  });
 });
 
 describe('resolveEffectiveBase explicit base', () => {
@@ -407,7 +434,7 @@ describe('resolveEffectiveBase explicit base', () => {
     // An empty explicit ref would scope `git diff` to nothing. It must fall
     // through to the other sources rather than be honoured as given.
     const { exec } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/parent' })),
+      '/pulls?': pulls('feature/parent'),
     });
     expect(
       await resolveEffectiveBase({
@@ -430,7 +457,7 @@ describe('resolveEffectiveBase cache lifetime', () => {
       'feature/child': { base: 'feature/stale', at: NOW },
     });
     const { exec } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/fresh' })),
+      '/pulls?': pulls('feature/fresh'),
     });
     const resolved = await resolveEffectiveBase({
       exec,
@@ -447,7 +474,7 @@ describe('resolveEffectiveBase cache lifetime', () => {
       'feature/child': { base: 'feature/remembered', at: NOW },
     });
     const { exec, calls } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/fresh' })),
+      '/pulls?': pulls('feature/fresh'),
     });
     const resolved = await resolveEffectiveBase({
       exec,
@@ -457,14 +484,14 @@ describe('resolveEffectiveBase cache lifetime', () => {
       now: NOW + BASE_REFERENCE_TTL_MS - 1,
     });
     expect(resolved.base).toBe('feature/remembered');
-    expect(calls.some((line) => line.includes('pr view'))).toBe(false);
+    expect(calls.some((line) => line.includes('/pulls?'))).toBe(false);
   });
 
   it('works with no cache at all', async () => {
     // The cache is optional, and every access to it is optional-chained. With
     // none supplied the resolver must still answer, and must still ask.
     const { exec, calls } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/parent' })),
+      '/pulls?': pulls('feature/parent'),
     });
     expect(
       await resolveEffectiveBase({
@@ -474,7 +501,7 @@ describe('resolveEffectiveBase cache lifetime', () => {
         now: NOW,
       }),
     ).toEqual({ base: 'feature/parent', source: 'pr' });
-    expect(calls.some((line) => line.includes('pr view'))).toBe(true);
+    expect(calls.some((line) => line.includes('/pulls?'))).toBe(true);
   });
 
   it('defaults `now` to the wall clock', async () => {
@@ -484,7 +511,7 @@ describe('resolveEffectiveBase cache lifetime', () => {
       'feature/child': { base: 'feature/remembered', at: Date.now() },
     });
     const { exec, calls } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/other' })),
+      '/pulls?': pulls('feature/other'),
     });
     const resolved = await resolveEffectiveBase({
       exec,
@@ -493,13 +520,13 @@ describe('resolveEffectiveBase cache lifetime', () => {
       cache,
     });
     expect(resolved.base).toBe('feature/remembered');
-    expect(calls.some((line) => line.includes('pr view'))).toBe(false);
+    expect(calls.some((line) => line.includes('/pulls?'))).toBe(false);
   });
 
   it('writes the answer it found into the cache', async () => {
     const cache = memoryCache();
     const { exec } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/parent' })),
+      '/pulls?': pulls('feature/parent'),
     });
     await resolveEffectiveBase({
       exec,
@@ -523,17 +550,16 @@ only way skipping the guard produces a different answer. A fixture where git
 and gh both fail proves nothing: the run lands on the configured base either
 way, and every mutant in the guard survives it.
 */
-describe('the branch lookup short-circuits before the host is asked', () => {
-  const ghWouldAnswer = (git: ExecResult): Exec => {
-    return (command, args) => {
-      return Promise.resolve(
-        command === 'git' && args.includes('--abbrev-ref')
-          ? git
-          : ok(JSON.stringify({ baseRefName: 'feature/parent' })),
-      );
-    };
-  };
+const ghWouldAnswer =
+  (git: ExecResult): Exec =>
+  (command, args) =>
+    Promise.resolve(
+      command === 'git' && args.includes('--abbrev-ref')
+        ? git
+        : pulls('feature/parent'),
+    );
 
+describe('the branch lookup short-circuits before the host is asked', () => {
   it.each([
     [
       'git could not start',
@@ -567,28 +593,14 @@ describe('the branch lookup short-circuits before the host is asked', () => {
 });
 
 describe('the gh guard, pinned against output that would parse', () => {
-  it.each([
-    [
-      'gh could not start',
-      {
-        stdout: JSON.stringify({ baseRefName: 'feature/parent' }),
-        stderr: '',
-        code: 0,
-        spawnFailed: true as const,
-      },
-    ],
-    [
-      'gh exited non-zero',
-      {
-        stdout: JSON.stringify({ baseRefName: 'feature/parent' }),
-        stderr: '',
-        code: 1,
-      },
-    ],
-  ])('uses the configured base when %s', async (_label, answer) => {
+  it.each<[string, Partial<ExecResult>, string | undefined]>([
+    ['gh could not start', { spawnFailed: true }, undefined],
+    ['gh exited non-zero', { code: 1 }, 'GitHub gave no usable answer'],
+  ])('uses the configured base when %s', async (_label, over, unread) => {
+    const answer = { ...pulls('feature/parent'), ...over };
     // Each fixture carries a PARSEABLE base, so dropping either half of the
     // guard would resolve to `feature/parent` instead of falling back.
-    const { exec } = fakeExec({ 'pr view': answer });
+    const { exec } = fakeExec({ '/pulls?': answer });
     const resolved = await resolveEffectiveBase({
       exec,
       repoRoot: '/repo',
@@ -596,16 +608,16 @@ describe('the gh guard, pinned against output that would parse', () => {
       cache: memoryCache(),
       now: NOW,
     });
-    expect(resolved).toEqual({ base: 'main', source: 'config' });
+    expect(resolved).toEqual({ base: 'main', source: 'config', unread });
   });
 });
 
-describe('both commands run in the repository', () => {
+describe('every command runs in the repository', () => {
   it('passes the repo root as the working directory', async () => {
     // Without this, the cwd option is unobserved: a run that resolved the
     // WRONG repository's branch would look identical to a correct one.
     const { exec, cwds } = fakeExec({
-      'pr view': ok(JSON.stringify({ baseRefName: 'feature/parent' })),
+      '/pulls?': pulls('feature/parent'),
     });
     await resolveEffectiveBase({
       exec,
@@ -614,6 +626,6 @@ describe('both commands run in the repository', () => {
       cache: memoryCache(),
       now: NOW,
     });
-    expect(cwds).toEqual(['/repo', '/repo']);
+    expect(cwds).toEqual(['/repo', '/repo', '/repo']);
   });
 });
