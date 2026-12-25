@@ -5023,6 +5023,28 @@ describe('runVerify: the dupes analyzer', () => {
     },
   );
 
+  it('reads the report of a fallow that exits non-zero on the clones it lists', async () => {
+    const { exec } = fakeExec({
+      'fallow dupes --format json --quiet': {
+        stdout: fallowJson,
+        stderr: '',
+        code: 1,
+      },
+    });
+    const { violations } = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+      profile: 'commit',
+      analyzers: { dupes: 'required' },
+      readFile: () => Promise.resolve(emptyStrykerReport),
+      removeFile: () => Promise.resolve(),
+    });
+    const rules = violations.map((found) => found.ruleId);
+    expect(rules).toContain('fallow/code-duplication');
+    expect(rules).not.toContain('guardrails/analyzer-failed');
+  });
+
   it('lists dupes among the known analyzer tools', () => {
     expect(ANALYZER_TOOLS).toContain('dupes');
   });

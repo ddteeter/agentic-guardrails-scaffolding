@@ -638,6 +638,30 @@ describe('runCommitGate: the commit rung remembers a commit it passed', () => {
     expect(loadLeases(directory)).toEqual([]);
   });
 
+  it('leaves the push rung’s fix loop alone when it accepts a push pass', async () => {
+    const { gate } = gated();
+    const push = { profile: 'push' as const, sessionId: 'sid' };
+    await gate(push);
+    const snapshot = path.join(stateDirectory(root), 'sid-push.pre-fix.json');
+    writeFileSync(snapshot, '[]');
+    expect(await isCached(gate(push))).toBe(true);
+    expect(existsSync(snapshot)).toBe(true);
+  });
+
+  it('remembers a pass that has a warning', async () => {
+    const warning = [
+      {
+        filePath: path.join(root, 'src/a.ts'),
+        messages: [{ ruleId: 'no-x', severity: 1, message: 'm', line: 1 }],
+      },
+    ];
+    const { gate } = gated(() => JSON.stringify(warning));
+    const passed = await gate();
+    expect(passed.violations.map(({ severity }) => severity)).toEqual(['warn']);
+    expect(passed.unremembered).toBeUndefined();
+    expect(await isCached(gate())).toBe(true);
+  });
+
   it('remembers no pass whose npm could not be started', async () => {
     const { gate } = gated();
     const passed = await gate({

@@ -7,11 +7,12 @@ after the same commit had passed. `gate --mode=commit`, run with no
 deadline, now leaves a record, and the next gate of exactly the same commit
 accepts it.
 
-The key covers everything the verdict was drawn from. Whatever part cannot
-be read makes the whole key `undefined`, which means "no memo": the gate
-then runs, as it always did.
+The key covers everything the verdict was drawn from. Each part below throws
+when it cannot be read, and `commitPassKey` turns that into `undefined`,
+which means "no memo": the gate then runs, as it always did.
 */
 
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -67,13 +68,12 @@ function hashOf(file: string): string {
 }
 
 /**
-A command's answer, or `undefined` when it did not give one.
+A command's answer. Throws when it did not give one.
 */
-function answerOf(result: ExecResult): string | undefined {
+function answerOf(result: ExecResult): string {
   const answer = result.stdout.trim();
-  return answer !== '' && result.code === 0 && result.signal === undefined
-    ? answer
-    : undefined;
+  assert.ok(answer !== '' && result.code === 0 && result.signal === undefined);
+  return answer;
 }
 
 /**
@@ -85,9 +85,9 @@ git commits from another one (`git commit <path>`).
 async function stagedTree(
   input: CommitPassInput,
   environment: NodeJS.ProcessEnv,
-): Promise<string | undefined> {
+): Promise<string> {
   const { exec, repoRoot } = input;
-  const git = async (...arguments_: string[]): Promise<string | undefined> =>
+  const git = async (...arguments_: string[]): Promise<string> =>
     answerOf(
       await exec('git', arguments_, {
         cwd: repoRoot,
@@ -95,15 +95,11 @@ async function stagedTree(
       }),
     );
   const index = await git('rev-parse', '--git-path', 'index');
-  if (index === undefined) {
-    return undefined;
-  }
   const used = environment.GIT_INDEX_FILE ?? index;
-  if (path.resolve(repoRoot, used) !== path.resolve(repoRoot, index)) {
-    return undefined;
-  }
+  assert.equal(path.resolve(repoRoot, used), path.resolve(repoRoot, index));
   const staged = await git('write-tree');
-  return staged === (await workingTreeId(exec, repoRoot)) ? staged : undefined;
+  assert.equal(staged, await workingTreeId(exec, repoRoot));
+  return staged;
 }
 
 /**
@@ -113,7 +109,7 @@ read against.
 async function parentsOf(
   input: CommitPassInput,
   environment: NodeJS.ProcessEnv,
-): Promise<string[] | undefined> {
+): Promise<string[]> {
   const { exec, repoRoot } = input;
   const options = { cwd: repoRoot, env: withoutGitVariables(environment) };
   const resolved = await resolveBaseReference(exec, repoRoot, input.baseBranch);
@@ -125,9 +121,7 @@ async function parentsOf(
   const merging = answerOf(
     await exec('git', ['rev-parse', '--git-path', 'MERGE_HEAD'], options),
   );
-  return head === undefined || fork === undefined || merging === undefined
-    ? undefined
-    : [head, hashOf(path.resolve(repoRoot, merging)), base, fork];
+  return [head, hashOf(path.resolve(repoRoot, merging)), base, fork];
 }
 
 /**
@@ -136,35 +130,33 @@ What `swift --version` says under each Swift stack's own Xcode.
 async function swiftVersions(
   input: CommitPassInput,
   environment: NodeJS.ProcessEnv,
-): Promise<string[] | undefined> {
+): Promise<string[]> {
   const versions: string[] = [];
-  const stacks = (input.stacks ?? []).filter((stack) => stack.pack === 'swift');
+  const stacks = input.stacks?.filter((stack) => stack.pack === 'swift') ?? [];
   for (const stack of stacks) {
     const toolchain = await resolveToolchain(stack, {
       exec: input.exec,
       exists: existsSync,
       env: environment,
     });
-    if ('missing' in toolchain) {
-      return undefined;
-    }
-    const version = answerOf(
-      await input.exec('xcrun', ['swift', '--version'], { env: toolchain.env }),
+    assert.ok('env' in toolchain);
+    versions.push(
+      answerOf(
+        await input.exec('xcrun', ['swift', '--version'], {
+          env: toolchain.env,
+        }),
+      ),
     );
-    if (version === undefined) {
-      return undefined;
-    }
-    versions.push(version);
   }
   return versions;
 }
 
 /**
 The packages installed at the root, where guardrails-core itself is, and in
-any stack's own directory. `undefined` when a `node_modules` has none of the
+any stack's own directory. Throws when a `node_modules` has none of the
 records: which tools are in it is then unknown.
 */
-function installedPackages(input: CommitPassInput): string[] | undefined {
+function installedPackages(input: CommitPassInput): string[] {
   const below = (input.stacks ?? [])
     .map((stack) => path.join(input.repoRoot, stack.root, 'node_modules'))
     .filter((directory) => existsSync(directory));
@@ -175,43 +167,35 @@ function installedPackages(input: CommitPassInput): string[] | undefined {
   const records = [...directories].map((directory) =>
     INSTALL_RECORDS.map((name) => path.join(directory, name)),
   );
-  return records.every((files) => files.some((file) => existsSync(file)))
-    ? records.flat().map((file) => hashOf(file))
-    : undefined;
+  assert.ok(records.every((files) => files.some((file) => existsSync(file))));
+  return records.flat().map((file) => hashOf(file));
+}
+
+async function keyOf(input: CommitPassInput): Promise<string> {
+  const environment = input.environment ?? process.env;
+  return JSON.stringify([
+    await stagedTree(input, environment),
+    ...(await parentsOf(input, environment)),
+    packageVersion(),
+    process.version,
+    ...installedPackages(input),
+    ...(await swiftVersions(input, environment)),
+  ]);
 }
 
 /**
 The key of the commit about to be gated, or `undefined` for "no memo". It
-never throws: a file or a scratch directory that cannot be used means the
-gate runs, not that it fails.
+never fails: a part that cannot be read, or a scratch directory that cannot
+be used, means the gate runs.
 */
 export async function commitPassKey(
   input: CommitPassInput,
 ): Promise<string | undefined> {
+  let key: string | undefined;
   try {
-    return await keyOf(input);
+    key = await keyOf(input);
   } catch {
-    return undefined;
+    // Some part of it is unknown, so there is no key.
   }
-}
-
-async function keyOf(input: CommitPassInput): Promise<string | undefined> {
-  const environment = input.environment ?? process.env;
-  const tree = await stagedTree(input, environment);
-  if (tree === undefined) {
-    return undefined;
-  }
-  const parents = await parentsOf(input, environment);
-  const swift = await swiftVersions(input, environment);
-  const packages = installedPackages(input);
-  return parents === undefined || swift === undefined || packages === undefined
-    ? undefined
-    : JSON.stringify([
-        tree,
-        ...parents,
-        packageVersion(),
-        process.version,
-        ...packages,
-        ...swift,
-      ]);
+  return key;
 }

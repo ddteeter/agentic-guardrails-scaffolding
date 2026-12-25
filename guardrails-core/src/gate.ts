@@ -2180,11 +2180,7 @@ async function commitGate(
     options.mutationTimeoutRetestAll !== true &&
     (isCommitRemembered || isRememberedPass(pass, loadPushPass(directory)))
   ) {
-    if (isCommitRemembered) {
-      closeCommitLoop(options.repoRoot, manifest, []);
-    }
-    recorder.onChecked({ cached: true, diff: changeSet });
-    return {
+    const accepted: CommitGateResult = {
       violations: [],
       findings: [],
       blocked: false,
@@ -2192,6 +2188,11 @@ async function commitGate(
       cappedAnalyzers: [],
       cached: true,
     };
+    if (isCommitRemembered) {
+      closeCommitLoop(options.repoRoot, manifest, accepted.violations);
+    }
+    recorder.onChecked({ cached: true, diff: changeSet });
+    return accepted;
   }
   let cloneReport: CloneGroup[] | undefined;
   const { violations, skippedAnalyzers, cappedAnalyzers, analyzers } =
