@@ -14575,14 +14575,15 @@ describe('scope-check add-only grant (#287)', () => {
       ).toEqual({ said: 'denied', rows: [`scope:${OUTSIDE_PATH}`] });
     });
 
-    it('denies when the state directory cannot be written', async () => {
+    it('denies when the record cannot be written', async () => {
+      // The record's path leads into a folder that is not there. A read-only
+      // directory would not do: root, as a cloud session runs, writes there.
       const directory = stateDirectory(root);
-      chmodSync(directory, 0o555);
-      try {
-        expect(await createdSaid('src/shared.ts')).toBe('denied, hand back');
-      } finally {
-        chmodSync(directory, 0o755);
-      }
+      symlinkSync(
+        path.join(directory, 'missing', 'record.json'),
+        path.join(directory, 'sid-commit.added.json'),
+      );
+      expect(await createdSaid('src/shared.ts')).toBe('denied, hand back');
       expect(additions()).toEqual({ kind: 'absent' });
     });
   });
