@@ -54,11 +54,22 @@ export function swiftSymbolsIn(nm: string): string {
 }
 
 /**
-A module in a demangled symbol, and the declaration of it that is named
-(`Hooks.Settings`), when one is. A name after a dot is a declaration of
-that name in another module.
+The module a target is compiled as: SwiftPM and Xcode put an underscore
+for each character a Swift name cannot have.
 */
-const NAMED = /(?<![\w$.])([\w$]+)(?:\.(\w+))?/g;
+export function moduleNameOf(target: string): string {
+  return target.replaceAll(/(?:^\p{N})|[^\p{L}\p{N}_]/gu, '_');
+}
+
+/**
+A module in a demangled symbol, the dot after it, and the declaration of it
+that is named (`Hooks.Settings`). A dot and no name is a declaration too, of
+one that has none to list: a private one (`Hooks.(leak in _A47)`), or an
+operator (`Hooks.== infix`). A name after a dot is a declaration of that name
+in another module.
+*/
+const NAMED =
+  /(?<![\p{L}\p{N}_$.])([\p{L}\p{N}_$]+)(?:(\.)([\p{L}\p{N}_]*))?/gu;
 
 /**
 Is `symbol` code of `module` beyond the declarations in `stubs`? An
@@ -68,24 +79,25 @@ descriptor is not, when it has a stub: the stub is what emits it.
 function isCodeOf(
   symbol: string,
   module: string,
-  stubs: readonly string[],
+  stubs: readonly string[] | undefined,
 ): boolean {
-  const named = Array.from(symbol.matchAll(NAMED), ([, of, what]) => ({
+  const named = Array.from(symbol.matchAll(NAMED), ([, of, dot, what]) => ({
     of,
+    dot,
     what,
   })).filter(({ of }) => of === module);
   if (named.length === 0) {
     return false;
   }
-  const declarations = named.filter(({ what }) => what !== undefined);
+  const declarations = named.filter(({ dot }) => dot !== undefined);
   if (declarations.length === 0) {
-    const hasStub = stubs.some((stub) => stub.startsWith(`${module}.`));
-    return !hasStub || symbol !== `module descriptor ${module}`;
+    const hasStub = stubs?.some((stub) => stub.startsWith(`${module}.`));
+    return hasStub !== true || symbol !== `module descriptor ${module}`;
   }
   return (
     symbol.includes(`(extension in ${module})`) ||
     declarations.some(
-      ({ what }) => !stubs.includes(`${module}.${String(what)}`),
+      ({ what }) => stubs?.includes(`${module}.${String(what)}`) !== true,
     )
   );
 }
@@ -97,7 +109,7 @@ one. `stubs` are the declarations (`Hooks.Settings`) that may be there.
 export function modulesNamed(
   demangled: string,
   modules: readonly string[],
-  stubs: readonly string[],
+  stubs: readonly string[] | undefined,
 ): Map<string, string> {
   const symbols = demangled.split('\n');
   return new Map(

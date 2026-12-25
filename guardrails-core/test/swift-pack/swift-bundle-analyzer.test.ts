@@ -410,6 +410,10 @@ describe('swift-bundle: libraries', () => {
   });
 });
 
+function binary(file: string): ArchivedFile {
+  return { file, bytes: 0, isBinary: true };
+}
+
 describe('swift-bundle: debug modules', () => {
   it('fails an app that holds code of one, with the symbol', async () => {
     await expect(
@@ -450,12 +454,91 @@ describe('swift-bundle: debug modules', () => {
     expect(
       violations.map(({ ruleId, message }) => `${ruleId} ${message}`),
     ).toStrictEqual([
-      'swift-bundle/no-symbols the archive has no debug symbols for the app, ' +
-        'so its debug modules (Hooks, Menu) could NOT be looked for. Set ' +
+      'swift-bundle/no-symbols the archive has no debug symbols for DemoApp.app, ' +
+        'so the debug modules (Hooks, Menu) could NOT be looked for. Set ' +
         'DEBUG_INFORMATION_FORMAT to dwarf-with-dsym for the archived ' +
         'configuration.',
     ]);
     expect(calls.some(({ line }) => line.startsWith('xcrun nm'))).toBe(false);
+  });
+
+  const WIDGET = `${APP}/PlugIns/W.appex/W`;
+  const WIDGET_DSYM = 'dSYMs/W.appex.dSYM/Contents/Resources/DWARF/W';
+
+  it('fails an extension with no debug symbols, and reads none', async () => {
+    const { violations, calls } = await run({
+      files: [...FILES, binary(WIDGET)],
+    });
+    expect(violations.map(({ message }) => message)).toStrictEqual([
+      expect.stringContaining('has no debug symbols for W.appex, so'),
+    ]);
+    expect(calls.filter(({ line }) => line.includes(' nm '))).toStrictEqual([]);
+  });
+
+  it('fails an app inside the app with no debug symbols', async () => {
+    const { violations } = await run({
+      files: [...FILES, binary(`${APP}/Watch/Wrist.app/Wrist`)],
+    });
+    expect(violations.map(({ message }) => message)).toStrictEqual([
+      expect.stringContaining('has no debug symbols for Wrist.app, so'),
+    ]);
+  });
+
+  it('names each bundle with no debug symbols once', async () => {
+    const { violations } = await run({
+      files: [
+        ...FILES.filter(({ file }) => file !== DSYM),
+        binary(WIDGET),
+        binary(`${APP}/PlugIns/W.appex/W2`),
+      ],
+    });
+    expect(violations.map(({ message }) => message)).toStrictEqual([
+      expect.stringContaining(
+        'has no debug symbols for DemoApp.app, W.appex, so',
+      ),
+    ]);
+  });
+
+  it.each([
+    ['an extension with its own', [binary(WIDGET), binary(WIDGET_DSYM)]],
+    [
+      'a framework without, which is read by what it exports',
+      [binary(`${APP}/Frameworks/Kit.framework/Kit`)],
+    ],
+    [
+      'a binary in a folder that only starts like an app',
+      [binary(`${APP}/W.app.data/W`)],
+    ],
+    [
+      'an extension that holds no binary',
+      [{ ...binary(WIDGET), isBinary: false }],
+    ],
+  ])('passes %s', async (_what, more) => {
+    const { violations } = await run({ files: [...FILES, ...more] });
+    expect(violations).toStrictEqual([]);
+  });
+
+  it('does not take a dSYM with no symbols in it for one', async () => {
+    const { violations } = await run({
+      files: FILES.map((entry) =>
+        entry.file === DSYM ? { ...entry, isBinary: false } : entry,
+      ),
+    });
+    expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
+      'swift-bundle/no-symbols',
+    ]);
+  });
+
+  it('looks for a target by its module name', async () => {
+    const { violations } = await run({
+      answers: {
+        'xcrun swift-demangle': { stdout: 'debug_menu.open() -> ()\n' },
+      },
+      keys: { debugTargets: ['debug-menu'] },
+    });
+    expect(violations.map(({ message }) => message)).toStrictEqual([
+      expect.stringContaining('the debug module debug_menu: debug_menu.open()'),
+    ]);
   });
 
   it('looks for none when the stack names no debug target', async () => {

@@ -3383,7 +3383,7 @@ against the spec, since a built file is in no source file.
 | `swift-bundle/unexpected-library`  | a library is linked or embedded and not in `libraries`                                   |
 | `swift-bundle/stale-library`       | `libraries` names one that is neither                                                    |
 | `swift-bundle/debug-module`        | a symbol belongs to one of the stack's `debugTargets`                                    |
-| `swift-bundle/no-symbols`          | the stack has `debugTargets` and the app has no dSYM, so they could not be looked for    |
+| `swift-bundle/no-symbols`          | the stack has `debugTargets` and the app or an extension in it has no dSYM to look in    |
 | `swift-bundle/no-privacy-manifest` | the app has no `PrivacyInfo.xcprivacy` at its top level, or it is not a plist dictionary |
 | `swift-bundle/entitlements`        | an entitlement is not expected, is missing, or has another value                         |
 | `swift-bundle/size`                | the app's files add up to more than `maxMegabytes`, or there is no budget                |
@@ -3392,7 +3392,10 @@ against the spec, since a built file is in no source file.
   `SwiftUI`, `libsqlite3`. `/usr/lib/swift/`, `libSystem` and `libobjc` are
   the runtime and are not listed.
 - Test code is caught by what it links: `XCTest` and `Testing` are
-  libraries like any other.
+  libraries like any other. A test-support package that links neither is
+  caught only when `debugTargets` names it.
+- A debug target is looked for by its module name (`debug-menu` is
+  `debug_menu`), as SwiftPM gives it.
 - A megabyte is 1,000,000 bytes, and size is the sum of the files in the
   unsigned `.app`. It is a trend line, not the App Store's download size.
 
@@ -3406,6 +3409,13 @@ against the spec, since a built file is in no source file.
 - A framework that comes prebuilt with no dSYM is searched by its exported
   symbols only.
 - What the privacy manifest declares, and an SDK's own manifest.
+- A library linked statically: `otool -L` does not list it.
+- Debug code in C or Objective-C, which has no module in its symbols.
+- Debug code the compiler inlined whole into another module from a static
+  library: it leaves no symbol (measured with `swiftc` and a `.a`; linked
+  from a `.o`, the symbol stays).
+- A name in `debugTargets` that is no module of the app: nothing says so.
+- A second app in the archive: the first is checked.
 
 ### As built
 
