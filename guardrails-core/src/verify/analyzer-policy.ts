@@ -204,6 +204,9 @@ const DEFAULT_MODES: Readonly<Record<string, DefaultMode>> = {
   // The app-target build (GR-10), on XcodeGen: declared by a stack that
   // names an `app`, or pins the tool.
   'swift-app-build': 'auto-if-declared',
+  // The archived app's checks (GR-20), on XcodeGen as well: an app
+  // with no `bundle` is not archived.
+  'swift-bundle': 'auto-if-declared',
   // The Swift mutation runner (GR-15). Off until a repository turns it on:
   // when it gates a stack, and whether the coverage floor then comes off,
   // is decided with that stack's own timings.

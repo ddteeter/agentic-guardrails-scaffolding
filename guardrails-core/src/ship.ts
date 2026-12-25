@@ -1299,7 +1299,11 @@ branch protection. A repository may use either.
 */
 async function requiredChecks(options: ShipOptions): Promise<Answer<string[]>> {
   const github = gitHubOf(options);
-  const base = options.baseBranch;
+  // A slash is part of the address there; what else a name may hold is not.
+  const base = options.baseBranch
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
   const byRule = requiredIn(
     await readList(github, `${REPOSITORY_API}/rules/branches/${base}`),
     (rules) => rules.flatMap((rule) => requiredByRule(rule)),

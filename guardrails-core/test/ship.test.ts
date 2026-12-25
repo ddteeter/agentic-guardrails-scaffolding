@@ -2255,6 +2255,19 @@ describe('ship: workflow runs and required checks (#172)', () => {
     ]);
   });
 
+  it('asks about a base branch whose name needs escaping, its slashes kept', async () => {
+    const { exec, calls } = fakeExec(HAPPY);
+    await ship(options(exec, { baseBranch: 'release/1#a%' }));
+    const asked = calls
+      .map((call) => call.line)
+      .filter((line) => line.includes('/branches/'));
+    expect(asked).toEqual([
+      'gh api --include repos/{owner}/{repo}/rules/branches/release/1%23a%25' +
+        '?per_page=100&page=1',
+      'gh api --include repos/{owner}/{repo}/branches/release/1%23a%25',
+    ]);
+  });
+
   it('is green when every required check reported, passed or skipped', async () => {
     const { status } = await shipped({
       'GitHub rules': ok('build\n'),

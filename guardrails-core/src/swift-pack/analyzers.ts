@@ -2,7 +2,8 @@
 The Swift pack's analyzers: `swift-build`, `swiftlint`, `swiftformat` and
 `ast-grep` (GR-07), `swift-test` with the coverage floor (GR-09), the
 manifest analyzers and Periphery (GR-08), `swift-dupes`,
-`swift-app-build` (GR-10) and `swift-mutate` (GR-15).
+`swift-app-build` (GR-10), `swift-bundle` (GR-20) and `swift-mutate`
+(GR-15).
 
 Every one runs from the stack root with no `--config`, so each tool finds
 the consumer's own configuration the way it does on the command line, and
@@ -34,7 +35,7 @@ import { CONFIG_FILE_NAME } from '../config.js';
 import type { Exec, ExecResult } from '../exec.js';
 import { gateHoldCapReader } from '../gate-run-log.js';
 import { type MutationLock, runUnderLock } from '../mutation-lock.js';
-import type { PackAnalyzer, StackConfig } from '../packs/pack.js';
+import type { AppTarget, PackAnalyzer, StackConfig } from '../packs/pack.js';
 import { isSwiftFile } from '../packs/swift-files.js';
 import {
   analyzerFailedViolation,
@@ -78,7 +79,17 @@ import {
   touchedPackages,
 } from './packages.js';
 import { sharedPackagesPath, withSharedPackages } from './shared-packages.js';
-import { appBuildOver, appDerivedData } from './swift-app-build-analyzer.js';
+import { filesUnder } from './archived-files.js';
+import {
+  type AppBuildRun,
+  appBuildOver,
+  appDerivedData,
+} from './swift-app-build-analyzer.js';
+import {
+  type ArchivedFile,
+  bundleDerivedData,
+  swiftBundleOver,
+} from './swift-bundle-analyzer.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
 import { jscpdPinMismatch, swiftDupesOver } from './swift-dupes-analyzer.js';
 import {
@@ -461,10 +472,12 @@ export function swiftAnalyzers({
   seams = nodeSwiftSeams,
   mutation = nodeMutationSeams,
   scratch = nodeScratchSeams,
+  archivedFiles = filesUnder,
 }: {
   seams?: SwiftSeams;
   mutation?: MutationSeams;
   scratch?: ScratchSeams;
+  archivedFiles?: (directory: string) => ArchivedFile[];
 } = {}): SwiftAnalyzer[] {
   const memos = new WeakMap<Exec, RunMemo>();
 
@@ -1186,22 +1199,23 @@ export function swiftAnalyzers({
   }
 
   /**
-  The stack's app, when it names one: generated, built, and the bundle
-  the build writes kept in a directory that is gone afterwards.
+  Run a build of the stack's `app` in a directory that is gone afterwards,
+  sharing the packages it unpacks under `derivedData`. The pins are those of
+  every package, whatever changed: they are all the app's.
   */
-  function runAppBuild(tool: ToolRun): Promise<Violation[]> {
-    const { app } = tool.stack;
-    if (app === undefined) {
-      return Promise.resolve([]);
-    }
+  function buildingApp(
+    tool: ToolRun,
+    app: AppTarget,
+    derivedData: string,
+    build: (run: AppBuildRun) => Promise<Violation[]>,
+  ): Promise<Violation[]> {
     return scratch.withScratch((directory) =>
       sharingPackages(
         tool,
-        appDerivedData(tool.cwd),
-        // Every one, whatever changed: they are all the app's.
+        derivedData,
         packagesToBuild({ ...tool, profile: 'ci' }),
         () =>
-          appBuildOver({
+          build({
             exec: tool.exec,
             env: tool.env,
             bin: tool.bin,
@@ -1213,6 +1227,37 @@ export function swiftAnalyzers({
             writeFile: mutation.writeFile,
           }),
       ),
+    );
+  }
+
+  /**
+  The stack's app, when it names one: generated, built, and the bundle
+  the build writes kept in a directory that is gone afterwards.
+  */
+  function runAppBuild(tool: ToolRun): Promise<Violation[]> {
+    const { app } = tool.stack;
+    return app === undefined
+      ? Promise.resolve([])
+      : buildingApp(tool, app, appDerivedData(tool.cwd), appBuildOver);
+  }
+
+  /**
+  The stack's app as it ships, when the stack says what that may hold:
+  archived into a directory that is gone afterwards, and checked.
+  */
+  function runSwiftBundle(tool: ToolRun): Promise<Violation[]> {
+    const { app, debugTargets } = tool.stack;
+    if (app?.bundle === undefined) {
+      return Promise.resolve([]);
+    }
+    const { bundle } = app;
+    return buildingApp(tool, app, bundleDerivedData(tool.cwd), (run) =>
+      swiftBundleOver({
+        ...run,
+        bundle,
+        debugTargets,
+        filesUnder: archivedFiles,
+      }),
     );
   }
 
@@ -1325,6 +1370,14 @@ export function swiftAnalyzers({
       scope: 'whole-project',
       needsSwiftFiles: false,
       run: runAppBuild,
+    }),
+    analyzer({
+      tool: 'swift-bundle',
+      provider: 'xcodegen',
+      minRung: 'ci',
+      scope: 'whole-project',
+      needsSwiftFiles: false,
+      run: runSwiftBundle,
     }),
     analyzer({
       tool: 'swift-mutate',

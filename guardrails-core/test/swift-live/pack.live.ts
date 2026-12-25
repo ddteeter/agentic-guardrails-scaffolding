@@ -39,11 +39,14 @@ import {
   IOS_PACKAGE_STRICT_DEPENDENCY,
   IOS_TYPE_ERROR,
   LAYERED_PACKAGE,
+  LEAKY_APP,
   LINTED,
   LIVE_PACKAGE,
   PARTLY_COVERED,
   PATH_DEPENDENTS,
   RICH_MANIFEST,
+  SHIPPED_APP,
+  STUBBED_APP,
   TARGETLESS_PACKAGES,
   UNUSED_IN_DEPENDENCY,
   UNUSED_VALUE,
@@ -558,6 +561,74 @@ describe('swift-app-build against the real XcodeGen and xcodebuild', () => {
     expect(violations[0]?.message).toContain(
       'does not contain a scheme named "Nope"',
     );
+  });
+});
+
+describe('swift-bundle against a real archive (GR-20)', () => {
+  const shipped = packageOnDisk(SHIPPED_APP);
+  const leaky = packageOnDisk(LEAKY_APP);
+  const stubbed = packageOnDisk(STUBBED_APP);
+  const check = (root: string): Promise<Violation[]> =>
+    analyze(
+      'swift-bundle',
+      root,
+      [],
+      stack({
+        debugTargets: ['Hooks'],
+        app: {
+          xcodegen: 'project.yml',
+          scheme: 'DemoApp',
+          bundle: {
+            libraries: ['Foundation', 'SwiftUI', 'UIKit'],
+            entitlements: {
+              'com.apple.security.application-groups': [
+                'group.run.example.demo',
+              ],
+            },
+            maxMegabytes: root === leaky() ? 0.01 : 1,
+            debugStubs: ['Hooks.Settings'],
+          },
+        },
+      }),
+      'ci',
+    );
+
+  it('passes an app that is what the stack says, its debug package empty in Release', async () => {
+    await expect(check(shipped())).resolves.toStrictEqual([]);
+  });
+
+  it('misses a privacy manifest that was deleted since the last archive', async () => {
+    rmSync(path.join(shipped(), 'App/PrivacyInfo.xcprivacy'));
+    const violations = await check(shipped());
+    expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
+      'swift-bundle/no-privacy-manifest',
+    ]);
+  });
+
+  it('finds a private function beside a stub the stack lists', async () => {
+    const violations = await check(stubbed());
+    expect(violations.map(({ message }) => message)).toStrictEqual([
+      expect.stringContaining('Hooks.(leak in '),
+    ]);
+  });
+
+  it('reports each thing wrong with one that is not', async () => {
+    const violations = await check(leaky());
+    expect(
+      violations.map(({ ruleId, message }) => [
+        ruleId,
+        /StoreKit|Hooks\b|healthkit|application-groups|top level|budget/.exec(
+          message,
+        )?.[0],
+      ]),
+    ).toStrictEqual([
+      ['swift-bundle/unexpected-library', 'StoreKit'],
+      ['swift-bundle/debug-module', 'Hooks'],
+      ['swift-bundle/no-privacy-manifest', 'top level'],
+      ['swift-bundle/entitlements', 'healthkit'],
+      ['swift-bundle/entitlements', 'application-groups'],
+      ['swift-bundle/size', 'budget'],
+    ]);
   });
 });
 

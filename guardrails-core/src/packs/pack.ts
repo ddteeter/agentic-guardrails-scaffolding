@@ -66,6 +66,32 @@ export interface ImportCounts {
 }
 
 /**
+What the app a Swift stack ships may hold (`swift-bundle`). A part that is
+absent is the strictest one: no library, no entitlement, no budget.
+*/
+export interface BundleContract {
+  /**
+  Every library the app links or embeds, by its file's name with no
+  `.dylib` (`SwiftUI`, `libsqlite3`).
+  */
+  libraries?: readonly string[];
+  /**
+  The entitlements the app asks for, each with its value as the
+  entitlements file has it.
+  */
+  entitlements?: Readonly<Record<string, unknown>>;
+  /**
+  The most the app's files may add up to, in millions of bytes.
+  */
+  maxMegabytes?: number;
+  /**
+  The declarations of a debug module that Release keeps on purpose, each as
+  `Module.Name`: the inert half of an `#if DEBUG … #else`.
+  */
+  debugStubs?: readonly string[];
+}
+
+/**
 The app a Swift stack builds: an XcodeGen spec, and the scheme of it to build.
 */
 export interface AppTarget {
@@ -74,6 +100,11 @@ export interface AppTarget {
   */
   xcodegen: string;
   scheme: string;
+  /**
+  What `swift-bundle` holds the archived app to. Absent means the archive
+  is not built or checked.
+  */
+  bundle?: BundleContract;
 }
 
 export interface SwiftStackKeys {
