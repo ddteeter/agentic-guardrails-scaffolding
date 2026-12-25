@@ -69,6 +69,7 @@ import type { SeedSettings } from './verify/seed-cache.js';
 import {
   appendDecision,
   loadCleanTree,
+  loadCommitPass,
   loadLeases,
   loadPushPass,
   loadRecurrence,
@@ -78,6 +79,7 @@ import {
   printedManifestPath,
   type PushPass,
   saveCleanTree,
+  saveCommitPass,
   saveLeases,
   savePushPass,
   saveRecurrence,
@@ -92,6 +94,7 @@ import {
   planStop,
   type StructuralLoop,
 } from './structural-routing.js';
+import { commitPassKey, isFreshPass } from './commit-pass.js';
 import { fingerprintAgainstBase, treeFingerprint } from './tree-fingerprint.js';
 import {
   findFixerInFlight,
@@ -115,6 +118,7 @@ import {
   advisoryViolations,
   CLONE_RESHAPED_RULE,
   blockingViolations,
+  MUTATION_DEFERRED_RULE,
   setupRemedy,
   STAGED_DIFFERS_RULE,
   type Violation,
@@ -496,9 +500,10 @@ interface CommitGateCommon {
   */
   cappedAnalyzers: readonly string[];
   /**
-  The push rung skipped every analyzer because this exact tree already
-  passed it against the same base (see `pushPassKey`). Absent on every run
-  that actually checked something.
+  The rung skipped every analyzer because what it was about to check had
+  already passed it: the same tree against the same base at push (see
+  `pushPassKey`), the same commit at commit (see `commit-pass.ts`). Absent
+  on every run that actually checked something.
   */
   cached?: true | undefined;
   /**
@@ -1647,9 +1652,9 @@ the RESOLVED base ref (`origin/main` in a checkout with no local `main`), and
 that ref. `undefined` on every other rung, and whenever the fingerprint could
 not be taken -- which means "no memo", so the gate runs as it always did.
 
-Push only, deliberately. The commit rung is staged-scoped, so a tree is not
-what it checked; and CI is the authoritative twin that must never trust a
-local file.
+Push only. The commit rung is staged-scoped, so a tree is not what it
+checked: it has a key of its own (`commit-pass.ts`). CI is the authoritative
+twin that must never trust a local file.
 */
 async function pushPassKey(
   options: Pick<
@@ -1674,6 +1679,67 @@ function isRememberedPass(
     remembered?.fingerprint === pass.fingerprint &&
     remembered.base === pass.base
   );
+}
+
+/**
+The key a commit-rung pass is remembered by (#452), or `undefined` for no
+memo. Only a gate of the staged commit, over every stack, has one: `--stack`
+checks part of it. An open fix loop has none either, because its next gate
+also judges what the loop did, which no earlier pass saw.
+*/
+async function commitKeyOf(
+  options: CommitGateOptions,
+  directory: string,
+  manifestId: string,
+): Promise<string | undefined> {
+  return (options.profile ?? 'commit') === 'commit' &&
+    options.changedScope === 'staged' &&
+    options.stack === undefined &&
+    !existsSync(snapshotFile(directory, manifestId))
+    ? commitPassKey(options)
+    : undefined;
+}
+
+/**
+Does the pass on disk cover the commit about to be made?
+*/
+function isRememberedCommit(
+  key: string | undefined,
+  directory: string,
+): boolean {
+  const pass = loadCommitPass(directory);
+  return (
+    key !== undefined && pass?.key === key && isFreshPass(pass.at, Date.now())
+  );
+}
+
+/**
+Record a commit pass, when it was a complete one: every analyzer ran, and
+mutation testing was not put off to a later rung. The key is taken again, so
+a commit that changed while the gate ran is not remembered as checked.
+*/
+async function rememberCommitPass(
+  options: CommitGateOptions,
+  directory: string,
+  key: string | undefined,
+  passed: Pick<
+    CommitGateCommon,
+    'violations' | 'skippedAnalyzers' | 'cappedAnalyzers'
+  >,
+): Promise<void> {
+  const isComplete =
+    passed.skippedAnalyzers.length === 0 &&
+    passed.cappedAnalyzers.length === 0 &&
+    passed.violations.every(
+      (violation) => violation.ruleId !== MUTATION_DEFERRED_RULE,
+    );
+  if (
+    key !== undefined &&
+    isComplete &&
+    (await commitPassKey(options)) === key
+  ) {
+    saveCommitPass(directory, { key, at: Date.now() });
+  }
 }
 
 /**
@@ -2042,6 +2108,11 @@ async function commitGate(
   // Taken BEFORE the analyzers run: what is remembered must be the tree that
   // was checked, not whatever an agent left behind while the gate ran.
   const pass = await pushPassKey(options);
+  const manifestId = commitManifestId(
+    options.sessionId,
+    options.profile ?? 'commit',
+  );
+  const commitKey = await commitKeyOf(options, directory, manifestId);
   // The rung's own change set, for the row (#284): the scope the analyzers
   // are handed.
   const changeSet = await diffStat({
@@ -2053,7 +2124,8 @@ async function commitGate(
   // `--retest-all` asks for a measurement a remembered pass never took.
   if (
     options.mutationTimeoutRetestAll !== true &&
-    isRememberedPass(pass, loadPushPass(directory))
+    (isRememberedPass(pass, loadPushPass(directory)) ||
+      isRememberedCommit(commitKey, directory))
   ) {
     recorder.onChecked({ cached: true, diff: changeSet });
     return {
@@ -2065,12 +2137,6 @@ async function commitGate(
       cached: true,
     };
   }
-  // Taken before the analyzers run: the clone record and the fix loop's
-  // record are kept beside the manifest.
-  const manifestId = commitManifestId(
-    options.sessionId,
-    options.profile ?? 'commit',
-  );
   let cloneReport: CloneGroup[] | undefined;
   const { violations, skippedAnalyzers, cappedAnalyzers, analyzers } =
     await runVerify({
@@ -2159,6 +2225,11 @@ async function commitGate(
     saveStructuralLoop(directory, manifestId, undefined);
     settleLoopAdditions(options.repoRoot, manifestId, 'close');
     rememberPushPass(directory, pass, skippedAnalyzers);
+    await rememberCommitPass(options, directory, commitKey, {
+      violations,
+      skippedAnalyzers,
+      cappedAnalyzers,
+    });
     return {
       violations: guided,
       findings,

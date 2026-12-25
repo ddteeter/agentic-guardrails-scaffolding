@@ -1619,6 +1619,21 @@ The cheap shape depends on the host:
   rebase that changed nothing) skips the analyzers and says `cached: true`. A
   new byte, a moved merge-base, another base ref or another guardrails-core
   version runs it again.
+- **A commit that outlasts the hook can be checked first.** A complete pass of
+  `gate --mode=commit` is remembered in `.guardrails/state/commit-pass.json`,
+  and the next commit gate of exactly the same commit accepts it, in the
+  PreToolUse hook and in git's own. So a commit too slow for the hook, such as
+  a merge that brings in another stack, is run through `npx --no-install
+guardrails-core gate --mode=commit` in the background first, then committed.
+  - The pass is void when anything it covered changes: the staged tree,
+    `HEAD`, what is being merged, the base or its merge-base, the version of
+    guardrails-core, Node or Swift, or the installed packages. It also ends
+    after four hours.
+  - Nothing is remembered when the working tree differs from what is staged
+    (an unstaged edit, or an untracked file git does not ignore), with
+    `--stack`, or when the pass was not complete: an analyzer skipped or
+    capped, or mutation testing deferred.
+  - The push and ci rungs never read it.
 - **A push is gated once, not twice.** The PreToolUse hook no longer runs the
   commit-rung gate before a `git push` whose pre-push hook (as git resolves it,
   `core.hooksPath` included) runs `gate --mode=push`. A push that also commits,
@@ -1981,7 +1996,8 @@ Things worth knowing before you hit them, rather than after:
   repository's own install inherits it (`GUARDRAILS_HOOK_DEADLINE`, less 2
   seconds) instead of starting a fresh one. A denied git write names what the
   gate was doing when time ran out, such as `running eslint` or
-  `mutating 3 file(s)`, and the run log records it.
+  `mutating 3 file(s)`, and says to run the commit gate in the background,
+  where it has no deadline, then commit again. The run log records it.
 - **At the commit rung, stryker gets what is left of the deadline.** The
   PreToolUse commit gate gives mutation testing a budget that ends
   `mutationLock.stopGraceSeconds` plus 20 seconds before the hook deadline,

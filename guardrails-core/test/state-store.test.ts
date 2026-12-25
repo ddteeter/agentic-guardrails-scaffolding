@@ -34,6 +34,7 @@ import {
   loadLeases,
   loadLoopAdditions,
   loadPreflightPass,
+  loadCommitPass,
   loadPushPass,
   loadRecurrence,
   loadSession,
@@ -43,6 +44,7 @@ import {
   saveLeases,
   saveLoopAdditions,
   savePreflightPass,
+  saveCommitPass,
   savePushPass,
   readDecisions,
   readRefusals,
@@ -1150,6 +1152,44 @@ describe('push pass memo', () => {
       fingerprint: 'TREE',
       base: 'main',
     });
+  });
+});
+
+function commitPassPath(): string {
+  return path.join(directory, 'commit-pass.json');
+}
+
+describe('commit pass memo', () => {
+  it('round-trips the key and the time, and nothing else', () => {
+    saveCommitPass(directory, { key: 'KEY', at: 5 });
+    expect(loadCommitPass(directory)).toEqual({ key: 'KEY', at: 5 });
+    writeFileSync(
+      commitPassPath(),
+      JSON.stringify({ key: 'KEY', at: 5, extra: true }),
+    );
+    expect(loadCommitPass(directory)).toEqual({ key: 'KEY', at: 5 });
+  });
+
+  it('is undefined when nothing was saved', () => {
+    expect(loadCommitPass(directory)).toBeUndefined();
+  });
+
+  it.each([
+    ['a non-string key', { key: 5, at: 5 }],
+    ['a missing time', { key: 'KEY' }],
+    ['a time that is no number', { key: 'KEY', at: '5' }],
+    ['null', null],
+  ])('is undefined for %s', (_label, raw) => {
+    writeFileSync(commitPassPath(), JSON.stringify(raw));
+    expect(loadCommitPass(directory)).toBeUndefined();
+  });
+
+  it('survives the stale sweep, which would report it as a swept session', () => {
+    saveCommitPass(directory, { key: 'KEY', at: 5 });
+    const old = new Date(Date.now() - 1000 * 60 * 60 * 24 * 30);
+    utimesSync(commitPassPath(), old, old);
+    expect(sweepStale(directory, 1000, Date.now())).toEqual([]);
+    expect(loadCommitPass(directory)).toEqual({ key: 'KEY', at: 5 });
   });
 });
 

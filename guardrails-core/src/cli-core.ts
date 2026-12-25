@@ -1303,6 +1303,26 @@ function printShipPointer(
   );
 }
 
+/**
+Said, so a two-second gate is never mistaken for one that ran. A cached
+result is an empty, unblocked one, so the caller passes it as it stands.
+*/
+function reportRememberedPass(
+  dependencies: CliDependencies,
+  profile: Rung,
+  cached: true | undefined,
+): void {
+  if (cached === true) {
+    dependencies.stderr(
+      profile === 'push'
+        ? 'guardrails: push gate skipped — this exact tree already passed it ' +
+            'against the same base (cached: true).\n'
+        : 'guardrails: commit gate skipped — this exact commit already ' +
+            'passed it in full (cached: true).\n',
+    );
+  }
+}
+
 async function gateCommitCommand(
   dependencies: CliDependencies,
   changedScope: 'branch' | 'staged',
@@ -1352,15 +1372,7 @@ async function gateCommitCommand(
     stack: flag(rest, 'stack'),
     mutationTimeoutRetestAll: rest.includes(RETEST_ALL_FLAG),
   });
-  if (cached === true) {
-    // Said, so a two-second push gate is never mistaken for one that ran. No
-    // early return: a cached result is an empty, unblocked one, so the rest of
-    // this function already passes it.
-    dependencies.stderr(
-      'guardrails: push gate skipped — this exact tree already passed it ' +
-        'against the same base (cached: true).\n',
-    );
-  }
+  reportRememberedPass(dependencies, profile, cached);
   printGateDetail(dependencies, violations, findings);
   // Before the pass/block decision, because it qualifies either one: a gate
   // that blocked still checked less than the adopter thinks it did.
@@ -4171,9 +4183,11 @@ function deadlineReason(
   }
   if (phase !== undefined) {
     return (
-      `It was ${phase} when time ran out. Commit fewer files at a time, or ` +
-      `commit from a terminal: git’s own pre-commit hook runs the gate ` +
-      `there with no deadline.`
+      `It was ${phase} when time ran out. Run ` +
+      `\`npx --no-install guardrails-core gate --mode=commit\` in the ` +
+      `background, where it has no deadline. Once it passes, make the same ` +
+      `commit again: the pass counts for exactly what is staged now, if ` +
+      `nothing unstaged or untracked is left beside it.`
     );
   }
   return (
