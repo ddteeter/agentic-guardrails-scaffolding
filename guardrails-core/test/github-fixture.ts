@@ -114,59 +114,62 @@ function counted(name: string, list: unknown[]): Record<string, unknown> {
 }
 
 /**
+The answers whose short form is a list of check names, one a line.
+*/
+const PROTECTIONS: Record<string, (contexts: string[]) => unknown> = {
+  'GitHub rules': (contexts) => [
+    { type: 'deletion' },
+    {
+      type: 'required_status_checks',
+      parameters: {
+        required_status_checks: contexts.map((context) => ({ context })),
+      },
+    },
+  ],
+  'GitHub branch': (contexts) => ({
+    protection: { required_status_checks: { contexts } },
+  }),
+};
+
+/**
+The answers that are not a list of pull requests, by their rows.
+*/
+const LISTINGS: Record<string, (rows: unknown[]) => unknown> = {
+  'GitHub new pull': ([row]) => pullRow(row),
+  'GitHub checks': (rows) =>
+    counted(
+      'check_runs',
+      rows.map((row, index) => checkRow(row, index)),
+    ),
+  'GitHub statuses': (rows) => counted('statuses', rows),
+  'GitHub runs': (rows) =>
+    counted(
+      'workflow_runs',
+      rows.map((row) => runRow(row)),
+    ),
+  'GitHub workflows': (rows) =>
+    counted(
+      'workflows',
+      rows.map((name) => ({ id: workflowId(name), name, state: 'active' })),
+    ),
+};
+
+function pullRows(rows: unknown[]): unknown[] {
+  return rows.map((row) => pullRow(row));
+}
+
+/**
 The body of an answer whose short form is `text`.
 */
 function bodyOf(key: string, text: string): unknown {
-  if (/^[[{]/.test(text) && /rules|branch/.test(key)) {
-    // Written out in full, for a shape the short form cannot say.
-    return JSON.parse(text);
-  }
-  if (key === 'GitHub rules') {
-    const required = lines(text).map((context) => ({ context }));
-    return [
-      { type: 'deletion' },
-      {
-        type: 'required_status_checks',
-        parameters: { required_status_checks: required },
-      },
-    ];
-  }
-  if (key === 'GitHub branch') {
-    return {
-      protection: { required_status_checks: { contexts: lines(text) } },
-    };
+  const protection = PROTECTIONS[key];
+  if (protection !== undefined) {
+    // JSON is written out in full, for a shape the short form cannot say.
+    return /^[[{]/.test(text) ? JSON.parse(text) : protection(lines(text));
   }
   const parsed: unknown = JSON.parse(text);
-  const rows: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
-  switch (key) {
-    case 'GitHub new pull': {
-      return pullRow(parsed);
-    }
-    case 'GitHub checks': {
-      return counted(
-        'check_runs',
-        rows.map((row, index) => checkRow(row, index)),
-      );
-    }
-    case 'GitHub statuses': {
-      return counted('statuses', rows);
-    }
-    case 'GitHub runs': {
-      return counted(
-        'workflow_runs',
-        rows.map((row) => runRow(row)),
-      );
-    }
-    case 'GitHub workflows': {
-      return counted(
-        'workflows',
-        rows.map((name) => ({ id: workflowId(name), name, state: 'active' })),
-      );
-    }
-    default: {
-      return rows.map((row) => pullRow(row));
-    }
-  }
+  const listing = LISTINGS[key] ?? pullRows;
+  return listing(Array.isArray(parsed) ? parsed : [parsed]);
 }
 
 const DEFAULTS: Record<string, string> = {
