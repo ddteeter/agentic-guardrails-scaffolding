@@ -373,6 +373,34 @@ export function savePushPass(directory: string, pass: PushPass): void {
 }
 
 /**
+The last commit the COMMIT rung passed in full (#452): its key (see
+`commit-pass.ts`) and when, in epoch milliseconds.
+*/
+export interface CommitPass {
+  key: string;
+  at: number;
+}
+
+const COMMIT_PASS_FILE = 'commit-pass.json';
+
+function commitPassFile(directory: string): string {
+  return path.join(directory, COMMIT_PASS_FILE);
+}
+
+export function loadCommitPass(directory: string): CommitPass | undefined {
+  const raw = readJson(commitPassFile(directory));
+  return isRecord(raw) &&
+    typeof raw.key === 'string' &&
+    typeof raw.at === 'number'
+    ? { key: raw.key, at: raw.at }
+    : undefined;
+}
+
+export function saveCommitPass(directory: string, pass: CommitPass): void {
+  writeJson(commitPassFile(directory), pass);
+}
+
+/**
 The last tree `ship.preflight` passed on (#243), so the pre-push hook and a
 retried ship skip commands that already passed on it. Keyed by the working
 tree and the package version, with no base unlike `PushPass` (#263), plus a
@@ -793,6 +821,7 @@ const SHARED_STATE_FILES: ReadonlySet<string> = new Set([
   'leases.json',
   CLEAN_TREE_FILE,
   PUSH_PASS_FILE,
+  COMMIT_PASS_FILE,
   PREFLIGHT_PASS_FILE,
   SHIP_STATUS_FILE,
 ]);

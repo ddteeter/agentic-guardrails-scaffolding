@@ -8428,8 +8428,10 @@ describe('hook gates finish before the host gives up on them', () => {
       expect(reason).toBe(
         'guardrails: the commit gate did not finish within 60s, so this git ' +
           'command was not checked. It was running eslint when time ran out. ' +
-          'Commit fewer files at a time, or commit from a terminal: git’s ' +
-          'own pre-commit hook runs the gate there with no deadline.',
+          'Run `npx --no-install guardrails-core gate --mode=commit` in ' +
+          'the background, where it has no deadline. Once it passes, make ' +
+          'the same commit again: the pass counts for exactly what is ' +
+          'staged now, if nothing unstaged or untracked is left beside it.',
       );
     });
 
@@ -8551,6 +8553,14 @@ const pushExec: Exec = (command, args) => {
   return Promise.resolve(ok(''));
 };
 
+/**
+`pushExec`, with a commit to build on.
+*/
+const commitExec: Exec = (command, args) =>
+  args.join(' ') === 'rev-parse HEAD'
+    ? Promise.resolve(ok('HEADSHA\n'))
+    : pushExec(command, args);
+
 describe('gate --mode=push: a tree that already passed is not re-checked', () => {
   it('refuses a dirty push before reading the cached verdict', async () => {
     const calls: string[] = [];
@@ -8597,6 +8607,56 @@ describe('gate --mode=push: a tree that already passed is not re-checked', () =>
         'against the same base (cached: true).',
     );
   });
+
+  it('says a commit was already checked, and lets the hook’s through', async () => {
+    writeFileSync(
+      path.join(root, 'guardrails.config.json'),
+      JSON.stringify({
+        enforcement: 'block',
+        analyzers: {
+          eslint: 'off',
+          tsc: 'off',
+          knip: 'off',
+          'dependency-cruiser': 'off',
+          stryker: 'off',
+          dupes: 'off',
+        },
+      }),
+    );
+    const exec = commitExec;
+    mkdirSync(path.join(root, 'node_modules'), { recursive: true });
+    writeFileSync(path.join(root, 'node_modules/.package-lock.json'), '{}');
+    const commit = ['--mode=commit', '--staged'];
+    expect(await runCommand('gate', commit, dependencies({ exec }))).toBe(0);
+    expect(errors.join('')).not.toContain('cached');
+    expect(await runCommand('gate', commit, dependencies({ exec }))).toBe(0);
+    expect(errors.join('')).toContain(
+      'guardrails: commit gate skipped — this exact commit already passed ' +
+        'it in full (cached: true).\n',
+    );
+    expect(errors.join('')).not.toContain('push gate skipped');
+    expect(errors.join('')).not.toContain('not remembered');
+  });
+
+  it.each([
+    ['--mode=commit', {}, true],
+    ['--mode=commit', { GIT_INDEX_FILE: '.git/index' }, false],
+    ['--mode=push', {}, false],
+  ])(
+    '%s under %o says a pass is not remembered: %s',
+    async (mode, env, isSaid) => {
+      // Nothing says what is installed here, so there is no key.
+      writeFileSync(
+        path.join(root, 'guardrails.config.json'),
+        JSON.stringify({ enforcement: 'block' }),
+      );
+      await runCommand('gate', [mode], dependencies({ exec: commitExec, env }));
+      const line =
+        'guardrails: passed, but the pass is not remembered (an analyzer was ' +
+        'skipped, capped or deferred), so the next commit is checked again.\n';
+      expect(errors.join('').includes(line)).toBe(isSaid);
+    },
+  );
 });
 
 /**

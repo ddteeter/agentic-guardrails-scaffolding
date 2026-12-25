@@ -661,9 +661,13 @@ async function runNpmPeers(
     ['ls', '--json', '--all', '--long'],
     { cwd: options.repoRoot },
   );
-  return result.spawnFailed === true
-    ? []
-    : parseNpmLsJson(result.stdout, options.repoRoot);
+  if (result.spawnFailed === true) {
+    return [];
+  }
+  // A killed npm reported nothing, which is not a clean graph.
+  return result.signal === undefined
+    ? parseNpmLsJson(result.stdout, options.repoRoot)
+    : [analyzerFailedViolation('npm-peers', result)];
 }
 
 /** dependency-cruiser is whole-graph (not diff-scoped); like knip it runs at
@@ -723,8 +727,10 @@ Deliberately NOT wrapped in `withExitCodeCheck`: `fallow dupes` exits 0 on a
 tree it has just reported clones for — it only fails the run under
 `--fail-on-issues`, which we do not pass — so its exit code carries no
 findings signal and an exit-code check would read every clean run as a crash.
-Same reasoning as `runNpmPeers`. A spawn failure is still caught, by the
-orchestrator's `trackSpawnFailures` / `analyzer-missing` machinery.
+Same reasoning as `runNpmPeers`. `withReportCheck` is what catches a kill, or
+a crash that left no report: read as clean, one such run was remembered as a
+pass (#452). A spawn failure is still caught, by the orchestrator's
+`trackSpawnFailures` / `analyzer-missing` machinery.
 */
 async function runDupes(
   options: VerifyOptions,
@@ -734,7 +740,10 @@ async function runDupes(
   const result = await execFallow(options, resolveBin, [...FALLOW_DUPES_ARGS]);
   const groups = parseFallowCloneGroups(result.stdout);
   if (groups !== undefined) options.onCloneReport?.(groups);
-  return parseFallowDupesJson(result.stdout, files);
+  return withReportCheck('dupes', result, {
+    violations: parseFallowDupesJson(result.stdout, files),
+    isReport: groups !== undefined,
+  });
 }
 
 /**

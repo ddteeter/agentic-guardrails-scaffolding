@@ -6,6 +6,14 @@ version: unreleased
 
 ## Behaviour that changed
 
+- **A slow commit can be checked before it is made.** The PreToolUse hook gives
+  the commit gate a few minutes. When it runs out, the deny now says to run
+  `npx --no-install guardrails-core gate --mode=commit` in the background, then
+  make the same commit: a complete pass is remembered for exactly that commit.
+  Stage everything first. An unstaged edit or an untracked file beside the
+  commit means no pass is remembered. A commit that passed in the hook is also
+  no longer checked a second time by git's own.
+- **A killed `fallow dupes` or `npm ls` blocks.** Each read as a clean check.
 - **`ship` works where `gh auth status` is wrong about the token.** A Claude
   cloud session's `GH_TOKEN` is called invalid by `gh auth status`, though
   gh's other calls work, and `ship` stopped there. It now reads the repository
