@@ -48,6 +48,12 @@ describe('librariesIn', () => {
     ]);
   });
 
+  it('takes the version and ending off the end of a name only', () => {
+    expect(
+      librariesIn(otool('@rpath/libOld.1.dylib.framework/libOld.1.dylib.tool')),
+    ).toStrictEqual(['libOld.1.dylib.tool']);
+  });
+
   it('leaves out the runtime every Swift app links, and nothing named like it', () => {
     expect(
       librariesIn(
