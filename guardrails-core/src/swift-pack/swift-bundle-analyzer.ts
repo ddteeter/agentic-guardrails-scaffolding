@@ -38,6 +38,14 @@ apart from the app build's, since two xcodebuilds cannot share one.
 */
 const BUILD_HOME = path.join('.build', 'guardrails-bundle');
 
+/**
+Where the archive of the app under the stack root `cwd` keeps its derived
+data.
+*/
+export function bundleDerivedData(cwd: string): string {
+  return path.join(cwd, BUILD_HOME, 'DerivedData');
+}
+
 const PRIVACY_MANIFEST = 'PrivacyInfo.xcprivacy';
 
 const BYTES_IN_A_MEGABYTE = 1_000_000;
@@ -310,7 +318,7 @@ async function entitlementsAskedFor({
     '-destination',
     'generic/platform=iOS',
     '-derivedDataPath',
-    path.join(run.cwd, BUILD_HOME, 'DerivedData'),
+    bundleDerivedData(run.cwd),
   ]);
   if (typeof settings !== 'string') {
     return settings;
@@ -422,7 +430,7 @@ async function archive(
       '-archivePath',
       directory,
     ],
-    derivedData: path.join(home, 'DerivedData'),
+    derivedData: bundleDerivedData(run.cwd),
     bundle: path.join(run.scratch, 'archive.xcresult'),
     roots: run.roots,
     fallbackFile: app.xcodegen,

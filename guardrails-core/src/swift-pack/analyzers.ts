@@ -35,7 +35,7 @@ import { CONFIG_FILE_NAME } from '../config.js';
 import type { Exec, ExecResult } from '../exec.js';
 import { gateHoldCapReader } from '../gate-run-log.js';
 import { type MutationLock, runUnderLock } from '../mutation-lock.js';
-import type { PackAnalyzer, StackConfig } from '../packs/pack.js';
+import type { AppTarget, PackAnalyzer, StackConfig } from '../packs/pack.js';
 import { isSwiftFile } from '../packs/swift-files.js';
 import {
   analyzerFailedViolation,
@@ -80,8 +80,16 @@ import {
 } from './packages.js';
 import { sharedPackagesPath, withSharedPackages } from './shared-packages.js';
 import { filesUnder } from './archived-files.js';
-import { appBuildOver, appDerivedData } from './swift-app-build-analyzer.js';
-import { type ArchivedFile, swiftBundleOver } from './swift-bundle-analyzer.js';
+import {
+  type AppBuildRun,
+  appBuildOver,
+  appDerivedData,
+} from './swift-app-build-analyzer.js';
+import {
+  type ArchivedFile,
+  bundleDerivedData,
+  swiftBundleOver,
+} from './swift-bundle-analyzer.js';
 import { parseSwiftBuildOutput } from './swift-build-adapter.js';
 import { jscpdPinMismatch, swiftDupesOver } from './swift-dupes-analyzer.js';
 import {
@@ -1191,22 +1199,23 @@ export function swiftAnalyzers({
   }
 
   /**
-  The stack's app, when it names one: generated, built, and the bundle
-  the build writes kept in a directory that is gone afterwards.
+  Run a build of the stack's `app` in a directory that is gone afterwards,
+  sharing the packages it unpacks under `derivedData`. The pins are those of
+  every package, whatever changed: they are all the app's.
   */
-  function runAppBuild(tool: ToolRun): Promise<Violation[]> {
-    const { app } = tool.stack;
-    if (app === undefined) {
-      return Promise.resolve([]);
-    }
+  function buildingApp(
+    tool: ToolRun,
+    app: AppTarget,
+    derivedData: string,
+    build: (run: AppBuildRun) => Promise<Violation[]>,
+  ): Promise<Violation[]> {
     return scratch.withScratch((directory) =>
       sharingPackages(
         tool,
-        appDerivedData(tool.cwd),
-        // Every one, whatever changed: they are all the app's.
+        derivedData,
         packagesToBuild({ ...tool, profile: 'ci' }),
         () =>
-          appBuildOver({
+          build({
             exec: tool.exec,
             env: tool.env,
             bin: tool.bin,
@@ -1222,6 +1231,17 @@ export function swiftAnalyzers({
   }
 
   /**
+  The stack's app, when it names one: generated, built, and the bundle
+  the build writes kept in a directory that is gone afterwards.
+  */
+  function runAppBuild(tool: ToolRun): Promise<Violation[]> {
+    const { app } = tool.stack;
+    return app === undefined
+      ? Promise.resolve([])
+      : buildingApp(tool, app, appDerivedData(tool.cwd), appBuildOver);
+  }
+
+  /**
   The stack's app as it ships, when the stack says what that may hold:
   archived into a directory that is gone afterwards, and checked.
   */
@@ -1231,19 +1251,11 @@ export function swiftAnalyzers({
       return Promise.resolve([]);
     }
     const { bundle } = app;
-    return scratch.withScratch((directory) =>
+    return buildingApp(tool, app, bundleDerivedData(tool.cwd), (run) =>
       swiftBundleOver({
-        exec: tool.exec,
-        env: tool.env,
-        bin: tool.bin,
-        repoRoot: tool.repoRoot,
-        cwd: tool.cwd,
-        app,
+        ...run,
         bundle,
         debugTargets,
-        roots: rootsOf(tool.repoRoot),
-        scratch: directory,
-        writeFile: mutation.writeFile,
         filesUnder: archivedFiles,
       }),
     );

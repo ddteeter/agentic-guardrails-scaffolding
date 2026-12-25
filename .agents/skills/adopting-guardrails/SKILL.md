@@ -385,6 +385,9 @@ A worked example, not a contract:
   version. Absent means none. guardrails ships no default list.
 - **`app`**: the XcodeGen spec and the scheme `swift-app-build` builds.
   Leave it out when there is no app target.
+- **`app.bundle`**: what the app may hold when it ships. With it,
+  `swift-bundle` archives the scheme at ci, unsigned, and checks the `.app`.
+  See "The app as it ships" below.
 
 ### An iOS-only package
 
@@ -413,6 +416,45 @@ differently:
   such a package's `platforms` so the host could build it should take it
   out: it fails at the first iOS-only import anyway, and with it the
   package is a host package again.
+
+### The app as it ships
+
+`swift-app-build` builds Debug. `swift-bundle` archives the app at ci and
+holds it to `app.bundle`:
+
+```jsonc
+"app": {
+  "xcodegen": "ios/project.yml",
+  "scheme": "App",
+  "bundle": {
+    "libraries": ["Foundation", "SwiftUI", "UIKit"],
+    "entitlements": { "com.apple.developer.healthkit": true },
+    "maxMegabytes": 20
+  }
+}
+```
+
+- **`libraries`**: every framework and library the app links or embeds, by
+  name. The Swift runtime, `libSystem` and `libobjc` are not listed. One
+  that is listed and gone is a finding too.
+- **`entitlements`**: each entitlement the app's entitlements file asks for,
+  with its value as the file has it (`$(AppIdentifierPrefix)` stays as it
+  is). The archive is unsigned, so this does **not** check what a signature
+  carries.
+- **`maxMegabytes`**: the most the files of the `.app` may add up to, in
+  millions of bytes. It is not the App Store's download size.
+- Two checks need no setting: the app has a `PrivacyInfo.xcprivacy`, and no
+  code of the stack's `debugTargets` is in it. The second one reads the
+  archive's dSYM.
+- **`debugStubs`**: the declarations a debug target keeps in Release on
+  purpose, as `Module.Name`: the inert `#else` of an `#if DEBUG`. Anything
+  else of that module is still a finding. What a listed declaration does is
+  not checked.
+
+To adopt it, set `"bundle": {}` and run `guardrails gate --mode=ci
+--stack=swift` once. A missing part expects nothing, so the findings name
+every value to write. **Each value is the developer's decision**: bring them
+the list and say what each library is for.
 
 ### Mutating the whole stack
 
