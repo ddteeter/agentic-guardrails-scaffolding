@@ -185,12 +185,9 @@ function effective(
   { base, unread }: Omit<BaseReferenceEntry, 'at'>,
   configBase: string,
 ): EffectiveBase {
-  if (base !== null) {
-    return { base, source: 'pr' };
-  }
-  return unread === undefined
-    ? { base: configBase, source: 'config' }
-    : { base: configBase, source: 'config', unread };
+  return base === null
+    ? { base: configBase, source: 'config', unread }
+    : { base, source: 'pr' };
 }
 
 function isFresh(entry: BaseReferenceEntry, now: number): boolean {
@@ -214,7 +211,7 @@ export async function resolveEffectiveBase(
     return effective(remembered, configBase);
   }
   const found = await pullRequestBase(
-    { exec, repoRoot, now: () => now },
+    { exec, repoRoot, now: Date.now },
     branch,
   );
   cache?.write(branch, { ...found, at: now });

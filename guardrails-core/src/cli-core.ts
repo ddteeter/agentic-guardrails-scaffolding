@@ -3745,7 +3745,7 @@ async function shipCommand(
     },
     labelGatedChecks: config.ship.labelGatedChecks,
     lockPath: machineLock(config.mutationLock).path,
-    ...(dependencies.delay !== undefined && { delay: dependencies.delay }),
+    delay: dependencies.delay,
   });
   writeShipStatus(statusPath, status);
   dependencies.stdout(

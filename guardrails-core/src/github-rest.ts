@@ -67,18 +67,18 @@ function responseOf(stdout: string): {
   headers: ReadonlyMap<string, string>;
   body: string;
 } {
-  const lines = stdout.replaceAll('\r', '').split('\n');
-  const blank = lines.indexOf('');
-  const head = blank === -1 ? lines : lines.slice(0, blank);
-  const status = /^HTTP\/[\d.]+ (\d{3})/.exec(head[0] ?? '')?.[1];
-  const headers = head.slice(1).map((line): [string, string] => {
+  const text = stdout.replaceAll('\r', '');
+  // Output with no blank line is all head: it has no body to believe.
+  const [head = '', ...rest] = text.split('\n\n');
+  const status = /^HTTP\/[\d.]+ (\d{3})/.exec(text)?.[1];
+  const headers = head.split('\n').map((line): [string, string] => {
     const colon = line.indexOf(':');
     return [line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim()];
   });
   return {
     status: status === undefined ? undefined : Number(status),
     headers: new Map(headers),
-    body: blank === -1 ? '' : lines.slice(blank + 1).join('\n'),
+    body: rest.join('\n\n'),
   };
 }
 
@@ -114,9 +114,9 @@ body's message, else that there were none.
 function refusalText(result: ExecResult, body: unknown): string {
   const message = isRecord(body) ? body.message : undefined;
   const said = [result.stderr.trim(), message].find(
-    (text) => typeof text === 'string' && text !== '',
+    (text): text is string => typeof text === 'string' && text !== '',
   );
-  return typeof said === 'string' ? said : 'GitHub gave no usable answer';
+  return said ?? 'GitHub gave no usable answer';
 }
 
 /**

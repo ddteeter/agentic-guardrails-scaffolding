@@ -117,6 +117,10 @@ function counted(name: string, list: unknown[]): Record<string, unknown> {
 The body of an answer whose short form is `text`.
 */
 function bodyOf(key: string, text: string): unknown {
+  if (/^[[{]/.test(text) && /rules|branch/.test(key)) {
+    // Written out in full, for a shape the short form cannot say.
+    return JSON.parse(text);
+  }
   if (key === 'GitHub rules') {
     const required = lines(text).map((context) => ({ context }));
     return [

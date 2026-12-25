@@ -1830,7 +1830,10 @@ describe('ship: CI', () => {
   });
 
   it('waits on a pending check, a minute a look once CI has registered', async () => {
-    const pending = checks({ name: 'build', bucket: 'pending' });
+    const pending = checks(
+      { name: 'lint', bucket: 'pass' },
+      { name: 'build', bucket: 'pending' },
+    );
     const { status, delays } = await shipped({
       'GitHub checks': [
         ...Array.from({ length: 11 }, () => pending),
@@ -1842,7 +1845,10 @@ describe('ship: CI', () => {
   });
 
   it('waits on a run that is still going though every check passed', async () => {
-    const going = runs({ workflowName: 'CI', conclusion: '' });
+    const going = runs(
+      { workflowName: 'Docs', conclusion: 'success' },
+      { workflowName: 'CI', conclusion: '' },
+    );
     const { status, delays } = await shipped({
       'GitHub runs': [
         ...Array.from({ length: 9 }, () => going),
@@ -1851,6 +1857,14 @@ describe('ship: CI', () => {
     });
     expect(status.state).toBe('green');
     expect(delays).toEqual([...REGISTRATION, 60_000]);
+  });
+
+  it('is green on one check and one run', async () => {
+    const { status } = await shipped({
+      'GitHub checks': checks({ name: 'build', bucket: 'pass' }),
+      'GitHub runs': runs({ workflowName: 'CI', conclusion: 'success' }),
+    });
+    expect(status.state).toBe('green');
   });
 
   it('counts a commit status as a check', async () => {
@@ -1895,13 +1909,16 @@ describe('ship: CI', () => {
     },
   );
 
-  it('carries on once a failed read is answered', async () => {
-    const { status, delays } = await shipped({
-      'GitHub checks': [failed('HTTP 502: Bad Gateway'), ok(HAPPY_CHECKS)],
-    });
-    expect(status.state).toBe('green');
-    expect(delays).toEqual([60_000, ...REGISTRATION]);
-  });
+  it.each(['HTTP 500: Internal Server Error', 'error connecting'])(
+    'carries on once a read that failed with %j is answered',
+    async (stderr) => {
+      const { status, delays } = await shipped({
+        'GitHub checks': [failed(stderr), ok(HAPPY_CHECKS)],
+      });
+      expect(status.state).toBe('green');
+      expect(delays).toEqual([60_000, ...REGISTRATION]);
+    },
+  );
 
   it('does not ask again when GitHub said no', async () => {
     const { status, delays } = await shipped({
@@ -1911,35 +1928,45 @@ describe('ship: CI', () => {
     expect(delays).toEqual([]);
   });
 
-  it('waits as long as GitHub asks when it is over the rate limit', async () => {
-    const inner = fakeExec(HAPPY);
-    let refusals = 0;
-    const exec: Exec = (command, args, execOptions) => {
-      if (refusals === 0 && args.join(' ').includes('/check-runs')) {
-        refusals += 1;
-        return Promise.resolve({
-          stdout: included('{}', {
-            status: 429,
-            headers: { 'Retry-After': '900' },
-          }),
-          stderr: 'gh: HTTP 429',
-          code: 1,
-        });
-      }
-      return inner.exec(command, args, execOptions);
-    };
-    const delays: number[] = [];
-    const status = await ship(
-      options(exec, {
-        delay: (ms) => {
-          delays.push(ms);
-          return Promise.resolve();
-        },
-      }),
-    );
-    expect(status.state).toBe('green');
-    expect(delays).toEqual([900_000, ...REGISTRATION]);
-  });
+  it.each<[string, Record<string, string>]>([
+    ['for a time', { 'Retry-After': '900' }],
+    [
+      'until a time',
+      {
+        'X-RateLimit-Remaining': '0',
+        // A quarter of an hour after the ship's own clock.
+        'X-RateLimit-Reset': String(Date.UTC(2026, 9, 12, 12, 15) / 1000),
+      },
+    ],
+  ])(
+    'waits %s when GitHub says it is over the rate limit',
+    async (_label, headers) => {
+      const inner = fakeExec(HAPPY);
+      let refusals = 0;
+      const exec: Exec = (command, args, execOptions) => {
+        if (refusals === 0 && args.join(' ').includes('/check-runs')) {
+          refusals += 1;
+          return Promise.resolve({
+            stdout: included('{}', { status: 429, headers }),
+            stderr: 'gh: HTTP 429',
+            code: 1,
+          });
+        }
+        return inner.exec(command, args, execOptions);
+      };
+      const delays: number[] = [];
+      const status = await ship(
+        options(exec, {
+          delay: (ms) => {
+            delays.push(ms);
+            return Promise.resolve();
+          },
+        }),
+      );
+      expect(status.state).toBe('green');
+      expect(delays).toEqual([900_000, ...REGISTRATION]);
+    },
+  );
 
   it('is green with nothing reported only when there are no workflows', async () => {
     const { status, delays } = await shipped({
@@ -2176,6 +2203,18 @@ describe('ship: workflow runs and required checks (#172)', () => {
     });
   });
 
+  it('requires nothing of an unprotected branch, or of a rule that names nothing', async () => {
+    const { status } = await shipped({
+      'GitHub branch': ok('{"protected":false}'),
+      'GitHub rules': ok(
+        JSON.stringify([
+          { parameters: { required_status_checks: [{ context: 5 }, null] } },
+        ]),
+      ),
+    });
+    expect(status).toMatchObject({ state: 'green', failing: [] });
+  });
+
   it('asks for the required checks of the base branch, once', async () => {
     const { exec, calls } = fakeExec(HAPPY);
     await ship(options(exec, { baseBranch: 'develop' }));
@@ -2402,7 +2441,11 @@ describe('ship: the details a reader acts on', () => {
   });
 
   it('stamps the real time when none is injected', async () => {
-    const { exec } = fakeExec(HAPPY);
+    const { exec } = fakeExec({
+      ...HAPPY,
+      // A refusal reads the clock too.
+      'GitHub checks': [failed('HTTP 502: Bad Gateway'), ok(HAPPY_CHECKS)],
+    });
     const before = Date.now();
     const status = await ship({
       exec,

@@ -206,21 +206,20 @@ function checksOf(
   runs: readonly SuiteRun[],
   latest: readonly SuiteRun[],
 ): Check[] {
-  const suites = new Set(runs.map((run) => run.suite));
-  const current = new Map(latest.map((run) => [run.suite, run.name]));
+  // A check outside every suite has none, and so is in neither of these.
+  const suites = new Set<number | undefined>(runs.map((run) => run.suite));
+  const current = new Map<number | undefined, string>(
+    latest.map((run) => [run.suite, run.name]),
+  );
   const outside = latestBy(
-    listed.filter(
-      (check) => check.suite === undefined || !suites.has(check.suite),
-    ),
+    listed.filter((check) => !suites.has(check.suite)),
     (check) => `${String(check.app)}\n${check.name}`,
   );
-  const inRuns = listed.filter(
-    (check) => check.suite !== undefined && current.has(check.suite),
-  );
+  const inRuns = listed.filter((check) => current.has(check.suite));
   return [...inRuns, ...outside].map(({ name, outcome, suite }) => ({
     name,
     outcome,
-    workflow: suite === undefined ? '' : (current.get(suite) ?? ''),
+    workflow: current.get(suite) ?? '',
   }));
 }
 

@@ -226,7 +226,7 @@ export interface ShipOptions {
   /**
   Waits between looks for checks that have not registered; a seam for tests.
   */
-  delay?: (ms: number) => Promise<void>;
+  delay?: ((ms: number) => Promise<void>) | undefined;
   /**
   The gate lock's path; the ship's row goes in the run log beside it (#176).
   */
@@ -1257,13 +1257,10 @@ function textsIn(value: unknown): string[] {
 }
 
 /**
-The checks a ruleset's rule requires; none for a rule of another type.
+The checks a ruleset's rule requires. Only a rule of that type lists any.
 */
 function requiredByRule(rule: unknown): string[] {
-  const listed =
-    fieldOf(rule, 'type') === 'required_status_checks'
-      ? fieldOf(fieldOf(rule, 'parameters'), 'required_status_checks')
-      : [];
+  const listed = fieldOf(fieldOf(rule, 'parameters'), 'required_status_checks');
   return Array.isArray(listed)
     ? textsIn(listed.map((entry) => fieldOf(entry, 'context')))
     : [];
@@ -1479,8 +1476,7 @@ function rerunnableOf(evidence: Listing): Run[] {
   const failedIn = new Set(
     evidence.checks
       .filter((check) => RED_OUTCOMES.has(check.outcome))
-      .map((check) => check.workflow)
-      .filter((workflow) => workflow !== ''),
+      .map((check) => check.workflow),
   );
   const ended = redRuns(evidence.runs).filter(
     (run) => !JOBLESS_CONCLUSIONS.has(run.outcome),
@@ -1542,9 +1538,7 @@ function gatedFailures(
   const isGated =
     red.length > 0 &&
     red.every((check) => gated.has(check.name)) &&
-    redRuns(evidence.runs).every(
-      (run) => run.name !== '' && explained.has(run.name),
-    );
+    redRuns(evidence.runs).every((run) => explained.has(run.name));
   return isGated ? [...new Set(red.map((check) => check.name))] : undefined;
 }
 

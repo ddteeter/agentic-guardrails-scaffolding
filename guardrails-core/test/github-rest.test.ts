@@ -75,6 +75,17 @@ describe('callGitHub', () => {
     expect(await callGitHub(github, 'x')).toHaveProperty('refusal');
   });
 
+  it('takes no answer from output with no head', async () => {
+    const { github } = gitHubSaying({
+      stdout: '{"message":"HTTP/2.0 500"}',
+      stderr: '',
+      code: 0,
+    });
+    expect(await callGitHub(github, 'x')).toMatchObject({
+      refusal: { status: undefined, text: 'GitHub gave no usable answer' },
+    });
+  });
+
   it('tells a missing gh from a refusal', async () => {
     const { github } = gitHubSaying(
       { stdout: '', stderr: 'ENOENT', code: 1, spawnFailed: true },
@@ -107,6 +118,11 @@ describe('callGitHub', () => {
     [
       'that there were none',
       said({ message: '' }, { status: 404 }),
+      'GitHub gave no usable answer',
+    ],
+    [
+      'the same of a message that is not text',
+      said({ message: 5 }, { status: 404 }),
       'GitHub gave no usable answer',
     ],
     [
@@ -155,6 +171,14 @@ describe('callGitHub', () => {
         },
         'secondary rate limit',
         60_000,
+      ],
+      ['a 429 that asks for no wait', 429, { 'Retry-After': '0' }, '', 60_000],
+      [
+        'a 403 that asks for no wait',
+        403,
+        { 'Retry-After': '0' },
+        'no',
+        undefined,
       ],
       ['a plain 403', 403, { 'X-RateLimit-Remaining': '9' }, 'no', undefined],
       ['a 404', 404, { 'Retry-After': '30' }, 'rate limit', undefined],

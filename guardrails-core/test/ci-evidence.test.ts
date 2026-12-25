@@ -193,7 +193,18 @@ describe('readEvidence', () => {
     ]);
   });
 
+  it('tells no app from another by an id that is not a number', async () => {
+    const outside = { check_suite: null };
+    expect(
+      await checksOf([
+        check({ ...outside, id: 2, app: { id: 'a' } }),
+        check({ ...outside, app: { id: 'b' }, conclusion: 'failure' }),
+      ]),
+    ).toEqual([{ name: 'build', outcome: 'pass', workflow: '' }]);
+  });
+
   it.each<[string, unknown]>([
+    ['nothing in it', null],
     ['junk', 'junk'],
     ['no id', check({ id: undefined })],
     ['no name', check({ name: 5 })],
@@ -260,8 +271,8 @@ describe('readRuns', () => {
     });
   });
 
-  it('refuses the listing over a row that is no run', async () => {
-    const { github } = gitHubWith({ runs: ['junk'] });
+  it.each(['junk', null])('refuses the listing over %j', async (row) => {
+    const { github } = gitHubWith({ runs: [row] });
     expect(await readRuns(github, 'abc', NAMES)).toHaveProperty('refusal');
   });
 });
