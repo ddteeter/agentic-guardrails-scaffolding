@@ -1323,6 +1323,29 @@ function reportRememberedPass(
   }
 }
 
+/**
+Said when `gate --mode=commit` was run by hand, to be remembered, and was
+not: the commit it was run for would meet the hook's deadline again. Git
+names its index to a hook, and a commit it is already making needs no note.
+*/
+function reportForgottenPass(
+  dependencies: CliDependencies,
+  profile: Rung,
+  why: string | undefined,
+): void {
+  const environment = dependencies.env ?? process.env;
+  if (
+    why !== undefined &&
+    profile === 'commit' &&
+    environment.GIT_INDEX_FILE === undefined
+  ) {
+    dependencies.stderr(
+      `guardrails: passed, but the pass is not remembered (${why}), so the ` +
+        `next commit is checked again.\n`,
+    );
+  }
+}
+
 async function gateCommitCommand(
   dependencies: CliDependencies,
   changedScope: 'branch' | 'staged',
@@ -1354,6 +1377,7 @@ async function gateCommitCommand(
     unreadable,
     direct,
     cached,
+    unremembered,
     loopAdditions,
   } = await runCommitGate({
     ...commitGateOptionsFromConfig(
@@ -1373,6 +1397,7 @@ async function gateCommitCommand(
     mutationTimeoutRetestAll: rest.includes(RETEST_ALL_FLAG),
   });
   reportRememberedPass(dependencies, profile, cached);
+  reportForgottenPass(dependencies, profile, unremembered);
   printGateDetail(dependencies, violations, findings);
   // Before the pass/block decision, because it qualifies either one: a gate
   // that blocked still checked less than the adopter thinks it did.

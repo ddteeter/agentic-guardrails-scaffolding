@@ -8624,6 +8624,8 @@ describe('gate --mode=push: a tree that already passed is not re-checked', () =>
       }),
     );
     const exec = commitExec;
+    mkdirSync(path.join(root, 'node_modules'), { recursive: true });
+    writeFileSync(path.join(root, 'node_modules/.package-lock.json'), '{}');
     const commit = ['--mode=commit', '--staged'];
     expect(await runCommand('gate', commit, dependencies({ exec }))).toBe(0);
     expect(errors.join('')).not.toContain('cached');
@@ -8633,7 +8635,28 @@ describe('gate --mode=push: a tree that already passed is not re-checked', () =>
         'it in full (cached: true).\n',
     );
     expect(errors.join('')).not.toContain('push gate skipped');
+    expect(errors.join('')).not.toContain('not remembered');
   });
+
+  it.each([
+    ['--mode=commit', {}, true],
+    ['--mode=commit', { GIT_INDEX_FILE: '.git/index' }, false],
+    ['--mode=push', {}, false],
+  ])(
+    '%s under %o says a pass is not remembered: %s',
+    async (mode, env, isSaid) => {
+      // Nothing says what is installed here, so there is no key.
+      writeFileSync(
+        path.join(root, 'guardrails.config.json'),
+        JSON.stringify({ enforcement: 'block' }),
+      );
+      await runCommand('gate', [mode], dependencies({ exec: commitExec, env }));
+      const line =
+        'guardrails: passed, but the pass is not remembered (an analyzer was ' +
+        'skipped, capped or deferred), so the next commit is checked again.\n';
+      expect(errors.join('').includes(line)).toBe(isSaid);
+    },
+  );
 });
 
 /**

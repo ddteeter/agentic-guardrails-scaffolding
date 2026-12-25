@@ -13,6 +13,7 @@ version: unreleased
   Stage everything first. An unstaged edit or an untracked file beside the
   commit means no pass is remembered. A commit that passed in the hook is also
   no longer checked a second time by git's own.
+- **A killed `fallow dupes` or `npm ls` blocks.** Each read as a clean check.
 - **`ship` works where `gh auth status` is wrong about the token.** A Claude
   cloud session's `GH_TOKEN` is called invalid by `gh auth status`, though
   gh's other calls work, and `ship` stopped there. It now reads the repository

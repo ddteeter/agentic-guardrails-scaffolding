@@ -1632,7 +1632,11 @@ guardrails-core gate --mode=commit` in the background first, then committed.
   - Nothing is remembered when the working tree differs from what is staged
     (an unstaged edit, or an untracked file git does not ignore), with
     `--stack`, or when the pass was not complete: an analyzer skipped or
-    capped, or mutation testing deferred.
+    capped, or mutation testing deferred. Run by hand, the gate says so.
+    There is also no pass to remember when a `node_modules` holds none of the
+    records npm, pnpm or Yarn write there.
+  - A session whose last commit was blocked on duplicated code is checked in
+    full: its next gate also judges how the copies went away.
   - The push and ci rungs never read it.
 - **A push is gated once, not twice.** The PreToolUse hook no longer runs the
   commit-rung gate before a `git push` whose pre-push hook (as git resolves it,

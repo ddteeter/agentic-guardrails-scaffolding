@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -19,6 +27,7 @@ import {
   commitPassKey,
   isFreshPass,
 } from '../src/commit-pass.js';
+import { saveCloneRecord } from '../src/clone-check.js';
 import { loadConfig } from '../src/config.js';
 import { type Exec, type ExecResult, spawnExec } from '../src/exec.js';
 import {
@@ -31,7 +40,9 @@ import type { StackConfig } from '../src/packs/pack.js';
 import { implicitStacks } from '../src/packs/stacks.js';
 import {
   loadCommitPass,
+  loadLeases,
   saveCommitPass,
+  saveLeases,
   stateDirectory,
 } from '../src/state-store.js';
 import { withoutGitVariables } from '../src/tree-fingerprint.js';
@@ -99,6 +110,7 @@ beforeAll(async () => {
   await git('config', 'user.email', 'test@example.com');
   await git('config', 'user.name', 'Test');
   write('.gitignore', 'node_modules/\n.guardrails/\nignored/\n');
+  write('node_modules/.package-lock.json', '{}');
   write('src/a.ts', 'export const a = 1;\n');
   write('package.json', '{"devDependencies":{"eslint":"*"}}\n');
   await commitAll('first');
@@ -171,6 +183,7 @@ describe('commitPassKey', () => {
   });
 
   it('holds each part it promises, in order', async () => {
+    const installed = createHash('sha256').update('{}').digest('hex');
     const parts: unknown = JSON.parse((await commitPassKey(input())) ?? '');
     expect(parts).toEqual([
       await git('write-tree'),
@@ -180,6 +193,7 @@ describe('commitPassKey', () => {
       await git('rev-parse', 'main'),
       packageVersion(),
       process.version,
+      installed,
       'none',
       'none',
       'none',
@@ -214,7 +228,7 @@ describe('commitPassKey', () => {
     ],
     [
       'the packages pnpm installed',
-      writing('node_modules/.modules.yaml', 'a: 1'),
+      writing('node_modules/.pnpm/lock.yaml', 'a: 1'),
     ],
     [
       'the packages yarn installed',
@@ -235,6 +249,36 @@ describe('commitPassKey', () => {
     const two = await commitPassKey(input());
     write('.git/MERGE_HEAD', `${main}\n${await git('rev-parse', 'HEAD')}\n`);
     expect(await commitPassKey(input())).not.toBe(two);
+  });
+
+  it('changes with what Yarn 1 installed', async () => {
+    const before = await commitPassKey(input());
+    write('node_modules/.yarn-integrity', 'a');
+    expect(await commitPassKey(input())).not.toBe(before);
+  });
+
+  it('is no memo when nothing says what is installed at the root', async () => {
+    rmSync(path.join(root, 'node_modules/.package-lock.json'));
+    expect(await commitPassKey(input())).toBeUndefined();
+  });
+
+  it('reads a stack’s own packages, and is no memo when they are unknown', async () => {
+    const stacks = implicitStacks().map((stack) => ({ ...stack, root: 'web' }));
+    const none = await commitPassKey(input({ stacks }));
+    expect(none).toBe(await commitPassKey(input()));
+    write('web/node_modules/tool/index.js', '');
+    expect(await commitPassKey(input({ stacks }))).toBeUndefined();
+    write('web/node_modules/.package-lock.json', '{"a":1}');
+    const one = await commitPassKey(input({ stacks }));
+    write('web/node_modules/.package-lock.json', '{"a":2}');
+    expect(one).toBeDefined();
+    expect(await commitPassKey(input({ stacks }))).not.toBe(one);
+  });
+
+  it('is no memo, not an error, when a file it reads cannot be read', async () => {
+    rmSync(path.join(root, 'node_modules/.package-lock.json'));
+    mkdirSync(path.join(root, 'node_modules/.package-lock.json'));
+    expect(await commitPassKey(input())).toBeUndefined();
   });
 
   it('changes with the installed packages, not only with their presence', async () => {
@@ -402,6 +446,22 @@ async function isBlocked(run: Promise<CommitGateResult>): Promise<boolean> {
   return blocked;
 }
 
+const INCOMPLETE = 'an analyzer was skipped, capped or deferred';
+
+/**
+A clean eslint, on a machine with no npm.
+*/
+const npmMissing: Exec = (command, arguments_, options) => {
+  if (command === 'git') {
+    return realExec(command, arguments_, options);
+  }
+  return Promise.resolve(
+    command.endsWith('npm')
+      ? { stdout: '', stderr: '', code: 1, spawnFailed: true }
+      : ok('[]'),
+  );
+};
+
 const ONLY_ESLINT = {
   stryker: 'off',
   tsc: 'off',
@@ -535,15 +595,78 @@ describe('runCommitGate: the commit rung remembers a commit it passed', () => {
     );
   });
 
-  it('checks again while a fix loop is open on the commit', async () => {
+  it('checks again while the session has a clone record', async () => {
+    // Its next gate judges how the clone went away; a pass made outside the
+    // session never saw it.
     const { gate, runs } = gated();
     await gate();
-    writeFileSync(
-      path.join(stateDirectory(root), 'sid-commit.pre-fix.json'),
-      '[]',
-    );
+    saveCloneRecord(stateDirectory(root), 'sid-commit', [
+      {
+        lineCount: 9,
+        isReported: false,
+        instances: ['src/a.ts', 'src/b.ts'].map((file) => ({
+          file,
+          start: 1,
+          end: 9,
+          blob: 'x',
+        })),
+      },
+    ]);
     expect(await isCached(gate({ sessionId: 'sid' }))).toBe(false);
     expect(runs()).toBe(2);
+    expect(await isCached(gate({ sessionId: 'other' }))).toBe(true);
+  });
+
+  it('closes the session’s fix loop when it accepts a pass, as a pass does', async () => {
+    const { gate } = gated();
+    await gate();
+    const directory = stateDirectory(root);
+    const snapshot = path.join(directory, 'sid-commit.pre-fix.json');
+    writeFileSync(snapshot, '[]');
+    saveLeases(directory, [
+      {
+        owner: 'commit:sid-commit',
+        manifestPath: '.guardrails/state/sid-commit.last.json',
+        fixerAgent: 'guardrail-fixer',
+        files: ['src/a.ts'],
+        grantedAt: Date.now(),
+        deferrals: 0,
+      },
+    ]);
+    expect(await isCached(gate({ sessionId: 'sid' }))).toBe(true);
+    expect(existsSync(snapshot)).toBe(false);
+    expect(loadLeases(directory)).toEqual([]);
+  });
+
+  it('remembers no pass whose npm could not be started', async () => {
+    const { gate } = gated();
+    const passed = await gate({
+      analyzers: { ...ONLY_ESLINT, 'npm-peers': 'auto' },
+      exec: npmMissing,
+    });
+    expect(passed.blocked).toBe(false);
+    expect(passed.skippedAnalyzers).toEqual([]);
+    expect(passed.unremembered).toBe(INCOMPLETE);
+    expect(remembered()).toBeUndefined();
+  });
+
+  it('says why a pass was not remembered, and nothing when it was', async () => {
+    const { gate } = gated();
+    const kept = await gate();
+    expect(kept.unremembered).toBeUndefined();
+    write('src/new.ts', 'export {};\n');
+    const forgotten = await gate();
+    expect(forgotten.unremembered).toContain('unstaged or untracked');
+  });
+
+  it('still passes when the record cannot be written', async () => {
+    mkdirSync(path.join(stateDirectory(root), 'commit-pass.json'), {
+      recursive: true,
+    });
+    const { gate } = gated();
+    const passed = await gate();
+    expect(passed.blocked).toBe(false);
+    expect(passed.unremembered).toBe('the record could not be written');
   });
 
   it('remembers no blocked commit', async () => {

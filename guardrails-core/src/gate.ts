@@ -125,7 +125,12 @@ import {
 } from './violation.js';
 import { parseFileList } from './verify/git.js';
 import type { TracingLimits } from './verify/importing-tests.js';
-import { type VerifyOptions, runVerify, stackPacks } from './verify/index.js';
+import {
+  type VerifyOptions,
+  type VerifyResult,
+  runVerify,
+  stackPacks,
+} from './verify/index.js';
 import type { MutationLock } from './mutation-lock.js';
 import { withPackages } from './workspaces.js';
 import {
@@ -506,6 +511,10 @@ interface CommitGateCommon {
   on every run that actually checked something.
   */
   cached?: true | undefined;
+  /**
+  Why a commit-rung pass was not remembered (#452), when it was not.
+  */
+  unremembered?: string | undefined;
   /**
   The line saying which `clone-reshaped` findings this run released, when
   it released any (#298). It is also written to stderr, for a commit from a
@@ -1684,8 +1693,9 @@ function isRememberedPass(
 /**
 The key a commit-rung pass is remembered by (#452), or `undefined` for no
 memo. Only a gate of the staged commit, over every stack, has one: `--stack`
-checks part of it. An open fix loop has none either, because its next gate
-also judges what the loop did, which no earlier pass saw.
+checks part of it. A session with a clone record has none either: its next
+gate also judges how the recorded clones went away, and a pass made outside
+the session, in the background, never saw them.
 */
 async function commitKeyOf(
   options: CommitGateOptions,
@@ -1695,7 +1705,7 @@ async function commitKeyOf(
   return (options.profile ?? 'commit') === 'commit' &&
     options.changedScope === 'staged' &&
     options.stack === undefined &&
-    !existsSync(snapshotFile(directory, manifestId))
+    loadCloneRecord(directory, manifestId).length === 0
     ? commitPassKey(options)
     : undefined;
 }
@@ -1714,31 +1724,42 @@ function isRememberedCommit(
 }
 
 /**
-Record a commit pass, when it was a complete one: every analyzer ran, and
-mutation testing was not put off to a later rung. The key is taken again, so
-a commit that changed while the gate ran is not remembered as checked.
+Record a commit pass, when it was a complete one: every analyzer the rung
+asks for ran, and mutation testing was not put off to a later one. The key
+is taken again, so a commit that changed while the gate ran is not
+remembered as checked. Returns why nothing was recorded, when nothing was.
 */
 async function rememberCommitPass(
   options: CommitGateOptions,
   directory: string,
   key: string | undefined,
   passed: Pick<
-    CommitGateCommon,
-    'violations' | 'skippedAnalyzers' | 'cappedAnalyzers'
+    VerifyResult,
+    'violations' | 'analyzers' | 'skippedAnalyzers' | 'cappedAnalyzers'
   >,
-): Promise<void> {
+): Promise<string | undefined> {
   const isComplete =
     passed.skippedAnalyzers.length === 0 &&
     passed.cappedAnalyzers.length === 0 &&
+    // npm is not among `skippedAnalyzers` when it could not be started.
+    passed.analyzers.skipped.every((skip) => skip.why !== 'undeclared') &&
     passed.violations.every(
       (violation) => violation.ruleId !== MUTATION_DEFERRED_RULE,
     );
-  if (
-    key !== undefined &&
-    isComplete &&
-    (await commitPassKey(options)) === key
-  ) {
+  if (!isComplete) {
+    return 'an analyzer was skipped, capped or deferred';
+  }
+  if (key === undefined || (await commitPassKey(options)) !== key) {
+    return (
+      'something unstaged or untracked is beside the commit, it changed ' +
+      'while it was checked, or what it was checked with could not be read'
+    );
+  }
+  try {
     saveCommitPass(directory, { key, at: Date.now() });
+    return undefined;
+  } catch {
+    return 'the record could not be written';
   }
 }
 
@@ -2100,6 +2121,30 @@ export async function runCommitGate(
   );
 }
 
+/**
+Close whatever a rung's last block opened, on a pass. Nothing is written, so
+no stale manifest is left for the NEXT block to be read against. The
+file-level claim is released (#76): a claim nobody is editing behind would
+make the Stop gate wait for a fixer with nothing left to do. So are the
+scope-lock loop and the clone record the blocks kept: a pass ends the loop
+that record measures.
+*/
+function closeCommitLoop(
+  repoRoot: string,
+  manifest: BlockManifest,
+  violations: Violation[],
+): void {
+  const { directory, manifestId, manifestPath } = manifest;
+  settleLeaseCycle(
+    openLeaseCycle(directory, manifest, manifestPath, violations),
+    undefined,
+  );
+  rmSync(snapshotFile(directory, manifestId), { force: true });
+  saveCloneRecord(directory, manifestId, []);
+  saveStructuralLoop(directory, manifestId, undefined);
+  settleLoopAdditions(repoRoot, manifestId, 'close');
+}
+
 async function commitGate(
   options: CommitGateOptions,
   recorder: GateRecorder,
@@ -2112,6 +2157,14 @@ async function commitGate(
     options.sessionId,
     options.profile ?? 'commit',
   );
+  const manifest: BlockManifest = {
+    directory,
+    manifestId,
+    manifestPath: printedManifestPath(options.repoRoot, manifestId, {
+      isAbsolute: options.isPointerAbsolute === true,
+    }),
+    owner: `commit:${manifestId}`,
+  };
   const commitKey = await commitKeyOf(options, directory, manifestId);
   // The rung's own change set, for the row (#284): the scope the analyzers
   // are handed.
@@ -2121,12 +2174,15 @@ async function commitGate(
     baseBranch: options.baseBranch,
     scope: options.changedScope ?? 'branch',
   });
+  const isCommitRemembered = isRememberedCommit(commitKey, directory);
   // `--retest-all` asks for a measurement a remembered pass never took.
   if (
     options.mutationTimeoutRetestAll !== true &&
-    (isRememberedPass(pass, loadPushPass(directory)) ||
-      isRememberedCommit(commitKey, directory))
+    (isCommitRemembered || isRememberedPass(pass, loadPushPass(directory)))
   ) {
+    if (isCommitRemembered) {
+      closeCommitLoop(options.repoRoot, manifest, []);
+    }
     recorder.onChecked({ cached: true, diff: changeSet });
     return {
       violations: [],
@@ -2204,36 +2260,20 @@ async function commitGate(
   // `guardrails/mutation-deferred` warnings that say "Nothing to do".
   const blocking = blockingViolations(guided);
   const isBlocked = blocking.length > 0 || findings.length > 0;
-  const manifestPath = printedManifestPath(options.repoRoot, manifestId, {
-    isAbsolute: options.isPointerAbsolute === true,
-  });
-  const owner = `commit:${manifestId}`;
   if (!isBlocked) {
-    // Nothing written on a pass, deliberately: a stale manifest left behind is
-    // one the NEXT block could be read against. The file-level claim this rung
-    // took on its last block IS released here (#76): its fix loop is over, and
-    // a claim nobody is editing behind would make the Stop gate wait for a
-    // fixer with nothing left to do.
-    settleLeaseCycle(
-      openLeaseCycle(directory, { owner, manifestId }, manifestPath, guided),
-      undefined,
-    );
-    // And the scope-lock loop it opened, for the same reason, and the clone
-    // record its blocks kept: a pass ends the loop that record measures.
-    rmSync(snapshotFile(directory, manifestId), { force: true });
-    saveCloneRecord(directory, manifestId, []);
-    saveStructuralLoop(directory, manifestId, undefined);
-    settleLoopAdditions(options.repoRoot, manifestId, 'close');
+    closeCommitLoop(options.repoRoot, manifest, guided);
     rememberPushPass(directory, pass, skippedAnalyzers);
-    await rememberCommitPass(options, directory, commitKey, {
-      violations,
-      skippedAnalyzers,
-      cappedAnalyzers,
-    });
+    const unremembered = await rememberCommitPass(
+      options,
+      directory,
+      commitKey,
+      { violations, analyzers, skippedAnalyzers, cappedAnalyzers },
+    );
     return {
       violations: guided,
       findings,
       blocked: false,
+      unremembered,
       skippedAnalyzers,
       cappedAnalyzers,
       release,
@@ -2246,18 +2286,13 @@ async function commitGate(
     options.stacks,
   );
   return withLoopAdditions(
-    blockedCommit(
-      { directory, manifestId, manifestPath, owner },
-      options,
-      combined,
-      {
-        violations: guided,
-        findings,
-        skippedAnalyzers,
-        cappedAnalyzers,
-        release,
-      },
-    ),
+    blockedCommit(manifest, options, combined, {
+      violations: guided,
+      findings,
+      skippedAnalyzers,
+      cappedAnalyzers,
+      release,
+    }),
     options,
     manifestId,
   );

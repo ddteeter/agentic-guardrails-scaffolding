@@ -4808,6 +4808,28 @@ describe('npm peer-range analyzer', () => {
     expect(violations).toEqual([]);
   });
 
+  it('blocks on an npm that was killed, which is no clean graph (#452)', async () => {
+    const { exec } = fakeExec({
+      'npm ls --json --all --long': {
+        stdout: '',
+        stderr: '',
+        code: 0,
+        signal: 'SIGKILL' as const,
+      },
+    });
+    const { violations } = await runVerify({
+      repoRoot: '/repo',
+      baseBranch: 'main',
+      exec,
+      profile: 'commit',
+      analyzers: peerOnlyAnalyzers,
+    });
+    expect(violations.map((found) => found.ruleId)).toEqual([
+      'guardrails/analyzer-failed',
+    ]);
+    expect(violations[0]?.message).toContain('npm-peers');
+  });
+
   it('asks npm for the whole tree, in the repo root', async () => {
     const { exec, calls } = fakeExec({
       'npm ls --json --all --long': { stdout: '{}', stderr: '', code: 0 },
@@ -4974,6 +4996,32 @@ describe('runVerify: the dupes analyzer', () => {
     );
     expect(missingViolation?.message).toContain('fallow');
   });
+
+  it.each([
+    ['killed', { stdout: '', stderr: '', code: 0, signal: 'SIGKILL' as const }],
+    ['crashed', { stdout: 'thread panicked', stderr: '', code: 101 }],
+  ])(
+    'blocks on a fallow that %s, which is no clean check (#452)',
+    async (_how, result) => {
+      const { exec } = fakeExec({
+        'fallow dupes --format json --quiet': result,
+      });
+      const { violations } = await runVerify({
+        repoRoot: '/repo',
+        baseBranch: 'main',
+        exec,
+        profile: 'commit',
+        analyzers: { dupes: 'required' },
+        readFile: () => Promise.resolve(emptyStrykerReport),
+        removeFile: () => Promise.resolve(),
+      });
+      const failed = violations.filter(
+        (found) => found.ruleId === 'guardrails/analyzer-failed',
+      );
+      expect(failed).toHaveLength(1);
+      expect(failed[0]?.message).toContain('dupes');
+    },
+  );
 
   it('lists dupes among the known analyzer tools', () => {
     expect(ANALYZER_TOOLS).toContain('dupes');

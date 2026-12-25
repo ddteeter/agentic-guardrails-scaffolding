@@ -50,12 +50,13 @@ export interface CommitPassInput {
 }
 
 /**
-What the package managers write beside the packages they installed: the
-versions of the tools that are there, not of those the lockfile asks for.
+What npm, pnpm, Yarn 1 and Yarn write in `node_modules` about what they
+installed: the versions that are there, not those the lockfile asks for.
 */
 const INSTALL_RECORDS = [
   '.package-lock.json',
-  '.modules.yaml',
+  path.join('.pnpm', 'lock.yaml'),
+  '.yarn-integrity',
   '.yarn-state.yml',
 ];
 
@@ -159,11 +160,42 @@ async function swiftVersions(
 }
 
 /**
-The key of the commit about to be gated, or `undefined` for "no memo".
+The packages installed at the root, where guardrails-core itself is, and in
+any stack's own directory. `undefined` when a `node_modules` has none of the
+records: which tools are in it is then unknown.
+*/
+function installedPackages(input: CommitPassInput): string[] | undefined {
+  const below = (input.stacks ?? [])
+    .map((stack) => path.join(input.repoRoot, stack.root, 'node_modules'))
+    .filter((directory) => existsSync(directory));
+  const directories = new Set([
+    path.join(input.repoRoot, 'node_modules'),
+    ...below,
+  ]);
+  const records = [...directories].map((directory) =>
+    INSTALL_RECORDS.map((name) => path.join(directory, name)),
+  );
+  return records.every((files) => files.some((file) => existsSync(file)))
+    ? records.flat().map((file) => hashOf(file))
+    : undefined;
+}
+
+/**
+The key of the commit about to be gated, or `undefined` for "no memo". It
+never throws: a file or a scratch directory that cannot be used means the
+gate runs, not that it fails.
 */
 export async function commitPassKey(
   input: CommitPassInput,
 ): Promise<string | undefined> {
+  try {
+    return await keyOf(input);
+  } catch {
+    return undefined;
+  }
+}
+
+async function keyOf(input: CommitPassInput): Promise<string | undefined> {
   const environment = input.environment ?? process.env;
   const tree = await stagedTree(input, environment);
   if (tree === undefined) {
@@ -171,16 +203,15 @@ export async function commitPassKey(
   }
   const parents = await parentsOf(input, environment);
   const swift = await swiftVersions(input, environment);
-  return parents === undefined || swift === undefined
+  const packages = installedPackages(input);
+  return parents === undefined || swift === undefined || packages === undefined
     ? undefined
     : JSON.stringify([
         tree,
         ...parents,
         packageVersion(),
         process.version,
-        ...INSTALL_RECORDS.map((name) =>
-          hashOf(path.join(input.repoRoot, 'node_modules', name)),
-        ),
+        ...packages,
         ...swift,
       ]);
 }
