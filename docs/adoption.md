@@ -1410,8 +1410,8 @@ The cheap shape depends on the host:
 - **`guardrails ship`** is the one command to background. It runs the push
   gate (`gate --mode=push`, through the repo's own guardrails-core, exactly as
   the pre-push hook does), then `git push -u origin HEAD`, finds the branch's
-  pull request or opens one (`--body-file=<f>`, else `gh pr create --fill`),
-  waits with `gh pr checks --watch --fail-fast`, and writes
+  open pull request or opens one (`--body-file=<f>`, else a body made from
+  its commits), waits for the commit's checks, and writes
   `.guardrails/state/ship-status.json` (`--status-file=<f>` to move it):
   `{state, branch, pr, url, failing, tail, finishedAt, warnings, diagnosis, pointer}`. `state` is
   `green`, `preflight-failed` (with the failing command), `preflight-hung`
@@ -1420,6 +1420,18 @@ The cheap shape depends on the host:
   `conflicting` (with the conflicted files) or `error`. It
   prints one line and exits 0 only on green. The watch ends at the first
   failed check, so `ci-red` names it while slower checks are still running.
+  `green` takes at least two minutes: CI registers its checks some time after
+  the push, so ship looks every 15 seconds for that long before it believes
+  there are no more, then once a minute while any are unfinished. A read that
+  fails is tried again, for as long as GitHub asks when it is over a rate
+  limit, and is an `error` if it never succeeds; it is never read as "nothing
+  failed". When nothing at all was reported on the commit, that is `green`
+  only in a repository with no active workflows, and `error` otherwise.
+  Ship reads and opens the pull request, and reads the checks, through
+  GitHub's REST API, so it works in a Claude cloud session, which refuses
+  GraphQL. `--attach` still needs GraphQL: where it is refused, ship stops
+  before the gate and pushes nothing. A closed or merged pull request is
+  never reused: ship opens a new one, and `warnings` names the old.
   Before pushing, and so before the gate lock, ship fetches the base and
   refuses a branch that does not contain `origin/<base>`: `conflicting` when
   it would not merge cleanly, `behind` when it would. Rebase and ship again.
@@ -1447,7 +1459,7 @@ The cheap shape depends on the host:
   the gate records no pass, and the hook gates the push again in full.
   Checks are
   not the only thing it reads: a workflow run on the pushed commit that ended
-  `startup_failure`, `failure`, `timed_out` or `cancelled` is `ci-red` and is
+  anything but `success`, `skipped` or `neutral` is `ci-red` and is
   named in `failing` as `<workflow> (<conclusion>)`, because a workflow that
   fails to start creates no checks at all. A cancelled run does not count when
   another run of the same workflow on that commit was not cancelled. A check the base branch requires
@@ -1456,7 +1468,7 @@ The cheap shape depends on the host:
   On `ci-red`, `diagnosis` says what to do next, from evidence only
   (`null` in every other state): `base` is whether `origin/<base>` still is
   in the pushed commit, asked again after CI (`contains`, `moved`, or
-  `unknown` with a warning); `rerunnable` is the `gh run list` ids of the red
+  `unknown` with a warning); `rerunnable` is the ids of the red workflow
   runs with failed jobs to re-run (never a check-run id from a link); and
   `advice` is `wait` when every failed check is a human gate named in
   `ship.labelGatedChecks` (below), else `rerun-failed` when there is a run
@@ -1488,17 +1500,17 @@ The cheap shape depends on the host:
   when a failed check of its workflow is on the list, so a run that failed to
   start, or a required check that never reported, keeps the usual advice. One
   failed check off the list also keeps it.
-  Names are matched exactly, as `gh pr checks` prints them; an entry that is
+  Names are matched exactly, as the pull request shows them; an entry that is
   not a non-blank string is dropped. Missing or malformed, the key names no
   check, and ship advises as before.
 
 - **`guardrails ship --rerun-failed`** pushes nothing. It re-derives the runs
-  from a fresh `gh run list` for HEAD, runs `gh run rerun <id> --failed` on
+  from a fresh listing for HEAD, runs `gh run rerun <id> --failed` on
   each (after `gh run watch <id>` for a run still going, which GitHub cannot
   re-run), waits for each run's attempt to advance, then watches and
   diagnoses the checks as a ship does: one background command, one status.
   It refuses, re-running nothing, when HEAD is not the commit `origin` has
-  for the branch, when there is no pull request, and when no red run has
+  for the branch, when it has no open pull request, and when no red run has
   jobs to re-run (`error`). A base that moved since the commit was tested
   does not stop it: the re-run tests the same merge as before, and a warning
   says that a ruleset requiring an up-to-date branch still needs a rebase

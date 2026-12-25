@@ -35,10 +35,28 @@ import path from 'node:path';
 import process from 'node:process';
 
 import { BASE_ENVIRONMENT_VARIABLE } from './base-reference.js';
+import {
+  type Listing,
+  readEvidence,
+  readRuns,
+  readWorkflowNames,
+  type Run,
+} from './ci-evidence.js';
 import { pushTreeProblem } from './push-hook.js';
 import type { Exec, ExecResult } from './exec.js';
+import {
+  type Answer,
+  callGitHub,
+  type GitHub,
+  headOwner,
+  type PullRequest,
+  pullRequestOf,
+  pullRequestsOf,
+  readList,
+  type Refusal,
+  REPOSITORY_API,
+} from './github-rest.js';
 import { isRecord } from './is-record.js';
-import { parseJsonText } from './json-file.js';
 import {
   logShipRun,
   projectName,
@@ -117,7 +135,7 @@ interface Diagnosis {
   */
   base: 'contains' | 'moved' | 'unknown';
   /**
-  The `gh run list` ids of the runs `--rerun-failed` would re-run.
+  The ids of the workflow runs `--rerun-failed` would re-run.
   */
   rerunnable: number[];
   /**
@@ -166,7 +184,7 @@ export interface ShipOptions {
   */
   rememberBase?: ((branch: string, base: string) => void) | undefined;
   /**
-  A pull request body to open with; otherwise `gh pr create --fill`.
+  A pull request body to open with; otherwise it is made from the commits.
   */
   bodyFile?: string | undefined;
   /**
@@ -208,7 +226,7 @@ export interface ShipOptions {
   /**
   Waits between looks for checks that have not registered; a seam for tests.
   */
-  delay?: (ms: number) => Promise<void>;
+  delay?: ((ms: number) => Promise<void>) | undefined;
   /**
   The gate lock's path; the ship's row goes in the run log beside it (#176).
   */
@@ -250,13 +268,26 @@ const GATE_BLOCK_MARKER = 'guardrails: push blocked';
 const TAIL_LINES = 40;
 
 /**
-How long a freshly pushed pull request may show no checks before "none" is
-believed: CI registers its checks a few seconds after the push, and a watch
-started before that reports nothing to wait for.
+Green is not believed until ship has looked this many times, this far
+apart: CI registers its checks and runs a few seconds after the push, some
+later than others, and a check that finished before the rest registered
+would read as all there is. A failure is believed at once.
 */
-const NO_CHECKS_RETRIES = 8;
-const NO_CHECKS_YET = 'no checks reported';
-const NO_CHECKS_DELAY_MS = 15_000;
+const REGISTRATION_LOOKS = 8;
+const REGISTRATION_DELAY_MS = 15_000;
+
+/**
+How long between looks after that (#293). A look is three calls, so a ship
+spends about 180 of the account's 5,000 REST calls an hour, and several
+ships at once stay well inside it. CI takes tens of minutes, so learning a
+result up to a minute late costs nothing.
+*/
+const WATCH_DELAY_MS = 60_000;
+
+/**
+How many times ship asks for something GitHub may yet answer.
+*/
+const READ_TRIES = 5;
 
 function output(result: ExecResult): string {
   return [result.stdout, result.stderr]
@@ -382,160 +413,40 @@ function gateBlocked(text: string): Outcome {
   };
 }
 
-interface PullRequest {
-  number: number;
-  url: string;
-}
-
-function parsePullRequest(text: string): PullRequest | undefined {
-  const { parsed } = parseJsonText(text);
-  return isRecord(parsed) &&
-    typeof parsed.number === 'number' &&
-    typeof parsed.url === 'string'
-    ? { number: parsed.number, url: parsed.url }
-    : undefined;
-}
+/**
+Check outcomes that mean the check did not pass.
+*/
+const RED_OUTCOMES: ReadonlySet<string> = new Set(['fail', 'cancel']);
 
 /**
-One row of a gh listing: a check and its bucket from `gh pr checks`, or a
-workflow and its conclusion from `gh run list`.
+Workflow run conclusions that mean nothing went wrong. Any other end is red.
+Runs are read at all because a workflow that fails to start
+(`startup_failure`), or waits for someone to allow it (`action_required`),
+creates no checks to fail (#172).
 */
-interface Listed {
-  name: string;
-  outcome: string;
-}
+const PASSED_CONCLUSIONS: ReadonlySet<string> = new Set([
+  'success',
+  'skipped',
+  'neutral',
+]);
 
 /**
-One row of `gh pr checks`, with the name of the workflow whose run it is
-part of: `''` for a check no workflow ran, or a gh too old to say.
+Conclusions of a run that never had a job, so has none to re-run.
 */
-interface Check extends Listed {
-  workflow: string;
-}
-
-/**
-The rows of a `gh pr checks --json name,bucket[,workflow]` listing, or
-`undefined` when gh printed no list. A malformed row is dropped, not
-trusted.
-*/
-export function parseChecks(text: string): Check[] | undefined {
-  const { parsed } = parseJsonText(text);
-  if (!Array.isArray(parsed)) {
-    return undefined;
-  }
-  return parsed.flatMap((row: unknown): Check[] => {
-    const fields = isRecord(row) ? row : {};
-    const { name, bucket, workflow } = fields;
-    return typeof name === 'string' && typeof bucket === 'string'
-      ? [
-          {
-            name,
-            outcome: bucket,
-            workflow: typeof workflow === 'string' ? workflow : '',
-          },
-        ]
-      : [];
-  });
-}
-
-/**
-One row of `gh run list`: a workflow run, the event that started it, its
-id, which grows with each run, whether it is still going, and which attempt
-it is on. A re-run keeps the id and bumps the attempt.
-*/
-interface Run extends Listed {
-  event: string;
-  id: number;
-  status: string;
-  attempt: number;
-}
-
-/**
-A `gh run list` row with every field ship reads, each of the right type.
-*/
-function isRunRow(row: unknown): row is {
-  workflowName: string;
-  conclusion: string;
-  event: string;
-  databaseId: number;
-  status: string;
-  attempt: number;
-} {
-  return (
-    isRecord(row) &&
-    typeof row.workflowName === 'string' &&
-    typeof row.conclusion === 'string' &&
-    typeof row.event === 'string' &&
-    typeof row.databaseId === 'number' &&
-    typeof row.status === 'string' &&
-    typeof row.attempt === 'number'
-  );
-}
-
-function runKey(run: Run): string {
-  return `${run.name}\n${run.event}`;
-}
-
-/**
-The latest run of each workflow and event, in listed order (#199). A
-re-triggered workflow leaves its older run on the commit, and the newer run
-is the one that says how the workflow went: an older failure under a newer
-pending run is not red. A malformed row is dropped, not trusted.
-*/
-function parseRuns(text: string): Run[] | undefined {
-  const { parsed } = parseJsonText(text);
-  if (!Array.isArray(parsed)) {
-    return undefined;
-  }
-  const rows: Run[] = parsed.filter(isRunRow).map((row) => ({
-    name: row.workflowName,
-    outcome: row.conclusion,
-    event: row.event,
-    id: row.databaseId,
-    status: row.status,
-    attempt: row.attempt,
-  }));
-  const latest = new Map<string, number>();
-  for (const run of rows) {
-    const key = runKey(run);
-    latest.set(key, Math.max(latest.get(key) ?? 0, run.id));
-  }
-  return rows.filter((run) => latest.get(runKey(run)) === run.id);
-}
-
-/**
-`gh pr checks` buckets that mean the check did not pass.
-*/
-const RED_BUCKETS: ReadonlySet<string> = new Set(['fail', 'cancel']);
-
-/**
-Workflow run conclusions that mean the run did not pass. `startup_failure`
-is why runs are read at all: a workflow that fails to start creates no
-check runs, so `gh pr checks` shows nothing wrong (#172).
-*/
-const RED_CONCLUSIONS: ReadonlySet<string> = new Set([
+const JOBLESS_CONCLUSIONS: ReadonlySet<string> = new Set([
   'startup_failure',
-  'failure',
-  'timed_out',
-  'cancelled',
+  'action_required',
 ]);
 
 /**
 What CI says about the pushed commit, from every place ship reads it.
 */
-interface Evidence {
-  checks: readonly Check[];
-  runs: readonly Run[];
+interface Evidence extends Listing {
   /**
   The names of the checks the base branch requires.
   */
   required: readonly string[];
 }
-
-/**
-What the checks and runs of the pushed commit say, without the required list.
-*/
-type Listing = Omit<Evidence, 'required'>;
 
 type Outcome = Omit<
   ShipStatus,
@@ -569,21 +480,74 @@ function gh(options: ShipOptions, args: string[]): Promise<ExecResult> {
 }
 
 /**
-The branch's pull request, or `undefined` when gh names none. Read-only:
-it never opens one.
+What gh said, then which call ship stopped at: GitHub's own words for a call
+it refuses do not always say which one it was. The call comes last, where
+the tail keeps it.
 */
-async function viewPullRequest(
+function stoppedAt(call: string, text: string): string {
+  return `${text}\nguardrails ship: stopped at \`${call}\`.`;
+}
+
+function refused({ call, text }: Refusal): string {
+  return stoppedAt(call, text);
+}
+
+function gitHubOf(options: ShipOptions): GitHub {
+  const now = options.now ?? (() => new Date());
+  return {
+    exec: options.exec,
+    repoRoot: options.repoRoot,
+    now: () => now().getTime(),
+  };
+}
+
+/**
+Whether asking again could be answered: GitHub said to wait, had a fault of
+its own, answered in part, or was not reached.
+*/
+function canPass({ status, waitMs }: Refusal): boolean {
+  return (
+    waitMs !== undefined ||
+    status === undefined ||
+    status === 200 ||
+    status >= 500
+  );
+}
+
+/**
+Read something the ship cannot go on without. Each wait is twice the last,
+and never shorter than GitHub asked for.
+*/
+async function patiently<Value>(
+  options: ShipOptions,
+  read: () => Promise<Answer<Value>>,
+): Promise<Answer<Value>> {
+  const delay = options.delay ?? defaultDelay;
+  for (let tries = 1; ; tries += 1) {
+    const answer = await read();
+    if (
+      tries === READ_TRIES ||
+      !('refusal' in answer) ||
+      !canPass(answer.refusal)
+    ) {
+      return answer;
+    }
+    await delay(
+      Math.max(answer.refusal.waitMs ?? 0, WATCH_DELAY_MS * 2 ** (tries - 1)),
+    );
+  }
+}
+
+/**
+The branch's open pull request; `undefined` when it has none. Read-only: it
+never opens one. A closed or merged one is not the branch's any more.
+*/
+async function openPullRequest(
   options: ShipOptions,
   branch: string,
-): Promise<{ pr: PullRequest | undefined; result: ExecResult }> {
-  const result = await gh(options, [
-    'pr',
-    'view',
-    branch,
-    '--json',
-    'number,url',
-  ]);
-  return { pr: parsePullRequest(result.stdout), result };
+): Promise<Answer<PullRequest | undefined>> {
+  const open = await pullRequestsOf(gitHubOf(options), branch, 'open');
+  return 'refusal' in open ? open : { value: open.value[0] };
 }
 
 /**
@@ -643,10 +607,10 @@ async function withExistingPullRequest(
   branch: string,
   outcome: Outcome,
 ): Promise<Outcome> {
-  const { pr } = await viewPullRequest(options, branch);
-  return pr === undefined
+  const open = await openPullRequest(options, branch);
+  return 'refusal' in open || open.value === undefined
     ? outcome
-    : { ...outcome, pr: pr.number, url: pr.url };
+    : { ...outcome, pr: open.value.number, url: open.value.url };
 }
 
 /**
@@ -1028,10 +992,11 @@ async function commentAttachments(
 }
 
 /**
-What `gh pr create` is given for the title and body.
+What a new pull request opens with.
 */
 interface Opening {
-  args: string[];
+  title: string;
+  body: string;
   /**
   How the last commit's subject, when nobody chose a title, disagrees with
   the branch.
@@ -1040,45 +1005,69 @@ interface Opening {
 }
 
 /**
+What `git log` prints for `args`, trimmed; empty when git could not say.
+*/
+async function gitLog(options: ShipOptions, args: string[]): Promise<string> {
+  const log = await options.exec('git', ['log', ...args], {
+    cwd: options.repoRoot,
+  });
+  return log.stdout.trim();
+}
+
+/**
+The body of a pull request nobody wrote one for: its only commit's, or the
+subject of each of its commits.
+*/
+async function bodyFromCommits(options: ShipOptions): Promise<string> {
+  const subjects = await gitLog(options, [
+    '--reverse',
+    '--format=%s',
+    `origin/${options.baseBranch}..HEAD`,
+  ]);
+  return subjects.includes('\n')
+    ? subjects
+        .split('\n')
+        .map((subject) => `- ${subject}`)
+        .join('\n')
+    : gitLog(options, ['-1', '--format=%b']);
+}
+
+/**
 The title and body a new pull request opens with: `--title`, else the body
 file's `# <title>` line (stripped from the body), else the last commit's
-subject. Without a body file gh fills the body. The file is read here, as
-gh read it before, so an edit made while the gate ran is what opens.
+subject. The file is read here, after the gate, so an edit made while the
+gate ran is what opens.
 */
 async function openingOf(
   options: ShipOptions,
   branch: string,
 ): Promise<Opening | string> {
-  const given = options.title?.trim() ?? '';
-  const named = given === '' ? [] : ['--title', given];
   const { bodyFile } = options;
-  if (bodyFile === undefined) {
-    return { args: [...named, '--fill'] };
-  }
   let text: string;
   try {
-    text = readFileSync(bodyFile, 'utf8');
+    text =
+      bodyFile === undefined
+        ? await bodyFromCommits(options)
+        : readFileSync(bodyFile, 'utf8');
   } catch {
     return (
-      `guardrails ship: --body-file ${bodyFile} could not be read after the ` +
-      'push, so no pull request was opened. Restore it and ship again.'
+      `guardrails ship: --body-file ${String(bodyFile)} could not be read ` +
+      'after the push, so no pull request was opened. Restore it and ship ' +
+      'again.'
     );
   }
-  const split = splitTitleLine(text);
-  const body =
-    split === undefined ? ['--body-file', bodyFile] : ['--body', split.body];
-  if (named.length > 0) {
-    return { args: [...named, ...body] };
+  // Only a body file names a title: a commit's body may open with a heading.
+  const split = bodyFile === undefined ? undefined : splitTitleLine(text);
+  const body = split?.body ?? text;
+  const given = options.title?.trim() ?? '';
+  const chosen = given === '' ? split?.title : given;
+  if (chosen !== undefined) {
+    return { title: chosen, body };
   }
-  if (split !== undefined) {
-    return { args: ['--title', split.title, ...body] };
-  }
-  const lastCommit = await options.exec('git', ['log', '-1', '--format=%s'], {
-    cwd: options.repoRoot,
-  });
-  const subject = lastCommit.stdout.trim();
+  const subject = await gitLog(options, ['-1', '--format=%s']);
   return {
-    args: ['--title', subject, ...body],
+    title: subject,
+    body,
     mismatch: titleTypeMismatch(branch, subject),
   };
 }
@@ -1103,48 +1092,152 @@ function titleWarnings(
   ];
 }
 
+/**
+Open a pull request through REST. When GitHub refused, or its answer was
+lost, the branch may have one all the same: that one is used.
+*/
+async function createPullRequest(
+  options: ShipOptions,
+  branch: string,
+  { title, body }: Opening,
+): Promise<PullRequest | string> {
+  const github = gitHubOf(options);
+  const owner = await headOwner(github);
+  // gh fills in no `{owner}` in a field; a bare branch is the repository's.
+  const head = owner === undefined ? branch : `${owner}:${branch}`;
+  const created = await callGitHub(github, `${REPOSITORY_API}/pulls`, [
+    '--method',
+    'POST',
+    '--raw-field',
+    `title=${title}`,
+    '--raw-field',
+    `head=${head}`,
+    '--raw-field',
+    `base=${options.baseBranch}`,
+    '--raw-field',
+    `body=${body}`,
+  ]);
+  const pr = 'refusal' in created ? undefined : pullRequestOf(created.value);
+  if (pr !== undefined) {
+    return pr;
+  }
+  const open = await patiently(options, () => openPullRequest(options, branch));
+  if (!('refusal' in open) && open.value !== undefined) {
+    return open.value;
+  }
+  const call = `gh api ${REPOSITORY_API}/pulls --method POST`;
+  return stoppedAt(
+    call,
+    'refusal' in created
+      ? created.refusal.text
+      : 'GitHub answered with no pull request',
+  );
+}
+
+/**
+Open a pull request with files attached, which only `gh pr create` can do.
+It still opens one when an upload fails, and says so with a failing exit,
+so a failed create is only an error once there is no pull request to find.
+*/
+async function createWithAttachments(
+  options: ShipOptions,
+  branch: string,
+  { title, body }: Opening,
+): Promise<FoundPullRequest | string> {
+  const created = await gh(options, [
+    'pr',
+    'create',
+    '--base',
+    options.baseBranch,
+    '--title',
+    title,
+    '--body',
+    body,
+    ...attachArguments(options),
+  ]);
+  const open = await patiently(options, () => openPullRequest(options, branch));
+  if (!('refusal' in open) && open.value !== undefined) {
+    return {
+      pr: open.value,
+      warnings: created.code === 0 ? [] : [attachWarning(created)],
+    };
+  }
+  if (created.code !== 0) {
+    return stoppedAt('gh pr create', output(created));
+  }
+  return 'refusal' in open
+    ? refused(open.refusal)
+    : stoppedAt('gh pr create', 'the new pull request could not be found');
+}
+
+/**
+What to say of the pull request the branch had before, when it had one:
+ship opened another, and did not reuse it.
+*/
+async function closedWarnings(
+  options: ShipOptions,
+  branch: string,
+): Promise<string[]> {
+  const closed = await pullRequestsOf(gitHubOf(options), branch, 'closed');
+  if ('refusal' in closed) {
+    return [
+      `could not tell whether ${branch} had an earlier pull request: ` +
+        closed.refusal.text,
+    ];
+  }
+  const [last] = closed.value;
+  return last === undefined
+    ? []
+    : [
+        `${branch}'s earlier pull request #${String(last.number)} is ` +
+          `${last.isMerged ? 'merged' : 'closed'}, so ship opened a new one`,
+      ];
+}
+
 async function findOrOpenPullRequest(
   options: ShipOptions,
   branch: string,
 ): Promise<FoundPullRequest | string> {
-  const existing = await viewPullRequest(options, branch);
-  if (existing.pr !== undefined) {
+  const open = await patiently(options, () => openPullRequest(options, branch));
+  if ('refusal' in open) {
+    return refused(open.refusal);
+  }
+  if (open.value !== undefined) {
     return {
-      pr: existing.pr,
-      warnings: await commentAttachments(options, existing.pr),
+      pr: open.value,
+      warnings: await commentAttachments(options, open.value),
     };
   }
   const opening = await openingOf(options, branch);
   if (typeof opening === 'string') {
     return opening;
   }
-  const attach = attachArguments(options);
-  const created = await gh(options, [
-    'pr',
-    'create',
-    '--base',
-    options.baseBranch,
-    ...opening.args,
-    ...attach,
-  ]);
-  // gh still opens the PR when an upload fails, and says so with a failing
-  // exit, so with attachments a failed create is only an error once the PR
-  // is not there to read back.
-  if (created.code !== 0 && attach.length === 0) {
-    return output(created);
-  }
-  const opened = await viewPullRequest(options, branch);
-  if (opened.pr === undefined) {
-    return output(created.code === 0 ? opened.result : created);
+  const earlier = await closedWarnings(options, branch);
+  const opened = await openWith(options, branch, opening);
+  if (typeof opened === 'string') {
+    return opened;
   }
   options.rememberBase?.(branch, options.baseBranch);
   return {
     pr: opened.pr,
     warnings: [
-      ...(created.code === 0 ? [] : [attachWarning(created)]),
+      ...earlier,
+      ...opened.warnings,
       ...titleWarnings(opened.pr, opening.mismatch),
     ],
   };
+}
+
+async function openWith(
+  options: ShipOptions,
+  branch: string,
+  opening: Opening,
+): Promise<FoundPullRequest | string> {
+  if (attachArguments(options).length > 0) {
+    return createWithAttachments(options, branch, opening);
+  }
+  const pr = await createPullRequest(options, branch, opening);
+  return typeof pr === 'string' ? pr : { pr, warnings: [] };
 }
 
 function defaultDelay(ms: number): Promise<void> {
@@ -1153,101 +1246,74 @@ function defaultDelay(ms: number): Promise<void> {
   });
 }
 
-/**
-What gh says when it is older than the `workflow` field of `gh pr checks`.
-*/
-const UNKNOWN_WORKFLOW_FIELD = 'Unknown JSON field: "workflow"';
+function fieldOf(value: unknown, key: string): unknown {
+  return isRecord(value) ? value[key] : undefined;
+}
 
-/**
-The checks as `gh pr checks --json` lists them right now, with the listing's
-text for the error tail. `checks` is `undefined` when the listing was
-unreadable. A gh too old to name each check's workflow is asked without it,
-which loses only the run a still-running failed check is in.
-*/
-async function readChecks(
-  options: ShipOptions,
-  number: string,
-): Promise<{ checks: Check[] | undefined; listing: string }> {
-  const list = (fields: string): Promise<ExecResult> =>
-    gh(options, ['pr', 'checks', number, '--json', fields]);
-  const first = await list('name,bucket,workflow');
-  const listed = output(first).includes(UNKNOWN_WORKFLOW_FIELD)
-    ? await list('name,bucket')
-    : first;
-  // Before CI registers, gh does not print an empty list: it exits 1 with
-  // this sentence on stderr. That is "none yet", not "unreadable".
-  const checks = output(listed).includes(NO_CHECKS_YET)
-    ? []
-    : parseChecks(listed.stdout);
-  return { checks, listing: output(listed) };
+function textsIn(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry) => typeof entry === 'string')
+    : [];
 }
 
 /**
-The workflow runs on the pushed commit, with the listing's text for the
-error tail. `runs` is `undefined` when the listing was unreadable.
+The checks a ruleset's rule requires. Only a rule of that type lists any.
 */
-async function readRuns(
-  options: ShipOptions,
-  sha: string,
-): Promise<{ runs: Run[] | undefined; listing: string }> {
-  const listed = await gh(options, [
-    'run',
-    'list',
-    '--commit',
-    sha,
-    // gh lists 20 runs unless told otherwise, and a red run past the cut
-    // would not be seen.
-    '--limit',
-    '100',
-    '--json',
-    'workflowName,conclusion,event,databaseId,status,attempt',
-  ]);
-  return {
-    runs: parseRuns(listed.stdout),
-    listing: output(listed),
-  };
+function requiredByRule(rule: unknown): string[] {
+  const listed = fieldOf(fieldOf(rule, 'parameters'), 'required_status_checks');
+  return Array.isArray(listed)
+    ? textsIn(listed.map((entry) => fieldOf(entry, 'context')))
+    : [];
 }
 
 /**
-The repository being shipped, as gh fills it in for `gh api`.
+The checks classic branch protection requires.
 */
-const REPOSITORY_API = 'repos/{owner}/{repo}';
-
-/**
-Where the base branch's required check names are, each a path under the
-repository and the jq filter that prints one name per line: rulesets, then
-classic branch protection. A repository may use either.
-*/
-const REQUIRED_CHECK_SOURCES: readonly (readonly [string, string])[] = [
-  [
-    'rules/branches',
-    '.[] | select(.type == "required_status_checks") | ' +
-      '.parameters.required_status_checks[].context',
-  ],
-  ['branches', '.protection.required_status_checks.contexts[]?'],
-];
-
-/**
-The names of the checks the base branch requires. A source gh could not
-read requires nothing: a token may lack access to it, and ship then judges
-by the checks and runs it can see.
-*/
-async function requiredChecks(options: ShipOptions): Promise<string[]> {
-  const answers = await Promise.all(
-    REQUIRED_CHECK_SOURCES.map(([source, filter]) =>
-      gh(options, [
-        'api',
-        [REPOSITORY_API, source, options.baseBranch].join('/'),
-        '--paginate',
-        '--jq',
-        filter,
-      ]),
-    ),
+function requiredByProtection(branch: unknown): string[] {
+  const checks = fieldOf(
+    fieldOf(branch, 'protection'),
+    'required_status_checks',
   );
-  return answers
-    .filter((answer) => answer.code === 0)
-    .flatMap((answer) => answer.stdout.split('\n'))
-    .filter((name) => name !== '');
+  return textsIn(fieldOf(checks, 'contexts'));
+}
+
+/**
+The names a source of required checks gives. One the token has no access to,
+or that is not there, requires nothing: ship then judges by the checks and
+runs it can see. Any other refusal is one, so a required check is never
+forgotten because GitHub had a fault.
+*/
+function requiredIn<Value>(
+  answer: Answer<Value>,
+  names: (value: Value) => string[],
+): Answer<string[]> {
+  if (!('refusal' in answer)) {
+    return { value: names(answer.value) };
+  }
+  return canPass(answer.refusal) ? answer : { value: [] };
+}
+
+/**
+The names of the checks the base branch requires, by ruleset or by classic
+branch protection. A repository may use either.
+*/
+async function requiredChecks(options: ShipOptions): Promise<Answer<string[]>> {
+  const github = gitHubOf(options);
+  const base = options.baseBranch;
+  const byRule = requiredIn(
+    await readList(github, `${REPOSITORY_API}/rules/branches/${base}`),
+    (rules) => rules.flatMap((rule) => requiredByRule(rule)),
+  );
+  if ('refusal' in byRule) {
+    return byRule;
+  }
+  const byProtection = requiredIn(
+    await callGitHub(github, `${REPOSITORY_API}/branches/${base}`),
+    requiredByProtection,
+  );
+  return 'refusal' in byProtection
+    ? byProtection
+    : { value: [...byRule.value, ...byProtection.value] };
 }
 
 type Verdict = Omit<Outcome, 'pr' | 'url'>;
@@ -1258,13 +1324,14 @@ its workflow on the commit was not cancelled: `concurrency:
 cancel-in-progress` leaves the run it replaced behind, and the run that
 replaced it is the one that says how the workflow went.
 */
-function redRuns<T extends Listed>(runs: readonly T[]): T[] {
+function redRuns(runs: readonly Run[]): Run[] {
   const outlived = new Set(
     runs.filter((run) => run.outcome !== 'cancelled').map((run) => run.name),
   );
   return runs.filter(
     (run) =>
-      RED_CONCLUSIONS.has(run.outcome) &&
+      run.status === 'completed' &&
+      !PASSED_CONCLUSIONS.has(run.outcome) &&
       !(run.outcome === 'cancelled' && outlived.has(run.name)),
   );
 }
@@ -1275,7 +1342,7 @@ The red checks by name, then the red runs by workflow and conclusion.
 function failingOf(evidence: Evidence): string[] {
   return [
     ...evidence.checks
-      .filter((check) => RED_BUCKETS.has(check.outcome))
+      .filter((check) => RED_OUTCOMES.has(check.outcome))
       .map((check) => check.name),
     ...redRuns(evidence.runs).map((run) => `${run.name} (${run.outcome})`),
   ];
@@ -1292,99 +1359,69 @@ function unreportedOf(evidence: Evidence): string[] {
 }
 
 /**
-What one watch-then-list round says, or `undefined` when it is too early to
-say and the caller should wait and watch again. `canWait` is false once the
-registration window has run out.
+The checks, and the runs that went wrong, one per line.
+*/
+function evidenceText(evidence: Listing): string {
+  return [
+    ...evidence.checks.map((check) => `${check.name}\t${check.outcome}`),
+    ...redRuns(evidence.runs).map((run) => `${run.name}\t${run.outcome}`),
+  ].join('\n');
+}
+
+function isGoing(evidence: Listing): boolean {
+  return (
+    evidence.checks.some((check) => check.outcome === 'pending') ||
+    evidence.runs.some((run) => run.status !== 'completed')
+  );
+}
+
+/**
+What to make of a commit nothing was ever reported on. That is green only
+when the repository has no workflows: otherwise CI may be late, or may not
+have been meant to run, and ship cannot tell which.
+*/
+function judgeSilence(hasNoWorkflows: boolean): Verdict {
+  return hasNoWorkflows
+    ? { state: 'green', failing: [], tail: 'no checks reported' }
+    : {
+        state: 'error',
+        failing: [],
+        tail:
+          'guardrails ship: no check or workflow run appeared on the pushed ' +
+          'commit, and the repository has workflows or they could not be ' +
+          'listed, so this is not called green. Look at the pull request.',
+      };
+}
+
+/**
+What one look says, or `undefined` when it is too early to say. A failure
+ends the wait while other checks still run (#178). `isRegistered` is false
+until CI has had time to register all it will.
 */
 function judgeChecks(
   evidence: Evidence,
-  watchText: string,
-  canWait: boolean,
+  isRegistered: boolean,
+  hasNoWorkflows: boolean,
 ): Verdict | undefined {
-  const { checks } = evidence;
-  const tail = tailOf(watchText);
+  const tail = tailOf(evidenceText(evidence));
   const failing = failingOf(evidence);
   if (failing.length > 0) {
     return { state: 'ci-red', failing, tail };
   }
-  const unreported = unreportedOf(evidence);
-  if (unreported.length > 0) {
-    return canWait ? undefined : { state: 'ci-red', failing: unreported, tail };
-  }
-  if (checks.length === 0) {
-    return canWait
-      ? undefined
-      : { state: 'green', failing: [], tail: 'no checks reported' };
-  }
-  const isSettled = checks.every((check) => check.outcome !== 'pending');
-  // A watch that exited with "no checks reported" never watched: CI
-  // registered between it and the listing. Pending then means "watch now",
-  // not "the watch broke" -- the race seen on dialed.run #191.
-  const isWatchEmpty = watchText.includes(NO_CHECKS_YET);
-  if (!isSettled && isWatchEmpty && canWait) {
+  if (!isRegistered || isGoing(evidence)) {
     return undefined;
   }
-  return { state: isSettled ? 'green' : 'error', failing, tail };
-}
-
-/**
-What gh says when it is older than a flag ship passes.
-*/
-const UNKNOWN_FLAG = 'unknown flag: --fail-fast';
-
-/**
-How often, in seconds, ship's gh watches look at CI (#293). gh's own
-defaults (10 seconds for `pr checks`, 3 for `run watch`) spend the
-account's shared GraphQL budget hundreds of times over on an hour-long CI
-run, and other sessions run out with it. CI takes tens of minutes, so
-learning a result up to a minute late costs nothing.
-*/
-const POLL_INTERVAL = ['--interval', '60'] as const;
-
-/**
-Watch the checks until they settle or one fails (#178). Without
-`--fail-fast` the watch ends only with the slowest check, which can be the
-better part of an hour after the first one went red; the checks still
-running are left to run. A gh that predates the flag is watched without it.
-*/
-async function watchUntilFirstFailure(
-  options: ShipOptions,
-  number: string,
-): Promise<ExecResult> {
-  const watch = (flags: readonly string[]): Promise<ExecResult> =>
-    gh(options, [
-      'pr',
-      'checks',
-      number,
-      '--watch',
-      ...flags,
-      ...POLL_INTERVAL,
-    ]);
-  const fast = await watch(['--fail-fast']);
-  return output(fast).includes(UNKNOWN_FLAG) ? watch([]) : fast;
-}
-
-/**
-What CI says about the pushed commit right now, or the listing's text when
-the checks or the runs could not be read.
-*/
-async function readEvidence(
-  options: ShipOptions,
-  number: string,
-  sha: string,
-): Promise<Listing | string> {
-  const { checks, listing } = await readChecks(options, number);
-  if (checks === undefined) {
-    return listing;
+  const unreported = unreportedOf(evidence);
+  if (unreported.length > 0) {
+    return { state: 'ci-red', failing: unreported, tail };
   }
-  const listed = await readRuns(options, sha);
-  return listed.runs === undefined
-    ? listed.listing
-    : { checks, runs: listed.runs };
+  return evidence.checks.length + evidence.runs.length === 0
+    ? judgeSilence(hasNoWorkflows)
+    : { state: 'green', failing, tail };
 }
 
 /**
-How a watch ended, and the evidence that made it red, when it was red.
+How a watch ended: the outcome, and the evidence when it is red.
 */
 interface Watched {
   outcome: Outcome;
@@ -1397,56 +1434,52 @@ async function watchChecks(
   sha: string,
 ): Promise<Watched> {
   const delay = options.delay ?? defaultDelay;
-  const number = String(pr.number);
+  const github = gitHubOf(options);
   const found = { pr: pr.number, url: pr.url };
-  const required = await requiredChecks(options);
-  for (let attempt = 0; ; attempt += 1) {
-    const watch = await watchUntilFirstFailure(options, number);
-    const listing = await readEvidence(options, number, sha);
-    const evidence =
-      typeof listing === 'string' ? listing : { ...listing, required };
-    if (typeof evidence === 'string') {
-      return {
-        outcome: {
-          ...found,
-          state: 'error',
-          failing: [],
-          tail: tailOf(evidence),
-        },
-        red: undefined,
-      };
-    }
-    const verdict = judgeChecks(
-      evidence,
-      output(watch),
-      attempt < NO_CHECKS_RETRIES,
+  const stop = (refusal: Refusal): Watched => ({
+    outcome: { ...failure('error', refused(refusal)), ...found },
+    red: undefined,
+  });
+  const required = await patiently(options, () => requiredChecks(options));
+  if ('refusal' in required) {
+    return stop(required.refusal);
+  }
+  const listed = await patiently(options, () => readWorkflowNames(github));
+  const workflows = 'refusal' in listed ? undefined : listed.value;
+  for (let look = 0; ; look += 1) {
+    const read = await patiently(options, () =>
+      readEvidence(github, sha, workflows ?? new Map()),
     );
+    if ('refusal' in read) {
+      return stop(read.refusal);
+    }
+    const evidence = { ...read.value, required: required.value };
+    const isRegistered = look >= REGISTRATION_LOOKS;
+    const verdict = judgeChecks(evidence, isRegistered, workflows?.size === 0);
     if (verdict !== undefined) {
       return {
         outcome: { ...found, ...verdict },
         red: verdict.state === 'ci-red' ? evidence : undefined,
       };
     }
-    await delay(NO_CHECKS_DELAY_MS);
+    await delay(isRegistered ? WATCH_DELAY_MS : REGISTRATION_DELAY_MS);
   }
 }
 
 /**
 The runs `--rerun-failed` would re-run: each red run that has jobs to re-run
 (a run that failed to start has none), and each run still going whose
-workflow a failed check belongs to -- `--fail-fast` ends the watch at the
-first failed check, before its run has concluded. Ids come only from
-`gh run list`, never from a check's link, whose ids are not run ids.
+workflow a failed check belongs to: the watch ends at the first failed
+check, before its run has concluded.
 */
 function rerunnableOf(evidence: Listing): Run[] {
   const failedIn = new Set(
     evidence.checks
-      .filter((check) => RED_BUCKETS.has(check.outcome))
-      .map((check) => check.workflow)
-      .filter((workflow) => workflow !== ''),
+      .filter((check) => RED_OUTCOMES.has(check.outcome))
+      .map((check) => check.workflow),
   );
   const ended = redRuns(evidence.runs).filter(
-    (run) => run.outcome !== 'startup_failure',
+    (run) => !JOBLESS_CONCLUSIONS.has(run.outcome),
   );
   const going = evidence.runs.filter(
     (run) => run.status !== 'completed' && failedIn.has(run.name),
@@ -1490,22 +1523,22 @@ const RERUN_ADVICE =
 /**
 The failed checks, by name, when every one is a human gate the config
 names; otherwise `undefined`. A red run counts only when a failed check
-of its workflow explains it: a run that failed to start, or one gh named
-no workflow for, is not known to be a gate.
+of its workflow explains it: a run that failed to start is not known to be
+a gate.
 */
 function gatedFailures(
   options: ShipOptions,
   evidence: Listing,
 ): string[] | undefined {
   const gated = new Set(options.labelGatedChecks);
-  const red = evidence.checks.filter((check) => RED_BUCKETS.has(check.outcome));
+  const red = evidence.checks.filter((check) =>
+    RED_OUTCOMES.has(check.outcome),
+  );
   const explained = new Set(red.map((check) => check.workflow));
   const isGated =
     red.length > 0 &&
     red.every((check) => gated.has(check.name)) &&
-    redRuns(evidence.runs).every(
-      (run) => run.name !== '' && explained.has(run.name),
-    );
+    redRuns(evidence.runs).every((run) => explained.has(run.name));
   return isGated ? [...new Set(red.map((check) => check.name))] : undefined;
 }
 
@@ -1628,6 +1661,10 @@ async function settle(
 Why `gh` cannot ship from here, or `undefined` when it can. Asked BEFORE the
 push: everything after the push needs `gh`, and a branch pushed with no pull
 request and no watch is a half-done ship that reports only a shell error.
+
+`gh auth status` can call a token invalid that gh's other calls work with,
+as in a Claude cloud session, so its no is checked by reading the
+repository. That shows the token is accepted, not that it may write.
 */
 async function ghUnavailable(
   options: ShipOptions,
@@ -1643,19 +1680,46 @@ async function ghUnavailable(
       'Nothing was pushed.'
     );
   }
-  if (auth.code !== 0) {
-    return (
-      'guardrails ship: gh is not logged in. Run `gh auth login`, then ship ' +
-      `again. Nothing was pushed.\n${output(auth)}`
-    );
+  if (auth.code === 0) {
+    return undefined;
   }
-  return undefined;
+  const read = await gh(options, ['api', REPOSITORY_API, '--silent']);
+  return read.code === 0 && read.signal === undefined
+    ? undefined
+    : 'guardrails ship: gh is not logged in. Run `gh auth login`, then ship ' +
+        `again. Nothing was pushed.\n${output(auth)}`;
+}
+
+/**
+Why `--attach` cannot be used, or `undefined` when it can (or nothing is to
+be attached). gh uploads through GraphQL, which a Claude cloud session
+refuses, so GraphQL is asked for something BEFORE the push.
+*/
+async function attachUnavailable(
+  options: ShipOptions,
+): Promise<string | undefined> {
+  if (attachArguments(options).length === 0) {
+    return undefined;
+  }
+  const asked = await gh(options, [
+    'api',
+    'graphql',
+    '--raw-field',
+    'query={rateLimit{remaining}}',
+    '--silent',
+  ]);
+  return asked.code === 0 && asked.signal === undefined
+    ? undefined
+    : "guardrails ship: --attach needs GitHub's GraphQL API, and gh cannot " +
+        'use it here (a Claude cloud session refuses it). Ship without ' +
+        '--attach, or ship from another machine. Nothing was pushed.\n' +
+        output(asked);
 }
 
 /**
 Why the `--body-file` cannot be used, or `undefined` when it can (or none
 was given). Asked BEFORE the push for the same reason as `ghUnavailable`:
-`gh pr create` reads it only after the gate has run, and a missing file
+ship reads it only after the gate has run, and a missing file
 then leaves a pushed branch with no pull request (dialed.run #194).
 */
 function bodyFileUnreadable(options: ShipOptions): string | undefined {
@@ -1830,6 +1894,10 @@ async function prechecks(
   if (typeof sha !== 'string') {
     return sha;
   }
+  const unattachable = await attachUnavailable(options);
+  if (unattachable !== undefined) {
+    return failure('error', unattachable);
+  }
   const based = await baseCheck(options, branch);
   if (!Array.isArray(based)) return based;
   const problem = await pushTreeProblem(options.exec, options.repoRoot);
@@ -1947,12 +2015,16 @@ async function pushedPullRequest(
         'it instead. Nothing was re-run.',
     );
   }
-  const { pr } = await viewPullRequest(options, branch);
+  const open = await patiently(options, () => openPullRequest(options, branch));
+  if ('refusal' in open) {
+    return failure('error', `${refused(open.refusal)} Nothing was re-run.`);
+  }
+  const pr = open.value;
   return pr === undefined
     ? failure(
         'error',
-        `${RERUN}: ${branch} has no pull request. Ship it instead. Nothing ` +
-          'was re-run.',
+        `${RERUN}: ${branch} has no open pull request. Ship it instead. ` +
+          'Nothing was re-run.',
       )
     : { sha, pr };
 }
@@ -1988,11 +2060,15 @@ async function rerunPlan(
             'merge',
         ]
       : warnings;
-  const evidence = await readEvidence(options, String(pr.number), sha);
-  if (typeof evidence === 'string') {
-    return { ...failure('error', evidence), ...found };
+  const github = gitHubOf(options);
+  // Without names the runs are known by their files, which serve as well.
+  const read = await patiently(options, () =>
+    readEvidence(github, sha, new Map()),
+  );
+  if ('refusal' in read) {
+    return { ...failure('error', refused(read.refusal)), ...found };
   }
-  const targets = rerunnableOf(evidence);
+  const targets = rerunnableOf(read.value);
   if (targets.length === 0) {
     return {
       ...failure(
@@ -2018,11 +2094,11 @@ async function rerunTargets(
   for (const run of targets) {
     const id = String(run.id);
     if (run.status !== 'completed') {
-      await gh(options, ['run', 'watch', id, ...POLL_INTERVAL]);
+      await gh(options, ['run', 'watch', id, '--interval', '60']);
     }
     const asked = await gh(options, ['run', 'rerun', id, '--failed']);
     if (asked.code !== 0) {
-      return output(asked);
+      return stoppedAt('gh run rerun', output(asked));
     }
   }
   return undefined;
@@ -2039,11 +2115,11 @@ async function haveNewAttemptsStarted(
 ): Promise<boolean> {
   const delay = options.delay ?? defaultDelay;
   for (let look = 0; look < RERUN_START_LOOKS; look += 1) {
-    const { runs } = await readRuns(options, sha);
+    const runs = await readRuns(gitHubOf(options), sha, new Map());
     const haveStarted =
-      runs !== undefined &&
+      !('refusal' in runs) &&
       targets.every((target) =>
-        runs.some(
+        runs.value.some(
           (run) => run.id === target.id && run.attempt > target.attempt,
         ),
       );

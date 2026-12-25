@@ -86,6 +86,12 @@ import {
   timeoutFixtureExec,
   writeTimeoutFixture,
 } from './timeout-retest-fixture.js';
+import {
+  type Answers,
+  answerGitHub,
+  included,
+  pullRow,
+} from './github-fixture.js';
 import { linkWorktree } from './worktree-fixture.js';
 
 /**
@@ -143,6 +149,8 @@ function dependencies(over: Partial<CliDependencies> = {}): CliDependencies {
     // Now, not the process start: under stryker a vitest worker outlives the
     // hook deadline, and every hook test would be abandoned at once (#317).
     startedAt: Date.now(),
+    // `ship` waits minutes between its looks at CI.
+    delay: () => Promise.resolve(),
     ...over,
   };
 }
@@ -5717,7 +5725,9 @@ const ghAnswering =
     }
     if (command === 'gh') {
       return Promise.resolve({
-        stdout: JSON.stringify({ baseRefName: target }),
+        stdout: included(
+          JSON.stringify([pullRow({ number: 1, url: 'u', base: target })]),
+        ),
         stderr: '',
         code: 0,
       });
@@ -5727,6 +5737,15 @@ const ghAnswering =
 
 const ghAnswersParent = ghAnswering('feature/parent');
 const ghAnswersMain = ghAnswering('main');
+
+const ghRefusing: Exec = (command, args, options) => {
+  if (command === 'gh') {
+    return Promise.resolve({ stdout: '', stderr: 'HTTP 403: no', code: 1 });
+  }
+  return args[0] === 'remote'
+    ? Promise.resolve(ok('origin\n'))
+    : ghAnswersMain(command, args, options);
+};
 
 /**
 #262: `ship --base` reaches the push gates through `GUARDRAILS_BASE`, which
@@ -5908,7 +5927,17 @@ describe('verify --base', () => {
     expect(errors.join('')).not.toContain('verifying against');
   });
 
-  it('falls back to the configured base when gh cannot answer', async () => {
+  it('says when the pull request could not be read, and verifies against the wider base', async () => {
+    await runCommand('verify', [], dependencies({ exec: ghRefusing }));
+    expect(errors.join('')).toContain(
+      "guardrails: could not read this branch's pull request, so it is " +
+        'verified against the configured main. If the branch is stacked on ' +
+        'another, that takes in the other one too; --base=<ref> names its ' +
+        'base. (HTTP 403: no)\n',
+    );
+  });
+
+  it('falls back to the configured base, in silence, when there is no gh', async () => {
     const calls: { command: string; args: string[] }[] = [];
     const exec: Exec = (command, args) => {
       calls.push({ command, args });
@@ -5934,6 +5963,7 @@ describe('verify --base', () => {
       (call) => call.command === 'git' && call.args.includes('--name-only'),
     );
     expect(diff?.args).toContain('main');
+    expect(errors.join('')).not.toContain('could not read');
   });
 });
 
@@ -10215,38 +10245,27 @@ describe('pretooluse reads the foreground-wait policy where the command runs', (
 });
 
 /**
-A passing ship on a branch with no PR yet: the first view finds none.
-*/
-function newPrShipExec(calls: string[]): Exec {
-  const inner = shipExec('pass', calls);
-  let views = 0;
-  return (command, args, options) => {
-    if (views === 0 && args.includes('number,url')) {
-      views += 1;
-      return Promise.resolve({ stdout: '', stderr: 'none', code: 1 });
-    }
-    return inner(command, args, options);
-  };
-}
-
-/**
 A git + gh that ships `feat/x` as PR 42, whose checks land in `bucket`.
 */
 function shipExec(bucket: string, calls: string[] = []): Exec {
+  return shipExecWith(calls, {
+    'GitHub checks': ok(JSON.stringify([{ name: 'build', bucket }])),
+  });
+}
+
+function shipExecWith(calls: string[], answers: Answers): Exec {
   return (command, args) => {
     const line = [command, ...args].join(' ');
     calls.push(line);
+    const gitHub = answerGitHub(line, {
+      'GitHub open pulls': ok(JSON.stringify([{ number: 42, url: 'U' }])),
+      ...answers,
+    });
+    if (gitHub !== undefined) {
+      return Promise.resolve(gitHub);
+    }
     if (line === 'git rev-parse --abbrev-ref HEAD') {
       return Promise.resolve(ok('feat/x\n'));
-    }
-    if (line.startsWith('gh pr view')) {
-      return Promise.resolve(ok(JSON.stringify({ number: 42, url: 'U' })));
-    }
-    if (line.startsWith('gh pr checks 42 --json')) {
-      return Promise.resolve(ok(JSON.stringify([{ name: 'build', bucket }])));
-    }
-    if (line.startsWith('gh run list')) {
-      return Promise.resolve(ok('[]'));
     }
     if (line === 'git rev-parse HEAD') {
       return Promise.resolve(ok('abc123\n'));
@@ -10256,6 +10275,16 @@ function shipExec(bucket: string, calls: string[] = []): Exec {
     }
     return Promise.resolve(ok(''));
   };
+}
+
+/**
+A passing ship on a branch with no PR yet.
+*/
+function newPrShipExec(calls: string[]): Exec {
+  return shipExecWith(calls, {
+    'GitHub open pulls': ok('[]'),
+    'GitHub checks': ok(JSON.stringify([{ name: 'build', bucket: 'pass' }])),
+  });
 }
 
 describe('runCommand — ship', () => {
@@ -10306,8 +10335,10 @@ describe('runCommand — ship', () => {
     const calls: string[] = [];
     const exec = newPrShipExec(calls);
     await runCommand('ship', ['--body-file=pr.md'], dependencies({ exec }));
-    expect(calls.find((line) => line.startsWith('gh pr create'))).toBe(
-      `gh pr create --base develop --title  --body-file ${path.join(root, 'pr.md')}`,
+    expect(calls.find((line) => line.includes('/pulls --method POST'))).toBe(
+      'gh api --include repos/{owner}/{repo}/pulls --method POST ' +
+        '--raw-field title= --raw-field head=feat/x ' +
+        '--raw-field base=develop --raw-field body=the body\n',
     );
   });
 
@@ -10319,8 +10350,10 @@ describe('runCommand — ship', () => {
       ['--title=fix(ship): the change'],
       dependencies({ exec }),
     );
-    expect(calls.find((line) => line.startsWith('gh pr create'))).toBe(
-      'gh pr create --base main --title fix(ship): the change --fill',
+    expect(calls.find((line) => line.includes('/pulls --method POST'))).toBe(
+      'gh api --include repos/{owner}/{repo}/pulls --method POST ' +
+        '--raw-field title=fix(ship): the change --raw-field head=feat/x ' +
+        '--raw-field base=main --raw-field body=',
     );
   });
 
@@ -10407,8 +10440,8 @@ describe('runCommand — ship', () => {
     );
     expect(calls.some((line) => line.startsWith('git push'))).toBe(false);
     expect(calls).toContain(
-      'gh run list --commit abc123 --limit 100 ' +
-        '--json workflowName,conclusion,event,databaseId,status,attempt',
+      'gh api --include repos/{owner}/{repo}/actions/runs' +
+        '?head_sha=abc123&per_page=100&page=1',
     );
     expect(out.join('')).toContain('guardrails ship: error — feat/x');
   });
@@ -13411,7 +13444,10 @@ describe('runCommand — fixer-check (#287)', () => {
       }),
     );
 
-    expect(calls).toContain('gh pr view --json baseRefName');
+    expect(calls).toContain(
+      'gh api --include repos/{owner}/{repo}/pulls?state=open' +
+        '&head={owner}:feature&per_page=100&page=1',
+    );
     expect(snapshotTree(directory)).toEqual(before);
     expect(existsSync(runLogPath(lock))).toBe(false);
   });

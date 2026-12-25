@@ -24,6 +24,7 @@ import {
 import type { Exec, ExecResult } from '../src/exec.js';
 import { HOLD_CAP_MARKER, holdCapLine } from '../src/hold-cap.js';
 import { isRecord } from '../src/is-record.js';
+import { answerGitHub, included } from './github-fixture.js';
 import { preflightErrorLine, preflightFailedLine } from '../src/preflight.js';
 import { parseRuns } from '../src/run-log.js';
 import {
@@ -31,7 +32,6 @@ import {
   NOT_INSTALLED_MARKER,
   classifyPushFailure,
   gateFailures,
-  parseChecks,
   ship,
   SHIP_POINTER_MARKER,
   type ShipOptions,
@@ -57,10 +57,38 @@ const failed = (stderr: string, code = 1): ExecResult => ({
   code,
 });
 
-const PR_JSON = JSON.stringify({
-  number: 42,
-  url: 'https://github.com/o/r/pull/42',
-});
+const PULLS = 'gh api --include repos/{owner}/{repo}/pulls';
+const OPEN_PULLS = `${PULLS}?state=open`;
+const CHECKS =
+  'gh api --include repos/{owner}/{repo}/commits/abc123/check-runs';
+const RUNS = 'gh api --include repos/{owner}/{repo}/actions/runs';
+
+/**
+How long a green outcome waits for CI to register all it will.
+*/
+const REGISTRATION = Array.from({ length: 8 }, () => 15_000);
+
+/**
+How long ship waits between the tries of a read GitHub keeps failing.
+*/
+const RETRIES = [60_000, 120_000, 240_000, 480_000];
+
+/**
+Whether a command line opens a pull request, by either route.
+*/
+const isCreate = (line: string) =>
+  line.startsWith(`${PULLS} --method POST`) || line.startsWith('gh pr create');
+
+/**
+What ship reads when `gh auth status` says no.
+*/
+const REPOSITORY_READ = 'gh api repos/{owner}/{repo} --silent';
+
+const PR_JSON = JSON.stringify([
+  { number: 42, url: 'https://github.com/o/r/pull/42' },
+]);
+
+const NO_PULLS = ok('[]');
 
 interface Call {
   line: string;
@@ -72,7 +100,8 @@ const cloneQuestions = (calls: Call[]) =>
 
 /**
 A git + gh whose every answer is `answers[<command line prefix>]`, else a
-success with no output. Records every call.
+success with no output. GitHub's REST API answers through its stand-in, by
+the `GitHub …` keys. Records every call.
 */
 function fakeExec(answers: Record<string, ExecResult | ExecResult[]>): {
   exec: Exec;
@@ -82,6 +111,14 @@ function fakeExec(answers: Record<string, ExecResult | ExecResult[]>): {
   const exec: Exec = (command, args, options) => {
     const line = [command, ...args].join(' ');
     calls.push({ line, cwd: options?.cwd });
+    if (calls.length > 2000) {
+      // A wait that never ends would otherwise hang the suite.
+      throw new Error('ship went on asking');
+    }
+    const gitHub = answerGitHub(line, answers);
+    if (gitHub !== undefined) {
+      return Promise.resolve(gitHub);
+    }
     const key = Object.keys(answers).find((prefix) => line.startsWith(prefix));
     const answer = key === undefined ? ok('') : answers[key];
     const result = Array.isArray(answer)
@@ -100,9 +137,9 @@ const HAPPY_CHECKS = JSON.stringify([
 const HAPPY: Record<string, ExecResult | ExecResult[]> = {
   'git config --get core.sshCommand': failed(''),
   'git rev-parse --abbrev-ref HEAD': ok('feat/x\n'),
-  'gh pr view': ok(PR_JSON),
-  'gh pr checks 42 --json': ok(HAPPY_CHECKS),
-  'gh run list': ok('[]'),
+  'GitHub open pulls': ok(PR_JSON),
+  'GitHub checks': ok(HAPPY_CHECKS),
+  'GitHub runs': ok('[]'),
   'git rev-parse HEAD': ok('abc123\n'),
   'git ls-remote': ok('abc123\trefs/heads/feat/x\n'),
 };
@@ -146,12 +183,43 @@ describe('ship: gh is checked before anything is pushed', () => {
     const { exec, calls } = fakeExec({
       ...HAPPY,
       'gh auth status': failed('You are not logged into any GitHub hosts.'),
+      [REPOSITORY_READ]: failed('HTTP 401: Bad credentials'),
     });
     const status = await ship(options(exec));
     expect(status.state).toBe('error');
     expect(status.tail).toContain('gh auth login');
     expect(status.tail).toContain('You are not logged into any GitHub hosts.');
     expect(calls.some((call) => call.line.startsWith('git push'))).toBe(false);
+  });
+
+  it('ships when gh auth status says no but gh can read the repository', async () => {
+    const { exec, calls } = fakeExec({
+      ...HAPPY,
+      'gh auth status': failed('The token in GH_TOKEN is invalid.'),
+    });
+    const status = await ship(options(exec));
+    expect(status).toMatchObject({ state: 'green', warnings: [] });
+    const read = indexOf(calls, REPOSITORY_READ);
+    expect(calls[read]?.cwd).toBe(root);
+    expect(read).toBeGreaterThan(indexOf(calls, 'gh auth status'));
+    expect(read).toBeLessThan(indexOf(calls, 'git push'));
+  });
+
+  it('stops before pushing when the read of the repository was killed', async () => {
+    const { exec, calls } = fakeExec({
+      ...HAPPY,
+      'gh auth status': failed('The token in GH_TOKEN is invalid.'),
+      [REPOSITORY_READ]: { ...ok(''), signal: 'SIGTERM' },
+    });
+    const status = await ship(options(exec));
+    expect(status.tail).toContain('gh is not logged in');
+    expect(indexOf(calls, 'git push')).toBe(-1);
+  });
+
+  it('does not read the repository when gh auth status passes', async () => {
+    const { exec, calls } = fakeExec(HAPPY);
+    await ship(options(exec));
+    expect(indexOf(calls, REPOSITORY_READ)).toBe(-1);
   });
 
   it('asks gh in the repository it ships', async () => {
@@ -191,6 +259,7 @@ describe('ship: the body file is checked before anything is pushed', () => {
     const { exec } = fakeExec({
       ...HAPPY,
       'gh auth status': failed('You are not logged into any GitHub hosts.'),
+      [REPOSITORY_READ]: failed('HTTP 401: Bad credentials'),
     });
     const missing = path.join(root, 'missing.md');
     const status = await ship(options(exec, { bodyFile: missing }));
@@ -234,6 +303,7 @@ describe('ship: the push gate runs before git push (#204)', () => {
     const { exec, calls } = fakeExec({
       ...HAPPY,
       'gh auth status': failed('You are not logged into any GitHub hosts.'),
+      [REPOSITORY_READ]: failed('HTTP 401: Bad credentials'),
     });
     await ship(options(exec));
     expect(indexOf(calls, GATE_LINE)).toBe(-1);
@@ -247,7 +317,7 @@ describe('ship: the push gate decides before anything is pushed (#204)', () => {
   it('reports a blocked gate as gate-blocked and pushes nothing', async () => {
     const { exec, calls } = fakeExec({
       ...HAPPY,
-      'gh pr view': failed('no pull requests found'),
+      'GitHub open pulls': NO_PULLS,
       [GATE_LINE]: failed(BLOCK_TEXT),
     });
     const status = await ship(options(exec));
@@ -259,7 +329,7 @@ describe('ship: the push gate decides before anything is pushed (#204)', () => {
     });
     expect(status.tail).toContain('src/a.ts:3 [no-console]');
     expect(indexOf(calls, 'git push')).toBe(-1);
-    expect(indexOf(calls, 'gh pr create')).toBe(-1);
+    expect(calls.findIndex((call) => isCreate(call.line))).toBe(-1);
   });
 
   it('still names the PR the blocked branch already has', async () => {
@@ -425,6 +495,16 @@ describe('ship: no push connection open while the gate waits (#204)', () => {
     expect(status.state).toBe('error');
     expect(status.tail).not.toContain('the push gate passed');
   });
+
+  it('leaves a blank stream out of what a refused push printed', async () => {
+    const refusal = 'remote: Permission to o/r.git denied.';
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'git push': { stdout: ' \n', stderr: refusal, code: 128 },
+    });
+    const status = await ship(options(exec));
+    expect(status.tail).toBe(refusal);
+  });
 });
 
 describe('ship: HEAD does not move while the gate runs (#204)', () => {
@@ -531,6 +611,23 @@ describe('ship: a working tree that is not HEAD (#204)', () => {
     },
   );
 
+  it('reads the SSH setting from the repository it pushes', async () => {
+    vi.stubEnv('GIT_SSH_COMMAND', undefined);
+    vi.stubEnv('GIT_SSH', undefined);
+    vi.stubEnv('GIT_SSH_VARIANT', undefined);
+    const { exec, calls } = fakeExec(HAPPY);
+    try {
+      await ship(options(exec));
+      expect(
+        calls.filter(
+          (call) => call.line === 'git config --get core.sshCommand',
+        ),
+      ).toEqual([{ line: 'git config --get core.sshCommand', cwd: root }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('warns nothing about a clean tree', async () => {
     const { exec } = fakeExec(HAPPY);
     const status = await ship(options(exec));
@@ -604,10 +701,7 @@ describe('ship: the happy path', () => {
     });
     const lines = calls.map((call) => call.line);
     expect(lines).toContain('git push -u origin HEAD');
-    expect(lines).toContain(
-      'gh pr checks 42 --watch --fail-fast --interval 60',
-    );
-    expect(lines.some((line) => line.startsWith('gh pr create'))).toBe(false);
+    expect(lines.some((line) => isCreate(line))).toBe(false);
     expect(calls.every((call) => call.cwd === root)).toBe(true);
   });
 
@@ -616,38 +710,110 @@ describe('ship: the happy path', () => {
     await ship(options(exec));
     const index = (prefix: string) =>
       calls.findIndex((call) => call.line.startsWith(prefix));
-    expect(index('git push')).toBeLessThan(index('gh pr view'));
-    expect(index('gh pr view')).toBeLessThan(index('gh pr checks 42 --watch'));
-    expect(index('gh pr checks 42 --watch')).toBeLessThan(
-      index('gh pr checks 42 --json'),
-    );
+    expect(index('git push')).toBeLessThan(index(OPEN_PULLS));
+    expect(index(OPEN_PULLS)).toBeLessThan(index(CHECKS));
+    // A run that starts while the checks are read must still be seen.
+    expect(index(CHECKS)).toBeLessThan(index(RUNS));
   });
 
-  it('keeps the tail of the watch output', async () => {
-    const watch = Array.from({ length: 60 }, (_, line) => `line ${line}`);
+  it('keeps the tail of a long list of checks', async () => {
+    const rows = Array.from({ length: 60 }, (_, index) => ({
+      name: `check ${String(index)}`,
+      bucket: 'pass',
+    }));
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --watch': ok(`${watch.join('\n')}\n`),
+      'GitHub checks': ok(JSON.stringify(rows)),
     });
     const status = await ship(options(exec));
     const tail = status.tail.split('\n');
     expect(tail).toHaveLength(40);
-    expect(tail[0]).toBe('line 20');
-    expect(tail.at(-1)).toBe('line 59');
+    expect(tail[0]).toBe('check 20\tpass');
+    expect(tail.at(-1)).toBe('check 59\tpass');
   });
 });
 
 describe('ship: finding or creating the pull request', () => {
-  it('creates one with --fill when none exists', async () => {
+  it('creates one from the only commit when none exists', async () => {
+    const { status, opened } = await openedWith({}, { subject: 'fix: it' });
+    expect(status).toMatchObject({ state: 'green', pr: 42, warnings: [] });
+    expect(opened).toEqual({
+      title: 'fix: it',
+      head: 'fix/w13-sec',
+      base: 'main',
+      body: 'why it was wrong',
+    });
+  });
+
+  it('lists the commits, oldest first, when there are several', async () => {
+    const { opened, lines } = await openedWith(
+      {},
+      { subject: 'fix: two', subjects: 'fix: one\nfix: two\n' },
+    );
+    expect(opened.body).toBe('- fix: one\n- fix: two');
+    expect(lines).toContain('git log --reverse --format=%s origin/main..HEAD');
+  });
+
+  it('names the owner of the fork it pushed to', async () => {
     const { exec, calls } = fakeExec({
-      ...HAPPY,
-      'gh pr view': [failed('no pull requests found'), ok(PR_JSON)],
+      ...newPr(),
+      'git remote get-url --push origin': ok('git@github.com:me/r.git\n'),
+    });
+    await ship(options(exec));
+    const lines = calls.map((call) => call.line);
+    expect(openedBy(lines.find((line) => isCreate(line)) ?? '').head).toBe(
+      'me:feat/x',
+    );
+    expect(lines.some((line) => line.includes('head=me:feat%2Fx'))).toBe(true);
+  });
+
+  it.each([
+    [true, 'merged'],
+    [false, 'closed'],
+  ])(
+    'opens a new one, and says so, when the last was closed (merged: %s)',
+    async (isMerged, word) => {
+      const { exec, calls } = fakeExec({
+        ...newPr(),
+        'GitHub closed pulls': ok(
+          JSON.stringify([
+            { number: 41, url: 'u41', isMerged },
+            { number: 40, url: 'u40' },
+          ]),
+        ),
+      });
+      const status = await ship(options(exec));
+      expect(status).toMatchObject({ state: 'green', pr: 42 });
+      expect(calls.some((call) => isCreate(call.line))).toBe(true);
+      expect(status.warnings).toEqual([
+        `feat/x's earlier pull request #41 is ${word}, so ship opened a new one`,
+      ]);
+    },
+  );
+
+  it('says when it cannot tell whether there was an earlier one', async () => {
+    const { exec } = fakeExec({
+      ...newPr(),
+      'GitHub closed pulls': failed('HTTP 502: Bad Gateway'),
     });
     const status = await ship(options(exec));
     expect(status.state).toBe('green');
-    expect(calls.map((call) => call.line)).toContain(
-      'gh pr create --base main --fill',
-    );
+    expect(status.warnings).toEqual([
+      'could not tell whether feat/x had an earlier pull request: ' +
+        'HTTP 502: Bad Gateway',
+    ]);
+  });
+
+  it('uses the one GitHub opened when its answer to the create was lost', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'GitHub open pulls': [NO_PULLS, ok(PR_JSON)],
+      'GitHub new pull': failed('connection reset'),
+    });
+    expect(await ship(options(exec))).toMatchObject({
+      state: 'green',
+      pr: 42,
+    });
   });
 
   // #262: a gate that ran before the PR existed remembered "no PR" for this
@@ -657,7 +823,7 @@ describe('ship: finding or creating the pull request', () => {
     const remembered: [string, string][] = [];
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr view': [failed('no pull requests found'), ok(PR_JSON)],
+      'GitHub open pulls': [NO_PULLS, ok(PR_JSON)],
     });
     await ship(
       options(exec, {
@@ -684,55 +850,67 @@ describe('ship: finding or creating the pull request', () => {
   });
 
   it('creates one from a body file, titled by the last commit', async () => {
-    const { exec, calls } = fakeExec({
-      ...HAPPY,
-      'gh pr view': [failed('no pull requests found'), ok(PR_JSON)],
-      'git log -1 --format=%s': ok('feat: the thing\n'),
-    });
-    const body = path.join(root, 'pr.md');
-    writeFileSync(body, 'the body\n');
-    await ship(options(exec, { bodyFile: body }));
-    expect(calls.map((call) => call.line)).toContain(
-      `gh pr create --base main --title feat: the thing --body-file ${body}`,
+    const { opened, cwds } = await openedWith(
+      {},
+      { body: 'the body\n', subject: 'fix: the thing' },
     );
-    expect(calls.every((call) => call.cwd === root)).toBe(true);
+    expect(opened).toMatchObject({
+      title: 'fix: the thing',
+      base: 'main',
+      body: 'the body\n',
+    });
+    expect(new Set(cwds)).toEqual(new Set([root]));
   });
 
   it('is an error when the pull request cannot be created', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr view': failed('no pull requests found'),
-      'gh pr create': {
-        stdout: '\n',
-        stderr: 'GraphQL: something broke',
-        code: 1,
-      },
+      'GitHub open pulls': NO_PULLS,
+      'GitHub new pull': failed('gh: Validation Failed (HTTP 422)'),
     });
     const status = await ship(options(exec));
     expect(status).toMatchObject({ state: 'error', pr: null, url: null });
-    expect(status.tail).toBe('GraphQL: something broke');
+    expect(status.tail).toBe(
+      'gh: Validation Failed (HTTP 422)\nguardrails ship: stopped at ' +
+        '`gh api repos/{owner}/{repo}/pulls --method POST`.',
+    );
   });
 
-  it('is an error when the pull request cannot be read back', async () => {
+  it('is an error when GitHub answers the create with no pull request', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr view': [failed('none'), ok('not json')],
+      'GitHub open pulls': NO_PULLS,
+      'GitHub new pull': ok('null'),
     });
-    expect(await stateOf(exec)).toBe('error');
+    const status = await ship(options(exec));
+    expect(status).toMatchObject({ state: 'error', pr: null });
+    expect(status.tail).toBe(
+      'GitHub answered with no pull request\nguardrails ship: stopped at ' +
+        '`gh api repos/{owner}/{repo}/pulls --method POST`.',
+    );
   });
 
   it.each([
     ['a number that is not a number', { number: '42', url: 'u' }],
     ['a url that is not a string', { number: 42, url: 7 }],
-    ['null', null],
-  ])('rejects a pull request view with %s', async (_label, view) => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr view': [ok(JSON.stringify(view)), failed('x')],
-      'gh pr create': failed('already exists'),
-    });
-    expect(await stateOf(exec)).toBe('error');
-  });
+    ['a blank base', { number: 42, url: 'u', base: ' ' }],
+    ['no row at all', null],
+  ])(
+    'opens none when GitHub lists one with %s: it may be the open one',
+    async (_label, row) => {
+      const { exec, calls } = fakeExec({
+        ...HAPPY,
+        'GitHub open pulls': ok(JSON.stringify([row])),
+      });
+      const status = await ship(options(exec));
+      expect(status).toMatchObject({ state: 'error', pr: null });
+      expect(status.tail).toBe(
+        'GitHub listed a pull request that cannot be read\nguardrails ship: ' +
+          'stopped at `gh api repos/{owner}/{repo}/pulls`.',
+      );
+      expect(calls.some((call) => isCreate(call.line))).toBe(false);
+    },
+  );
 });
 
 /**
@@ -741,8 +919,25 @@ A branch with no PR yet, which gh opens; fresh per test because fakeExec consume
 function newPr(): Record<string, ExecResult | ExecResult[]> {
   return {
     ...HAPPY,
-    'gh pr view': [failed('no pull requests found'), ok(PR_JSON)],
+    'GitHub open pulls': [NO_PULLS, ok(PR_JSON)],
   };
+}
+
+/**
+The pull request a REST create asks for.
+*/
+function openedBy(line: string): {
+  title: string;
+  head: string;
+  base: string;
+  body: string;
+} {
+  const fields =
+    / --raw-field title=(.*) --raw-field head=(\S+) --raw-field base=(\S+) --raw-field body=(.*)$/s.exec(
+      line,
+    );
+  const [, title = '', head = '', base = '', body = ''] = fields ?? [];
+  return { title, head, base, body };
 }
 
 /**
@@ -755,18 +950,28 @@ async function openedWith(
   {
     body,
     subject = 'docs(designs): records the answers',
+    subjects = `${subject}\n`,
     branch = 'fix/w13-sec',
-  }: { body?: string; subject?: string; branch?: string } = {},
+  }: {
+    body?: string;
+    subject?: string;
+    subjects?: string;
+    branch?: string;
+  } = {},
 ): Promise<{
-  create: string | undefined;
+  opened: { title: string; head: string; base: string; body: string };
   status: ShipStatus;
   logged: boolean;
+  lines: string[];
+  cwds: (string | undefined)[];
 }> {
   const { exec, calls } = fakeExec({
     ...newPr(),
     'git rev-parse --abbrev-ref HEAD': ok(`${branch}\n`),
     'git ls-remote': ok(`abc123\trefs/heads/${branch}\n`),
     'git log -1 --format=%s': ok(`${subject}\n`),
+    'git log -1 --format=%b': ok('why it was wrong\n'),
+    'git log --reverse': ok(subjects),
   });
   const bodyFile = path.join(root, 'pr.md');
   if (body !== undefined) {
@@ -777,31 +982,34 @@ async function openedWith(
   );
   const lines = calls.map((call) => call.line);
   return {
-    create: lines.find((line) => line.startsWith('gh pr create')),
+    opened: openedBy(lines.find((line) => isCreate(line)) ?? ''),
     status,
     logged: lines.includes('git log -1 --format=%s'),
+    lines,
+    cwds: calls.map((call) => call.cwd),
   };
 }
 
 describe('ship: the title a new pull request opens with (#175)', () => {
   it('uses --title as given, without reading the commit log', async () => {
-    const body = path.join(root, 'pr.md');
     const opened = await openedWith(
       { title: 'fix(ship): the real change' },
       { body: 'the body\n' },
     );
-    expect(opened.create).toBe(
-      `gh pr create --base main --title fix(ship): the real change --body-file ${body}`,
-    );
+    expect(opened.opened).toMatchObject({
+      title: 'fix(ship): the real change',
+      body: 'the body\n',
+    });
     expect(opened.logged).toBe(false);
     expect(opened.status.warnings).toEqual([]);
   });
 
-  it('uses --title without a body file, letting gh fill only the body', async () => {
+  it('uses --title without a body file, making only the body from the commits', async () => {
     const opened = await openedWith({ title: 'fix: it' });
-    expect(opened.create).toBe(
-      'gh pr create --base main --title fix: it --fill',
-    );
+    expect(opened.opened).toMatchObject({
+      title: 'fix: it',
+      body: 'why it was wrong',
+    });
     expect(opened.logged).toBe(false);
   });
 
@@ -809,7 +1017,7 @@ describe('ship: the title a new pull request opens with (#175)', () => {
     'treats a blank --title (%j) as none given',
     async (title) => {
       const opened = await openedWith({ title });
-      expect(opened.create).toBe('gh pr create --base main --fill');
+      expect(opened.opened.title).toBe('docs(designs): records the answers');
     },
   );
 
@@ -818,10 +1026,10 @@ describe('ship: the title a new pull request opens with (#175)', () => {
       {},
       { body: '# fix(ship): the real change \n\n\nthe body\n\n## Why\n' },
     );
-    expect(opened.create).toBe(
-      'gh pr create --base main --title fix(ship): the real change ' +
-        '--body the body\n\n## Why\n',
-    );
+    expect(opened.opened).toMatchObject({
+      title: 'fix(ship): the real change',
+      body: 'the body\n\n## Why\n',
+    });
     expect(opened.logged).toBe(false);
     expect(opened.status.warnings).toEqual([]);
   });
@@ -831,9 +1039,7 @@ describe('ship: the title a new pull request opens with (#175)', () => {
     ['one character', '# x\nb\n', 'x'],
   ])('takes a title with %s', async (_label, body, title) => {
     const opened = await openedWith({}, { body });
-    expect(opened.create).toBe(
-      `gh pr create --base main --title ${title} --body b\n`,
-    );
+    expect(opened.opened).toMatchObject({ title, body: 'b\n' });
   });
 
   it.each([
@@ -841,16 +1047,15 @@ describe('ship: the title a new pull request opens with (#175)', () => {
     ['an indented first line', '# t\n\n    code\nmore', '    code\nmore'],
   ])('keeps a body of %s as written', async (_label, body, kept) => {
     const opened = await openedWith({}, { body });
-    expect(opened.create).toBe(
-      `gh pr create --base main --title t --body ${kept}`,
-    );
+    expect(opened.opened).toMatchObject({ title: 't', body: kept });
   });
 
   it('finds the title line past leading blank lines, and leaves an empty body', async () => {
     const opened = await openedWith({}, { body: '\n  \n# fix: only a title' });
-    expect(opened.create).toBe(
-      'gh pr create --base main --title fix: only a title --body ',
-    );
+    expect(opened.opened).toMatchObject({
+      title: 'fix: only a title',
+      body: '',
+    });
   });
 
   it.each([
@@ -859,11 +1064,23 @@ describe('ship: the title a new pull request opens with (#175)', () => {
     ['a heading with no text', '#   \nthe body\n'],
     ['a heading after the first text', 'the body\n# Not the title\n'],
   ])('does not take a title from %s', async (_label, body) => {
-    const file = path.join(root, 'pr.md');
     const opened = await openedWith({}, { body, subject: 'fix: from git' });
-    expect(opened.create).toBe(
-      `gh pr create --base main --title fix: from git --body-file ${file}`,
-    );
+    expect(opened.opened).toMatchObject({ title: 'fix: from git', body });
+  });
+
+  it('takes no title from a heading in a commit that is the body', async () => {
+    const { exec, calls } = fakeExec({
+      ...newPr(),
+      'git log -1 --format=%s': ok('feat: y\n'),
+      'git log -1 --format=%b': ok('# A heading\ntext\n'),
+      'git log --reverse': ok('feat: y\n'),
+    });
+    await ship(options(exec));
+    const line = calls.find((call) => isCreate(call.line))?.line ?? '';
+    expect(openedBy(line)).toMatchObject({
+      title: 'feat: y',
+      body: '# A heading\ntext',
+    });
   });
 
   it('lets --title win over the title line, which is still stripped', async () => {
@@ -871,9 +1088,10 @@ describe('ship: the title a new pull request opens with (#175)', () => {
       { title: 'fix: the flag' },
       { body: '# fix: the line\nthe body\n' },
     );
-    expect(opened.create).toBe(
-      'gh pr create --base main --title fix: the flag --body the body\n',
-    );
+    expect(opened.opened).toMatchObject({
+      title: 'fix: the flag',
+      body: 'the body\n',
+    });
   });
 
   it('warns when the last commit titles a fix/ branch as docs', async () => {
@@ -904,7 +1122,7 @@ describe('ship: the title a new pull request opens with (#175)', () => {
     'does not warn for branch %s and last commit %j',
     async (branch, subject) => {
       const opened = await openedWith({}, { body: 'b\n', subject, branch });
-      expect(opened.create).toContain(`--title ${subject} --body-file`);
+      expect(opened.opened.title).toBe(subject);
       expect(opened.status.warnings).toEqual([]);
     },
   );
@@ -994,9 +1212,7 @@ describe('ship: the title a new pull request opens with (#175)', () => {
       `guardrails ship: --body-file ${body} could not be read after the ` +
         'push, so no pull request was opened. Restore it and ship again.',
     );
-    expect(calls.some((call) => call.line.startsWith('gh pr create'))).toBe(
-      false,
-    );
+    expect(calls.some((call) => isCreate(call.line))).toBe(false);
   });
 
   it('changes nothing on a pull request that is already open', async () => {
@@ -1005,7 +1221,7 @@ describe('ship: the title a new pull request opens with (#175)', () => {
     writeFileSync(body, '# fix: new\nthe body\n');
     const status = await ship(options(exec, { bodyFile: body, title: 'x' }));
     const lines = calls.map((call) => call.line);
-    expect(lines.some((line) => line.startsWith('gh pr create'))).toBe(false);
+    expect(lines.some((line) => isCreate(line))).toBe(false);
     expect(lines.some((line) => line.startsWith('gh pr edit'))).toBe(false);
     expect(status.warnings).toEqual([]);
   });
@@ -1015,15 +1231,54 @@ describe('ship: attaching media to the pull request', () => {
   const ATTACH = ['/r/demo.mp4', '/r/after.png#The fixed state'];
 
   it('opens a new PR with the attachments', async () => {
-    const { exec, calls } = fakeExec(newPr());
+    const { exec, calls } = fakeExec({
+      ...newPr(),
+      'git log -1 --format=%s': ok('feat: x\n'),
+      'git log -1 --format=%b': ok('why\n'),
+    });
     const status = await ship(options(exec, { attach: ATTACH }));
     expect(status).toMatchObject({ state: 'green', warnings: [] });
-    expect(calls.map((call) => call.line)).toContain(
-      'gh pr create --base main --fill --attach /r/demo.mp4 --attach /r/after.png#The fixed state',
+    const lines = calls.map((call) => call.line);
+    expect(lines).toContain(
+      'gh pr create --base main --title feat: x --body why --attach /r/demo.mp4 --attach /r/after.png#The fixed state',
+    );
+    expect(lines.some((line) => line.startsWith(`${PULLS} --method`))).toBe(
+      false,
     );
     expect(calls.some((call) => call.line.startsWith('gh pr comment'))).toBe(
       false,
     );
+  });
+
+  const GRAPHQL =
+    'gh api graphql --raw-field query={rateLimit{remaining}} --silent';
+
+  it.each<[string, ExecResult]>([
+    ['refuses', failed('HTTP 403: GitHub GraphQL is not available')],
+    ['is killed', { stdout: '', stderr: '', code: 0, signal: 'SIGTERM' }],
+  ])(
+    'stops before the gate and the push when GraphQL %s',
+    async (_label, answer) => {
+      const { exec, calls } = fakeExec({ ...HAPPY, [GRAPHQL]: answer });
+      const status = await ship(options(exec, { attach: ATTACH }));
+      expect(status).toMatchObject({ state: 'error', pr: null, warnings: [] });
+      expect(status.tail).toBe(
+        "guardrails ship: --attach needs GitHub's GraphQL API, and gh " +
+          'cannot use it here (a Claude cloud session refuses it). Ship ' +
+          'without --attach, or ship from another machine. Nothing was ' +
+          `pushed.\n${answer.stderr}`.trimEnd(),
+      );
+      expect(indexOf(calls, GATE_LINE)).toBe(-1);
+      expect(indexOf(calls, 'git push')).toBe(-1);
+    },
+  );
+
+  it('asks nothing of GraphQL when there is nothing to attach', async () => {
+    const { exec, calls } = fakeExec(newPr());
+    await ship(options(exec));
+    const lines = calls.map((call) => call.line);
+    expect(lines).not.toContain(GRAPHQL);
+    expect(lines.filter((line) => line.startsWith('gh pr'))).toEqual([]);
   });
 
   it('comments them once on a PR that is already open, before watching', async () => {
@@ -1036,7 +1291,7 @@ describe('ship: attaching media to the pull request', () => {
       'gh pr comment 42 --attach /r/demo.mp4 --attach /r/after.png#The fixed state',
     ]);
     expect(lines.indexOf(comments[0] ?? '')).toBeLessThan(
-      lines.findIndex((line) => line.startsWith('gh pr checks')),
+      lines.findIndex((line) => line.startsWith(CHECKS)),
     );
   });
 
@@ -1076,29 +1331,45 @@ describe('ship: attaching media to the pull request', () => {
   it('reports the read-back failure when gh opened the PR but it cannot be read', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr view': failed('view broke'),
+      'GitHub open pulls': [NO_PULLS, failed('view broke')],
       'gh pr create': ok('https://github.com/o/r/pull/42'),
     });
     const status = await ship(options(exec, { attach: ATTACH }));
     expect(status).toMatchObject({ state: 'error', pr: null });
-    expect(status.tail).toBe('view broke');
+    expect(status.tail).toBe(
+      'view broke\nguardrails ship: stopped at `gh api ' +
+        'repos/{owner}/{repo}/pulls`.',
+    );
   });
 
   it('reports the create failure when an upload failed and the PR cannot be read', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr view': failed('view broke'),
+      'GitHub open pulls': [NO_PULLS, failed('view broke')],
       'gh pr create': failed('upload exploded'),
     });
     const status = await ship(options(exec, { attach: ATTACH }));
     expect(status).toMatchObject({ state: 'error', pr: null });
-    expect(status.tail).toBe('upload exploded');
+    expect(status.tail).toBe(
+      'upload exploded\nguardrails ship: stopped at `gh pr create`.',
+    );
+  });
+
+  it('is an error when gh said it opened one and GitHub lists none', async () => {
+    const { exec } = fakeExec({ ...HAPPY, 'GitHub open pulls': NO_PULLS });
+    const status = await ship(options(exec, { attach: ATTACH }));
+    expect(status).toMatchObject({ state: 'error', pr: null });
+    expect(status.tail).toBe(
+      'the new pull request could not be found\nguardrails ship: stopped at ' +
+        '`gh pr create`.',
+    );
   });
 
   it('carries no warnings when gh is unavailable or HEAD is not shippable', async () => {
     const unavailable = fakeExec({
       ...HAPPY,
       'gh auth status': failed('not logged in'),
+      [REPOSITORY_READ]: failed('HTTP 401: Bad credentials'),
     });
     const notShippable = fakeExec({
       ...HAPPY,
@@ -1113,8 +1384,9 @@ describe('ship: attaching media to the pull request', () => {
 
   it('is still an error when a PR without attachments cannot be opened', async () => {
     const { exec } = fakeExec({
-      ...newPr(),
-      'gh pr create': failed('GraphQL: something broke'),
+      ...HAPPY,
+      'GitHub open pulls': NO_PULLS,
+      'GitHub new pull': failed('HTTP 422'),
     });
     const status = await ship(options(exec));
     expect(status).toMatchObject({ state: 'error', pr: null, warnings: [] });
@@ -1166,7 +1438,7 @@ describe('ship: a push that did not go through', () => {
   it('reports the gate block, with the hook output', async () => {
     const { exec, calls } = fakeExec({
       ...HAPPY,
-      'gh pr view': failed('no pull requests found'),
+      'GitHub open pulls': NO_PULLS,
       'git push': GATE_BLOCK,
     });
     const status = await ship(options(exec));
@@ -1179,8 +1451,8 @@ describe('ship: a push that did not go through', () => {
     expect(status.tail).toContain('src/a.ts:1 [no-console]');
     // A blocked push only looks the pull request up: it never opens one.
     const lines = calls.map((call) => call.line);
-    expect(lines.some((line) => line.startsWith('gh pr create'))).toBe(false);
-    expect(lines.some((line) => line.startsWith('gh pr checks'))).toBe(false);
+    expect(lines.some((line) => isCreate(line))).toBe(false);
+    expect(lines.some((line) => line.startsWith(CHECKS))).toBe(false);
   });
 
   it('still names the PR the blocked branch already has', async () => {
@@ -1193,18 +1465,18 @@ describe('ship: a push that did not go through', () => {
       failing: ['src/a.ts:1 no-console'],
     });
     expect(status.tail).toContain('src/a.ts:1 [no-console]');
-    const view = calls.find((call) => call.line.startsWith('gh pr view'));
-    expect(view?.line).toBe('gh pr view feat/x --json number,url');
-    expect(view?.cwd).toBe(root);
-    expect(calls.some((call) => call.line.startsWith('gh pr create'))).toBe(
-      false,
+    const view = calls.find((call) => call.line.startsWith(OPEN_PULLS));
+    expect(view?.line).toBe(
+      OPEN_PULLS + '&head={owner}:feat%2Fx&per_page=100&page=1',
     );
+    expect(view?.cwd).toBe(root);
+    expect(calls.some((call) => isCreate(call.line))).toBe(false);
   });
 
   it('keeps the push state and tail when the PR lookup fails', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr view': failed('HTTP 502: Bad Gateway'),
+      'GitHub open pulls': failed('HTTP 502: Bad Gateway'),
       'git push': failed(`${LOCK_TIMEOUT_MARKER} after 10800s`),
     });
     const status = await ship(options(exec));
@@ -1219,7 +1491,7 @@ describe('ship: a push that did not go through', () => {
   it('ignores a lookup that printed something other than a PR', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr view': ok('not json'),
+      'GitHub open pulls': ok('not json'),
       'git push': GATE_BLOCK,
     });
     const status = await ship(options(exec));
@@ -1542,226 +1814,211 @@ describe('classifyPushFailure', () => {
   });
 });
 
+const checks = (...rows: unknown[]): ExecResult => ok(JSON.stringify(rows));
+
 describe('ship: CI', () => {
   it('reports red checks by name', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --watch': failed('X build\nX e2e'),
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([
-          { name: 'build', bucket: 'fail' },
-          { name: 'lint', bucket: 'pass' },
-          { name: 'e2e', bucket: 'cancel' },
-        ]),
+    const { status, delays } = await shipped({
+      'GitHub checks': checks(
+        { name: 'build', bucket: 'fail' },
+        { name: 'lint', bucket: 'pass' },
+        { name: 'e2e', bucket: 'cancel' },
       ),
     });
-    const status = await ship(options(exec));
     expect(status).toMatchObject({
       state: 'ci-red',
       failing: ['build', 'e2e'],
+      tail: 'build\tfail\nlint\tpass\ne2e\tcancel',
     });
-    expect(status.tail).toContain('X e2e');
-  });
-
-  it('is an error when a check is still pending after the watch', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([{ name: 'build', bucket: 'pending' }]),
-      ),
-    });
-    expect(await stateOf(exec)).toBe('error');
-  });
-
-  it('watches again when checks register just after the watch gave up', async () => {
-    // The race seen on dialed.run #191: the watch ran before CI registered
-    // anything and exited with "no checks reported", then the listing a moment
-    // later found every check pending. That watch never watched, so a pending
-    // check there means "start watching", not "the watch broke".
-    const delays: number[] = [];
-    const { exec, calls } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --watch': [
-        failed("no checks reported on the 'feat/x' branch"),
-        ok('build\tpass'),
-      ],
-      'gh pr checks 42 --json': [
-        ok(JSON.stringify([{ name: 'build', bucket: 'pending' }])),
-        ok(JSON.stringify([{ name: 'build', bucket: 'pass' }])),
-      ],
-    });
-    const status = await ship(
-      options(exec, {
-        delay: (ms) => {
-          delays.push(ms);
-          return Promise.resolve();
-        },
-      }),
-    );
-    expect(status.state).toBe('green');
-    expect(delays).toEqual([15_000]);
-    expect(
-      calls.filter(
-        (call) =>
-          call.line === 'gh pr checks 42 --watch --fail-fast --interval 60',
-      ),
-    ).toHaveLength(2);
-  });
-
-  it('does not wait again when the checks had already settled', async () => {
-    const delays: number[] = [];
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --watch': failed(
-        "no checks reported on the 'feat/x' branch",
-      ),
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([{ name: 'build', bucket: 'pass' }]),
-      ),
-    });
-    const status = await ship(
-      options(exec, {
-        delay: (ms) => {
-          delays.push(ms);
-          return Promise.resolve();
-        },
-      }),
-    );
-    expect(status.state).toBe('green');
     expect(delays).toEqual([]);
   });
 
-  it('gives up as an error when checks stay pending past the registration wait', async () => {
-    const delays: number[] = [];
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --watch': failed(
-        "no checks reported on the 'feat/x' branch",
-      ),
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([{ name: 'build', bucket: 'pending' }]),
-      ),
+  it('waits for CI to register before it believes a green', async () => {
+    const { status, delays } = await shipped({});
+    expect(status).toMatchObject({
+      state: 'green',
+      tail: 'build\tpass\nlint\tskipping',
     });
-    const status = await ship(
-      options(exec, {
-        delay: (ms) => {
-          delays.push(ms);
-          return Promise.resolve();
-        },
-      }),
-    );
-    expect(status.state).toBe('error');
-    expect(delays).toHaveLength(8);
+    expect(delays).toEqual(REGISTRATION);
   });
 
-  it('is an error when the checks cannot be read', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --json': ok('not json'),
-    });
-    expect(await stateOf(exec)).toBe('error');
-  });
-
-  it('drops malformed check rows rather than trusting them', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([
-          { name: 'build', bucket: 'pass' },
-          { name: 5, bucket: 'fail' },
-          { name: 'x' },
-          'junk',
-          null,
-        ]),
-      ),
-    });
-    expect(await stateOf(exec)).toBe('green');
-  });
-
-  it('counts a row with no bucket as no check at all', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --watch': ok('watched'),
-      'gh pr checks 42 --json': ok(JSON.stringify([{ name: 'x' }])),
-    });
-    const status = await ship(options(exec));
-    expect(status.tail).toBe('no checks reported');
-  });
-
-  it('waits for checks that have not registered yet', async () => {
-    const delays: number[] = [];
-    const { exec, calls } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --json': [
-        ok('[]'),
-        ok('[]'),
-        ok(JSON.stringify([{ name: 'build', bucket: 'fail' }])),
+  it('is red when a check registers late and fails', async () => {
+    const { status, delays } = await shipped({
+      'GitHub checks': [
+        checks({ name: 'lint', bucket: 'pass' }),
+        checks(
+          { name: 'lint', bucket: 'pass' },
+          { name: 'build', bucket: 'fail' },
+        ),
       ],
     });
-    const status = await ship(
-      options(exec, {
-        delay: (ms) => {
-          delays.push(ms);
-          return Promise.resolve();
-        },
-      }),
-    );
-    expect(status.state).toBe('ci-red');
-    expect(delays).toEqual([15_000, 15_000]);
-    expect(
-      calls.filter(
-        (call) =>
-          call.line === 'gh pr checks 42 --watch --fail-fast --interval 60',
-      ),
-    ).toHaveLength(3);
-  });
-
-  it("waits through gh's own 'no checks reported' failure", async () => {
-    // What `gh pr checks --json` actually does before CI registers: exit 1,
-    // nothing on stdout, this sentence on stderr. Seen on the first real run
-    // (guardrails PR #122), which gave up as `error` within seconds.
-    const delays: number[] = [];
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --json': [
-        failed("no checks reported on the 'feat/x' branch"),
-        ok(JSON.stringify([{ name: 'build', bucket: 'pass' }])),
-      ],
-    });
-    const status = await ship(
-      options(exec, {
-        delay: (ms) => {
-          delays.push(ms);
-          return Promise.resolve();
-        },
-      }),
-    );
-    expect(status.state).toBe('green');
+    expect(status).toMatchObject({ state: 'ci-red', failing: ['build'] });
     expect(delays).toEqual([15_000]);
   });
 
-  it('is still an error when gh fails for any other reason', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --json': failed('HTTP 502: Bad Gateway'),
+  it('waits on a pending check, a minute a look once CI has registered', async () => {
+    const pending = checks(
+      { name: 'lint', bucket: 'pass' },
+      { name: 'build', bucket: 'pending' },
+    );
+    const { status, delays } = await shipped({
+      'GitHub checks': [
+        ...Array.from({ length: 11 }, () => pending),
+        checks({ name: 'build', bucket: 'pass' }),
+      ],
     });
-    expect(await stateOf(exec)).toBe('error');
+    expect(status.state).toBe('green');
+    expect(delays).toEqual([...REGISTRATION, 60_000, 60_000, 60_000]);
   });
 
-  it('is green with no checks once the registration wait runs out', async () => {
-    const delays: number[] = [];
-    const { exec } = fakeExec({ ...HAPPY, 'gh pr checks 42 --json': ok('[]') });
-    const status = await ship(
-      options(exec, {
-        delay: (ms) => {
-          delays.push(ms);
-          return Promise.resolve();
-        },
-      }),
+  it('waits on a run that is still going though every check passed', async () => {
+    const going = runs(
+      { workflowName: 'Docs', conclusion: 'success' },
+      { workflowName: 'CI', conclusion: '' },
     );
-    expect(status).toMatchObject({ state: 'green', failing: [] });
-    expect(delays).toHaveLength(8);
-    expect(status.tail).toContain('no checks reported');
+    const { status, delays } = await shipped({
+      'GitHub runs': [
+        ...Array.from({ length: 9 }, () => going),
+        runs({ workflowName: 'CI', conclusion: 'success' }),
+      ],
+    });
+    expect(status.state).toBe('green');
+    expect(delays).toEqual([...REGISTRATION, 60_000]);
+  });
+
+  it('is green on one check and one run', async () => {
+    const { status } = await shipped({
+      'GitHub checks': checks({ name: 'build', bucket: 'pass' }),
+      'GitHub runs': runs({ workflowName: 'CI', conclusion: 'success' }),
+    });
+    expect(status.state).toBe('green');
+  });
+
+  it('counts a commit status as a check', async () => {
+    const { status } = await shipped({
+      'GitHub statuses': ok(
+        JSON.stringify([
+          { context: 'preview', state: 'success' },
+          { context: 'deploy', state: 'error' },
+        ]),
+      ),
+    });
+    expect(status).toMatchObject({ state: 'ci-red', failing: ['deploy'] });
+  });
+
+  it.each<[string, string, string]>([
+    ['GitHub checks', 'commits/abc123/check-runs', 'check_runs'],
+    ['GitHub statuses', 'commits/abc123/status', 'statuses'],
+    ['GitHub runs', 'actions/runs', 'workflow_runs'],
+  ])(
+    'is never green over a row of %s it cannot read',
+    async (key, api, rows) => {
+      const { status, delays } = await shipped({ [key]: ok('["junk"]') });
+      expect(status).toMatchObject({ state: 'error', pr: 42, failing: [] });
+      expect(status.tail).toBe(
+        `GitHub listed one of the ${rows} in a shape ship cannot read\n` +
+          'guardrails ship: stopped at `gh api repos/{owner}/{repo}/' +
+          `${api}\`.`,
+      );
+      expect(delays).toEqual(RETRIES);
+    },
+  );
+
+  it.each(['GitHub checks', 'GitHub statuses', 'GitHub runs'])(
+    'is never green when %s cannot be read, and asks again first',
+    async (key) => {
+      const { status, delays } = await shipped({
+        [key]: failed('HTTP 502: Bad Gateway'),
+      });
+      expect(status).toMatchObject({ state: 'error', pr: 42 });
+      expect(status.tail).toContain('HTTP 502: Bad Gateway');
+      expect(delays).toEqual(RETRIES);
+    },
+  );
+
+  it.each(['HTTP 500: Internal Server Error', 'error connecting'])(
+    'carries on once a read that failed with %j is answered',
+    async (stderr) => {
+      const { status, delays } = await shipped({
+        'GitHub checks': [failed(stderr), ok(HAPPY_CHECKS)],
+      });
+      expect(status.state).toBe('green');
+      expect(delays).toEqual([60_000, ...REGISTRATION]);
+    },
+  );
+
+  it('does not ask again when GitHub said no', async () => {
+    const { status, delays } = await shipped({
+      'GitHub checks': failed('gh: Not Found (HTTP 404)'),
+    });
+    expect(status.state).toBe('error');
+    expect(delays).toEqual([]);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['for a time', { 'Retry-After': '900' }],
+    [
+      'until a time',
+      {
+        'X-RateLimit-Remaining': '0',
+        // A quarter of an hour after the ship's own clock.
+        'X-RateLimit-Reset': String(Date.UTC(2026, 9, 12, 12, 15) / 1000),
+      },
+    ],
+  ])(
+    'waits %s when GitHub says it is over the rate limit',
+    async (_label, headers) => {
+      const inner = fakeExec(HAPPY);
+      let refusals = 0;
+      const exec: Exec = (command, args, execOptions) => {
+        if (refusals === 0 && args.join(' ').includes('/check-runs')) {
+          refusals += 1;
+          return Promise.resolve({
+            stdout: included('{}', { status: 429, headers }),
+            stderr: 'gh: HTTP 429',
+            code: 1,
+          });
+        }
+        return inner.exec(command, args, execOptions);
+      };
+      const delays: number[] = [];
+      const status = await ship(
+        options(exec, {
+          delay: (ms) => {
+            delays.push(ms);
+            return Promise.resolve();
+          },
+        }),
+      );
+      expect(status.state).toBe('green');
+      expect(delays).toEqual([900_000, ...REGISTRATION]);
+    },
+  );
+
+  it('is green with nothing reported only when there are no workflows', async () => {
+    const { status, delays } = await shipped({
+      'GitHub checks': checks(),
+      'GitHub workflows': ok('[]'),
+    });
+    expect(status).toMatchObject({
+      state: 'green',
+      failing: [],
+      tail: 'no checks reported',
+    });
+    expect(delays).toEqual(REGISTRATION);
+  });
+
+  it.each<[string, Record<string, ExecResult>]>([
+    ['there are workflows', {}],
+    ['workflows cannot be listed', { 'GitHub workflows': failed('HTTP 404') }],
+  ])('is an error with nothing reported when %s', async (_label, answers) => {
+    const { status } = await shipped({ 'GitHub checks': checks(), ...answers });
+    expect(status).toMatchObject({ state: 'error', pr: 42, failing: [] });
+    expect(status.tail).toBe(
+      'guardrails ship: no check or workflow run appeared on the pushed ' +
+        'commit, and the repository has workflows or they could not be ' +
+        'listed, so this is not called green. Look at the pull request.',
+    );
   });
 });
 
@@ -1786,8 +2043,6 @@ const runs = (...rows: unknown[]): ExecResult =>
   );
 
 describe('ship: workflow runs and required checks (#172)', () => {
-  const RULES = 'gh api repos/{owner}/{repo}/rules/branches/main';
-  const PROTECTION = 'gh api repos/{owner}/{repo}/branches/main';
   const SKIPPED_ONLY = ok(
     JSON.stringify([{ name: 'review', bucket: 'skipping' }]),
   );
@@ -1796,9 +2051,8 @@ describe('ship: workflow runs and required checks (#172)', () => {
     // dialed.run #602: every workflow ended in startup_failure, which creates
     // no check runs, so the only checks were another workflow's skipped jobs.
     const { status } = await shipped({
-      'gh pr checks 42 --watch': ok('review\tskipping'),
-      'gh pr checks 42 --json': SKIPPED_ONLY,
-      'gh run list': runs(
+      'GitHub checks': SKIPPED_ONLY,
+      'GitHub runs': runs(
         { workflowName: 'CI', conclusion: 'startup_failure' },
         { workflowName: 'Dependabot PR', conclusion: 'skipped' },
         { workflowName: 'Mutation', conclusion: 'startup_failure' },
@@ -1808,7 +2062,7 @@ describe('ship: workflow runs and required checks (#172)', () => {
       state: 'ci-red',
       pr: 42,
       failing: ['CI (startup_failure)', 'Mutation (startup_failure)'],
-      tail: 'review\tskipping',
+      tail: 'review\tskipping\nCI\tstartup_failure\nMutation\tstartup_failure',
     });
   });
 
@@ -1822,43 +2076,43 @@ describe('ship: workflow runs and required checks (#172)', () => {
       calls.filter((call) => call.line === 'git rev-parse HEAD'),
     ).toHaveLength(2);
     expect(calls).toContainEqual({
-      line:
-        'gh run list --commit abc123 --limit 100 ' +
-        '--json workflowName,conclusion,event,databaseId,status,attempt',
+      line: `${RUNS}?head_sha=abc123&per_page=100&page=1`,
       cwd: root,
     });
   });
 
-  it.each(['failure', 'timed_out', 'cancelled'])(
+  it.each(['failure', 'timed_out', 'cancelled', 'action_required', 'stale'])(
     'counts a run that ended %s as red',
     async (conclusion) => {
       const { status } = await shipped({
-        'gh run list': runs({ workflowName: 'CI', conclusion }),
+        'GitHub runs': runs({ workflowName: 'CI', conclusion }),
       });
       expect(status.state).toBe('ci-red');
       expect(status.failing).toEqual([`CI (${conclusion})`]);
     },
   );
 
-  it.each(['success', 'skipped', 'neutral', ''])(
+  it.each(['success', 'skipped', 'neutral'])(
     'does not count a run with conclusion "%s" as red',
     async (conclusion) => {
       const { status } = await shipped({
-        'gh run list': runs({ workflowName: 'CI', conclusion }),
+        'GitHub runs': runs({ workflowName: 'CI', conclusion }),
       });
       expect(status).toMatchObject({ state: 'green', failing: [] });
     },
   );
 
-  it.each(['success', ''])(
-    'does not count a cancelled run that a later "%s" run of its workflow replaced',
-    async (conclusion) => {
+  it.each([['success'], ['', 'success']])(
+    'does not count a cancelled run that a later run of its workflow replaced (%s)',
+    async (...conclusions) => {
       // `concurrency: cancel-in-progress` leaves the cancelled run on the
       // commit after the run that replaced it has passed.
       const { status } = await shipped({
-        'gh run list': runs(
-          { workflowName: 'CI', conclusion: 'cancelled' },
-          { workflowName: 'CI', conclusion },
+        'GitHub runs': conclusions.map((conclusion) =>
+          runs(
+            { workflowName: 'CI', conclusion: 'cancelled' },
+            { workflowName: 'CI', conclusion },
+          ),
         ),
       });
       expect(status).toMatchObject({ state: 'green', failing: [] });
@@ -1867,7 +2121,7 @@ describe('ship: workflow runs and required checks (#172)', () => {
 
   it('counts a cancelled run that only another workflow outlived', async () => {
     const { status } = await shipped({
-      'gh run list': runs(
+      'GitHub runs': runs(
         { workflowName: 'CI', conclusion: 'cancelled' },
         { workflowName: 'Docs', conclusion: 'success' },
       ),
@@ -1877,7 +2131,7 @@ describe('ship: workflow runs and required checks (#172)', () => {
 
   it('counts a cancelled run when every run of its workflow was cancelled', async () => {
     const { status } = await shipped({
-      'gh run list': runs(
+      'GitHub runs': runs(
         { workflowName: 'CI', conclusion: 'cancelled' },
         { workflowName: 'CI', conclusion: 'cancelled' },
       ),
@@ -1889,8 +2143,8 @@ describe('ship: workflow runs and required checks (#172)', () => {
     // A relabel re-runs a label-triggered workflow on the same commit. gh
     // lists the newest run first.
     const { status } = await shipped({
-      'gh run list': runs(
-        { workflowName: 'Review', conclusion: '', databaseId: 9 },
+      'GitHub runs': runs(
+        { workflowName: 'Review', conclusion: 'success', databaseId: 9 },
         { workflowName: 'Review', conclusion: 'failure', databaseId: 7 },
       ),
     });
@@ -1899,7 +2153,7 @@ describe('ship: workflow runs and required checks (#172)', () => {
 
   it('counts a latest run that failed after an older one passed', async () => {
     const { status } = await shipped({
-      'gh run list': runs(
+      'GitHub runs': runs(
         { workflowName: 'Review', conclusion: 'success', databaseId: 7 },
         { workflowName: 'Review', conclusion: 'failure', databaseId: 9 },
       ),
@@ -1909,7 +2163,7 @@ describe('ship: workflow runs and required checks (#172)', () => {
 
   it('judges the runs of each event apart', async () => {
     const { status } = await shipped({
-      'gh run list': runs(
+      'GitHub runs': runs(
         { workflowName: 'CI', conclusion: 'failure', event: 'push' },
         { workflowName: 'CI', conclusion: 'success' },
       ),
@@ -1917,26 +2171,9 @@ describe('ship: workflow runs and required checks (#172)', () => {
     expect(status.failing).toEqual(['CI (failure)']);
   });
 
-  it('drops a run row without a numeric id', async () => {
-    const { status } = await shipped({
-      'gh run list': ok(
-        JSON.stringify([
-          { workflowName: 'CI', conclusion: 'failure', event: 'push' },
-          {
-            workflowName: 'CI',
-            conclusion: 'failure',
-            event: 'push',
-            databaseId: '3',
-          },
-        ]),
-      ),
-    });
-    expect(status).toMatchObject({ state: 'green', failing: [] });
-  });
-
   it('names the failed run, not the cancelled one it replaced', async () => {
     const { status } = await shipped({
-      'gh run list': runs(
+      'GitHub runs': runs(
         { workflowName: 'CI', conclusion: 'cancelled' },
         { workflowName: 'CI', conclusion: 'failure' },
       ),
@@ -1946,181 +2183,107 @@ describe('ship: workflow runs and required checks (#172)', () => {
 
   it('names failing checks before failing runs', async () => {
     const { status } = await shipped({
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([{ name: 'build', bucket: 'fail' }]),
-      ),
-      'gh run list': runs({ workflowName: 'CI', conclusion: 'failure' }),
+      'GitHub checks': ok(JSON.stringify([{ name: 'build', bucket: 'fail' }])),
+      'GitHub runs': runs({ workflowName: 'CI', conclusion: 'failure' }),
     });
     expect(status.failing).toEqual(['build', 'CI (failure)']);
   });
 
-  it('does not wait for checks once a run has failed to start', async () => {
-    const { status, delays } = await shipped({
-      'gh pr checks 42 --json': ok('[]'),
-      'gh run list': runs({
-        workflowName: 'CI',
-        conclusion: 'startup_failure',
-      }),
-    });
-    expect(status.state).toBe('ci-red');
-    expect(delays).toEqual([]);
-  });
-
-  it('drops a run row whose conclusion is not a string, rather than letting it hide a failure', async () => {
-    const { status } = await shipped({
-      'gh run list': runs(
-        { workflowName: 'CI', conclusion: 5, databaseId: 9 },
-        { workflowName: 'CI', conclusion: 'failure', databaseId: 7 },
-      ),
-    });
-    expect(status.failing).toEqual(['CI (failure)']);
-  });
-
-  it('drops a run row with a string id, rather than letting it hide a failure', async () => {
-    const { status } = await shipped({
-      'gh run list': runs(
-        { workflowName: 'CI', conclusion: '', databaseId: '9' },
-        { workflowName: 'CI', conclusion: 'failure', databaseId: 7 },
-      ),
-    });
-    expect(status.failing).toEqual(['CI (failure)']);
-  });
-
-  it.each<[string, Record<string, unknown>]>([
-    ['whose status is not a string', { status: 3 }],
-    ['whose attempt is not a number', { attempt: '2' }],
-  ])(
-    'drops a run row %s, rather than letting it hide a failure',
-    async (_label, bad) => {
-      const { status } = await shipped({
-        'gh run list': runs(
-          { workflowName: 'CI', conclusion: '', databaseId: 9, ...bad },
-          { workflowName: 'CI', conclusion: 'failure', databaseId: 7 },
-        ),
-      });
-      expect(status.failing).toEqual(['CI (failure)']);
-    },
-  );
-
-  it('drops a run row whose event is not a string', async () => {
-    const { status } = await shipped({
-      'gh run list': runs({
-        workflowName: 'CI',
-        conclusion: 'failure',
-        event: 5,
-      }),
-    });
-    expect(status).toMatchObject({ state: 'green', failing: [] });
-  });
-
-  it('drops a malformed run row', async () => {
-    const { status } = await shipped({
-      'gh run list': runs(
-        { workflowName: 5, conclusion: 'failure' },
-        { workflowName: 'CI' },
-        'junk',
-        null,
-      ),
-    });
-    expect(status).toMatchObject({ state: 'green', failing: [] });
-  });
-
-  it('is an error when the run listing cannot be read', async () => {
-    const { status } = await shipped({
-      'gh run list': failed('HTTP 502: Bad Gateway'),
-    });
-    expect(status).toMatchObject({
-      state: 'error',
-      pr: 42,
-      failing: [],
-      tail: 'HTTP 502: Bad Gateway',
-    });
-  });
-
   it('is ci-red when a required check never reported', async () => {
     const { status, delays, calls } = await shipped({
-      'gh pr checks 42 --watch': ok('watched'),
-      [RULES]: ok('build\nguardrails\n'),
+      'GitHub rules': ok('build\nguardrails\n'),
     });
     expect(status).toMatchObject({
       state: 'ci-red',
       failing: ['guardrails (required, not reported)'],
-      tail: 'watched',
+      tail: 'build\tpass\nlint\tskipping',
     });
-    expect(delays).toHaveLength(8);
-    expect(calls.find((call) => call.line.startsWith(RULES))).toEqual({
+    expect(delays).toEqual(REGISTRATION);
+    expect(calls).toContainEqual({
       line:
-        `${RULES} --paginate --jq ` +
-        '.[] | select(.type == "required_status_checks") | ' +
-        '.parameters.required_status_checks[].context',
+        'gh api --include repos/{owner}/{repo}/rules/branches/main' +
+        '?per_page=100&page=1',
       cwd: root,
+    });
+  });
+
+  it('is ci-red when a required check never reported, nor any other', async () => {
+    const { status } = await shipped({
+      'GitHub checks': checks(),
+      'GitHub rules': ok('build\n'),
+    });
+    expect(status).toMatchObject({
+      state: 'ci-red',
+      failing: ['build (required, not reported)'],
     });
   });
 
   it('reads required checks from classic branch protection too', async () => {
-    const { status, calls } = await shipped({
-      [PROTECTION]: ok('e2e\n'),
-    });
+    const { status, calls } = await shipped({ 'GitHub branch': ok('e2e\n') });
     expect(status).toMatchObject({
       state: 'ci-red',
       failing: ['e2e (required, not reported)'],
     });
-    expect(calls.find((call) => call.line.startsWith(PROTECTION))).toEqual({
-      line: `${PROTECTION} --paginate --jq .protection.required_status_checks.contexts[]?`,
+    expect(calls).toContainEqual({
+      line: 'gh api --include repos/{owner}/{repo}/branches/main',
       cwd: root,
     });
   });
 
-  it('asks for the required checks of the base branch, once', async () => {
-    const { exec, calls } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --json': [ok('[]'), ok('[]'), ok(HAPPY_CHECKS)],
+  it('requires nothing of an unprotected branch, or of a rule that names nothing', async () => {
+    const { status } = await shipped({
+      'GitHub branch': ok('{"protected":false}'),
+      'GitHub rules': ok(
+        JSON.stringify([
+          { parameters: { required_status_checks: [{ context: 5 }, null] } },
+        ]),
+      ),
     });
+    expect(status).toMatchObject({ state: 'green', failing: [] });
+  });
+
+  it('asks for the required checks of the base branch, once', async () => {
+    const { exec, calls } = fakeExec(HAPPY);
     await ship(options(exec, { baseBranch: 'develop' }));
     const asked = calls
-      .filter((call) => call.line.startsWith('gh api'))
-      .map((call) => call.line.split(' --paginate ', 1)[0]);
+      .map((call) => call.line)
+      .filter((line) => line.includes('/branches/'));
     expect(asked).toEqual([
-      'gh api repos/{owner}/{repo}/rules/branches/develop',
-      'gh api repos/{owner}/{repo}/branches/develop',
+      'gh api --include repos/{owner}/{repo}/rules/branches/develop' +
+        '?per_page=100&page=1',
+      'gh api --include repos/{owner}/{repo}/branches/develop',
     ]);
   });
 
   it('is green when every required check reported, passed or skipped', async () => {
-    const { status, delays } = await shipped({
-      [RULES]: ok('build\n'),
-      [PROTECTION]: ok('lint\n'),
+    const { status } = await shipped({
+      'GitHub rules': ok('build\n'),
+      'GitHub branch': ok('lint\n'),
     });
     expect(status).toMatchObject({ state: 'green', failing: [] });
-    expect(delays).toEqual([]);
   });
 
-  it('waits for a required check that registers late', async () => {
-    const { status, delays } = await shipped({
-      [RULES]: ok('guardrails\n'),
-      'gh pr checks 42 --json': [
-        ok(JSON.stringify([{ name: 'build', bucket: 'pass' }])),
-        ok(
-          JSON.stringify([
-            { name: 'build', bucket: 'pass' },
-            { name: 'guardrails', bucket: 'pass' },
-          ]),
-        ),
-      ],
-    });
-    expect(status).toMatchObject({ state: 'green', failing: [] });
-    expect(delays).toEqual([15_000]);
-  });
-
-  it('requires nothing when the required checks cannot be read', async () => {
+  it('requires nothing when it may not read the required checks', async () => {
     // A token without access to the rules, or a forge without them: ship
     // judges by the checks and runs it can see.
-    const { status } = await shipped({
-      [RULES]: { stdout: 'guardrails\n', stderr: 'HTTP 403', code: 1 },
-      [PROTECTION]: { stdout: 'e2e\n', stderr: 'HTTP 404', code: 1 },
+    const { status, delays } = await shipped({
+      'GitHub rules': failed('HTTP 403'),
+      'GitHub branch': failed('HTTP 404'),
     });
     expect(status).toMatchObject({ state: 'green', failing: [] });
+    expect(delays).toEqual(REGISTRATION);
   });
+
+  it.each(['GitHub rules', 'GitHub branch'])(
+    'is an error, not a guess, when GitHub fails to say what is required (%s)',
+    async (key) => {
+      const { status, delays } = await shipped({
+        [key]: failed('HTTP 502: Bad Gateway'),
+      });
+      expect(status).toMatchObject({ state: 'error', pr: 42 });
+      expect(delays).toEqual(RETRIES);
+    },
+  );
 });
 
 describe('writeShipStatus and shipSummary', () => {
@@ -2290,40 +2453,33 @@ describe('ship: the details a reader acts on', () => {
   it('keeps the PR it found when the checks cannot be read', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': ok('not json'),
+      'GitHub checks': ok('not json'),
     });
     const status = await ship(options(exec));
     expect(status).toMatchObject({
       state: 'error',
       pr: 42,
       url: 'https://github.com/o/r/pull/42',
-      tail: 'not json',
+      tail:
+        'GitHub gave no usable answer\nguardrails ship: stopped at ' +
+        '`gh api repos/{owner}/{repo}/commits/abc123/check-runs`.',
       failing: [],
     });
   });
 
-  it('is an error while any one check is still pending', async () => {
+  it('stamps the real time when none is injected', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([
-          { name: 'build', bucket: 'pass' },
-          { name: 'e2e', bucket: 'pending' },
-        ]),
-      ),
+      // A refusal reads the clock too.
+      'GitHub checks': [failed('HTTP 502: Bad Gateway'), ok(HAPPY_CHECKS)],
     });
-    const status = await ship(options(exec));
-    expect(status).toMatchObject({ state: 'error', pr: 42 });
-  });
-
-  it('stamps the real time when none is injected', async () => {
-    const { exec } = fakeExec(HAPPY);
     const before = Date.now();
     const status = await ship({
       exec,
       repoRoot: root,
       baseBranch: 'main',
       pushGate: PUSH_GATE,
+      delay: () => Promise.resolve(),
     });
     const stamped = Date.parse(status.finishedAt);
     expect(stamped).toBeGreaterThanOrEqual(before);
@@ -2335,27 +2491,21 @@ describe('ship: the details a reader acts on', () => {
     try {
       const { exec, calls } = fakeExec({
         ...HAPPY,
-        'gh pr checks 42 --json': [
-          ok('[]'),
-          ok(JSON.stringify([{ name: 'build', bucket: 'pass' }])),
-        ],
+        'GitHub checks': [checks(), checks({ name: 'build', bucket: 'fail' })],
       });
-      const shipped = ship({
+      const running = ship({
         exec,
         repoRoot: root,
         baseBranch: 'main',
         pushGate: PUSH_GATE,
       });
       await vi.advanceTimersByTimeAsync(14_999);
-      expect(
-        calls.filter(
-          (call) =>
-            call.line === 'gh pr checks 42 --watch --fail-fast --interval 60',
-        ),
-      ).toHaveLength(1);
+      expect(calls.filter((call) => call.line.startsWith(CHECKS))).toHaveLength(
+        1,
+      );
       await vi.advanceTimersByTimeAsync(1);
-      const result = await shipped;
-      expect(result.state).toBe('green');
+      const result = await running;
+      expect(result.state).toBe('ci-red');
     } finally {
       vi.useRealTimers();
     }
@@ -2454,6 +2604,7 @@ describe('ship: a branch behind or conflicting with its base (#178)', () => {
     const { exec, calls } = fakeExec({
       ...BEHIND,
       'gh auth status': failed('You are not logged into any GitHub hosts.'),
+      [REPOSITORY_READ]: failed('HTTP 401: Bad credentials'),
     });
     await ship(options(exec));
     expect(calls.some((call) => call.line.startsWith('git fetch'))).toBe(false);
@@ -2532,47 +2683,15 @@ describe('ship: a branch behind or conflicting with its base (#178)', () => {
 });
 
 describe('ship: the first failed check ends the wait (#178)', () => {
-  it('watches with --fail-fast, polling once a minute (#293)', async () => {
-    const { exec, calls } = fakeExec(HAPPY);
-    await ship(options(exec));
-    expect(calls.map((call) => call.line)).toContain(
-      'gh pr checks 42 --watch --fail-fast --interval 60',
-    );
-  });
-
   it('is ci-red on a failed check while others are still running', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --watch': failed('X build'),
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([
-          { name: 'build', bucket: 'fail' },
-          { name: 'mutation (shard 3)', bucket: 'pending' },
-        ]),
+    const { status, delays } = await shipped({
+      'GitHub checks': checks(
+        { name: 'build', bucket: 'fail' },
+        { name: 'mutation (shard 3)', bucket: 'pending' },
       ),
     });
-    expect(await ship(options(exec))).toMatchObject({
-      state: 'ci-red',
-      failing: ['build'],
-    });
-  });
-
-  it('watches without --fail-fast when gh does not know it, still once a minute (#293)', async () => {
-    const { exec, calls } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --watch --fail-fast': failed(
-        'unknown flag: --fail-fast\n\nUsage:  gh pr checks',
-      ),
-    });
-    const status = await ship(options(exec));
-    expect(status.state).toBe('green');
-    const watches = calls
-      .map((call) => call.line)
-      .filter((line) => line.startsWith('gh pr checks 42 --watch'));
-    expect(watches).toEqual([
-      'gh pr checks 42 --watch --fail-fast --interval 60',
-      'gh pr checks 42 --watch --interval 60',
-    ]);
+    expect(status).toMatchObject({ state: 'ci-red', failing: ['build'] });
+    expect(delays).toEqual([]);
   });
 });
 
@@ -2843,7 +2962,7 @@ describe('ship: its row in the run log (#176)', () => {
   it('records a blocked push with no CI time and no gate it can find', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr view': failed('no pull requests found'),
+      'GitHub open pulls': NO_PULLS,
       'git push': failed(
         "guardrails: push blocked — resolve violations or run 'guardrails verify'.",
       ),
@@ -2868,6 +2987,7 @@ describe('ship: its row in the run log (#176)', () => {
     const { exec } = fakeExec({
       ...HAPPY,
       'gh auth status': failed('You are not logged into any GitHub hosts.'),
+      [REPOSITORY_READ]: failed('HTTP 401: Bad credentials'),
     });
     await ship(options(exec, { lockPath: path.join(root, 'gate.lock') }));
     const [row] = parseRuns(readFileSync(logFile(), 'utf8'));
@@ -2945,8 +3065,8 @@ describe('ship: what to do about ci-red (#198)', () => {
   // not cause the failure, and a re-run is worth trying first (#300).
   it('offers to re-run when the base moved after the commit was tested, and stays ci-red (#300)', async () => {
     const { status } = await shipped({
-      'gh pr checks 42 --json': FAILED_BUILD,
-      'gh run list': runs({ workflowName: 'CI', conclusion: 'failure' }),
+      'GitHub checks': FAILED_BUILD,
+      'GitHub runs': runs({ workflowName: 'CI', conclusion: 'failure' }),
       'git merge-base --is-ancestor': baseMoved(),
     });
     expect(status.state).toBe('ci-red');
@@ -2967,8 +3087,8 @@ describe('ship: what to do about ci-red (#198)', () => {
   it('names the base the config gives when it offers a re-run after the base moved (#300)', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': FAILED_BUILD,
-      'gh run list': runs({ workflowName: 'CI', conclusion: 'failure' }),
+      'GitHub checks': FAILED_BUILD,
+      'GitHub runs': runs({ workflowName: 'CI', conclusion: 'failure' }),
       'git merge-base --is-ancestor': baseMoved(),
     });
     const status = await ship(options(exec, { baseBranch: 'trunk' }));
@@ -2983,8 +3103,8 @@ describe('ship: what to do about ci-red (#198)', () => {
 
   it('says rebase when the base moved and the only red run failed to start (#300)', async () => {
     const { status } = await shipped({
-      'gh pr checks 42 --json': ok('[]'),
-      'gh run list': runs({
+      'GitHub checks': ok('[]'),
+      'GitHub runs': runs({
         workflowName: 'CI',
         conclusion: 'startup_failure',
       }),
@@ -3004,7 +3124,7 @@ describe('ship: what to do about ci-red (#198)', () => {
   it('names the base the config gives, not main', async () => {
     const { exec, calls } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': FAILED_BUILD,
+      'GitHub checks': FAILED_BUILD,
       'git merge-base --is-ancestor': baseMoved(),
     });
     const status = await ship(options(exec, { baseBranch: 'trunk' }));
@@ -3020,7 +3140,7 @@ describe('ship: what to do about ci-red (#198)', () => {
 
   it('asks about the commit it pushed, not whatever HEAD is now', async () => {
     const { calls } = await shipped({
-      'gh pr checks 42 --json': FAILED_BUILD,
+      'GitHub checks': FAILED_BUILD,
     });
     const asked = calls
       .map((call) => call.line)
@@ -3033,8 +3153,8 @@ describe('ship: what to do about ci-red (#198)', () => {
 
   it('offers to re-run the failed runs when the base has not moved', async () => {
     const { status } = await shipped({
-      'gh pr checks 42 --json': FAILED_BUILD,
-      'gh run list': runs(
+      'GitHub checks': FAILED_BUILD,
+      'GitHub runs': runs(
         { workflowName: 'CI', conclusion: 'failure', databaseId: 7 },
         { workflowName: 'Docs', conclusion: 'success', databaseId: 8 },
         { workflowName: 'E2E', conclusion: 'timed_out', databaseId: 9 },
@@ -3062,8 +3182,8 @@ describe('ship: what to do about ci-red (#198)', () => {
     'says the base is unknown, with a warning, when it %s after CI',
     async (_label, fetches) => {
       const { status } = await shipped({
-        'gh pr checks 42 --json': FAILED_BUILD,
-        'gh run list': runs({ workflowName: 'CI', conclusion: 'failure' }),
+        'GitHub checks': FAILED_BUILD,
+        'GitHub runs': runs({ workflowName: 'CI', conclusion: 'failure' }),
         'git fetch': fetches,
       });
       expect(status.state).toBe('ci-red');
@@ -3084,7 +3204,7 @@ describe('ship: what to do about ci-red (#198)', () => {
 
   it('says the base is unknown, with a warning, when git cannot tell', async () => {
     const { status } = await shipped({
-      'gh pr checks 42 --json': FAILED_BUILD,
+      'GitHub checks': FAILED_BUILD,
       'git merge-base --is-ancestor': [
         ok(''),
         failed('fatal: bad object', 128),
@@ -3101,7 +3221,7 @@ describe('ship: what to do about ci-red (#198)', () => {
     [
       'a failed check in no workflow run',
       {
-        'gh pr checks 42 --json': ok(
+        'GitHub checks': ok(
           JSON.stringify([{ name: 'deploy', bucket: 'fail' }]),
         ),
       },
@@ -3109,7 +3229,7 @@ describe('ship: what to do about ci-red (#198)', () => {
     [
       'a workflow that failed to start',
       {
-        'gh run list': runs({
+        'GitHub runs': runs({
           workflowName: 'CI',
           conclusion: 'startup_failure',
         }),
@@ -3118,17 +3238,17 @@ describe('ship: what to do about ci-red (#198)', () => {
     [
       'a required check that never reported',
       {
-        'gh api repos/{owner}/{repo}/rules/branches/main': ok('build\n'),
-        'gh pr checks 42 --json': ok('[]'),
+        'GitHub rules': ok('build\n'),
+        'GitHub checks': ok('[]'),
       },
     ],
     [
       'a cancelled run that another run of its workflow outlived',
       {
-        'gh pr checks 42 --json': ok(
+        'GitHub checks': ok(
           JSON.stringify([{ name: 'deploy', bucket: 'fail' }]),
         ),
-        'gh run list': runs(
+        'GitHub runs': runs(
           { workflowName: 'CI', conclusion: 'cancelled', event: 'push' },
           { workflowName: 'CI', conclusion: 'success' },
         ),
@@ -3149,13 +3269,13 @@ describe('ship: what to do about ci-red (#198)', () => {
 
   it('finds the run a fail-fast check is in, while that run is still going', async () => {
     const { status } = await shipped({
-      'gh pr checks 42 --json': ok(
+      'GitHub checks': ok(
         JSON.stringify([
           { name: 'test', bucket: 'fail', workflow: 'CI' },
           { name: 'mutation', bucket: 'pending', workflow: 'Mutation' },
         ]),
       ),
-      'gh run list': runs(
+      'GitHub runs': runs(
         { workflowName: 'CI', conclusion: '', databaseId: 11 },
         { workflowName: 'Mutation', conclusion: '', databaseId: 12 },
       ),
@@ -3166,68 +3286,12 @@ describe('ship: what to do about ci-red (#198)', () => {
     });
   });
 
-  it('does not take a failed check with no workflow for a run with no name', async () => {
+  it('does not take a failed check in no run for one of a run still going', async () => {
     const { status } = await shipped({
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([{ name: 'deploy', bucket: 'fail', workflow: '' }]),
-      ),
-      'gh run list': runs({ workflowName: '', conclusion: '' }),
+      'GitHub checks': checks({ name: 'deploy', bucket: 'fail' }),
+      'GitHub runs': runs({ workflowName: 'CI', conclusion: '' }),
     });
     expect(status.diagnosis?.rerunnable).toEqual([]);
-  });
-
-  it('reads a workflow that is not a string as none', () => {
-    expect(
-      parseChecks(
-        JSON.stringify([
-          { name: 'build', bucket: 'fail', workflow: 5 },
-          { name: 'lint', bucket: 'pass' },
-        ]),
-      ),
-    ).toEqual([
-      { name: 'build', outcome: 'fail', workflow: '' },
-      { name: 'lint', outcome: 'pass', workflow: '' },
-    ]);
-  });
-
-  it('never takes an id from a check link', async () => {
-    const { status } = await shipped({
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([
-          {
-            name: 'build',
-            bucket: 'fail',
-            workflow: '',
-            link: 'https://github.com/o/r/actions/runs/999/job/555',
-          },
-        ]),
-      ),
-      'gh run list': runs({ workflowName: 'CI', conclusion: '' }),
-    });
-    expect(status.diagnosis?.rerunnable).toEqual([]);
-  });
-
-  it('lists the checks with their workflow', async () => {
-    const { calls } = await shipped({});
-    expect(calls.map((call) => call.line)).toContain(
-      'gh pr checks 42 --json name,bucket,workflow',
-    );
-  });
-
-  it('lists the checks without their workflow on a gh that does not know it', async () => {
-    const { status, calls } = await shipped({
-      'gh pr checks 42 --json': [
-        failed(
-          'Unknown JSON field: "workflow"\nAvailable fields:\n  bucket\n  name',
-        ),
-        FAILED_BUILD,
-      ],
-      'gh run list': runs({ workflowName: 'CI', conclusion: '' }),
-    });
-    expect(calls.map((call) => call.line)).toContain(
-      'gh pr checks 42 --json name,bucket',
-    );
-    expect(status).toMatchObject({ state: 'ci-red', failing: ['build'] });
   });
 
   it('has no diagnosis, and fetches once, on green', async () => {
@@ -3246,7 +3310,7 @@ describe('ship: what to do about ci-red (#198)', () => {
         ),
       },
     ],
-    ['error', { 'gh pr checks 42 --json': failed('HTTP 502') }],
+    ['error', { 'GitHub checks': failed('HTTP 502') }],
   ])('has no diagnosis on %s', async (state, answers) => {
     const { status } = await shipped(answers);
     expect(status.state).toBe(state);
@@ -3255,7 +3319,7 @@ describe('ship: what to do about ci-red (#198)', () => {
 });
 
 /**
-A `gh pr checks` listing: `Protected paths` failed in its own workflow,
+The checks of a commit: `Protected paths` failed in its own workflow,
 plus whatever other rows a test adds.
 */
 function protectedPathsFailed(...rows: unknown[]): ExecResult {
@@ -3273,12 +3337,12 @@ describe('ship: a red check that is a human gate (#264)', () => {
   it('says wait, not rebase, when the base moved and only a gated check failed', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': protectedPathsFailed({
+      'GitHub checks': protectedPathsFailed({
         name: 'build',
         bucket: 'pending',
         workflow: 'CI',
       }),
-      'gh run list': runs(
+      'GitHub runs': runs(
         { workflowName: 'Protected paths', conclusion: 'failure' },
         { workflowName: 'CI', conclusion: '' },
       ),
@@ -3299,8 +3363,8 @@ describe('ship: a red check that is a human gate (#264)', () => {
   it('says wait when the base has not moved either', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': protectedPathsFailed(),
-      'gh run list': runs({
+      'GitHub checks': protectedPathsFailed(),
+      'GitHub runs': runs({
         workflowName: 'Protected paths',
         conclusion: 'failure',
       }),
@@ -3315,7 +3379,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
   it('names two gated checks that failed', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': protectedPathsFailed({
+      'GitHub checks': protectedPathsFailed({
         name: 'Owner sign-off',
         bucket: 'fail',
         workflow: 'Protected paths',
@@ -3333,7 +3397,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
   it('names every gated check that failed, each once', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': protectedPathsFailed(
+      'GitHub checks': protectedPathsFailed(
         { name: 'Owner sign-off', bucket: 'fail', workflow: 'Protected paths' },
         {
           name: 'Security review',
@@ -3342,7 +3406,7 @@ describe('ship: a red check that is a human gate (#264)', () => {
         },
         { name: 'Owner sign-off', bucket: 'fail', workflow: 'Protected paths' },
       ),
-      'gh run list': runs({
+      'GitHub runs': runs({
         workflowName: 'Protected paths',
         conclusion: 'failure',
       }),
@@ -3365,12 +3429,12 @@ describe('ship: a red check that is a human gate (#264)', () => {
   it('gives the usual advice, not wait, when the base moved and a check off the list failed too', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': protectedPathsFailed({
+      'GitHub checks': protectedPathsFailed({
         name: 'build',
         bucket: 'fail',
         workflow: 'CI',
       }),
-      'gh run list': runs(
+      'GitHub runs': runs(
         { workflowName: 'Protected paths', conclusion: 'failure' },
         { workflowName: 'CI', conclusion: 'failure' },
       ),
@@ -3386,12 +3450,12 @@ describe('ship: a red check that is a human gate (#264)', () => {
   it('still says rerun-failed for a check off the list when the base has not moved', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': protectedPathsFailed({
+      'GitHub checks': protectedPathsFailed({
         name: 'build',
         bucket: 'fail',
         workflow: 'CI',
       }),
-      'gh run list': runs({ workflowName: 'CI', conclusion: 'failure' }),
+      'GitHub runs': runs({ workflowName: 'CI', conclusion: 'failure' }),
     });
     const status = await ship(options(exec, { labelGatedChecks: GATED }));
     expect(status.diagnosis?.advice).toBe('rerun-failed');
@@ -3400,8 +3464,8 @@ describe('ship: a red check that is a human gate (#264)', () => {
   it('does not say wait for a red run no gated check explains', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh pr checks 42 --json': protectedPathsFailed(),
-      'gh run list': runs(
+      'GitHub checks': protectedPathsFailed(),
+      'GitHub runs': runs(
         { workflowName: 'Protected paths', conclusion: 'failure' },
         { workflowName: 'Deploy', conclusion: 'startup_failure' },
       ),
@@ -3411,27 +3475,11 @@ describe('ship: a red check that is a human gate (#264)', () => {
     expect(status.diagnosis?.advice).toBe('rerun-failed');
   });
 
-  it('does not take a red run with no name for one a gated check explains', async () => {
-    const { exec } = fakeExec({
-      ...HAPPY,
-      'gh pr checks 42 --json': ok(
-        JSON.stringify([
-          { name: 'Protected paths', bucket: 'fail', workflow: '' },
-        ]),
-      ),
-      'gh run list': runs({ workflowName: '', conclusion: 'failure' }),
-      'git merge-base --is-ancestor': baseMoved(),
-    });
-    const status = await ship(options(exec, { labelGatedChecks: GATED }));
-    expect(status.diagnosis?.advice).toBe('rerun-failed');
-  });
-
   it('does not say wait for a required check that never reported', async () => {
     const { exec } = fakeExec({
       ...HAPPY,
-      'gh api repos/{owner}/{repo}/rules/branches/main':
-        ok('Protected paths\n'),
-      'gh pr checks 42 --json': ok('[]'),
+      'GitHub rules': ok('Protected paths\n'),
+      'GitHub checks': ok('[]'),
     });
     const status = await ship(options(exec, { labelGatedChecks: GATED }));
     expect(status.state).toBe('ci-red');
@@ -3440,8 +3488,8 @@ describe('ship: a red check that is a human gate (#264)', () => {
 
   it('gives the usual advice, not wait, when no check is listed as a gate', async () => {
     const { status } = await shipped({
-      'gh pr checks 42 --json': protectedPathsFailed(),
-      'gh run list': runs({
+      'GitHub checks': protectedPathsFailed(),
+      'GitHub runs': runs({
         workflowName: 'Protected paths',
         conclusion: 'failure',
       }),
@@ -3461,8 +3509,8 @@ function rerunAnswers(
 ): Record<string, ExecResult | ExecResult[]> {
   return {
     ...HAPPY,
-    'gh pr checks 42 --json': [FAILED_BUILD, ok(HAPPY_CHECKS)],
-    'gh run list': [
+    'GitHub checks': [FAILED_BUILD, ok(HAPPY_CHECKS)],
+    'GitHub runs': [
       runs({ workflowName: 'CI', conclusion: 'failure', databaseId: 7 }),
       runs({ workflowName: 'CI', conclusion: '', databaseId: 7, attempt: 2 }),
       runs({
@@ -3513,11 +3561,9 @@ describe('ship --rerun-failed (#198)', () => {
       lines.findIndex((line) => line.startsWith(prefix));
     expect(lines).toContain('gh run rerun 7 --failed');
     expect(index('gh run rerun 7 --failed')).toBeLessThan(
-      index('gh pr checks 42 --watch'),
+      lines.findLastIndex((line) => line.startsWith(CHECKS)),
     );
-    expect(
-      lines.filter((line) => line.startsWith('gh run list --commit abc123')),
-    ).toHaveLength(3);
+    expect(lines.filter((line) => line.startsWith(RUNS))).toHaveLength(11);
     expect(lines.some((line) => line.startsWith('git push'))).toBe(false);
     expect(lines.some((line) => line.startsWith('gh run watch'))).toBe(false);
   });
@@ -3525,13 +3571,13 @@ describe('ship --rerun-failed (#198)', () => {
   it('waits for a run still going to finish, polling once a minute, before re-running it (#293)', async () => {
     const { lines } = await rerun(
       rerunAnswers({
-        'gh pr checks 42 --json': [
+        'GitHub checks': [
           ok(
             JSON.stringify([{ name: 'test', bucket: 'fail', workflow: 'CI' }]),
           ),
           ok(HAPPY_CHECKS),
         ],
-        'gh run list': [
+        'GitHub runs': [
           runs({ workflowName: 'CI', conclusion: '', databaseId: 11 }),
           runs({
             workflowName: 'CI',
@@ -3556,7 +3602,7 @@ describe('ship --rerun-failed (#198)', () => {
       );
     const { status, delays, lines } = await rerun(
       rerunAnswers({
-        'gh run list': [
+        'GitHub runs': [
           runs(
             { workflowName: 'CI', conclusion: 'failure', databaseId: 7 },
             { workflowName: 'E2E', conclusion: 'failure', databaseId: 8 },
@@ -3569,14 +3615,14 @@ describe('ship --rerun-failed (#198)', () => {
     );
     expect(lines).toContain('gh run rerun 7 --failed');
     expect(lines).toContain('gh run rerun 8 --failed');
-    expect(delays).toEqual([15_000]);
+    expect(delays).toEqual([15_000, ...REGISTRATION]);
     expect(status.state).toBe('green');
   });
 
   it('looks again when the runs cannot be read while it waits', async () => {
     const { status, delays } = await rerun(
       rerunAnswers({
-        'gh run list': [
+        'GitHub runs': [
           runs({ workflowName: 'CI', conclusion: 'failure', databaseId: 7 }),
           failed('HTTP 502: Bad Gateway'),
           runs({
@@ -3590,7 +3636,7 @@ describe('ship --rerun-failed (#198)', () => {
       }),
     );
     expect(status.state).toBe('green');
-    expect(delays).toEqual([15_000]);
+    expect(delays).toEqual([15_000, ...REGISTRATION]);
   });
 
   it('is an error, and watches nothing, when the new attempt never starts', async () => {
@@ -3600,7 +3646,7 @@ describe('ship --rerun-failed (#198)', () => {
       databaseId: 7,
     });
     const { status, delays, lines } = await rerun(
-      rerunAnswers({ 'gh run list': stuck }),
+      rerunAnswers({ 'GitHub runs': stuck }),
     );
     expect(status).toMatchObject({ state: 'error', pr: 42, diagnosis: null });
     expect(status.tail).toBe(
@@ -3608,16 +3654,14 @@ describe('ship --rerun-failed (#198)', () => {
         'did not start a new attempt in time, so the checks were not watched.',
     );
     expect(delays).toHaveLength(8);
-    expect(
-      lines.some((line) => line.startsWith('gh pr checks 42 --watch')),
-    ).toBe(false);
+    expect(lines.filter((line) => line.startsWith(CHECKS))).toHaveLength(1);
   });
 
   it('diagnoses again when the re-run is red too', async () => {
     const { status } = await rerun(
       rerunAnswers({
-        'gh pr checks 42 --json': [FAILED_BUILD, FAILED_BUILD],
-        'gh run list': [
+        'GitHub checks': [FAILED_BUILD, FAILED_BUILD],
+        'GitHub runs': [
           runs({ workflowName: 'CI', conclusion: 'failure', databaseId: 7 }),
           runs({
             workflowName: 'CI',
@@ -3656,12 +3700,12 @@ describe('ship --rerun-failed (#198)', () => {
 
   it('refuses without a pull request', async () => {
     const { status, lines } = await rerun(
-      rerunAnswers({ 'gh pr view': failed('no pull requests found') }),
+      rerunAnswers({ 'GitHub open pulls': NO_PULLS }),
     );
     expect(status).toMatchObject({ state: 'error', pr: null });
     expect(status.tail).toBe(
-      'guardrails ship --rerun-failed: feat/x has no pull request. Ship it ' +
-        'instead. Nothing was re-run.',
+      'guardrails ship --rerun-failed: feat/x has no open pull request. Ship ' +
+        'it instead. Nothing was re-run.',
     );
     expect(wasRerun(lines)).toBe(false);
   });
@@ -3684,7 +3728,7 @@ describe('ship --rerun-failed (#198)', () => {
     expect(lines).toContain('git merge-base --is-ancestor origin/main abc123');
     expect(lines).toContain('gh run rerun 7 --failed');
     expect(lines.indexOf('gh run rerun 7 --failed')).toBeLessThan(
-      lines.findIndex((line) => line.startsWith('gh pr checks 42 --watch')),
+      lines.findLastIndex((line) => line.startsWith(CHECKS)),
     );
   });
 
@@ -3692,8 +3736,8 @@ describe('ship --rerun-failed (#198)', () => {
     const { status } = await rerun(
       rerunAnswers({
         'git merge-base --is-ancestor': failed('', 1),
-        'gh pr checks 42 --json': [FAILED_BUILD, FAILED_BUILD],
-        'gh run list': [
+        'GitHub checks': [FAILED_BUILD, FAILED_BUILD],
+        'GitHub runs': [
           runs({ workflowName: 'CI', conclusion: 'failure', databaseId: 7 }),
           runs({
             workflowName: 'CI',
@@ -3733,14 +3777,28 @@ describe('ship --rerun-failed (#198)', () => {
     expect(wasRerun(lines)).toBe(true);
   });
 
+  it('says which call gh refused when the pull request cannot be read', async () => {
+    const { status, lines } = await rerun(
+      rerunAnswers({
+        'GitHub open pulls': failed('HTTP 403: Resource not accessible'),
+      }),
+    );
+    expect(status).toMatchObject({ state: 'error', pr: null });
+    expect(status.tail).toBe(
+      'HTTP 403: Resource not accessible\nguardrails ship: stopped at ' +
+        '`gh api repos/{owner}/{repo}/pulls`. Nothing was re-run.',
+    );
+    expect(wasRerun(lines)).toBe(false);
+  });
+
   it('refuses when no failed run can be re-run', async () => {
     const { status, lines } = await rerun(
       rerunAnswers({
-        'gh run list': runs({
+        'GitHub runs': runs({
           workflowName: 'CI',
           conclusion: 'startup_failure',
         }),
-        'gh pr checks 42 --json': ok('[]'),
+        'GitHub checks': ok('[]'),
       }),
     );
     expect(status).toMatchObject({ state: 'error', pr: 42 });
@@ -3754,12 +3812,14 @@ describe('ship --rerun-failed (#198)', () => {
 
   it('is an error when the runs cannot be read', async () => {
     const { status, lines } = await rerun(
-      rerunAnswers({ 'gh run list': failed('HTTP 502: Bad Gateway') }),
+      rerunAnswers({ 'GitHub runs': failed('HTTP 502: Bad Gateway') }),
     );
     expect(status).toMatchObject({
       state: 'error',
       pr: 42,
-      tail: 'HTTP 502: Bad Gateway',
+      tail:
+        'HTTP 502: Bad Gateway\nguardrails ship: stopped at ' +
+        '`gh api repos/{owner}/{repo}/actions/runs`.',
     });
     expect(wasRerun(lines)).toBe(false);
   });
@@ -3774,23 +3834,24 @@ describe('ship --rerun-failed (#198)', () => {
     );
     expect(status).toMatchObject({ state: 'error', pr: 42 });
     expect(status.tail).toBe(
-      'run 7 cannot be rerun; its workflow file may be broken',
+      'run 7 cannot be rerun; its workflow file may be broken\n' +
+        'guardrails ship: stopped at `gh run rerun`.',
     );
-    expect(
-      lines.some((line) => line.startsWith('gh pr checks 42 --watch')),
-    ).toBe(false);
+    expect(lines.filter((line) => line.startsWith(CHECKS))).toHaveLength(1);
   });
 
   it('stops before anything when gh cannot be used', async () => {
     const { status, lines } = await rerun(
       rerunAnswers({
         'gh auth status': failed('You are not logged into any GitHub hosts.'),
+        [REPOSITORY_READ]: failed('HTTP 401: Bad credentials'),
       }),
     );
     expect(status.state).toBe('error');
     expect(lines).toEqual([
       'git rev-parse --abbrev-ref HEAD',
       'gh auth status',
+      REPOSITORY_READ,
     ]);
   });
 
@@ -3908,7 +3969,7 @@ describe('ship: preflight commands (#243)', () => {
     );
     const { exec, calls } = fakeExec({
       ...HAPPY,
-      'gh pr view': failed('no pull requests found'),
+      'GitHub open pulls': NO_PULLS,
       'sh -c npm run build': {
         stdout: printed.join('\n'),
         stderr: '',

@@ -440,7 +440,8 @@ function isBaseReferenceEntry(value: unknown): value is BaseReferenceEntry {
   return (
     isRecord(value) &&
     (value.base === null || typeof value.base === 'string') &&
-    typeof value.at === 'number'
+    typeof value.at === 'number' &&
+    (value.unread === undefined || typeof value.unread === 'string')
   );
 }
 
