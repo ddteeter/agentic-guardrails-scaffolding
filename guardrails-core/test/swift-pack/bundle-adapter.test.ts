@@ -231,6 +231,16 @@ describe('entitlementDifferences', () => {
     ).toStrictEqual([]);
   });
 
+  it('compares and shows what is inside an entitlement that is a dictionary', () => {
+    const differences = entitlementDifferences(
+      { a: { x: 1 } },
+      { a: { x: 2 } },
+    );
+    expect(differences).toStrictEqual([
+      'a is {"x":2}, and {"x":1} is expected',
+    ]);
+  });
+
   it('says which are extra, missing and changed, with their values', () => {
     expect(
       entitlementDifferences(

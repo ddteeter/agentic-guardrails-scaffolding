@@ -130,7 +130,10 @@ export function entitlementsFileOf(
   app: string,
 ): string | undefined {
   const { parsed } = parseJsonText(text);
-  const settings = (Array.isArray(parsed) ? parsed : [])
+  if (!Array.isArray(parsed)) {
+    return undefined;
+  }
+  const settings = parsed
     .map((target: unknown) =>
       isRecord(target) ? target.buildSettings : undefined,
     )

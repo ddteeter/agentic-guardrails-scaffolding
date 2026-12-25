@@ -97,6 +97,10 @@ interface Call {
   cwd: string | undefined;
   developerDir: string | undefined;
   input: string | undefined;
+  /**
+  Was the command given an input at all, even an undefined one?
+  */
+  hasInput: boolean;
 }
 
 /**
@@ -123,6 +127,7 @@ function machine(answers: Answers = {}): { exec: Exec; calls: Call[] } {
       cwd: options?.cwd,
       developerDir: options?.env?.DEVELOPER_DIR,
       input: options?.input,
+      hasInput: options !== undefined && 'input' in options,
     });
     const answer = byKey.get(keyOf(command, args));
     if (answer === undefined) {
@@ -244,6 +249,9 @@ describe('swift-bundle: the archive', () => {
     expect(
       calls.map(({ input }) => input).filter((input) => input !== undefined),
     ).toStrictEqual(['_$s4Core1aSiyF']);
+    expect(
+      calls.filter(({ hasInput }) => hasInput).map(({ line }) => line),
+    ).toStrictEqual(['xcrun swift-demangle --compact']);
     expect(written).toStrictEqual([
       ['/repo/ios/.build/guardrails-bundle/.gitignore', '*\n'],
     ]);
@@ -319,6 +327,27 @@ describe('swift-bundle: the archive', () => {
       `guardrails/analyzer-failed ${SPEC} the archive of the scheme DemoApp ` +
         'holds no app, so nothing in it was checked. A check that did not ' +
         'happen is a failed gate, not a clean one.',
+    ]);
+  });
+
+  it('files a finding, and a check that did not happen, as errors no fix removes', async () => {
+    const { violations } = await run({
+      answers: { 'xcodebuild archive -showBuildSettings': { stdout: '[]' } },
+      bundle: { ...CLEAN, libraries: [] },
+    });
+    const error = {
+      file: SPEC,
+      message: expect.any(String) as unknown,
+      severity: 'error',
+      fixable: false,
+    };
+    expect(violations).toStrictEqual([
+      {
+        ...error,
+        ruleId: 'swift-bundle/unexpected-library',
+        tool: 'swift-bundle',
+      },
+      { ...error, ruleId: 'guardrails/analyzer-failed', tool: 'guardrails' },
     ]);
   });
 

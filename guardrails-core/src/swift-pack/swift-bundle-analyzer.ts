@@ -398,10 +398,8 @@ function checkSize(archived: Archived): Violation[] {
   const { app } = run;
   const { maxMegabytes } = run.bundle;
   const bytes = inApp(archived).reduce((sum, file) => sum + file.bytes, 0);
-  if (
-    maxMegabytes !== undefined &&
-    bytes <= maxMegabytes * BYTES_IN_A_MEGABYTE
-  ) {
+  // With no budget this is NaN, which no size is within.
+  if (bytes <= Number(maxMegabytes) * BYTES_IN_A_MEGABYTE) {
     return [];
   }
   const size =
@@ -433,12 +431,14 @@ async function archive(
   const { app } = run;
   const home = path.join(run.cwd, BUILD_HOME);
   const directory = path.join(run.scratch, 'app.xcarchive');
-  const xcodebuild = { isMissing: false };
+  const notStarted: ExecResult[] = [];
   run.writeFile(path.join(home, '.gitignore'), '*\n');
   const violations = await buildForDevice({
     exec: async (...command) => {
       const result = await run.exec(...command);
-      xcodebuild.isMissing ||= result.spawnFailed === true;
+      if (result.spawnFailed === true) {
+        notStarted.push(result);
+      }
       return result;
     },
     env: run.env,
@@ -470,7 +470,7 @@ async function archive(
   }
   return {
     violations:
-      xcodebuild.isMissing || violations.length > 0
+      notStarted.length > 0 || violations.length > 0
         ? violations
         : [
             notChecked(

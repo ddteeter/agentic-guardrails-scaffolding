@@ -2,8 +2,8 @@
 The files of an archive, read from a real directory.
 */
 
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { mkdtempSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -38,6 +38,18 @@ describe('filesUnder', () => {
       { file: 'empty', bytes: 0, isBinary: false },
       { file: 'Info.plist', bytes: 8, isBinary: false },
     ]);
+  });
+
+  it('closes every file it reads', () => {
+    // An open takes the lowest free descriptor, so one left open moves it.
+    const nextDescriptor = (): number => {
+      const descriptor = openSync(path.join(root(), 'empty'), 'r');
+      closeSync(descriptor);
+      return descriptor;
+    };
+    const before = nextDescriptor();
+    filesUnder(root());
+    expect(nextDescriptor()).toBe(before);
   });
 
   it('lists nothing for a directory that is not there', () => {
