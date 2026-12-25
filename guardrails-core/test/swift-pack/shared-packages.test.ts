@@ -600,6 +600,7 @@ describe('the analyzers that build with Xcode', () => {
   const DERIVED = {
     'swift-build': 'ios/Packages/Shell/.build/guardrails-ios',
     'swift-app-build': 'ios/.build/guardrails-app-build/DerivedData',
+    'swift-bundle': 'ios/.build/guardrails-bundle/DerivedData',
   };
 
   /**
@@ -666,7 +667,7 @@ describe('the analyzers that build with Xcode', () => {
           developerDir: XCODE,
           tools: { xcodegen: '2.49.0' },
           packages: ['ios/Packages/*'],
-          app: { xcodegen: 'ios/project.yml', scheme: 'Demo' },
+          app: { xcodegen: 'ios/project.yml', scheme: 'Demo', bundle: {} },
         },
       );
     return { said, seeded };
@@ -680,6 +681,7 @@ describe('the analyzers that build with Xcode', () => {
   it.each([
     ['swift-build', 'ios/Packages/Shell/Package.resolved'],
     ['swift-app-build', 'ios/Packages/Crash/Package.resolved'],
+    ['swift-bundle', 'ios/Packages/Crash/Package.resolved'],
   ] as const)('%s starts from the machine’s copy', async (tool, pin) => {
     put(pin, 'pins');
     unpack('a');

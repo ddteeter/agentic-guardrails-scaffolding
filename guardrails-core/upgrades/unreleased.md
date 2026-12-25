@@ -4,6 +4,17 @@ version: unreleased
 
 # Unreleased — what changed for an agent
 
+## New
+
+- **`swift-bundle` checks the app as it ships.** At ci it archives the app,
+  unsigned, and holds it to `app.bundle` in the Swift stack: the libraries it
+  links or embeds, the entitlements its file asks for, and its size. It also
+  fails an app with no `PrivacyInfo.xcprivacy`, and one that holds code of
+  the stack's `debugTargets`. A stack with no `app.bundle` is not archived.
+  To turn it on, start from `"bundle": {}`: the findings name each value to
+  write, and **each one is the developer's decision**. What a signature
+  carries is not checked. See "The app as it ships" in the adoption guide.
+
 ## Behaviour that changed
 
 - **`ship` works where `gh auth status` is wrong about the token.** A Claude

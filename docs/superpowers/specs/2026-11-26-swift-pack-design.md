@@ -3434,8 +3434,9 @@ Xcode unpacks every binary artifact of a package again for each derived data
 folder, whether or not a target uses it. Sentry's package brings 3.4 GB, so
 each worktree of an app that has it paid that twice: once for the iOS-only
 package that declares it (`swift-build`), once for the app (`swift-app-build`).
+`swift-bundle`'s archive (§27) would be a third.
 
-**What is built.** `shared-packages.ts` wraps both builds. After a build that
+**What is built.** `shared-packages.ts` wraps all three builds. After a build that
 unpacked something, its `SourcePackages` is cloned (`cp -Rc`, copy-on-write)
 to `~/.guardrails-swift-packages/<hash of the Package.resolved files>`.
 Before a build, a folder that lacks one of that copy's artifacts, by
