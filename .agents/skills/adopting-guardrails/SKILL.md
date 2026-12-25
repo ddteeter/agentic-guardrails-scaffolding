@@ -445,7 +445,9 @@ holds it to `app.bundle`:
   millions of bytes. It is not the App Store's download size.
 - Two checks need no setting: the app has a `PrivacyInfo.xcprivacy`, and no
   code of the stack's `debugTargets` is in it. The second one reads the
-  archive's dSYM.
+  archive's dSYMs: the app and each extension must have one. It finds Swift
+  code only, and nothing of a target the stack does not name: list a
+  test-support package there too if the app could link it.
 - **`debugStubs`**: the declarations a debug target keeps in Release on
   purpose, as `Module.Name`: the inert `#else` of an `#if DEBUG`. Anything
   else of that module is still a finding. What a listed declaration does is

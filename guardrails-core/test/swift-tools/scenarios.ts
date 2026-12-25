@@ -850,6 +850,26 @@ extension Greeting {
 };
 
 /**
+The shipped app with a debug package that keeps a stub in Release, and
+beside it a private function that takes the stub and was left unguarded.
+*/
+export const STUBBED_APP: Readonly<Record<string, string>> = {
+  ...SHIPPED_APP,
+  'App/DemoApp.swift': String(SHIPPED_APP['App/DemoApp.swift']).replace(
+    'Text(Greeting().text)',
+    'Text(Settings().text)',
+  ),
+  'Packages/Hooks/Sources/Hooks/Hooks.swift': `public struct Settings {
+    public init() {}
+    public var text: String { leak(self) }
+}
+
+@inline(never)
+private func leak(_ settings: Settings) -> String { "\\(settings)" }
+`,
+};
+
+/**
 A type error on line 3.
 */
 export const APP_TYPE_ERROR = `func broken() -> Int {

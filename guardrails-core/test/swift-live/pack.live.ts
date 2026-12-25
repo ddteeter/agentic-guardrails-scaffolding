@@ -46,6 +46,7 @@ import {
   PATH_DEPENDENTS,
   RICH_MANIFEST,
   SHIPPED_APP,
+  STUBBED_APP,
   TARGETLESS_PACKAGES,
   UNUSED_IN_DEPENDENCY,
   UNUSED_VALUE,
@@ -566,6 +567,7 @@ describe('swift-app-build against the real XcodeGen and xcodebuild', () => {
 describe('swift-bundle against a real archive (GR-20)', () => {
   const shipped = packageOnDisk(SHIPPED_APP);
   const leaky = packageOnDisk(LEAKY_APP);
+  const stubbed = packageOnDisk(STUBBED_APP);
   const check = (root: string): Promise<Violation[]> =>
     analyze(
       'swift-bundle',
@@ -584,6 +586,7 @@ describe('swift-bundle against a real archive (GR-20)', () => {
               ],
             },
             maxMegabytes: root === leaky() ? 0.01 : 1,
+            debugStubs: ['Hooks.Settings'],
           },
         },
       }),
@@ -592,6 +595,21 @@ describe('swift-bundle against a real archive (GR-20)', () => {
 
   it('passes an app that is what the stack says, its debug package empty in Release', async () => {
     await expect(check(shipped())).resolves.toStrictEqual([]);
+  });
+
+  it('misses a privacy manifest that was deleted since the last archive', async () => {
+    rmSync(path.join(shipped(), 'App/PrivacyInfo.xcprivacy'));
+    const violations = await check(shipped());
+    expect(violations.map(({ ruleId }) => ruleId)).toStrictEqual([
+      'swift-bundle/no-privacy-manifest',
+    ]);
+  });
+
+  it('finds a private function beside a stub the stack lists', async () => {
+    const violations = await check(stubbed());
+    expect(violations.map(({ message }) => message)).toStrictEqual([
+      expect.stringContaining('Hooks.(leak in '),
+    ]);
   });
 
   it('reports each thing wrong with one that is not', async () => {

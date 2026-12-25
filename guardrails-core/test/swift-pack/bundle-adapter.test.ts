@@ -8,6 +8,7 @@ import {
   entitlementDifferences,
   entitlementsFileOf,
   librariesIn,
+  moduleNameOf,
   modulesNamed,
   swiftSymbolsIn,
 } from '../../src/swift-pack/bundle-adapter.js';
@@ -119,6 +120,19 @@ describe('modulesNamed', () => {
 const settings = (...targets: unknown[]): string =>
   JSON.stringify(targets.map((buildSettings) => ({ buildSettings })));
 
+describe('moduleNameOf', () => {
+  it.each([
+    ['Hooks', 'Hooks'],
+    ['Debug_Menu2', 'Debug_Menu2'],
+    ['debug-menu', 'debug_menu'],
+    ['a.b c', 'a_b_c'],
+    ['Étage', 'Étage'],
+    ['3DHooks', '_DHooks'],
+  ])('gives the target %s the module name %s', (target, module) => {
+    expect(moduleNameOf(target)).toBe(module);
+  });
+});
+
 describe('modulesNamed, with stubs', () => {
   const STUBS = ['Hooks.Hooks', 'Hooks.Settings'];
   const hasCode = (symbol: string, stubs = STUBS): boolean =>
@@ -129,6 +143,8 @@ describe('modulesNamed, with stubs', () => {
     'protocol conformance descriptor for Hooks.Settings : Swift.Equatable in Hooks',
     'module descriptor Hooks',
     'Core.Hooks.a() -> ()',
+    'Hooks.Settings.(cache in _A4771234).getter : Swift.Int',
+    'static Hooks.Settings.== infix(Hooks.Settings, Hooks.Settings) -> Swift.Bool',
   ])('passes %s', (symbol) => {
     expect(hasCode(symbol)).toBe(false);
   });
@@ -138,6 +154,10 @@ describe('modulesNamed, with stubs', () => {
     'Hooks.Settings.load(Hooks.Menu) -> ()',
     '(extension in Hooks):Core.Thing.probe() -> Swift.Int',
     '(extension in Hooks):Core.Thing.probe() -> Hooks.Settings',
+    'Hooks.(leak in _A4771234)(Hooks.Settings) -> ()',
+    'Hooks.== infix(Hooks.Settings, Hooks.Settings) -> Swift.Bool',
+    'Hooks.Settingsé.open(Hooks.Settings) -> ()',
+    'Hooks.été(Hooks.Settings) -> ()',
     'protocol witness table for Core.Thing : Core.P in Hooks',
   ])('still finds %s', (symbol) => {
     expect(hasCode(symbol)).toBe(true);
@@ -145,6 +165,11 @@ describe('modulesNamed, with stubs', () => {
 
   it('takes the module’s descriptor as code when none of its stubs is listed', () => {
     expect(hasCode('module descriptor Hooks', [])).toBe(true);
+    expect(
+      modulesNamed('module descriptor Hooks', ['Hooks'], undefined).has(
+        'Hooks',
+      ),
+    ).toBe(true);
     expect(hasCode('module descriptor Hooks', ['HooksUI.A'])).toBe(true);
   });
 });

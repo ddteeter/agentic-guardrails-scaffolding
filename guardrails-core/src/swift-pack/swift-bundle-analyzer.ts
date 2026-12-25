@@ -25,6 +25,7 @@ import {
   entitlementDifferences,
   entitlementsFileOf,
   librariesIn,
+  moduleNameOf,
   modulesNamed,
   swiftSymbolsIn,
 } from './bundle-adapter.js';
@@ -214,24 +215,46 @@ async function checkLibraries(archived: Archived): Promise<Violation[]> {
   ];
 }
 
+const EXECUTABLE_HOLDER = /\.app(?:ex)?$/;
+
+/**
+The app, and each app or extension in it, that has an executable and no
+debug symbols: a stripped executable names nothing, so what it holds cannot
+be read. A framework still names what it exports.
+*/
+function withoutSymbols({ files, bundle }: Archived): string[] {
+  const executables = files
+    .filter(({ file, isBinary }) => isBinary && file.startsWith(`${bundle}/`))
+    .map(({ file }) => path.posix.basename(path.posix.dirname(file)))
+    .filter((name) => EXECUTABLE_HOLDER.test(name));
+  const names = new Set([path.posix.basename(bundle), ...executables]);
+  return [...names].filter((name) =>
+    files.every(
+      ({ file, isBinary }) =>
+        !isBinary || !file.startsWith(`dSYMs/${name}.dSYM/`),
+    ),
+  );
+}
+
 /**
 The debug modules whose code is in the app. The symbols read are those of
-every dSYM, and of the app's own binaries for one that came without.
+every dSYM, and of the app's own binaries for a framework that came without.
 */
 async function checkDebugModules(archived: Archived): Promise<Violation[]> {
-  const { run, files, bundle } = archived;
+  const { run, files } = archived;
   const { app } = run;
   if (run.debugTargets.length === 0) {
     return [];
   }
-  const dsym = `dSYMs/${path.posix.basename(bundle)}.dSYM/`;
-  if (files.every(({ file }) => !file.startsWith(dsym))) {
+  const modules = run.debugTargets.map((target) => moduleNameOf(target));
+  const unread = withoutSymbols(archived);
+  if (unread.length > 0) {
     return [
       finding(
         'no-symbols',
         app.xcodegen,
-        `the archive has no debug symbols for the app, so its debug modules ` +
-          `(${run.debugTargets.join(', ')}) could NOT be looked for. Set ` +
+        `the archive has no debug symbols for ${unread.join(', ')}, so the ` +
+          `debug modules (${modules.join(', ')}) could NOT be looked for. Set ` +
           `DEBUG_INFORMATION_FORMAT to dwarf-with-dsym for the archived ` +
           `configuration.`,
       ),
@@ -253,7 +276,7 @@ async function checkDebugModules(archived: Archived): Promise<Violation[]> {
   );
   return typeof demangled === 'string'
     ? Array.from(
-        modulesNamed(demangled, run.debugTargets, run.bundle.debugStubs ?? []),
+        modulesNamed(demangled, modules, run.bundle.debugStubs),
         ([module, symbol]) =>
           finding(
             'debug-module',
