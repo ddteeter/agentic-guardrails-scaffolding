@@ -495,6 +495,16 @@ describe('ship: no push connection open while the gate waits (#204)', () => {
     expect(status.state).toBe('error');
     expect(status.tail).not.toContain('the push gate passed');
   });
+
+  it('leaves a blank stream out of what a refused push printed', async () => {
+    const refusal = 'remote: Permission to o/r.git denied.';
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'git push': { stdout: ' \n', stderr: refusal, code: 128 },
+    });
+    const status = await ship(options(exec));
+    expect(status.tail).toBe(refusal);
+  });
 });
 
 describe('ship: HEAD does not move while the gate runs (#204)', () => {
@@ -600,6 +610,23 @@ describe('ship: a working tree that is not HEAD (#204)', () => {
       }
     },
   );
+
+  it('reads the SSH setting from the repository it pushes', async () => {
+    vi.stubEnv('GIT_SSH_COMMAND', undefined);
+    vi.stubEnv('GIT_SSH', undefined);
+    vi.stubEnv('GIT_SSH_VARIANT', undefined);
+    const { exec, calls } = fakeExec(HAPPY);
+    try {
+      await ship(options(exec));
+      expect(
+        calls.filter(
+          (call) => call.line === 'git config --get core.sshCommand',
+        ),
+      ).toEqual([{ line: 'git config --get core.sshCommand', cwd: root }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('warns nothing about a clean tree', async () => {
     const { exec } = fakeExec(HAPPY);

@@ -221,15 +221,12 @@ export function readCounted(
       return unusable(path, `GitHub's answer has no list of ${key}`);
     }
     rows.push(...(listed as unknown[]));
-    if (rows.length >= total) {
-      return { value: true };
-    }
-    return listed.length === 0
+    return listed.length === 0 && rows.length < total
       ? unusable(
           path,
           `GitHub listed ${String(rows.length)} of ${String(total)} ${key}`,
         )
-      : { value: false };
+      : { value: rows.length >= total };
   });
 }
 
