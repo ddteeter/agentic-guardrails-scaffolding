@@ -3360,6 +3360,77 @@ describe('ship: a red check that is a human gate (#264)', () => {
     });
   });
 
+  /**
+  A look that read the check before it failed, and its run after.
+  */
+  const EARLY = ok(
+    JSON.stringify([
+      {
+        name: 'Protected paths',
+        bucket: 'pending',
+        workflow: 'Protected paths',
+      },
+    ]),
+  );
+  const GATE_RUN = runs({
+    workflowName: 'Protected paths',
+    conclusion: 'failure',
+  });
+
+  it('looks once more, after a wait, when a run is red before its check (#459)', async () => {
+    const { exec, calls } = fakeExec({
+      ...HAPPY,
+      'GitHub checks': [EARLY, protectedPathsFailed(), EARLY],
+      'GitHub runs': GATE_RUN,
+    });
+    const waits: number[] = [];
+    const status = await ship(
+      options(exec, {
+        labelGatedChecks: GATED,
+        delay: (ms) => {
+          waits.push(ms);
+          return Promise.resolve();
+        },
+      }),
+    );
+    expect(status.state).toBe('ci-red');
+    expect(status.diagnosis?.advice).toBe('wait');
+    expect(waits).toEqual([15_000]);
+    expect(
+      calls.filter(({ line }) => line.includes('/check-runs')),
+    ).toHaveLength(2);
+  });
+
+  it('does not look again when a red check explains the red run', async () => {
+    const { exec, calls } = fakeExec({
+      ...HAPPY,
+      'GitHub checks': protectedPathsFailed(),
+      'GitHub runs': GATE_RUN,
+    });
+    await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(
+      calls.filter(({ line }) => line.includes('/check-runs')),
+    ).toHaveLength(1);
+  });
+
+  it('keeps what it saw when the second look cannot be read', async () => {
+    const { exec } = fakeExec({
+      ...HAPPY,
+      'GitHub checks': [
+        EARLY,
+        ...Array.from({ length: 50 }, () => failed('HTTP 502')),
+      ],
+      'GitHub runs': GATE_RUN,
+    });
+    const status = await ship(options(exec, { labelGatedChecks: GATED }));
+    expect(status.state).toBe('ci-red');
+    expect(status.failing).toEqual(['Protected paths (failure)']);
+    expect(status.diagnosis).toMatchObject({
+      rerunnable: [1],
+      advice: 'rerun-failed',
+    });
+  });
+
   it('says wait when the base has not moved either', async () => {
     const { exec } = fakeExec({
       ...HAPPY,

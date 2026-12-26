@@ -94,7 +94,11 @@ import {
   planStop,
   type StructuralLoop,
 } from './structural-routing.js';
-import { commitPassKey, isFreshPass } from './commit-pass.js';
+import {
+  commitPassKey,
+  isFreshPass,
+  unknownCommitReason,
+} from './commit-pass.js';
 import { fingerprintAgainstBase, treeFingerprint } from './tree-fingerprint.js';
 import {
   findFixerInFlight,
@@ -1750,10 +1754,7 @@ async function rememberCommitPass(
     return 'an analyzer was skipped, capped or deferred';
   }
   if (key === undefined || (await commitPassKey(options)) !== key) {
-    return (
-      'something unstaged or untracked is beside the commit, it changed ' +
-      'while it was checked, or what it was checked with could not be read'
-    );
+    return unknownCommitReason(options.stacks);
   }
   try {
     saveCommitPass(directory, { key, at: Date.now() });

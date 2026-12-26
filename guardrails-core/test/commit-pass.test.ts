@@ -25,6 +25,7 @@ import {
 import {
   type CommitPassInput,
   commitPassKey,
+  unknownCommitReason,
   isFreshPass,
 } from '../src/commit-pass.js';
 import { saveCloneRecord } from '../src/clone-check.js';
@@ -396,6 +397,21 @@ describe('commitPassKey', () => {
       ]);
     });
 
+    it('says a pass with no key may lack an Xcode, only where one is needed', () => {
+      const mixed = [...implicitStacks(), swift(xcode('one'))];
+      expect(unknownCommitReason(mixed)).toBe(
+        'something unstaged or untracked is beside the commit, it changed ' +
+          'while it was checked, or what it was checked with could not be ' +
+          'read. A Swift stack needs an Xcode: where xcode-select -p names ' +
+          'the Command Line Tools, set DEVELOPER_DIR for the whole session',
+      );
+      const plain =
+        'something unstaged or untracked is beside the commit, it changed ' +
+        'while it was checked, or what it was checked with could not be read';
+      expect(unknownCommitReason(implicitStacks())).toBe(plain);
+      expect(unknownCommitReason(undefined)).toBe(plain);
+    });
+
     it('asks no version of a repository with no Swift stack', async () => {
       const key = await commitPassKey(input({ stacks: implicitStacks() }));
       expect(key).toBe(await commitPassKey(input()));
@@ -473,6 +489,16 @@ const ONLY_ESLINT = {
 } as const;
 
 describe('runCommitGate: the commit rung remembers a commit it passed', () => {
+  // Git sets it for a commit's hook, and mutation testing runs this suite
+  // under one: a pass is not remembered for another index.
+  beforeEach(() => {
+    vi.stubEnv('GIT_INDEX_FILE', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   /**
   A gate over the real repository whose eslint is counted, and answered.
   */

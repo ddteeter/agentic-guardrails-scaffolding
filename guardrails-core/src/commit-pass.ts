@@ -199,3 +199,19 @@ export async function commitPassKey(
   }
   return key;
 }
+
+/**
+Why a complete pass has no key to be remembered by. A Swift stack's key holds
+its Swift version, so without an Xcode no pass is remembered at all.
+*/
+export function unknownCommitReason(stacks: CommitPassInput['stacks']): string {
+  const isSwift = stacks?.some((stack) => stack.pack === 'swift') ?? false;
+  return (
+    'something unstaged or untracked is beside the commit, it changed while ' +
+    'it was checked, or what it was checked with could not be read' +
+    (isSwift
+      ? '. A Swift stack needs an Xcode: where xcode-select -p names the ' +
+        'Command Line Tools, set DEVELOPER_DIR for the whole session'
+      : '')
+  );
+}

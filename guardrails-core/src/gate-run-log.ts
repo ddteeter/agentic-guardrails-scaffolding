@@ -444,9 +444,11 @@ export function readRunLogFrom(
 
 /**
 How much of the end of the run log `recentRuns` reads: the log is
-machine-wide and never trimmed.
+machine-wide and never trimmed. 1 MiB held less than a day of a busy machine,
+too few push gates to learn a cap from (#453); this held eleven days of it,
+read in about 60 ms.
 */
-const RECENT_BYTES = 1024 * 1024;
+const RECENT_BYTES = 16 * 1024 * 1024;
 
 /**
 The rows at the end of the run log beside `lockPath`, oldest first: the
