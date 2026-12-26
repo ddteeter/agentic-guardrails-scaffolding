@@ -946,13 +946,15 @@ describe('parseLockArguments', () => {
 
   it('refuses a command line with no --', () => {
     expect(parseLockArguments(['npm', 'test'])).toEqual({
-      error: 'put the command after --: guardrails lock -- <cmd> [args…]',
+      error:
+        'put the command after --: npx --no-install guardrails-core lock -- <cmd> [args…]',
     });
   });
 
   it('refuses an empty command', () => {
     expect(parseLockArguments(['--timeout=5', '--'])).toEqual({
-      error: 'put the command after --: guardrails lock -- <cmd> [args…]',
+      error:
+        'put the command after --: npx --no-install guardrails-core lock -- <cmd> [args…]',
     });
   });
 
@@ -1493,9 +1495,9 @@ describe('lockCommand', () => {
     const { dependencies, errors, rows } = cli(exec);
     expect(await lockCommand(dependencies, ['make'])).toBe(2);
     expect(errors).toEqual([
-      'guardrails lock: put the command after --: guardrails lock -- <cmd> [args…]\n' +
-        'usage: guardrails lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
-        '       guardrails lock --status [--json]\n',
+      'guardrails lock: put the command after --: npx --no-install guardrails-core lock -- <cmd> [args…]\n' +
+        'usage: npx --no-install guardrails-core lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
+        '       npx --no-install guardrails-core lock --status [--json]\n',
     ]);
     expect(calls).toEqual([]);
     expect(rows()).toEqual([]);

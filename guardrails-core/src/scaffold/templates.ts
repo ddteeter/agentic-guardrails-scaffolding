@@ -16,6 +16,7 @@ them:
    classifies as OWNED — where `--force` would overwrite a file that must
    never be overwritten. Every key goes through `canonicalKey`.
 */
+import { LAUNCHER } from '../launcher.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -588,10 +589,12 @@ const GATE_CONTRACT: readonly string[] = [
   'human reviewing the change is the control.',
   '',
   'Ask the developer directly, and give them what they need to decide.',
-  '`guardrails sanction` derives all of it for you — run it after a block, or',
-  '`guardrails sanction --from=<manifest>` to work from the manifest the gate',
-  'named. It PRINTS the entry and installs nothing, which is the point: the',
-  'key it derives is exact (guessing it is how a stale grant gets written),',
+  `\`${LAUNCHER} sanction\` derives all of it for you — run`,
+  'it after a block, or',
+  `\`${LAUNCHER} sanction --from=<manifest>\` to work from`,
+  'the manifest the gate named. It PRINTS the entry and installs nothing,',
+  'which is the point: the key it derives is exact (guessing it is how a',
+  'stale grant gets written),',
   "and the decision stays the developer's. Bring them:",
   '',
   '- **What** the exemption covers — the exact `file|kind|text` key, or the',

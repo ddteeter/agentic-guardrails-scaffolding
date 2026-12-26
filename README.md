@@ -50,8 +50,7 @@ between your old pin and the new one, proposes the edits, and ends on a green
 is never copied into your repo, because a copied version would be the one you
 are upgrading from.
 
-Installing the package does not wire anything up by itself — run
-`guardrails init` to do that:
+Installing the package does not wire anything up by itself — `init` does that:
 
 ```bash
 node ./node_modules/guardrails-core/dist/cli.mjs init --plan   # see what it would write; nothing touches disk
@@ -111,7 +110,8 @@ main agent finishes turn
 
 The push gate (serialized machine-wide by the scaffolded pre-push hook) and CI
 can take most of an hour. Agents should not watch them: run
-`guardrails ship` — push, find or open the PR, wait for its checks, write
+`npx --no-install guardrails-core ship` — push, find or open the PR, wait for
+its checks, write
 `.guardrails/state/ship-status.json` — with `run_in_background: true`, end the
 turn, and be woken once when it exits. On Codex CLI with native queue support,
 use [codex-run](./docs/adoption.md#codex-completion-notifications)

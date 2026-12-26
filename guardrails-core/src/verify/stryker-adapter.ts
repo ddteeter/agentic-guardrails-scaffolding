@@ -22,6 +22,7 @@ because their remedies differ, and the fixer routes on rule id.
 Stryker emits repo-relative paths already, matching the git-diff file list.
 */
 
+import { LAUNCHER } from '../launcher.js';
 import type { Severity, Violation } from '../violation.js';
 import { type LineRange, isLocationInRanges } from './mutate-ranges.js';
 import { RETESTED_REASON, isUnexaminedReason } from './timeout-retest.js';
@@ -193,7 +194,7 @@ function unexaminedViolation(
       `${String(mutant.statusReason)}, so it counts as not killed. Kill it ` +
       `with a test as you would a survivor, or measure it: re-run the push ` +
       `rung (each run re-tests up to that many more), or run ` +
-      `\`guardrails gate --mode=push --retest-all\`` +
+      `\`${LAUNCHER} gate --mode=push --retest-all\`` +
       mutationDetail(mutant.replacement),
     severity,
     fixable: false,

@@ -1,6 +1,6 @@
 ---
 name: adopting-guardrails
-description: Use when installing guardrails-core into a repo — about to run `guardrails init`, or asked to set up, configure, or scaffold the guardrail loop for a project. Covers reading the CLI's plan before acting on it, proposing an analyzer set and enforcement level with reasoning, authoring the configs `init` deliberately does not own, and the real exit criterion — a green `guardrails verify`, not files written to disk.
+description: Use when installing guardrails-core into a repo — about to run its `init`, or asked to set up, configure, or scaffold the guardrail loop for a project. Covers reading the CLI's plan before acting on it, proposing an analyzer set and enforcement level with reasoning, authoring the configs `init` deliberately does not own, and the real exit criterion — a green `guardrails verify`, not files written to disk.
 ---
 
 # Adopting guardrails
@@ -36,7 +36,7 @@ locally; they'll have read it from the tarball once, before scaffolding.
 
 ## The seven steps
 
-### 1. Run `guardrails init --plan --json`
+### 1. Run `npx --no-install guardrails-core init --plan --json`
 
 Not a guess about the repo — the CLI already did the detection. `--plan` writes
 nothing; `--json` gives you `repoRoot`, `baseBranch`, the list of file actions
@@ -293,12 +293,12 @@ TypeScript 7 and ESLint 10, and its own peer ranges (`typescript: ">=5"`,
 `eslint: ">=9"`) are deliberately wide. The ceiling comes from the lint plugins
 you choose, so it moves when they do.
 
-### 6. Run `guardrails init --apply` with the decisions
+### 6. Run `npx --no-install guardrails-core init --apply` with the decisions
 
 Now write the files, with the analyzer set, enforcement level, and distribution
 decided in steps 3–4 passed as flags.
 
-### 7. Run `guardrails verify` and iterate until it is green
+### 7. Run `npx --no-install guardrails-core verify` and iterate until it is green
 
 **This is the exit criterion. Not "files written" — green.** `knip` and
 `dependency-cruiser` are whole-graph, clean-baseline analyzers, same as `tsc`:
@@ -417,11 +417,11 @@ differently:
 ### Mutating the whole stack
 
 A gate mutates the lines a change touched, and only when
-`analyzers["swift-mutate"]` turns it on. `guardrails swift-mutate --all`
-mutates every file in `mutate` minus `mutateExclude`, whatever that key
-says, so it is how to learn where a stack stands before the gate is turned
-on. On a developer's machine it waits for the machine's lock as a push
-does, and holds it package by package.
+`analyzers["swift-mutate"]` turns it on.
+`npx --no-install guardrails-core swift-mutate --all` mutates every file in
+`mutate` minus `mutateExclude`, whatever that key says, so it is how to learn
+where a stack stands before the gate is turned on. On a developer's machine it
+waits for the machine's lock as a push does, and holds it package by package.
 
 For CI, copy
 `node_modules/guardrails-core/templates/workflows/guardrails-swift-mutation.yml`
@@ -455,7 +455,8 @@ check, so each of these added lines is a `tool-config-escape` finding:
   the import rules file.
 
 So the commit that adds a Swift stack carries findings by construction.
-Derive their entries with `guardrails sanction --from=<manifest>` and bring
+Derive their entries with
+`npx --no-install guardrails-core sanction --from=<manifest>` and bring
 the developer **one list**: each entry, and why it holds. Ask before writing
 any of them (see "Asking before you sanction a suppression" in the repo's
 `CLAUDE.md`, if it has one). These files are also on the fixers' scope-lock

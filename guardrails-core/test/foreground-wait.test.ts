@@ -6,6 +6,7 @@ import {
   foregroundWaitDenial,
   withoutQuotedText,
 } from '../src/foreground-wait.js';
+import { LAUNCHER } from '../src/launcher.js';
 
 const LIMIT = 120;
 
@@ -213,6 +214,8 @@ describe('foregroundWait: a command that starts itself detached', () => {
     ['exec gh run watch 99', 'gh run watch'],
     ['timeout 3600 gh pr checks 42 --watch', 'gh pr checks --watch'],
     ['caffeinate -i npx guardrails ship', 'guardrails ship'],
+    [`${LAUNCHER} ship --body-file=pr.md`, 'guardrails ship'],
+    ['npx --yes --quiet guardrails-core ship', 'guardrails ship'],
     ['do nice sleep 600', 'sleep 600'],
   ])('sees through a wrapper that detaches nothing: %j', (command, wait) => {
     expect(foregroundWait(command, LIMIT)).toBe(wait);
@@ -299,9 +302,9 @@ it('distinguishes the detached Codex worker from foreground commands', () => {
   expect(foregroundWait(job.replace(' --background', ''), LIMIT)).toBe(
     'guardrails ship',
   );
-  expect(
-    foregroundWait('npx guardrails-core codex-run -- gh run watch 4', LIMIT),
-  ).toBe('gh run watch');
+  expect(foregroundWait(`${LAUNCHER} codex-run -- gh run watch 4`, LIMIT)).toBe(
+    'gh run watch',
+  );
   expect(foregroundWaitDenial('sleep 600', 'codex')).toContain(
     'codex-run --check',
   );

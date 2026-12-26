@@ -10,19 +10,12 @@ both is what keeps them from drifting apart.
 Pure (no `node:fs`): `gate-decision.ts` is a pure engine and imports it.
 */
 
+import { LAUNCHER } from './launcher.js';
+
 /**
 The CLI subcommand the line runs, and the name the command registers under.
 */
 export const FIXER_CHECK_COMMAND = 'fixer-check';
-
-/**
-The runnable spelling every fixer line starts with (#319). The package's bin
-is `guardrails-core`; there is no `guardrails` bin, and `npx guardrails`
-fetches an unrelated package. `--no-install` because a plain `npx` can stop
-at an install prompt, and Codex answers a prompt through a tool that raises
-no PreToolUse event.
-*/
-export const FIXER_LAUNCHER = 'npx --no-install guardrails-core';
 
 /**
 A path the line can carry bare: letters, digits, `.`, `_`, `-` and either
@@ -55,7 +48,7 @@ export function fixerCheckLine(manifestPath: string): string | undefined {
     ? SAFE_ABSOLUTE_PATH
     : SAFE_MANIFEST_PATH;
   return safe.test(manifestPath)
-    ? `${FIXER_LAUNCHER} ${FIXER_CHECK_COMMAND} ${manifestPath}`
+    ? `${LAUNCHER} ${FIXER_CHECK_COMMAND} ${manifestPath}`
     : undefined;
 }
 

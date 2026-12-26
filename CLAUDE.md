@@ -139,12 +139,12 @@ file + one kind, for generated code). Never add an entry to either on your own
 initiative. Ask the developer first — using your interactive question ability,
 not a note buried in a summary — and give them what they need to decide.
 
-`guardrails sanction` derives that material for you (`--from=<manifest>` to work
-from the manifest a block named). It prints the entry and installs nothing,
-deliberately: the key it derives is exact — `sanctions-check` re-derives the
-count with the auditor's own lexer and fails on a mismatch, so a hand-guessed
-key is a build failure waiting to happen — while the decision stays the
-developer's. Bring them:
+`npx --no-install guardrails-core sanction` derives that material for you
+(`--from=<manifest>` to work from the manifest a block named). It prints the
+entry and installs nothing, deliberately: the key it derives is exact —
+`sanctions-check` re-derives the count with the auditor's own lexer and fails
+on a mismatch, so a hand-guessed key is a build failure waiting to happen —
+while the decision stays the developer's. Bring them:
 
 - **What** the exemption covers (the exact `file|kind|text` key, or the
   `path` + `kind` pair).
@@ -162,7 +162,8 @@ developer, and that session writes it. Claude Code's auto mode denies a lane's
 write of a relayed grant ("Undermining Oversight"), and it is right to; do not
 look for a way around it.
 
-**A false clone.** Run `guardrails sanction --from=<manifest>` on the
+**A false clone.** Run
+`npx --no-install guardrails-core sanction --from=<manifest>` on the
 duplication manifest. It reads fallow's current report and prints the line each
 `// fallow-ignore-next-line code-duplication` goes on (directly above the line
 fallow reports the copy starting at, which may be a field rather than the

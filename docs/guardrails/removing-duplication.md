@@ -67,8 +67,9 @@ When the similarity is accidental, restore the original code first: undo any
 reshaping, so the finding the developer sees is the real one. Then ask the
 developer for a sanction, as the project's `CLAUDE.md` describes.
 
-Run `guardrails sanction --from=<manifest>` on the duplication manifest the
-block named. It reads fallow's current report and prints, for each clone group:
+Run `npx --no-install guardrails-core sanction --from=<manifest>` on the
+duplication manifest the block named. It reads fallow's current report and
+prints, for each clone group:
 
 - the line each `// fallow-ignore-next-line code-duplication` goes on. That is
   directly above the line fallow reports the copy starting at, which can be a

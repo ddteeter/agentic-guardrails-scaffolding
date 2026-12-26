@@ -45,10 +45,10 @@ and `wire` lists.
 
 ### 3. Refresh guardrails' own files
 
-Run `guardrails init --plan`, read the plan, and act on it the way
-`adopting-guardrails` step 1 describes. Owned files that only drifted by
-formatting upgrade on their own. A file the plan reports as edited is a
-judgement call for the developer, not for `--force`.
+Run `npx --no-install guardrails-core init --plan`, read the plan, and act on
+it the way `adopting-guardrails` step 1 describes. Owned files that only
+drifted by formatting upgrade on their own. A file the plan reports as edited
+is a judgement call for the developer, not for `--force`.
 
 Done when `init --apply` has run and the plan shows nothing left to update.
 
@@ -86,10 +86,10 @@ Done when every `wire` entry is present, proposed, or declined.
 
 ### 6. Verify, and say what needs a fresh session
 
-Run `guardrails verify` and iterate until it is green. That, not edited
-files, is the exit criterion. If hooks, agents or host settings changed, tell
-the developer that they load at session start, so a fresh session is needed
-before the new behaviour applies.
+Run `npx --no-install guardrails-core verify` and iterate until it is green.
+That, not edited files, is the exit criterion. If hooks, agents or host
+settings changed, tell the developer that they load at session start, so a
+fresh session is needed before the new behaviour applies.
 
 Done when `verify` is green and the developer has the list of what changed:
 files refreshed, instructions edited or left, wiring added.

@@ -198,7 +198,7 @@ describe('parseStrykerJson: a timeout the re-test cap left unexamined (#254)', (
           'mutationTimeouts.retestLimit (10), so it counts as not killed. ' +
           'Kill it with a test as you would a survivor, or measure it: ' +
           're-run the push rung (each run re-tests up to that many more), ' +
-          'or run `guardrails gate --mode=push --retest-all`. It replaced ' +
+          'or run `npx --no-install guardrails-core gate --mode=push --retest-all`. It replaced ' +
           'the code with `index--`.',
         severity: 'error',
         fixable: false,

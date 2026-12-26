@@ -8,6 +8,7 @@ lockers. What this adds is a holder for anything else: a whole-repo
 mutation run, a build or a benchmark that takes the lock by hand would
 otherwise read, to a gate queued behind it, as "another checkout holds it".
 */
+import { LAUNCHER } from './launcher.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { rmSync, statSync } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
@@ -68,7 +69,7 @@ export type LockArguments =
   | { status: true; isJson: boolean }
   | { error: string };
 
-const NO_COMMAND = 'put the command after --: guardrails lock -- <cmd> [args…]';
+const NO_COMMAND = `put the command after --: ${LAUNCHER} lock -- <cmd> [args…]`;
 
 /**
 The flags that take a whole number of seconds, and where each one goes.
@@ -593,8 +594,8 @@ async function settleLocked(settled: {
 }
 
 const LOCK_USAGE =
-  'usage: guardrails lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
-  '       guardrails lock --status [--json]';
+  `usage: ${LAUNCHER} lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n` +
+  `       ${LAUNCHER} lock --status [--json]`;
 
 /**
 What `lockCommand` needs of the CLI. `CliDependencies` is one.

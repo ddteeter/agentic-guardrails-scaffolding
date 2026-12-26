@@ -53,7 +53,7 @@ any flags or numeric arguments, and a bare `VAR=value`. `nohup`/`setsid` are
 here too: on their own they detach nothing a foreground wait needs, and only
 together with a trailing `&` do they hand the job off (see `DETACHED_JOB`).
 */
-const WRAPPERS = String.raw`(?:(?:(?:nice|time|env|command|exec|timeout|stdbuf|ionice|caffeinate|nohup|setsid)(?:[ \t]+(?:-\S*|\d+(?:\.\d+)?[smhd]?))*|[A-Za-z_]\w*=\S*)[ \t]+)*`;
+export const WRAPPERS = String.raw`(?:(?:(?:nice|time|env|command|exec|timeout|stdbuf|ionice|caffeinate|nohup|setsid)(?:[ \t]+(?:-\S*|\d+(?:\.\d+)?[smhd]?))*|[A-Za-z_]\w*=\S*)[ \t]+)*`;
 
 /**
 Command position, past any wrapper words.
@@ -128,13 +128,19 @@ const SECONDS_PER_UNIT: Readonly<Record<string, number>> = {
 };
 
 /**
+`npx` with any flags of its own, `--no-install` above all: that is how the
+guidance spells every command (`launcher.ts`).
+*/
+const NPX = String.raw`npx[ \t]+(?:-\S+[ \t]+)*`;
+
+/**
 `guardrails ship`, however the CLI is reached: by bin name, through `npx`,
 or as `node <path>/cli.mjs` (the `node -e "import(...)"` form reads as
 `node -e "" guardrails ship` once its quoted text is gone). Captures the
 rest of that one command, up to the next boundary, as its arguments.
 */
 const SHIP = new RegExp(
-  String.raw`${AT_COMMAND}(?:npx[ \t]+|node[ \t]+[^\n;&|]*[ \t/])?(?:guardrails(?:-core)?|cli\.mjs)[ \t]+ship\b([^\n;&|]*)`,
+  String.raw`${AT_COMMAND}(?:${NPX}|node[ \t]+[^\n;&|]*[ \t/])?(?:guardrails(?:-core)?|cli\.mjs)[ \t]+ship\b([^\n;&|]*)`,
   'g',
 );
 
@@ -161,7 +167,7 @@ function hasRealCall(text: string, pattern: RegExp): boolean {
 // a background prefix with ':' keeps argv out of command position while
 // leaving subsequent shell commands visible.
 const CODEX_RUN = new RegExp(
-  String.raw`(${AT_COMMAND})(?:npx[ \t]+guardrails-core|guardrails-core|node[ \t]+(?:[^\s;&|]+/)?cli\.mjs)[ \t]+codex-run[ \t]+(?:(--background)[ \t]+)?--[ \t]+`,
+  String.raw`(${AT_COMMAND})(?:${NPX}guardrails-core|guardrails-core|node[ \t]+(?:[^\s;&|]+/)?cli\.mjs)[ \t]+codex-run[ \t]+(?:(--background)[ \t]+)?--[ \t]+`,
   'g',
 );
 function longSleep(text: string, limitSeconds: number): string | undefined {
