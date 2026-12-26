@@ -41,7 +41,7 @@
     ]
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.353",
     "@eslint/js": "^10.0.1",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
@@ -58,7 +58,7 @@
     "jscpd": "5.4.3",
     "knip": "^6.53.0",
     "lint-staged": "^17.7.0",
-    "prettier": "^3.10.2",
+    "prettier": "^3.10.3",
     "tsup": "^9.0.0",
     "typescript": "~6.0",
     "typescript-eslint": "^8.74.0",
