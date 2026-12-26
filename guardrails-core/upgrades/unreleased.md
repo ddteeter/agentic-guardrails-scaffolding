@@ -22,7 +22,8 @@ supersedes:
   `init --plan` shows an update for them. A file you edited yourself, even to
   this same wording, still shows as `drift`, because `init` compares the whole
   file. If that wording was your only edit, delete the file and run
-  `init --apply` to get the new copy.
+  `init --apply` to get the new copy. Then remove any note of your own that
+  lists the file as expected drift.
 - **`ship` says `wait` for a label-gated check that fails while it reads CI
   (#459).** It could see the failed run before the failed check, and then
   advised a re-run. It now looks once more before it gives advice.
