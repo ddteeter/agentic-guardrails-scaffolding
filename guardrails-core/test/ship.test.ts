@@ -3076,7 +3076,7 @@ describe('ship: what to do about ci-red (#198)', () => {
       advice: 'rerun-failed',
       next:
         'origin/main moved after this commit was tested, so its new commits ' +
-        'did not cause this. Re-run the failed jobs with guardrails ship ' +
+        'did not cause this. Re-run the failed jobs with npx --no-install guardrails-core ship ' +
         '--rerun-failed; if they fail again, rebase onto origin/main and ' +
         'ship again. A ruleset that requires an up-to-date branch still ' +
         'needs the rebase before merge.',
@@ -3094,7 +3094,7 @@ describe('ship: what to do about ci-red (#198)', () => {
     const status = await ship(options(exec, { baseBranch: 'trunk' }));
     expect(status.diagnosis?.next).toBe(
       'origin/trunk moved after this commit was tested, so its new commits ' +
-        'did not cause this. Re-run the failed jobs with guardrails ship ' +
+        'did not cause this. Re-run the failed jobs with npx --no-install guardrails-core ship ' +
         '--rerun-failed; if they fail again, rebase onto origin/trunk and ' +
         'ship again. A ruleset that requires an up-to-date branch still ' +
         'needs the rebase before merge.',
@@ -3166,7 +3166,7 @@ describe('ship: what to do about ci-red (#198)', () => {
       advice: 'rerun-failed',
       next:
         'origin/main has not moved since this commit was tested: re-run ' +
-        'the failed jobs with guardrails ship --rerun-failed, or fix them ' +
+        'the failed jobs with npx --no-install guardrails-core ship --rerun-failed, or fix them ' +
         'and ship again',
     });
     expect(status.warnings).toEqual([]);
@@ -3192,7 +3192,7 @@ describe('ship: what to do about ci-red (#198)', () => {
         rerunnable: [1],
         advice: 'rerun-failed',
         next:
-          're-run the failed jobs with guardrails ship --rerun-failed, or ' +
+          're-run the failed jobs with npx --no-install guardrails-core ship --rerun-failed, or ' +
           'fix them and ship again',
       });
       expect(status.warnings).toEqual([

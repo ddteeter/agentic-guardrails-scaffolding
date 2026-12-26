@@ -531,7 +531,7 @@ Guardrails ships no workflow and runs no `gh` of its own. The rest of this
 section is a **sample** for GitHub Actions. Adapt it.
 
 **The CI half:** a job on the base branch that runs stryker over the whole
-scope, writes the fingerprint sidecar with `guardrails mutation-fingerprint`
+scope, writes the fingerprint sidecar with the `mutation-fingerprint` command
 (CI runs stryker itself, so nothing else writes it there), and uploads the
 pair as one artifact. Keep retention short, because only the newest run is
 ever read:
@@ -649,7 +649,8 @@ supplied. The commit and stop rungs keep the limit however cold the run, since
 they run under a hook deadline.
 
 For one run that checks everything, a release run say, pass `--retest-all` to
-`guardrails gate --mode=push`, `--mode=ci` or `verify`. It lifts the cap on a
+`npx --no-install guardrails-core gate --mode=push`, `--mode=ci` or `verify`.
+It lifts the cap on a
 warm run too, and it re-tests timeouts reused from the cache, which a cold run
 does not: that flushes any that a version before #254 cached without examining
 them. A push run with it does not reuse a remembered pass. The commit and stop
@@ -708,7 +709,8 @@ pins both. The gate does not use `--testFiles`.
 
 ## The clean-baseline prerequisite
 
-**Run `guardrails verify` clean before turning the gate on.** tsc, knip, and
+**Run `npx --no-install guardrails-core verify` clean before turning the gate
+on.** tsc, knip, and
 dependency-cruiser are whole-project checks — they report every pre-existing
 finding, not just ones you introduced, on every single turn. A repo scaffolded
 onto a dirty baseline gets a gate that blocks every turn on findings the
@@ -1314,12 +1316,14 @@ a hand-written file added later. Its only safeguard is review, which is why
 **WHOLE-FILE exemption** heading rather than mixed in with keyed ones. Write the
 `reason` for the reviewer.
 
-**Do not hand-write either entry — derive it.** `guardrails sanction` prints,
-for every suppression that would need a grant, the exact `file|kind|text` key
+**Do not hand-write either entry — derive it.**
+`npx --no-install guardrails-core sanction` prints, for every suppression that
+would need a grant, the exact `file|kind|text` key
 (from the auditor's own lexer, so it cannot be a guess), the real `count`, a
 ready-to-paste `sanctionedSuppressions` entry, what stops being checked, and how
 many grants of that shape the repo already holds. Take it from a blocking
-manifest with `guardrails sanction --from=<manifest>`, or from the working diff
+manifest with `npx --no-install guardrails-core sanction --from=<manifest>`, or
+from the working diff
 with no flag. It writes nothing: the entry is what you bring to a human, and
 there is no `--apply` on purpose — an agent installing its own exemption is the
 failure this whole hatch exists to make visible.
@@ -1407,7 +1411,8 @@ The cheap shape depends on the host:
   to resume that same thread from another process can fail with an active
   writer conflict. Give a fresh task the checkout, commit, log and next step.
 
-- **`guardrails ship`** is the one command to background. It runs the push
+- **`npx --no-install guardrails-core ship`** is the one command to background.
+  It runs the push
   gate (`gate --mode=push`, through the repo's own guardrails-core, exactly as
   the pre-push hook does), then `git push -u origin HEAD`, finds the branch's
   open pull request or opens one (`--body-file=<f>`, else a body made from
@@ -1479,7 +1484,8 @@ The cheap shape depends on the host:
   run tested a commit that held the base as it was then, and the base's new
   commits did not cause the failure. `next` then reads "origin/main moved
   after this commit was tested, so its new commits did not cause this.
-  Re-run the failed jobs with guardrails ship --rerun-failed; if they fail
+  Re-run the failed jobs with npx --no-install guardrails-core ship
+  --rerun-failed; if they fail
   again, rebase onto origin/main and ship again. A ruleset that requires an
   up-to-date branch still needs the rebase before merge." (with the
   configured base's name).
@@ -1504,7 +1510,8 @@ The cheap shape depends on the host:
   not a non-blank string is dropped. Missing or malformed, the key names no
   check, and ship advises as before.
 
-- **`guardrails ship --rerun-failed`** pushes nothing. It re-derives the runs
+- **`npx --no-install guardrails-core ship --rerun-failed`** pushes nothing. It
+  re-derives the runs
   from a fresh listing for HEAD, runs `gh run rerun <id> --failed` on
   each (after `gh run watch <id>` for a run still going, which GitHub cannot
   re-run), waits for each run's attempt to advance, then watches and
@@ -1551,8 +1558,8 @@ The cheap shape depends on the host:
   names the command, and `tail` ends with how long it held the lock against
   its cap.
 
-  The scaffolded pre-push hook runs the same list with
-  `guardrails preflight --mode=hook`, before its gate line, so a plain
+  The scaffolded pre-push hook runs the same list
+  (`preflight --mode=hook`) before its gate line, so a plain
   `git push` checks it too. A pass is recorded in
   `.guardrails/state/preflight-pass.json`, keyed by the working tree
   (tracked and untracked files) with the guardrails-core version, a hash of
@@ -1613,6 +1620,13 @@ The cheap shape depends on the host:
   `time`, `env`, `command`, `exec`, `timeout`, `stdbuf`, `ionice`,
   `caffeinate`, `VAR=value`) are seen through. `run_in_background` is a Claude
   flag and excuses nothing elsewhere.
+- **It also refuses to run the npm package `guardrails`,** on every host and in
+  the background too, through `npx`, `npm exec`, `pnpm dlx`, `pnpx`,
+  `yarn dlx`, `bunx` or `bun x`. That package is someone else's, so the command
+  would download and run it, and the check the agent meant would not run. The
+  denial gives the right spelling. A command that only quotes the name (a grep
+  pattern, a commit message) passes; so does a script handed to a shell as a
+  quoted string, which the hook does not read.
 - **A retried push is cheap.** The push gate remembers the last tree it passed,
   with its base, in `.guardrails/state/push-pass.json`. Pushing the same tree
   against the same base again (after a rejected ref, a dropped connection, a
@@ -1666,7 +1680,8 @@ gate lock`, which `guardrails ship` reports as `lock-timeout` rather than as
   when a live holder is named, and 3 when the lock is held but nothing names
   a live holder.
 - **Anything else that loads the machine takes the same lock with
-  `guardrails lock`.** `guardrails lock [--timeout=<seconds>] -- <cmd> [args…]`
+  `npx --no-install guardrails-core lock`.**
+  `npx --no-install guardrails-core lock [--timeout=<seconds>] -- <cmd> [args…]`
   waits for the gate lock (`mutationLock.pushWaitSeconds` by default;
   `--timeout=0` tries once), runs the command, streams its output, and exits
   with its code -- or 75, with the same `gave up waiting for the gate lock`
@@ -1875,7 +1890,8 @@ the foreground and re-paying its context on every wake. `guardrails ship` in
 the background costs one wake per ship, and the machine-wide lock already
 makes pushes take turns, so each lane ships itself:
 
-- A lane ships with `guardrails ship --body-file=<f>` under
+- A lane ships with `npx --no-install guardrails-core ship --body-file=<f>`
+  under
   `run_in_background`, ends its turn, and is woken once with one status.
 - A lane that is still active fixes its own `preflight-failed`,
   `gate-blocked` or `ci-red` from
@@ -1884,13 +1900,15 @@ makes pushes take turns, so each lane ships itself:
   It runs the command named in `failing` on its own, finds what hangs (a
   test that waits on a child that never exits, a server left listening), and
   fixes that first. On `lock-timeout` it runs
-  `guardrails ship` again, which re-queues. On `behind` or `conflicting` it
+  `npx --no-install guardrails-core ship` again, which re-queues. On `behind`
+  or `conflicting` it
   rebases onto the base and ships again with `--force-with-lease` if the
   branch was already pushed. On `ci-red` it reads `diagnosis.advice`: on
   `wait` it pushes nothing and leaves the gate to the human who clears it; on
   `rebase` it rebases and ships again; on `rerun-failed`, when it judges the
   failure not to be in its change, it backgrounds
-  `guardrails ship --rerun-failed` instead of hand-rolling `gh run rerun` and
+  `npx --no-install guardrails-core ship --rerun-failed` instead of hand-rolling
+  `gh run rerun` and
   its wait.
 - The coordinator merges and cleans up. For a lane whose work is finished, it
   hands a failure to a **fresh** fixer agent with the failure output and the

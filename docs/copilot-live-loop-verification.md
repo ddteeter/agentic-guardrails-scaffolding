@@ -152,8 +152,7 @@ Repeats the same loop through the Copilot CLI, driven by the camelCase-native
   `guardrails gate --mode=pretooluse --dialect=copilot`, finds the tree dirty,
   and **denies** the tool call:
   `{ "permissionDecision": "deny", "permissionDecisionReason": "guardrails: N
-violation(s), M added suppression(s). Resolve them before committing (run
-'guardrails verify')." }`. The commit does not go through.
+violation(s), M added suppression(s). …" }`. The commit does not go through.
 - Clean the tree and confirm a subsequent `git commit` is allowed (the hook
   emits nothing — silent allow).
 

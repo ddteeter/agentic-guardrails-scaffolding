@@ -1,11 +1,28 @@
 ---
 version: unreleased
+supersedes:
+  - search: '`guardrails '
+    because: "an agent told to run `guardrails verify` types `npx guardrails verify`, which is someone else's package. Where your own instructions tell it to run a command, write `npx --no-install guardrails-core <command>`; a line that only names a command can stay"
 ---
 
 # Unreleased — what changed for an agent
 
 ## Behaviour that changed
 
+- **`npx guardrails` is refused (#468).** The npm package `guardrails` is
+  someone else's, so that command ran a stranger's code and not the check. The
+  PreToolUse hook now denies it, on every host and in the background too, and
+  the same through `npm exec`, `pnpm dlx`, `pnpx`, `yarn dlx`, `bunx` and
+  `bun x`. The denial gives the right command. A command that only quotes the
+  name, such as a grep pattern or a commit message, passes. No setting turns
+  this off.
+- **Installed guidance and messages give a command as it should be typed:**
+  `npx --no-install guardrails-core <command>`. The guidance, the git hooks and
+  the blocks in `AGENTS.md` and `.github/copilot-instructions.md` change, so
+  `init --plan` shows an update for them. A file you edited yourself, even to
+  this same wording, still shows as `drift`, because `init` compares the whole
+  file. If that wording was your only edit, delete the file and run
+  `init --apply` to get the new copy.
 - **`ship` says `wait` for a label-gated check that fails while it reads CI
   (#459).** It could see the failed run before the failed check, and then
   advised a re-run. It now looks once more before it gives advice.

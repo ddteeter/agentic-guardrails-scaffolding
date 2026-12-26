@@ -89,11 +89,7 @@ import {
 } from './verify/fallow-adapter.js';
 import { readJsonFile } from './json-file.js';
 import { isRecord } from './is-record.js';
-import {
-  FIXER_CHECK_COMMAND,
-  FIXER_LAUNCHER,
-  fixerCheckNote,
-} from './fixer-check-line.js';
+import { FIXER_CHECK_COMMAND, fixerCheckNote } from './fixer-check-line.js';
 import {
   type FixerCommand,
   isFixerReadLine,
@@ -141,6 +137,11 @@ import {
   machineLock,
 } from './mutation-lock.js';
 import { foregroundWait, foregroundWaitDenial } from './foreground-wait.js';
+import { LAUNCHER } from './launcher.js';
+import {
+  isStrangerPackageRun,
+  STRANGER_PACKAGE_DENIAL,
+} from './stranger-package.js';
 import {
   GIT_GLOBAL_OPTIONS,
   hasHookBypass,
@@ -1199,7 +1200,7 @@ function deferredMutationNote(
     ? undefined
     : `mutation testing was deferred for ${deferred} file(s) because the ` +
         `mutation lock is busy, so this rung did not measure them. The push ` +
-        `rung measures them when you ship (\`guardrails ship\`): do not ` +
+        `rung measures them when you ship (\`${LAUNCHER} ship\`): do not ` +
         `report the work done before that push has passed, and do not start ` +
         `a push-rung run only for this.`;
 }
@@ -1214,7 +1215,7 @@ function holdCapNote(deferred: number, clause: string): string {
     `mutation testing was deferred for ${deferred} file(s) because stryker ` +
     `held the gate lock past its cap ${clause} and was stopped, so this ` +
     `rung did not measure them. The push rung measures them when you ship ` +
-    `(\`guardrails ship\`), under the same cap: if stryker is stopped there ` +
+    `(\`${LAUNCHER} ship\`), under the same cap: if stryker is stopped there ` +
     `too, the push is blocked. Do not report the work done before that push ` +
     `has passed, and do not start a push-rung run only for this.`
   );
@@ -1728,6 +1729,24 @@ function didDenyForegroundWait(
 }
 
 /**
+Deny a shell command that runs the npm package `guardrails`, which is
+someone else's (#468), and say whether it did. On every host and in the
+background too: no way of running it is the check the agent meant.
+*/
+function didDenyStrangerPackage(
+  dependencies: CliDependencies,
+  input: HookInput,
+  dialect: Dialect,
+): boolean {
+  const { command, toolName } = shellCall(input);
+  if (!SHELL_TOOLS.test(toolName) || !isStrangerPackageRun(command)) {
+    return false;
+  }
+  denyPreToolUse(dependencies, STRANGER_PACKAGE_DENIAL, dialect);
+  return true;
+}
+
+/**
 Deny a call the capability lock denies (#287), before anything else in the
 commit gate's hook looks at it.
 
@@ -2000,6 +2019,7 @@ async function gatePreToolUseCommand(
     // is quoted text the bypass and git-write readers would take for a
     // command: allowed, silently.
     isReadCommandCall(input) ||
+    didDenyStrangerPackage(dependencies, input, dialect) ||
     didDenyForegroundWait(dependencies, input, dialect)
   ) {
     return;
@@ -2546,7 +2566,7 @@ async function sanctionCommand(
   if (rest.includes('--from')) {
     dependencies.stderr(
       'guardrails: --from takes its value with an equals sign: ' +
-        '`guardrails sanction --from=<manifest>`.\n',
+        `\`${LAUNCHER} sanction --from=<manifest>\`.\n`,
     );
     return 1;
   }
@@ -3304,9 +3324,9 @@ function lineWorktree(
 The read-only commands, as the denial names them (#319).
 */
 const READ_COMMANDS_NOTE =
-  ` Read-only, also allowed: \`${FIXER_LAUNCHER} search '<regex>' [path]\`, ` +
-  `\`${FIXER_LAUNCHER} list ['<glob>']\`, ` +
-  `\`${FIXER_LAUNCHER} read <file> [from] [to]\``;
+  ` Read-only, also allowed: \`${LAUNCHER} search '<regex>' [path]\`, ` +
+  `\`${LAUNCHER} list ['<glob>']\`, ` +
+  `\`${LAUNCHER} read <file> [from] [to]\``;
 
 /**
 The capability lock's denial, naming the lines a fixer may still run.
@@ -3669,7 +3689,7 @@ What `ship --help` prints: every flag, every outcome, and where the
 outcome is written -- enough for an agent to run it without reading source.
 */
 const SHIP_HELP =
-  `usage: guardrails ${SHIP_USAGE}\n\n` +
+  `usage: ${LAUNCHER} ${SHIP_USAGE}\n\n` +
   'Push the branch, find or open its pull request, wait for its checks, and\n' +
   'write the outcome as JSON. Run it in the background; exit 0 only on green.\n' +
   'Runs the push gate first, with no connection to the remote open\n' +

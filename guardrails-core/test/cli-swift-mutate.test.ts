@@ -174,7 +174,7 @@ describe('guardrails swift-mutate', () => {
 
     expect(code).toBe(3);
     expect(errors).toStrictEqual([
-      'usage: guardrails swift-mutate --request <file> | --all\n',
+      'usage: npx --no-install guardrails-core swift-mutate --request <file> | --all\n',
     ]);
   });
 
@@ -223,7 +223,7 @@ describe('guardrails swift-mutate --all', () => {
   ])('refuses anything beside it: %s %s', async (...args) => {
     expect(await runCommand('swift-mutate', args, wholeRun())).toBe(3);
     expect(errors).toStrictEqual([
-      'usage: guardrails swift-mutate --request <file> | --all\n',
+      'usage: npx --no-install guardrails-core swift-mutate --request <file> | --all\n',
     ]);
     expect(calls).toStrictEqual([]);
   });

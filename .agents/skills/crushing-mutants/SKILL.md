@@ -100,8 +100,8 @@ There are two honest ways out:
 - **Measure it.** Re-run the push rung: the gate keeps no unexamined timeout in
   its cache, so each run measures them again and re-tests up to the limit more.
   Or raise `mutationTimeouts.retestLimit`, or run
-  `guardrails gate --mode=push --retest-all` once, which re-tests every one,
-  the cache's own timeouts included.
+  `npx --no-install guardrails-core gate --mode=push --retest-all` once,
+  which re-tests every one, the cache's own timeouts included.
 
 Never harden a loop just because it timed out, and never reshape code until
 stryker stops timing out on it: the finding goes away and nothing about the
@@ -133,11 +133,12 @@ flaky test, rather than a defect, is a common cause.
 
    then read `reports/mutation/mutation.json`.
 
-   **`guardrails lock --` runs it under the machine-wide gate lock**, the one
-   every gate's stryker run takes, so your run and theirs take turns instead
-   of thrashing the machine together. A gate queued behind it names your run,
-   and it is logged to the run log. Do not take the lock with `lockf` or
-   `flock` yourself: that holder reads to every gate as "another checkout".
+   **`npx --no-install guardrails-core lock -- <command>` runs a command under
+   the machine-wide gate lock**, the one every gate's stryker run takes, so
+   your run and theirs take turns instead of thrashing the machine together. A
+   gate queued behind it names your run, and it is logged to the run log. Do
+   not take the lock with `lockf` or `flock` yourself: that holder reads to
+   every gate as "another checkout".
    It waits for the lock as long as a push does (`--timeout=<seconds>` to
    change that, `0` to try once) and exits 75 if the wait runs out. Run a
    wait that long in the background.
@@ -425,9 +426,9 @@ written, survivors or not, so read the report. The request holds the line
 ranges of the change it was made for: once you edit the **source**, run the
 gate again instead.
 
-`guardrails swift-mutate --all` mutates every file in scope of every Swift
-stack, and exits 1 on a survivor. It can take hours: it is for a baseline, not
-for this loop.
+`npx --no-install guardrails-core swift-mutate --all` mutates every file in
+scope of every Swift stack, and exits 1 on a survivor. It can take hours: it is
+for a baseline, not for this loop.
 
 ### The disable directive is a suppression
 
@@ -452,17 +453,17 @@ diff-auditor treats it as one. It requires an entry in
 - the equivalence argument, or what you tried and why it cannot work,
 - what stops being checked once it is granted.
 
-Do not hand-write the key — `guardrails sanction` derives it for you. Run it
-(`--from=<manifest>` to work from a blocking manifest, or with no flag to read
-the working diff) and it prints, for every suppression that would need a grant:
-the exact key from the auditor's own lexer, the real `count`, a ready-to-paste
-`sanctionedSuppressions` entry, what stops being checked, and how many grants of
-that shape the repo already holds. It writes nothing — there is no `--apply`,
-deliberately. The entry it prints is what you take to the developer, and the
-precedent count is the number that should start that conversation rather than
-end it. If the developer's approval reached you through another agent, write
-nothing: hand the derived entry back to the session that asked them. That
-session writes it.
+Do not hand-write the key — `npx --no-install guardrails-core sanction` derives
+it for you. Run it (`--from=<manifest>` to work from a blocking manifest, or
+with no flag to read the working diff) and it prints, for every suppression
+that would need a grant: the exact key from the auditor's own lexer, the real
+`count`, a ready-to-paste `sanctionedSuppressions` entry, what stops being
+checked, and how many grants of that shape the repo already holds. It writes
+nothing — there is no `--apply`, deliberately. The entry it prints is what you
+take to the developer, and the precedent count is the number that should start
+that conversation rather than end it. If the developer's approval reached you
+through another agent, write nothing: hand the derived entry back to the
+session that asked them. That session writes it.
 
 The counted entry is always the proposal. Where the file's path or header
 **reads as** generated, an `ALSO CONSIDER` block offers the whole-file

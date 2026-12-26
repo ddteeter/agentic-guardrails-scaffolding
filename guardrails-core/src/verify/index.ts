@@ -42,6 +42,7 @@ necessarily this run's output, and treats an unparseable-or-absent report as
 three-outcome table.
 */
 
+import { LAUNCHER } from '../launcher.js';
 import {
   mkdir as fsMkdir,
   readFile as fsReadFile,
@@ -3084,7 +3085,7 @@ export function silentSkipWarning(
     `these analyzers are enabled but their provider package is not in ` +
     `package.json, so each is skipped and verify reports clean without ` +
     `running it: ${named}. Install the ones you want, then re-run ` +
-    `\`guardrails init --apply\` to seed the starter config each one needs. ` +
+    `\`${LAUNCHER} init --apply\` to seed the starter config each one needs. ` +
     `Or set them "required" in guardrails.config.json so a missing one blocks ` +
     `instead.`
   );

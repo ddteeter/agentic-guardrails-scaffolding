@@ -11,6 +11,7 @@ Keeping this a pure function means the whole control loop is unit-testable
 without a filesystem, a git repo, or a running agent.
 */
 
+import { LAUNCHER } from './launcher.js';
 import { fixerCheckNote } from './fixer-check-line.js';
 import {
   bumpRecurrence,
@@ -496,7 +497,7 @@ export function cloneReshapedPointer(
     `detector stopped matching, and the copies are still there. Read that ` +
     `manifest and resolve them yourself; do NOT spawn a fixer. ` +
     `${DUPLICATION_EXITS} If the similarity is accidental, restore the ` +
-    `original and ask the developer for a sanction; \`guardrails sanction ` +
+    `original and ask the developer for a sanction; \`${LAUNCHER} sanction ` +
     `--from=<manifest>\` derives it from the next block’s manifest, not ` +
     `this one.`
   );
@@ -520,7 +521,7 @@ export function structuralHandBackPointer(
     `the refactorer changed nothing, or this host offers none. Read that ` +
     `manifest and resolve them yourself; do NOT spawn a fixer. ` +
     `${DUPLICATION_EXITS} If the similarity is accidental, ask the developer ` +
-    `for a sanction: \`guardrails sanction --from=${manifestPath}\` derives ` +
+    `for a sanction: \`${LAUNCHER} sanction --from=${manifestPath}\` derives ` +
     `the directive, the line it goes on and the entry.`
   );
 }

@@ -6,7 +6,7 @@
 # agent) that shells out to git, whatever tooling the repo otherwise uses.
 # Activate with:
 #   git config core.hooksPath .githooks
-# `guardrails init --apply` and `guardrails install-hooks` do that for you --
+# `init --apply` and `install-hooks` do that for you --
 # UNLESS core.hooksPath already points at another hooks directory, which they
 # will not overwrite. In that case add `sh .githooks/pre-commit` to the pre-commit
 # hook you already have -- not the gate line inside it,
@@ -20,6 +20,6 @@ cli="./node_modules/guardrails-core/dist/cli.mjs"
   exit 1
 }
 node "$cli" gate --mode=commit || {
-  echo "guardrails: commit blocked — resolve violations or run 'guardrails verify'." >&2
+  echo "guardrails: commit blocked — resolve violations or run 'npx --no-install guardrails-core verify'." >&2
   exit 1
 }

@@ -1354,7 +1354,7 @@ describe('decideGate — clone-reshaped goes to the main agent (#287)', () => {
         'resolve them yourself; do NOT spawn a fixer. Extract the shared ' +
         'code and call it from every copy, make one site call the other, or ' +
         'delete a copy. If the similarity is accidental, restore the ' +
-        'original and ask the developer for a sanction; `guardrails ' +
+        'original and ask the developer for a sanction; `npx --no-install guardrails-core ' +
         'sanction --from=<manifest>` derives it from the next block’s ' +
         'manifest, not this one. Then try to stop again.',
     );
@@ -1627,7 +1627,7 @@ describe('decideGate — a structural finding is sequenced behind the refactorer
   it('names the command that derives the sanction, with its manifest (#365)', () => {
     expect(structuralHandBackPointer(2, manifestPath)).toContain(
       'If the similarity is accidental, ask the developer for a sanction: ' +
-        `\`guardrails sanction --from=${manifestPath}\` derives the ` +
+        `\`npx --no-install guardrails-core sanction --from=${manifestPath}\` derives the ` +
         'directive, the line it goes on and the entry.',
     );
   });

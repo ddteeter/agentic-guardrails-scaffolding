@@ -16,7 +16,8 @@ import path from 'node:path';
 
 import type { Files } from './sandbox.js';
 
-export const USAGE = 'usage: guardrails swift-mutate --request <file> | --all';
+export const USAGE =
+  'usage: npx --no-install guardrails-core swift-mutate --request <file> | --all';
 
 /**
 A report was written, whatever is in it.

@@ -29,6 +29,7 @@ import { collectSessionScope } from '../src/scope.js';
 import { parseRuns, runLogPath } from '../src/run-log.js';
 import { PUSH_GATE_ARGS } from '../src/push-hook.js';
 import { gateFailures, SHIP_POINTER_MARKER } from '../src/ship.js';
+import { STRANGER_PACKAGE_DENIAL } from '../src/stranger-package.js';
 import {
   computeFingerprint,
   serializeFingerprint,
@@ -3076,7 +3077,7 @@ describe('verify and audit exit codes', () => {
     // analyzers afterwards leaves the adopter with `analyzer-failed` from
     // dependency-cruiser and upstream's own `--init` advice, which writes a
     // different config than the seed. Measured on a real adoption.
-    expect(said).toContain('guardrails init --apply');
+    expect(said).toContain('npx --no-install guardrails-core init --apply');
   });
 
   it('warns about silently skipped analyzers at the commit gate too', async () => {
@@ -4468,7 +4469,7 @@ const RESHAPED_POINTER =
   'still there. Read that manifest and resolve them yourself; do NOT spawn ' +
   'a fixer. Extract the shared code and call it from every copy, make one ' +
   'site call the other, or delete a copy. If the similarity is accidental, ' +
-  'restore the original and ask the developer for a sanction; `guardrails ' +
+  'restore the original and ask the developer for a sanction; `npx --no-install guardrails-core ' +
   'sanction --from=<manifest>` derives it from the next block’s manifest, ' +
   'not this one. 1 other finding(s) are held back and will be reported on the next commit ' +
   'attempt. Then commit again.';
@@ -6302,7 +6303,7 @@ const HAND_BACK =
   'and resolve them yourself; do NOT spawn a fixer. Extract the shared code ' +
   'and call it from every copy, make one site call the other, or delete a ' +
   'copy. If the similarity is accidental, ask the developer for a ' +
-  `sanction: \`guardrails sanction --from=${SID_COMMIT}\` derives the ` +
+  `sanction: \`npx --no-install guardrails-core sanction --from=${SID_COMMIT}\` derives the ` +
   `directive, the line it goes on and the entry.${HELD_BACK} Then commit ` +
   'again.';
 
@@ -9089,7 +9090,7 @@ describe('the PreToolUse commit gate gives stryker a budget (#317)', () => {
         'stryker held the gate lock past its cap (held 1s; cap 1s, set by ' +
         'mutationLock.maxHoldSeconds) and was stopped, so this rung did not ' +
         'measure them. The push rung measures them when you ship ' +
-        '(`guardrails ship`), under the same cap: if stryker is stopped there ' +
+        '(`npx --no-install guardrails-core ship`), under the same cap: if stryker is stopped there ' +
         'too, the push is blocked. Do not report the work done before that ' +
         'push has passed, and do not start a push-rung run only for this.',
     );
@@ -9186,7 +9187,7 @@ describe('a blocked commit while the mutation lock is busy', () => {
       `then commit again.${SID_COMMIT_NOTE} Also, mutation testing was ` +
         'deferred for 2 file(s) because the mutation ' +
         'lock is busy, so this rung did not measure them. The push rung ' +
-        'measures them when you ship (`guardrails ship`): do not report ' +
+        'measures them when you ship (`npx --no-install guardrails-core ship`): do not report ' +
         'the work done before that push has passed, and do not start a ' +
         'push-rung run only for this.',
     );
@@ -9215,7 +9216,7 @@ describe('a blocked commit while the mutation lock is busy', () => {
       'Wait for that guardrail-fixer to report, then commit again. Also, ' +
         'mutation testing was deferred for 2 file(s) because the mutation ' +
         'lock is busy, so this rung did not measure them. The push rung ' +
-        'measures them when you ship (`guardrails ship`): do not report ' +
+        'measures them when you ship (`npx --no-install guardrails-core ship`): do not report ' +
         'the work done before that push has passed, and do not start a ' +
         'push-rung run only for this.',
     );
@@ -9283,7 +9284,7 @@ describe('a blocked commit while the mutation lock is busy', () => {
     expect(said).toContain(
       'guardrails: mutation testing was deferred for 2 file(s) because the ' +
         'mutation lock is busy, so this rung did not measure them. The push ' +
-        'rung measures them when you ship (`guardrails ship`): do not report ' +
+        'rung measures them when you ship (`npx --no-install guardrails-core ship`): do not report ' +
         'the work done before that push has passed, and do not start a ' +
         'push-rung run only for this.\n',
     );
@@ -9310,7 +9311,7 @@ describe('a blocked commit while the mutation lock is busy', () => {
     expect(errors.join('')).toContain(
       'guardrails: mutation testing was deferred for 1 file(s) because the ' +
         'mutation lock is busy, so this rung did not measure them. The push ' +
-        'rung measures them when you ship (`guardrails ship`): do not report ' +
+        'rung measures them when you ship (`npx --no-install guardrails-core ship`): do not report ' +
         'the work done before that push has passed, and do not start a ' +
         'push-rung run only for this.\n',
     );
@@ -10104,6 +10105,53 @@ async function waitVerdict(
   return out.join('');
 }
 
+describe("pretooluse denies a run of someone else's package (#468)", () => {
+  it.each([
+    [undefined, 'Bash'],
+    ['codex', 'shell'],
+    ['copilot', 'bash'],
+    ['copilot', 'powershell'],
+  ])('on the %s dialect with the %s tool', async (dialect, toolName) => {
+    const printed = await waitVerdict(
+      { command: 'npx guardrails verify' },
+      { ...(dialect !== undefined && { dialect }), toolName },
+    );
+    expect(printed).toContain('deny');
+    expect(printed).toContain(STRANGER_PACKAGE_DENIAL);
+  });
+
+  it('in the background too, and before the advice on waiting', async () => {
+    const command = 'npx guardrails ship';
+    expect(await waitVerdict({ command, run_in_background: true })).toContain(
+      STRANGER_PACKAGE_DENIAL,
+    );
+    out.length = 0;
+    const printed = await waitVerdict({ command });
+    expect(printed).toContain(STRANGER_PACKAGE_DENIAL);
+    expect(printed).not.toContain('waits in the foreground');
+  });
+
+  it.each([
+    'npx --no-install guardrails-core verify',
+    'grep -rn "npx guardrails" docs',
+  ])('allows %j', async (command) => {
+    expect(await waitVerdict({ command })).toBe('');
+  });
+
+  it('leaves a tool that is not a shell alone', async () => {
+    expect(
+      await waitVerdict(
+        { command: 'npx guardrails verify' },
+        { toolName: 'Edit' },
+      ),
+    ).toBe('');
+  });
+
+  it('leaves a shell call with no command alone', async () => {
+    expect(await waitVerdict({})).toBe('');
+  });
+});
+
 describe('pretooluse denies a foreground wait', () => {
   it.each([
     'gh pr checks 42 --watch',
@@ -10178,19 +10226,19 @@ describe('pretooluse denies a foreground wait', () => {
       'until ! kill -0 4242; do sleep 20; done',
       'while pgrep -f stryker >/dev/null; do sleep 30; done',
       'sleep 600',
-      'npx guardrails ship --body-file=pr.md',
+      'npx --no-install guardrails-core ship --body-file=pr.md',
     ])('denies %j and says to detach', async (command) => {
       const printed = await waitVerdict({ command }, { dialect, toolName });
       expect(printed).toContain('deny');
       expect(printed).toContain('start it detached');
       expect(printed.includes('.guardrails/state/ship-status.json')).toBe(
-        command.includes('guardrails ship'),
+        command.includes('guardrails-core ship'),
       );
       expect(printed).not.toContain('run_in_background');
     });
 
     it.each([
-      'nohup npx guardrails ship --body-file=pr.md > ship.log 2>&1 &',
+      'nohup npx --no-install guardrails-core ship --body-file=pr.md > ship.log 2>&1 &',
       'setsid gh run watch 99 > w.log 2>&1 &',
     ])('allows %j, already detached', async (command) => {
       expect(await waitVerdict({ command }, { dialect, toolName })).toBe('');
@@ -11585,7 +11633,9 @@ describe('lock (#201)', () => {
 
   it('answers a command line it cannot read with its usage, exit 2', async () => {
     expect(await runCommand('lock', ['make'], dependencies())).toBe(2);
-    expect(errors.join('')).toContain('usage: guardrails lock');
+    expect(errors.join('')).toContain(
+      'usage: npx --no-install guardrails-core lock',
+    );
   });
 
   it('is listed in the usage, --max-hold and --status included (#421)', async () => {

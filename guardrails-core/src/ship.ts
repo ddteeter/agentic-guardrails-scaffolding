@@ -1,3 +1,4 @@
+import { LAUNCHER } from './launcher.js';
 import { randomUUID } from 'node:crypto';
 /**
 `guardrails ship`: push the branch, find or open its pull request, wait for
@@ -1553,7 +1554,7 @@ async function baseSinceTested(
 }
 
 const RERUN_ADVICE =
-  're-run the failed jobs with guardrails ship --rerun-failed, or fix them ' +
+  `re-run the failed jobs with ${LAUNCHER} ship --rerun-failed, or fix them ` +
   'and ship again';
 
 /**
@@ -1613,7 +1614,7 @@ function rerunLine(base: BaseAnswer, origin: string): string {
     contains: `${origin} has not moved since this commit was tested: ${RERUN_ADVICE}`,
     moved:
       `${origin} moved after this commit was tested, so its new commits did ` +
-      'not cause this. Re-run the failed jobs with guardrails ship ' +
+      `not cause this. Re-run the failed jobs with ${LAUNCHER} ship ` +
       `--rerun-failed; if they fail again, rebase onto ${origin} and ship ` +
       'again. A ruleset that requires an up-to-date branch still needs the ' +
       'rebase before merge.',

@@ -22,7 +22,8 @@ redirection and separator characters are kept out of bare words, as are
 Pure (no `node:fs`): the hooks call it on every shell call.
 */
 
-import { FIXER_CHECK_COMMAND, FIXER_LAUNCHER } from './fixer-check-line.js';
+import { FIXER_CHECK_COMMAND } from './fixer-check-line.js';
+import { LAUNCHER } from './launcher.js';
 
 /**
 The read-only commands a confined fixer may run beside its `fixer-check` line.
@@ -34,7 +35,7 @@ const COMMANDS: readonly string[] = [...READ_COMMANDS, FIXER_CHECK_COMMAND];
 /**
 Where the command sits among a line's words: straight after the launcher's.
 */
-const COMMAND_INDEX = FIXER_LAUNCHER.split(' ').length;
+const COMMAND_INDEX = LAUNCHER.split(' ').length;
 
 /**
 One word: bare, or single-quoted. Each form captures its text, so a word's
@@ -68,7 +69,7 @@ export function parseFixerCommand(line: string): FixerCommand | undefined {
   const words = line.matchAll(new RegExp(WORD, 'gu')).toArray();
   // Matched as written: a quoted command is not a command.
   const command = COMMANDS.find((name) => name === words[COMMAND_INDEX]?.[0]);
-  if (command === undefined || !line.startsWith(`${FIXER_LAUNCHER} `)) {
+  if (command === undefined || !line.startsWith(`${LAUNCHER} `)) {
     return undefined;
   }
   return {
