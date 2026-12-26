@@ -8562,6 +8562,16 @@ const commitExec: Exec = (command, args) =>
     : pushExec(command, args);
 
 describe('gate --mode=push: a tree that already passed is not re-checked', () => {
+  // Git sets it for a commit's hook, and mutation testing runs this suite
+  // under one: a pass is not remembered for another index.
+  beforeEach(() => {
+    vi.stubEnv('GIT_INDEX_FILE', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('refuses a dirty push before reading the cached verdict', async () => {
     const calls: string[] = [];
     const exec: Exec = (command, args) => {

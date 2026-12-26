@@ -1425,7 +1425,37 @@ How a watch ended: the outcome, and the evidence when it is red.
 */
 interface Watched {
   outcome: Outcome;
-  red: Evidence | undefined;
+  red: Listing | undefined;
+}
+
+function redChecks(evidence: Listing): Listing['checks'] {
+  return evidence.checks.filter((check) => RED_OUTCOMES.has(check.outcome));
+}
+
+/**
+Whether a red run has no red check of its workflow to say why.
+*/
+function hasUnexplainedRun(evidence: Listing): boolean {
+  const explained = new Set(redChecks(evidence).map((check) => check.workflow));
+  return redRuns(evidence.runs).some((run) => !explained.has(run.name));
+}
+
+/**
+The evidence to diagnose a red commit from. The runs are read after the
+checks, so a run that failed in between is red while its check still reads as
+pending, and one more look says why it failed (#459). A run that failed to
+start has no check, and stays as it was; so does a commit that cannot be
+read again.
+*/
+async function caughtUp(
+  evidence: Listing,
+  lookAgain: () => Promise<Answer<Listing>>,
+): Promise<Listing> {
+  if (!hasUnexplainedRun(evidence)) {
+    return evidence;
+  }
+  const read = await lookAgain();
+  return 'refusal' in read ? evidence : read.value;
 }
 
 async function watchChecks(
@@ -1446,10 +1476,10 @@ async function watchChecks(
   }
   const listed = await patiently(options, () => readWorkflowNames(github));
   const workflows = 'refusal' in listed ? undefined : listed.value;
+  const readCommit = () =>
+    patiently(options, () => readEvidence(github, sha, workflows ?? new Map()));
   for (let look = 0; ; look += 1) {
-    const read = await patiently(options, () =>
-      readEvidence(github, sha, workflows ?? new Map()),
-    );
+    const read = await readCommit();
     if ('refusal' in read) {
       return stop(read.refusal);
     }
@@ -1459,7 +1489,13 @@ async function watchChecks(
     if (verdict !== undefined) {
       return {
         outcome: { ...found, ...verdict },
-        red: verdict.state === 'ci-red' ? evidence : undefined,
+        red:
+          verdict.state === 'ci-red'
+            ? await caughtUp(read.value, async () => {
+                await delay(REGISTRATION_DELAY_MS);
+                return readCommit();
+              })
+            : undefined,
       };
     }
     await delay(isRegistered ? WATCH_DELAY_MS : REGISTRATION_DELAY_MS);
@@ -1531,14 +1567,11 @@ function gatedFailures(
   evidence: Listing,
 ): string[] | undefined {
   const gated = new Set(options.labelGatedChecks);
-  const red = evidence.checks.filter((check) =>
-    RED_OUTCOMES.has(check.outcome),
-  );
-  const explained = new Set(red.map((check) => check.workflow));
+  const red = redChecks(evidence);
   const isGated =
     red.length > 0 &&
     red.every((check) => gated.has(check.name)) &&
-    redRuns(evidence.runs).every((run) => explained.has(run.name));
+    !hasUnexplainedRun(evidence);
   return isGated ? [...new Set(red.map((check) => check.name))] : undefined;
 }
 
@@ -1628,7 +1661,7 @@ What can be done about a red watch, with the warnings asking it raised.
 async function diagnoseRed(
   options: ShipOptions,
   sha: string,
-  evidence: Evidence,
+  evidence: Listing,
 ): Promise<{ diagnosis: Diagnosis; warnings: string[] }> {
   const { base, warnings } = await baseSinceTested(options, sha);
   const rerunnable = rerunnableOf(evidence).map((run) => run.id);

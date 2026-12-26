@@ -808,6 +808,18 @@ function lockLine(command: string): string {
   });
 }
 
+/**
+That many lock rows, each just over 1 MiB.
+*/
+function megabytes(count: number): string {
+  return `${lockLine('x'.repeat(1024 * 1024))}\n`.repeat(count);
+}
+
+function firstRecent(): string | undefined {
+  const [row] = recentRuns(lockPath);
+  return row?.kind === 'lock' ? row.command : undefined;
+}
+
 describe('recentRuns (#421)', () => {
   it('reads every row of a log shorter than its window', () => {
     writeFileSync(file(), `${lockLine('a')}\n${lockLine('b')}\n`);
@@ -827,6 +839,13 @@ describe('recentRuns (#421)', () => {
         (run) => run.kind === 'lock' && run.command,
       ),
     ).toEqual(['c']);
+  });
+
+  it('reads past a busy day of other rows, and not without end (#453)', () => {
+    writeFileSync(file(), `${lockLine('old')}\n${megabytes(15)}`);
+    expect(firstRecent()).toBe('old');
+    writeFileSync(file(), `${lockLine('old')}\n${megabytes(16)}`);
+    expect(firstRecent()).not.toBe('old');
   });
 
   it('reads nothing when there is no log', () => {
