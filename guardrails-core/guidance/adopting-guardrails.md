@@ -450,9 +450,9 @@ holds it to `app.bundle`:
   else of that module is still a finding. What a listed declaration does is
   not checked.
 
-To adopt it, set `"bundle": {}` and run `guardrails gate --mode=ci
---stack=swift` once. A missing part expects nothing, so the findings name
-every value to write. **Each value is the developer's decision**: bring them
+To adopt it, set `"bundle": {}` and run
+`npx --no-install guardrails-core gate --mode=ci --stack=swift` once. A
+missing part expects nothing, so the findings name every value to write. **Each value is the developer's decision**: bring them
 the list and say what each library is for.
 
 ### Mutating the whole stack
