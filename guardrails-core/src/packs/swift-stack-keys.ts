@@ -16,6 +16,7 @@ import { namesIn } from './names.js';
 import type {
   Allowance,
   AppTarget,
+  BundleContract,
   ImportCounts,
   SwiftStackKeys,
 } from './pack.js';
@@ -236,6 +237,52 @@ function parseImportCounts(
 }
 
 /**
+An app's `bundle`: what the archived app is held to. A part of the wrong shape is
+left out, and so is the whole of a `bundle` that is not an object: the
+check then expects nothing and fails, where a dropped key would turn it off.
+*/
+function parseBundle(value: unknown, label: string): Parsed<BundleContract> {
+  if (value === undefined) {
+    return { value: undefined, warnings: [] };
+  }
+  if (!isRecord(value)) {
+    return {
+      value: {},
+      warnings: [`${label}: app.bundle is not an object; read as an empty one`],
+    };
+  }
+  const { entitlements, maxMegabytes } = value;
+  const libraries = parseNames(value.libraries);
+  const debugStubs = parseNames(value.debugStubs);
+  const hasBudget = typeof maxMegabytes === 'number' && maxMegabytes > 0;
+  const problems = [
+    libraries === undefined &&
+      value.libraries !== undefined &&
+      'libraries is not a list',
+    !isRecord(entitlements) &&
+      entitlements !== undefined &&
+      'entitlements is not an object',
+    !hasBudget &&
+      maxMegabytes !== undefined &&
+      'maxMegabytes is not a number above 0',
+    debugStubs === undefined &&
+      value.debugStubs !== undefined &&
+      'debugStubs is not a list',
+  ].filter((problem) => problem !== false);
+  return {
+    value: {
+      ...(libraries !== undefined && { libraries }),
+      ...(isRecord(entitlements) && { entitlements }),
+      ...(hasBudget && { maxMegabytes }),
+      ...(debugStubs !== undefined && { debugStubs }),
+    },
+    warnings: problems.map(
+      (problem) => `${label}: app.bundle.${problem}; ignored`,
+    ),
+  };
+}
+
+/**
 `app`: the XcodeGen spec and the scheme `swift-app-build` builds. Half an
 app builds nothing, so one without both names is dropped whole.
 */
@@ -246,6 +293,7 @@ function parseApp(value: unknown, label: string): Parsed<AppTarget> {
     (record) => {
       const xcodegen = nameOf(record.xcodegen);
       const scheme = nameOf(record.scheme);
+      const bundle = parseBundle(record.bundle, label);
       return xcodegen === '' || scheme === ''
         ? {
             value: undefined,
@@ -253,7 +301,14 @@ function parseApp(value: unknown, label: string): Parsed<AppTarget> {
               `${label}: app needs an "xcodegen" spec and a "scheme"; ignored`,
             ],
           }
-        : { value: { xcodegen, scheme }, warnings: [] };
+        : {
+            value: {
+              xcodegen,
+              scheme,
+              ...(bundle.value !== undefined && { bundle: bundle.value }),
+            },
+            warnings: bundle.warnings,
+          };
     },
   );
 }

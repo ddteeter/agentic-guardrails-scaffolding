@@ -1914,6 +1914,83 @@ describe('stacks: the Swift keys (GR-07)', () => {
     });
   });
 
+  it('reads an app’s bundle: the libraries, the entitlements and the budget', () => {
+    const app = { xcodegen: 'ios/project.yml', scheme: 'DemoApp' };
+    const entitlements = { 'com.apple.developer.healthkit': true };
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          app: {
+            ...app,
+            bundle: {
+              libraries: [' SwiftUI ', 3, ''],
+              entitlements,
+              maxMegabytes: 0.5,
+              debugStubs: [' Hooks.Settings '],
+            },
+          },
+        },
+        { pack: 'swift', root: 'mac', app: { ...app, bundle: {} } },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        {
+          ...ios,
+          app: {
+            ...app,
+            bundle: {
+              libraries: ['SwiftUI'],
+              entitlements,
+              maxMegabytes: 0.5,
+              debugStubs: ['Hooks.Settings'],
+            },
+          },
+        },
+        { ...ios, root: 'mac', app: { ...app, bundle: {} } },
+      ],
+      warnings: [],
+    });
+  });
+
+  it('keeps a bundle of the wrong shape as one that expects nothing, by name', () => {
+    const app = { xcodegen: 'ios/project.yml', scheme: 'DemoApp' };
+    const strictest = { ...app, bundle: {} };
+    expect(
+      stacksOf([
+        {
+          pack: 'swift',
+          root: 'ios',
+          app: {
+            ...app,
+            bundle: { libraries: 'UIKit', entitlements: [], maxMegabytes: 0 },
+          },
+        },
+        {
+          pack: 'swift',
+          root: 'mac',
+          app: { ...app, bundle: { maxMegabytes: '20', debugStubs: 'A.b' } },
+        },
+        { pack: 'swift', root: 'tv', app: { ...app, bundle: ['UIKit'] } },
+      ]),
+    ).toStrictEqual({
+      configured: [
+        { ...ios, app: strictest },
+        { ...ios, root: 'mac', app: strictest },
+        { ...ios, root: 'tv', app: strictest },
+      ],
+      warnings: [
+        'stacks entry 1: app.bundle.libraries is not a list; ignored',
+        'stacks entry 1: app.bundle.entitlements is not an object; ignored',
+        'stacks entry 1: app.bundle.maxMegabytes is not a number above 0; ignored',
+        'stacks entry 2: app.bundle.maxMegabytes is not a number above 0; ignored',
+        'stacks entry 2: app.bundle.debugStubs is not a list; ignored',
+        'stacks entry 3: app.bundle is not an object; read as an empty one',
+      ],
+    });
+  });
+
   it('drops an import count of the wrong shape, by name', () => {
     expect(
       stacksOf([
