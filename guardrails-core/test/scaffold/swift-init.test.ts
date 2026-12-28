@@ -429,7 +429,9 @@ describe('the Swift CI setup script (#393)', () => {
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
     }
-  });
+    // It starts a dozen scripts it has just written, and macOS checks each new
+    // executable before its first run: 3 s to 10 s in all.
+  }, 60_000);
 });
 
 describe('the whole-scope Swift mutation workflow (#395)', () => {

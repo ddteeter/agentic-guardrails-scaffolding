@@ -8637,7 +8637,7 @@ describe('gate --mode=push: a tree that already passed is not re-checked', () =>
     const exec = commitExec;
     mkdirSync(path.join(root, 'node_modules'), { recursive: true });
     writeFileSync(path.join(root, 'node_modules/.package-lock.json'), '{}');
-    const commit = ['--mode=commit', '--staged'];
+    const commit = ['--mode=commit'];
     expect(await runCommand('gate', commit, dependencies({ exec }))).toBe(0);
     expect(errors.join('')).not.toContain('cached');
     expect(await runCommand('gate', commit, dependencies({ exec }))).toBe(0);
@@ -15931,4 +15931,30 @@ it('an idle Antigravity retry advances to the thorough fixer and releases after 
   expect(escalation).toContain('resolve them directly');
   expect(escalation).not.toContain('may still be running');
   expect(await retry()).toBe('');
+});
+
+describe('a command line that is not run', () => {
+  it.each([
+    ['gate', ['--mode=push', '--help']],
+    ['verify', ['-h']],
+    ['--help', []],
+  ])('prints the usage for %s %j', async (command, rest) => {
+    const { exec, spawned } = recordingExec();
+    expect(await runCommand(command, rest, dependencies({ exec }))).toBe(0);
+    expect(out.join('')).toContain('usage: guardrails-core <command>');
+    expect(errors).toEqual([]);
+    expect(spawned).toEqual([]);
+  });
+
+  it.each([
+    ['gate', ['--mode=psuh'], 'gate needs --mode='],
+    ['ship', ['--dry-run'], 'ship has no flag --dry-run'],
+  ])('refuses %s %j', async (command, rest, reason) => {
+    const { exec, spawned } = recordingExec();
+    expect(await runCommand(command, rest, dependencies({ exec }))).toBe(1);
+    expect(errors.join('')).toContain(`guardrails: ${reason}`);
+    expect(errors.join('')).toMatch(/\n$/);
+    expect(out).toEqual([]);
+    expect(spawned).toEqual([]);
+  });
 });
