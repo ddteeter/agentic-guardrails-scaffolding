@@ -483,12 +483,19 @@ verdict that the fingerprint would not otherwise count, such as a test-time
 plugin outside the list above.
 
 - **What it seeds:** per file. On every run, the seed's entries are taken for
-  the in-scope files the local cache lacks, and the local entry is kept where
-  both hold one. That covers a fresh worktree (every file is missing), a new
-  branch in an old checkout (the files it touches are missing), and a cache
-  that was just discarded (everything is missing again).
-- **When it runs:** only when stryker is about to run and some in-scope file
-  is missing from the local cache, because the command costs a download.
+  the in-scope files the local cache lacks. That covers a fresh worktree
+  (every file is missing), a new branch in an old checkout (the files it
+  touches are missing), and a cache that was just discarded (everything is
+  missing again). Where both hold a file, the entry with more results stryker
+  can still reuse is taken, and the local one when they are level. That
+  covers an old checkout that merged the base branch, whose new tests cost it
+  results the base's CI has measured again. (Under `any-test-change` the
+  local entry is always kept.)
+- **When it runs:** only when stryker is about to run and the seed could add
+  something, because the command costs a download: some in-scope file is
+  missing from the local cache, or has no results left in it, or the base
+  branch changed tests that local results rest on. Results lost to this
+  branch's own test changes don't count, because the seed would lose them too.
   Stryker writes no entry for a file with no mutants, so such a file in scope
   counts as missing on every run. It does not run when the run could not use a
   seed anyway: the `command` runner, no installed stryker to fingerprint, a
@@ -516,9 +523,13 @@ plugin outside the list above.
   while its test file is unchanged on this branch. (A seeded kill is not
   judged by the local cache's timestamp, which says nothing about when CI
   measured it.) It is then merged into the local cache with its test ids
-  re-keyed, since each report numbers its tests from zero. A test file the
-  two hold at different sources keeps the local copy, and the seed's kills by
-  it are dropped. Stryker itself re-tests any mutant whose source changed.
+  re-keyed, since each report numbers its tests from zero. Where the two hold
+  a test file at different sources, the local copy stands if it is what the
+  checkout has now, and the seed's otherwise. The other cache's kills by that
+  file are dropped. Stryker itself re-tests any mutant whose source changed.
+- **What it says:** when a base change cost the local cache results, or the
+  seed's were used in place of local ones, the gate prints one line on stderr
+  with how many results and files, and why no seed replaced them if none did.
 - **When it fails** (a non-zero exit, a timeout, nothing written, a missing or
   mismatched fingerprint, or reports that cannot be merged), the run is cold
   for the files the seed would have covered, as it would have been without a
@@ -1763,7 +1774,10 @@ past its cap …`); at push and in `verify` the gate blocks on
   name is logged, never its path. A gate row's
   cache part has `seedWhy` when the seed was `skipped` or `off`. It names
   the cause, such as no per-test coverage, no import graph, or
-  `mutationCache.seedFrom` not set, and never a file. Rows written before
+  `mutationCache.seedFrom` not set, and never a file. It has `stale`, how many
+  local results were dropped because the base branch changed their tests, and
+  `replaced`, how many files took the seed's results over local ones, when
+  either is above zero. Rows written before
   these fields lack them, and the log stays at version 1.
 - **A gate's row says what it checked**, at every rung (#284). `cached` is
   `true` when the gate ran nothing because it had already passed this tree
