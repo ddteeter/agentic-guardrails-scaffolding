@@ -143,6 +143,10 @@
     {
       "key": "guardrails-core/src/ci-evidence.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
       "reason": "type definitions for GitHub checks and for mutation timeouts that only share a layout"
+    },
+    {
+      "key": "guardrails-core/src/verify/prepare-cache.ts|analyzer-ignore|// fallow-ignore-next-line code-duplication",
+      "reason": "Accidental likeness, approved by the owner 2026-12-28: SeedShare and shareWithSeed() (which cache supplies each file's mutation results) match swift-mutate/worker.ts's Ran and swift() (run a swift command and time it) only in outline, a four-field interface followed by an async function of four parameters. They share no logic, data or callers, so there is nothing to extract."
     }
   ],
   "distribution": "solo",

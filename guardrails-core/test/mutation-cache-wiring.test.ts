@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -111,6 +112,51 @@ describe.each<[string, CacheInvalidation | undefined, number]>([
       ...policy,
     });
     expect(keptKills(root)).toBe(kills);
+  });
+});
+
+/**
+Everything a commit gate over `src/foo.ts` alone wrote to stderr.
+*/
+async function said(): Promise<string> {
+  const written: string[] = [];
+  const spy: MockInstance = vi
+    .spyOn(process.stderr, 'write')
+    .mockImplementation((text) => {
+      written.push(String(text));
+      return true;
+    });
+  try {
+    await runCommitGate({
+      repoRoot: root,
+      baseBranch: 'main',
+      exec: (command, args) =>
+        Promise.resolve({
+          stdout: args.includes('--name-only') ? 'src/foo.ts\n' : '',
+          stderr: '',
+          code: 0,
+        }),
+      config,
+      resolveBin: (tool) => tool,
+      analyzers: { stryker: 'required' },
+    });
+    return written.join('');
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe('what the gate says of the local mutation cache (#473)', () => {
+  it('says what a test changed on the base cost it', async () => {
+    const test = path.join(root, 'test', 'foo.test.ts');
+    utimesSync(test, new Date(3_000_000), new Date(3_000_000));
+    expect(await said()).toContain(
+      "guardrails: mutation cache: dropped 1 of this checkout's cached result(s)",
+    );
+  });
+
+  it('says nothing when it cost nothing', async () => {
+    expect(await said()).not.toContain('guardrails: mutation cache:');
   });
 });
 

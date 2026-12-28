@@ -397,6 +397,90 @@ export function dropUntrusted(
 }
 
 /**
+The cache with `files` taken out of it, and with none of `testFiles`' tests
+declared.
+
+For a local cache about to take a seed's entries for `files`. Its own copy of
+a test file would win over the seed's in the merge, and the seed's kills by
+that file would stop resolving (`mergeSeedInto`). The caller has dropped the
+verdicts that rest on `testFiles`.
+*/
+export function withoutEntries(
+  cache: IncrementalCache,
+  files: ReadonlySet<string>,
+  testFiles: ReadonlySet<string>,
+): IncrementalCache {
+  const { testFiles: rawTestFiles } = cache.raw;
+  return {
+    ...cache,
+    files: new Map([...cache.files].filter(([file]) => !files.has(file))),
+    raw: {
+      ...cache.raw,
+      ...(isRecord(rawTestFiles) && {
+        testFiles: Object.fromEntries(
+          Object.entries(rawTestFiles).filter(([file]) => !testFiles.has(file)),
+        ),
+      }),
+    },
+  };
+}
+
+function verdictCount(cache: IncrementalCache): number {
+  return cache.files
+    .values()
+    .reduce((total, { mutants }) => total + mutants.length, 0);
+}
+
+/**
+How many of `before`'s verdicts are not in `after`, a cut of the same cache.
+*/
+export function verdictsLost(
+  before: IncrementalCache,
+  after: IncrementalCache,
+): number {
+  return verdictCount(before) - verdictCount(after);
+}
+
+/**
+The lines of `source` a mutant covers.
+*/
+function mutantLines(
+  mutant: CachedMutant,
+  source: readonly string[],
+): readonly string[] {
+  const { location } = mutant.raw;
+  const { start, end } = isRecord(location) ? location : {};
+  const from = isRecord(start) ? Number(start.line) : NaN;
+  const to = isRecord(end) ? Number(end.line) : from;
+  return source.slice(from - 1, to);
+}
+
+/**
+About how many of `file`'s verdicts stryker can carry over to `current`, its
+text now: those whose every line is still somewhere in it.
+
+An estimate, for choosing between two caches of one file. Stryker diffs the
+text itself and re-tests whatever moved out of reach, so a wrong count costs
+time and never a verdict.
+*/
+export function verdictsCarried(
+  cache: IncrementalCache,
+  file: string,
+  current: string,
+): number {
+  const entry = cache.files.get(file);
+  if (entry === undefined) {
+    return 0;
+  }
+  const source = String(entry.raw.source).split('\n');
+  const lines = new Set(current.split('\n'));
+  return entry.mutants.filter((each) => {
+    const covered = mutantLines(each, source);
+    return covered.length > 0 && covered.every((line) => lines.has(line));
+  }).length;
+}
+
+/**
 Does every test vouching for this Killed or Timeout verdict resolve to a
 test file? Any other status is not a kill, and answers yes.
 */

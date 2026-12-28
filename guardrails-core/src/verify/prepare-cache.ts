@@ -48,6 +48,9 @@ import {
   hasPerTestCoverage,
   parseIncrementalCache,
   serializeIncrementalCache,
+  verdictsCarried,
+  verdictsLost,
+  withoutEntries,
   type CacheInvalidation,
   type IncrementalCache,
 } from './incremental-cache.js';
@@ -346,7 +349,7 @@ async function trusted(
   cache: IncrementalCache,
   run: CacheRun,
   newerThanCache: NewerThanCache,
-): Promise<Trust> {
+): Promise<{ cache: IncrementalCache; stale: number } | { why: string }> {
   if (run.invalidation === 'any-test-change') {
     if (run.changedFiles.some((file) => isTestSupportFile(file))) {
       return { why: INVALIDATED };
@@ -354,7 +357,7 @@ async function trusted(
     const stale = await newerThanCache(
       run.changedFiles.filter((file) => isTestFile(file)),
     );
-    return stale.length === 0 ? { cache } : { why: INVALIDATED };
+    return stale.length === 0 ? { cache, stale: 0 } : { why: INVALIDATED };
   }
   const impact = await supportImpact(seams, run, cacheTestFiles(cache));
   if ('why' in impact) {
@@ -364,12 +367,15 @@ async function trusted(
   // looks a changed file up among the files the cache itself names as tests,
   // so a production file is a no-op there and a suite named some other way
   // (`*.check.ts`) is still caught.
-  const changedTests = new Set([
-    ...run.changedFiles,
-    ...impact.tests,
-    ...(await newerThanCache(cacheTestFiles(cache))),
-  ]);
-  return { cache: dropUntrusted(cache, changedTests) };
+  const own = dropUntrusted(
+    cache,
+    new Set([...run.changedFiles, ...impact.tests]),
+  );
+  // What the branch's own changes cost, a seed would lose too. What is lost
+  // beyond that went to tests the base changed, and a seed may still have it.
+  const newer = await newerThanCache(cacheTestFiles(cache));
+  const kept = dropUntrusted(own, new Set(newer));
+  return { cache: kept, stale: verdictsLost(own, kept) };
 }
 
 /**
@@ -386,10 +392,25 @@ export interface CacheOutcome {
   Why the seed was `skipped` or `off`, which `why` never says (#236).
   */
   seedWhy?: string;
+  /**
+  Local verdicts dropped because the base changed their tests; absent for
+  none.
+  */
+  stale?: number;
+  /**
+  Files the seed was used for although the local cache had them; absent for
+  none.
+  */
+  replaced?: number;
 }
 
 interface LocalVerdict {
   cache?: IncrementalCache;
+  stale?: number;
+  /**
+  The files the cache holds a verdict for.
+  */
+  measured?: ReadonlySet<string>;
   local: CacheOutcome['local'];
   why?: string;
 }
@@ -408,6 +429,20 @@ function staleWhy(
   return current === undefined
     ? 'no installed stryker to fingerprint this checkout'
     : `it was measured under ${describeDifference(recorded, current)}`;
+}
+
+/**
+The files `cache` holds a verdict for. One it names without any is as good as
+missing: stryker writes no entry for a file without mutants, so an earlier
+rewrite left it, and the run after that was stopped before it saved.
+*/
+function measuredFiles(cache: IncrementalCache): ReadonlySet<string> {
+  return new Set(
+    cache.files
+      .entries()
+      .filter(([, { mutants }]) => mutants.length > 0)
+      .map(([file]) => file),
+  );
 }
 
 /**
@@ -440,7 +475,7 @@ async function reusableCache(
   );
   return 'why' in verdict
     ? { local: 'discarded', why: verdict.why }
-    : { cache: verdict.cache, local: 'kept' };
+    : { ...verdict, measured: measuredFiles(admitted), local: 'kept' };
 }
 
 /**
@@ -473,30 +508,113 @@ function seedSkipReason(seams: CacheSeams, run: CacheRun): string | undefined {
 }
 
 /**
-The invalidation rule applied to a seed cut to `missing`, judged by this
-branch's changed files alone. Under `any-test-change` a changed test never
-gets here (`canUseSeed`), so the seed is kept whole, as a local cache with
-no newer test is.
+The invalidation rule applied to a seed, judged by this branch's changed
+files alone. Under `any-test-change` a changed test never gets here
+(`seedSkipReason`), so the seed is kept whole, as a local cache with no newer
+test is.
 */
 async function trustedSeed(
   seams: CacheSeams,
   run: CacheRun,
   admitted: IncrementalCache,
-  missing: readonly string[],
 ): Promise<Trust> {
-  const scoped = filterToScope(admitted, missing);
   if (run.invalidation === 'any-test-change') {
-    return { cache: scoped };
+    return { cache: admitted };
   }
-  const impact = await supportImpact(seams, run, cacheTestFiles(scoped));
+  const impact = await supportImpact(seams, run, cacheTestFiles(admitted));
   return 'why' in impact
     ? impact
     : {
         cache: dropUntrusted(
-          scoped,
+          admitted,
           new Set([...run.changedFiles, ...impact.tests]),
         ),
       };
+}
+
+/**
+The test files two caches hold at different texts, by whose copy stands: the
+local one where it is this checkout's text, or records none to compare, else
+the seed's. A merge keeps
+one copy, and the other cache's kills by that file stop resolving.
+*/
+async function conflictingTests(
+  seams: CacheSeams,
+  local: IncrementalCache,
+  seed: IncrementalCache,
+): Promise<{ localStands: Set<string>; seedStands: Set<string> }> {
+  const localStands = new Set<string>();
+  const seedStands = new Set<string>();
+  for (const [file, { raw }] of local.testFiles) {
+    const other = seed.testFiles.get(file);
+    if (other === undefined || other.raw.source === raw.source) {
+      continue;
+    }
+    const text = await readOrEmpty(seams, path.join(seams.repoRoot, file));
+    const isOurs = raw.source === undefined || raw.source === text;
+    (isOurs ? localStands : seedStands).add(file);
+  }
+  return { localStands, seedStands };
+}
+
+/**
+What to merge: the local cache without the entries the seed replaces, the
+seed cut to those and to the files the local cache lacks, and which are
+which.
+*/
+// fallow-ignore-next-line code-duplication
+interface SeedShare {
+  rest: IncrementalCache;
+  additions: IncrementalCache;
+  taken: readonly string[];
+  replaced: number;
+}
+
+/**
+Each file both hold, given to whichever has more verdicts stryker can reuse,
+and to the local cache when they are level.
+
+Not under `any-test-change`: it rewrites no cache, so a local entry has no
+holes for a seed to fill.
+*/
+async function shareWithSeed(
+  seams: CacheSeams,
+  run: CacheRun,
+  local: IncrementalCache,
+  seed: IncrementalCache,
+): Promise<SeedShare> {
+  const missing = run.mutateFiles.filter((file) => !local.files.has(file));
+  if (run.invalidation === 'any-test-change') {
+    return {
+      rest: local,
+      additions: filterToScope(seed, missing),
+      taken: missing,
+      replaced: 0,
+    };
+  }
+  const { localStands, seedStands } = await conflictingTests(
+    seams,
+    local,
+    seed,
+  );
+  const ours = dropUntrusted(local, seedStands);
+  const theirs = dropUntrusted(seed, localStands);
+  const replaced = new Set<string>();
+  for (const file of ours.files.keys()) {
+    const text = await readOrEmpty(seams, path.join(seams.repoRoot, file));
+    if (
+      verdictsCarried(theirs, file, text) > verdictsCarried(ours, file, text)
+    ) {
+      replaced.add(file);
+    }
+  }
+  const taken = [...missing, ...replaced];
+  return {
+    rest: withoutEntries(ours, replaced, seedStands),
+    additions: filterToScope(theirs, taken),
+    taken,
+    replaced: replaced.size,
+  };
 }
 
 /**
@@ -505,25 +623,29 @@ in-scope files it lacks (#157), or `undefined` when nothing was seeded.
 
 Per file, on every run — a fresh worktree lacks every file, a new branch
 in an old checkout lacks the files it touches, and a cache just discarded
-lacks them all. Where both hold a file the local entry is kept. The seed
-is fetched only when some in-scope file is missing, because the command
-costs a download. (A file with no mutants never appears in a report, so
-one in scope keeps asking.)
+lacks them all. The seed is fetched only when it could add something,
+because the command costs a download: some in-scope file is missing or
+empty, or a merge of the base changed tests the local verdicts rest on. Once
+fetched, a file both hold goes to whichever has more verdicts stryker can
+reuse, and to the local cache when they are level. (A file with no mutants
+never appears in a report, so one in scope keeps asking.)
 
 The seed passes the rules a local cache does, with one difference: a
 seeded kill is judged stale by this branch's changed files alone, since
-the local cache's timestamp says nothing about when CI measured it. The
-two are then merged with their test ids re-keyed (`mergeSeedInto`); a
-seeded kill whose test no longer resolves after that is dropped, and a
-merge that cannot vouch for itself leaves the local cache alone.
+the local cache's timestamp says nothing about when CI measured it. The two are then merged with their test ids re-keyed
+(`mergeSeedInto`); a seeded kill whose test no longer resolves after that is
+dropped, and a merge that cannot vouch for itself leaves the local cache
+alone.
 */
 async function withSeed(
   seams: CacheSeams,
   run: CacheRun,
   fingerprint: CacheFingerprint | undefined,
-  local: IncrementalCache | undefined,
+  { cache: local, stale = 0, measured }: LocalVerdict,
 ): Promise<SeedVerdict> {
-  const missing = run.mutateFiles.filter((file) => !local?.files.has(file));
+  const missing = run.mutateFiles.filter(
+    (file) => measured?.has(file) !== true,
+  );
   const { seed: fetchSeed } = seams;
   if (fetchSeed === undefined) {
     return { seed: 'off', seedWhy: 'mutationCache.seedFrom is not set' };
@@ -534,7 +656,7 @@ async function withSeed(
       seedWhy: 'no installed stryker to fingerprint this checkout',
     };
   }
-  if (missing.length === 0) {
+  if (stale === 0 && missing.length === 0) {
     return { seed: 'not-needed' };
   }
   const skipped = seedSkipReason(seams, run);
@@ -549,24 +671,28 @@ async function withSeed(
   if (admitted === undefined) {
     return { seed: 'refused', why: 'it holds no per-test coverage' };
   }
-  const seed = await trustedSeed(seams, run, admitted, missing);
+  const seed = await trustedSeed(seams, run, admitted);
   if ('why' in seed) {
     return { seed: 'refused', why: seed.why };
   }
-  const seedJson = serializeIncrementalCache(seed.cache);
   if (local === undefined) {
-    return { json: seedJson, seed: 'used' };
+    return { json: serializeIncrementalCache(seed.cache), seed: 'used' };
   }
+  const share = await shareWithSeed(seams, run, local, seed.cache);
   const merged = parseIncrementalCache(
-    mergeSeedInto(serializeIncrementalCache(local), seedJson) ?? '',
+    mergeSeedInto(
+      serializeIncrementalCache(share.rest),
+      serializeIncrementalCache(share.additions),
+    ) ?? '',
   );
   return merged === undefined
     ? { seed: 'refused', why: 'it could not be merged into the local cache' }
     : {
         json: serializeIncrementalCache(
-          dropUnresolvedKills(merged, new Set(missing)),
+          dropUnresolvedKills(merged, new Set(share.taken)),
         ),
         seed: 'used',
+        replaced: share.replaced,
       };
 }
 
@@ -578,6 +704,10 @@ interface SeedVerdict {
   seed: CacheOutcome['seed'];
   why?: string;
   seedWhy?: string;
+  /**
+  How many files the local cache had that the seed was used for.
+  */
+  replaced?: number;
 }
 
 async function writeOrRemove(
@@ -651,7 +781,7 @@ export async function prepareIncrementalCache(
     readOrEmpty(seams, path.join(seams.repoRoot, STRYKER_FINGERPRINT_PATH)),
   ]);
   const local = await reusableCache(seams, run, fingerprint, previous);
-  const seeded = await withSeed(seams, run, fingerprint, local.cache);
+  const seeded = await withSeed(seams, run, fingerprint, local);
   await writeOrRemove(
     seams,
     path.join(seams.repoRoot, STRYKER_INCREMENTAL_PATH),
@@ -666,10 +796,37 @@ export async function prepareIncrementalCache(
     fingerprint && serializeFingerprint(fingerprint),
   );
   const why = [local.why, seeded.why].filter((reason) => reason !== undefined);
+  const { stale = 0 } = local;
+  const { replaced = 0 } = seeded;
   return {
     local: local.local,
     seed: seeded.seed,
     ...(why.length > 0 && { why: why.join('; ') }),
     ...(seeded.seedWhy !== undefined && { seedWhy: seeded.seedWhy }),
+    ...(stale > 0 && { stale }),
+    ...(replaced > 0 && { replaced }),
   };
+}
+
+/**
+What to tell whoever waits for the run about a local cache a merge of the
+base outdated, or that a stopped run left with holes, and which results the
+run uses instead. `undefined` when the local cache was as good as any.
+*/
+export function staleCacheNotice(outcome: CacheOutcome): string | undefined {
+  const { stale = 0, replaced = 0, seed, why = seed, seedWhy = why } = outcome;
+  const parts = [
+    stale > 0 &&
+      `dropped ${String(stale)} of this checkout's cached result(s), whose ` +
+        'tests changed on the base branch since',
+    replaced > 0 &&
+      `used the seed's results for ${String(replaced)} file(s), where it ` +
+        'has more to reuse than this checkout',
+    stale > 0 &&
+      seed !== 'used' &&
+      `no seed to replace them (${seedWhy}), so they are tested again`,
+  ].filter((part) => part !== false);
+  return parts.length === 0
+    ? undefined
+    : `guardrails: mutation cache: ${parts.join('; ')}.`;
 }
