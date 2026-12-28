@@ -117,18 +117,6 @@ const MUTATION_SCOPE_KEYS: ReadonlySet<string | undefined> = new Set([
   'operators',
 ]);
 
-/**
-A line of JSON with each string emptied, so that a bracket inside one is
-not counted as structure.
-*/
-function withoutStrings(text: string): string {
-  return text.replaceAll(/"(?:[^"\\]|\\.)*"/g, '""');
-}
-
-function count(text: string, pattern: RegExp): number {
-  return text.matchAll(pattern).toArray().length;
-}
-
 const STACKS_KEY = /"stacks"\s*:/;
 
 /**
@@ -146,8 +134,14 @@ function stacksTracker(): (text: string) => boolean {
       return false;
     }
     const value = key === null ? text : text.slice(key.index + key[0].length);
-    const shape = withoutStrings(value);
-    const opened = count(shape, /[[{]/g) - count(shape, /[\]}]/g);
+    let opened = 0;
+    for (const token of jsonTokens(value)) {
+      if (JSON_OPENERS.has(token)) {
+        opened += 1;
+      } else if (JSON_CLOSERS.has(token)) {
+        opened -= 1;
+      }
+    }
     // A bracket that closes more than the value opened closes the object
     // the key is in, which is no part of the value.
     depth = Math.max(0, depth + opened);
@@ -155,7 +149,7 @@ function stacksTracker(): (text: string) => boolean {
     // the key or while awaiting its value. A blank line inside the value
     // leaves it set for nothing: the line that brings the depth back to 0
     // is not blank, and clears it.
-    isAwaitingValue = shape.trim() === '';
+    isAwaitingValue = value.trim() === '';
     return true;
   };
 }
@@ -210,7 +204,7 @@ function toolPinTracker(): (text: string) => boolean {
     previous = token;
   };
   return (text) => {
-    for (const [token] of text.matchAll(JSON_TOKENS)) {
+    for (const token of jsonTokens(text)) {
       read(token);
     }
     return (
@@ -395,10 +389,35 @@ function jscpdConfigAuditor(
 }
 
 /**
-What a line of JSON is built from: each string, bracket and colon, in order.
-A comma, a number or a bare word is whatever is between them.
+What a line of JSON is built from: each string, bracket, colon and comma, in
+order. A number or a bare word is whatever is between them.
+
+A quote that no other closes is skipped, and so is every quote after it: the
+scan for its end passed over each of them as escaped, so none of them is
+closed either. Looking again from each would take time in the square of the
+line's length.
 */
-const JSON_TOKENS = /"(?:[^"\\]|\\.)*"|[[\]{}:,]/g;
+function jsonTokens(text: string): string[] {
+  const start = /["[\]{}:,]/g;
+  const string = /"(?:[^"\\]|\\.)*"/sy;
+  const tokens: string[] = [];
+  let isUnclosed = false;
+  for (let found = start.exec(text); found !== null; found = start.exec(text)) {
+    if (found[0] !== '"') {
+      tokens.push(found[0]);
+    } else if (!isUnclosed) {
+      string.lastIndex = found.index;
+      const closed = string.exec(text);
+      if (closed === null) {
+        isUnclosed = true;
+      } else {
+        tokens.push(closed[0]);
+        start.lastIndex = string.lastIndex;
+      }
+    }
+  }
+  return tokens;
+}
 
 const JSON_OPENERS: ReadonlySet<string> = new Set(['{', '[']);
 const JSON_CLOSERS: ReadonlySet<string> = new Set(['}', ']']);
@@ -433,7 +452,7 @@ function topLevelValueTracker(key: string): (text: string) => boolean {
   };
   return (text) => {
     let isInValue = closesAt !== undefined;
-    for (const [token] of text.matchAll(JSON_TOKENS)) {
+    for (const token of jsonTokens(text)) {
       read(token);
       isInValue ||= closesAt !== undefined;
     }

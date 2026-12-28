@@ -2,15 +2,17 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type Exec, spawnExec } from '../src/exec.js';
 import {
@@ -19,6 +21,28 @@ import {
   runRead,
   runSearch,
 } from '../src/fixer-read.js';
+
+/**
+What happens around the next `open`: what another program does between the
+check of a path and the read of it.
+*/
+const around = vi.hoisted(() => ({
+  before: undefined as (() => void) | undefined,
+  after: undefined as ((handle: FileHandle) => void) | undefined,
+}));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...original,
+    open: async (...given: Parameters<typeof original.open>) => {
+      around.before?.();
+      const handle = await original.open(...given);
+      around.after?.(handle);
+      return handle;
+    },
+  };
+});
 
 /**
 A trap for any git call that INHERITS this worker's environment: with
@@ -68,6 +92,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  around.before = undefined;
+  around.after = undefined;
   rmSync(root, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });
 });
@@ -450,6 +476,21 @@ describe('runList', () => {
   });
 });
 
+/**
+`relative` moved aside, and a link to `target` put in its place.
+*/
+function swapForLink(relative: string, target: string): void {
+  const at = path.join(root, relative);
+  renameSync(at, `${at}.old`);
+  symlinkSync(target, at);
+}
+
+function swapBack(relative: string): void {
+  const at = path.join(root, relative);
+  rmSync(at);
+  renameSync(`${at}.old`, at);
+}
+
 describe('runRead', () => {
   it('prints the file as numbered lines and exits 0', async () => {
     expect(await read('src/a.ts')).toEqual({
@@ -577,6 +618,68 @@ describe('runRead', () => {
       stdout: '',
       stderr: 'guardrails: src is not a file.\n',
     });
+  });
+
+  describe('when the path changes after it was checked', () => {
+    beforeEach(() => {
+      writeFileSync(path.join(outside, 'a.ts'), 'SECRET\n');
+    });
+
+    const refused = {
+      code: 2,
+      stdout: '',
+      stderr: 'guardrails: src/a.ts is not a file.\n',
+    };
+
+    it('does not read through a link put in place of the file', async () => {
+      around.before = () => {
+        swapForLink('src/a.ts', path.join(outside, 'a.ts'));
+      };
+      expect(await read('src/a.ts')).toEqual(refused);
+    });
+
+    it('does not read through a link put in place of its directory', async () => {
+      around.before = () => {
+        swapForLink('src', outside);
+      };
+      expect(await read('src/a.ts')).toEqual(refused);
+    });
+
+    it('does not read a file opened through a link that is gone again', async () => {
+      around.before = () => {
+        swapForLink('src', outside);
+      };
+      around.after = () => {
+        swapBack('src');
+      };
+      expect(await read('src/a.ts')).toEqual(refused);
+    });
+
+    it('does not take the same file number on another disk for the same file', async () => {
+      around.after = (handle) => {
+        const stat = handle.stat.bind(handle);
+        vi.spyOn(handle, 'stat').mockImplementation(async () => {
+          const stats = await stat();
+          stats.dev += 1;
+          return stats;
+        });
+      };
+      expect(await read('src/a.ts')).toEqual(refused);
+    });
+  });
+
+  it.each([
+    ['a file it printed', 'src/a.ts', 0],
+    ['a directory it refused', 'src', 2],
+  ])('closes %s', async (_label, file, code) => {
+    const opened: FileHandle[] = [];
+    around.after = (handle) => {
+      opened.push(handle);
+    };
+    const result = await read(file);
+    expect(result.code).toBe(code);
+    // What node gives a handle that is closed.
+    expect(opened.map(({ fd }) => fd)).toEqual([-1]);
   });
 
   it('refuses a start past the end', async () => {

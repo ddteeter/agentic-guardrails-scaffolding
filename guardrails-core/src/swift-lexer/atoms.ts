@@ -117,10 +117,12 @@ function hasRegexShape(literal: string): boolean {
 }
 
 /**
-True when a bare regex literal starts at `index`.
+True when a bare regex literal starts at `index`. The `/` is asked for first:
+what is on the left of anything else does not matter, and looking there from
+each mark of a long `x????` would read the whole run again.
 */
 function isBareRegexAt(text: string, index: number): boolean {
-  if (!isUnboundOnLeft(text, index)) {
+  if (text.charAt(index) !== '/' || !isUnboundOnLeft(text, index)) {
     return false;
   }
   const literal = matchAt(bareRegexPattern(), text, index);

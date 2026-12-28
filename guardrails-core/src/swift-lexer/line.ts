@@ -71,6 +71,13 @@ function multilineRegexOpenerPattern(): RegExp {
 }
 
 /**
+A run of hashes that opens neither a string nor a regex: each is punctuation.
+*/
+function plainHashesPattern(): RegExp {
+  return /#+(?![#"/])/y;
+}
+
+/**
 Emit the span from the cursor up to `end` as one token and move past it.
 */
 function emitTo(cursor: Cursor, kind: SwiftTokenKind, end: number): void {
@@ -165,6 +172,15 @@ function lexCode(cursor: Cursor): void {
     // Depth 0, cursor still on the `/*`: the comment scan counts it as its
     // first opener, so opening and continuing a comment are one code path.
     cursor.frames = [...cursor.frames, { kind: 'comment', depth: 0 }];
+    return;
+  }
+  const hashes = matchAt(plainHashesPattern(), text, index);
+  if (hashes !== undefined) {
+    // One token each, but the run is read once: tried from every hash in it,
+    // the openers below would read the rest of it again each time.
+    for (let end = index + 1; end <= index + hashes.length; end += 1) {
+      emitTo(cursor, 'punctuation', end);
+    }
     return;
   }
   const opener = matchAt(stringOpenerPattern(), text, index);

@@ -1750,3 +1750,27 @@ describe('lexSwiftLine: positions and neighbours', () => {
     expect(tokens.map((token) => token.previous)).toEqual([earlier, tokens[0]]);
   });
 });
+
+describe('a long line of one character', () => {
+  /**
+  Read in the square of its length, either line takes well over a second.
+  */
+  it.each([
+    ['hashes', '#'.repeat(20_000)],
+    ['question marks', `x${'?'.repeat(20_000)}`],
+  ])('is lexed in time: %s', (_what, text) => {
+    const started = performance.now();
+    const { tokens } = line(text);
+    expect(performance.now() - started).toBeLessThan(700);
+    expect(tokens).toHaveLength(text.length);
+  });
+
+  it.each([
+    ['###', ['punctuation:#', 'punctuation:#', 'punctuation:#']],
+    ['##if', ['punctuation:#', 'punctuation:#', 'identifier:if']],
+    ['# ##"a"##', ['punctuation:#', 'string:##"a"##']],
+    ['# ##/a/##', ['punctuation:#', 'regex:##/a/##']],
+  ])('gives each hash of %j that opens nothing a token', (text, expected) => {
+    expect(shown(text)).toEqual(expected);
+  });
+});
