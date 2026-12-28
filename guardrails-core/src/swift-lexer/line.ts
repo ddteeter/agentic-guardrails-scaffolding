@@ -11,7 +11,7 @@ import {
 import {
   stringEventPattern,
   stringFrame,
-  stringOpenerPattern,
+  stringOpenerAt,
   type StringFrame,
 } from './strings.js';
 import {
@@ -61,13 +61,14 @@ type CommentFrame = Extract<SwiftLexFrame, { kind: 'comment' }>;
 type RegexFrame = Extract<SwiftLexFrame, { kind: 'regex' }>;
 
 /**
-The opener of a multi-line extended regex literal: `#/`, with any number
-of hashes, and nothing but whitespace after it on its line. (Measured
-with Swift 6.3.3; with anything else after it the literal is single-line
-and ends with the line.)
+Every hash from `index` on, none when there is none there.
 */
-function multilineRegexOpenerPattern(): RegExp {
-  return /(#+)\/\s*$/y;
+function hashesAt(text: string, index: number): string {
+  let end = index;
+  while (text.charAt(end) === '#') {
+    end += 1;
+  }
+  return text.slice(index, end);
 }
 
 /**
@@ -152,6 +153,33 @@ function lexString(cursor: Cursor, frame: StringFrame, from: number): void {
 }
 
 /**
+The cursor is on `hashes`, and a `/` follows them: an extended regex literal.
+
+With nothing but whitespace after the `/` on its line, it is a multi-line one.
+(Measured with Swift 6.3.3.) The cursor stays on the opener: the regex body
+scan finds no closer on this line (the opener ends it), so it emits the opener,
+and the whitespace that ends the line, as the frame's first token. Opening and
+continuing a multi-line regex are one code path, as for a comment.
+
+With anything else there it ends at the first `/` followed by as many hashes
+as opened it, or with the line.
+*/
+function lexExtendedRegex(cursor: Cursor, hashes: string): void {
+  const { text, index } = cursor;
+  const body = index + hashes.length + 1;
+  if (text.slice(body).trim() === '') {
+    cursor.frames = [
+      ...cursor.frames,
+      { kind: 'regex', hashes: hashes.length },
+    ];
+    return;
+  }
+  const closer = `/${hashes}`;
+  const at = text.indexOf(closer, body);
+  emitTo(cursor, 'regex', at === -1 ? text.length : at + closer.length);
+}
+
+/**
 The cursor is in code: skip one whitespace character, enter a block comment,
 a string or a multi-line regex, or lex one atom.
 */
@@ -167,23 +195,23 @@ function lexCode(cursor: Cursor): void {
     cursor.frames = [...cursor.frames, { kind: 'comment', depth: 0 }];
     return;
   }
-  const opener = matchAt(stringOpenerPattern(), text, index);
+  const hashes = hashesAt(text, index);
+  const opener = stringOpenerAt(text, index + hashes.length, hashes);
   if (opener !== undefined) {
     const frame = stringFrame(opener);
     cursor.frames = [...cursor.frames, frame];
     lexString(cursor, frame, index + opener.length);
     return;
   }
-  const regexOpener = matchAt(multilineRegexOpenerPattern(), text, index);
-  if (regexOpener !== undefined) {
-    // Cursor still on the opener: the regex body scan finds no closer on
-    // this line (the opener ends it), so it emits the opener, and the
-    // whitespace that ends the line, as the frame's first token. Opening and
-    // continuing a multi-line regex are one code path, as for a comment.
-    cursor.frames = [
-      ...cursor.frames,
-      { kind: 'regex', hashes: regexOpener.indexOf('/') },
-    ];
+  if (hashes !== '') {
+    if (text.charAt(index + hashes.length) === '/') {
+      lexExtendedRegex(cursor, hashes);
+      return;
+    }
+    // They open nothing. One token each, but the run is read once.
+    for (let end = index + 1; end <= index + hashes.length; end += 1) {
+      emitTo(cursor, 'punctuation', end);
+    }
     return;
   }
   const atom = lexAtom(text, index);

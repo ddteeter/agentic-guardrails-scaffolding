@@ -117,23 +117,16 @@ function hasRegexShape(literal: string): boolean {
 }
 
 /**
-True when a bare regex literal starts at `index`.
+True when a bare regex literal starts at `index`. The `/` is asked for first:
+what is on the left of anything else does not matter, and looking there from
+each mark of a long `x????` would read the whole run again.
 */
 function isBareRegexAt(text: string, index: number): boolean {
-  if (!isUnboundOnLeft(text, index)) {
+  if (text.charAt(index) !== '/' || !isUnboundOnLeft(text, index)) {
     return false;
   }
   const literal = matchAt(bareRegexPattern(), text, index);
   return literal !== undefined && hasRegexShape(literal);
-}
-
-/**
-An extended `#/.../#` regex literal on one line, with any number of hashes:
-it ends at a `/` followed by as many hashes as opened it, or at the end of
-the line. (One whose opener ends its line is multi-line: `line.ts`.)
-*/
-function extendedRegexPattern(): RegExp {
-  return /(#+)\/.*?(?:\/\1|$)/y;
 }
 
 /**
@@ -201,7 +194,6 @@ function atomRules(canStartRegex: boolean): readonly AtomRule[] {
   return [
     { kind: 'comment', pattern: /\/\/.*/y },
     ...bareRegex,
-    { kind: 'regex', pattern: extendedRegexPattern() },
     { kind: 'identifier', pattern: /`[^`]*`?/y },
     { kind: 'number', pattern: /0[xX]\w*/y },
     { kind: 'number', pattern: decimalPattern() },

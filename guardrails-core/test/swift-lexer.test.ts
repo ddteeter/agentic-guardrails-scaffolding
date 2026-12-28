@@ -1252,6 +1252,8 @@ describe('lexSwiftLine: extended regex literals', () => {
     ['#/"/# y', ['regex:#/"/#', 'identifier:y'], ' y'],
     ['#/a/# + #/b/#', ['regex:#/a/#', 'operator:+', 'regex:#/b/#'], ' + '],
     ['#/a/ b', ['regex:#/a/ b'], ''],
+    // A CRLF file: its line ends the regex as any other does.
+    ['#/a/ b\r', ['regex:#/a/ b\r'], ''],
   ])('lexes %j', (text, tokens, code) => {
     expect(view(text)).toMatchObject({ tokens, code, state: [] });
   });
@@ -1312,6 +1314,12 @@ describe('lexSwiftLine: extended regex literals', () => {
       tokens: ['regex:/##', 'identifier:x'],
       state: [],
     });
+  });
+
+  it('opens a multi-line string after a closed one on the same line', () => {
+    expect(view('f(#"a"#, #"""').state).toEqual([
+      { kind: 'string', hashes: 1, multiline: true },
+    ]);
   });
 
   it('keeps a single-line #/ that does not close a single line', () => {
@@ -1748,5 +1756,29 @@ describe('lexSwiftLine: positions and neighbours', () => {
       previous: earlier,
     });
     expect(tokens.map((token) => token.previous)).toEqual([earlier, tokens[0]]);
+  });
+});
+
+describe('a long line of one character', () => {
+  /**
+  Read in the square of its length, either line takes well over a second.
+  */
+  it.each([
+    ['hashes', '#'.repeat(20_000)],
+    ['question marks', `x${'?'.repeat(20_000)}`],
+  ])('is lexed in time: %s', (_what, text) => {
+    const started = performance.now();
+    const { tokens } = line(text);
+    expect(performance.now() - started).toBeLessThan(700);
+    expect(tokens).toHaveLength(text.length);
+  });
+
+  it.each([
+    ['###', ['punctuation:#', 'punctuation:#', 'punctuation:#']],
+    ['##if', ['punctuation:#', 'punctuation:#', 'identifier:if']],
+    ['# ##"a"##', ['punctuation:#', 'string:##"a"##']],
+    ['# ##/a/##', ['punctuation:#', 'regex:##/a/##']],
+  ])('gives each hash of %j that opens nothing a token', (text, expected) => {
+    expect(shown(text)).toEqual(expected);
   });
 });

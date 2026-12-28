@@ -1254,3 +1254,39 @@ describe('package.json: the lines of its top-level jscpd value', () => {
     ).toStrictEqual(['+  "jscpd": { "maxLines": 10 }']);
   });
 });
+
+describe('a long line with a string nothing closes', () => {
+  /**
+  Read in the square of its length, a line this long takes over a second.
+  */
+  const unclosed = String.raw`"\"`.padEnd(120_000, String.raw`\"`);
+
+  it.each([
+    ['the stacks of guardrails.config.json', 'guardrails.config.json', '{'],
+    ['the jscpd value of package.json', 'package.json', '{'],
+  ])('is read in time in %s', (_what, file, opening) => {
+    const started = performance.now();
+    flagged(file, [` "stacks": ${unclosed}`, ` ${unclosed}`], [opening]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('still counts the brackets after it', () => {
+    expect(
+      flagged(
+        'guardrails.config.json',
+        [String.raw`+  "stacks": "a\"b [`, '+  "x": 1,', '+  ],', '+  "y": 2'],
+        ['{'],
+      ),
+    ).toStrictEqual([String.raw`+  "stacks": "a\"b [`, '+  "x": 1,', '+  ],']);
+  });
+
+  it('still leaves out a bracket in a string that is closed', () => {
+    expect(
+      flagged(
+        'guardrails.config.json',
+        [String.raw`+  "stacks": "a\"[",`, '+  "y": 2'],
+        ['{'],
+      ),
+    ).toStrictEqual([String.raw`+  "stacks": "a\"[",`]);
+  });
+});

@@ -7,7 +7,8 @@ The capability lock lets the line through on its shape alone (see
 `fixer-command.ts`); the paths are checked here. Every path argument is
 resolved against the checkout, realpathed, and refused when it lands outside
 the checkout or inside a `.git` directory, so a symlink cannot carry a read
-out of the repository.
+out of the repository. `read` checks again once the file is open, so nor can
+one put there in between. (git follows no symlink itself.)
 
 Every git call runs without a shell, with `GIT_*` stripped from its
 environment (a hook's `GIT_DIR` would point it at another repository), with
@@ -16,8 +17,8 @@ with its stdin closed. Output is capped, so one broad pattern cannot flood
 the fixer's context.
 */
 
-import { existsSync, realpathSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { constants, existsSync, realpathSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -310,6 +311,40 @@ function printedRange(lines: readonly string[], range: ReadRange): string {
 }
 
 /**
+The bytes of `relative`, a path `confinePath` gave, or `undefined` when it is
+not a file.
+
+The path was checked by name and is opened by name, so something else may be
+there by then: a symlink out of the checkout, put in the place of the file or
+of a directory above it. So the file is opened first, and read only when the
+path still leads to that same file with no symlink on the way.
+
+`O_NONBLOCK` because opening a named pipe would otherwise wait for a writer.
+*/
+async function readConfined(
+  root: string,
+  relative: string,
+): Promise<Buffer | undefined> {
+  const absolute = path.join(root, relative);
+  const handle = await open(
+    absolute,
+    constants.O_RDONLY | constants.O_NONBLOCK,
+  );
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || confinePath(root, relative) !== relative) {
+      return undefined;
+    }
+    const checked = statSync(absolute);
+    return checked.dev === opened.dev && checked.ino === opened.ino
+      ? await handle.readFile()
+      : undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
 `read <file> [from] [to]`: the file's lines, numbered, at most 400 of them a
 call. Exit 0, or 2 on bad input, a path outside the checkout, a directory
 or a binary file.
@@ -325,11 +360,10 @@ export async function runRead(
   if (relative === undefined) {
     return notInCheckout(range.file);
   }
-  const absolute = path.join(request.root, relative);
-  if (!statSync(absolute).isFile()) {
+  const bytes = await readConfined(request.root, relative);
+  if (bytes === undefined) {
     return refusal(`${range.file} is not a file.`);
   }
-  const bytes = await readFile(absolute);
   if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) {
     return refusal(`${range.file} is binary; refusing to print it.`);
   }
