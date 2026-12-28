@@ -389,6 +389,20 @@ function jscpdConfigAuditor(
 }
 
 /**
+Where the JSON string that opens at `from` ends, just past its closing quote,
+or `undefined` when no quote closes it. A `\` escapes the next character.
+*/
+function endOfString(text: string, from: number): number | undefined {
+  let at = from + 1;
+  let character = text.charAt(at);
+  while (character !== '' && character !== '"') {
+    at += character === '\\' ? 2 : 1;
+    character = text.charAt(at);
+  }
+  return character === '' ? undefined : at + 1;
+}
+
+/**
 What a line of JSON is built from: each string, bracket, colon and comma, in
 order. A number or a bare word is whatever is between them.
 
@@ -399,20 +413,18 @@ line's length.
 */
 function jsonTokens(text: string): string[] {
   const start = /["[\]{}:,]/g;
-  const string = /"(?:[^"\\]|\\.)*"/sy;
   const tokens: string[] = [];
   let isUnclosed = false;
   for (let found = start.exec(text); found !== null; found = start.exec(text)) {
     if (found[0] !== '"') {
       tokens.push(found[0]);
     } else if (!isUnclosed) {
-      string.lastIndex = found.index;
-      const closed = string.exec(text);
-      if (closed === null) {
+      const end = endOfString(text, found.index);
+      if (end === undefined) {
         isUnclosed = true;
       } else {
-        tokens.push(closed[0]);
-        start.lastIndex = string.lastIndex;
+        tokens.push(text.slice(found.index, end));
+        start.lastIndex = end;
       }
     }
   }

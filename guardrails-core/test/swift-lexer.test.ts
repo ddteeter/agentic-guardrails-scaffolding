@@ -1252,6 +1252,8 @@ describe('lexSwiftLine: extended regex literals', () => {
     ['#/"/# y', ['regex:#/"/#', 'identifier:y'], ' y'],
     ['#/a/# + #/b/#', ['regex:#/a/#', 'operator:+', 'regex:#/b/#'], ' + '],
     ['#/a/ b', ['regex:#/a/ b'], ''],
+    // A CRLF file: its line ends the regex as any other does.
+    ['#/a/ b\r', ['regex:#/a/ b\r'], ''],
   ])('lexes %j', (text, tokens, code) => {
     expect(view(text)).toMatchObject({ tokens, code, state: [] });
   });
@@ -1312,6 +1314,12 @@ describe('lexSwiftLine: extended regex literals', () => {
       tokens: ['regex:/##', 'identifier:x'],
       state: [],
     });
+  });
+
+  it('opens a multi-line string after a closed one on the same line', () => {
+    expect(view('f(#"a"#, #"""').state).toEqual([
+      { kind: 'string', hashes: 1, multiline: true },
+    ]);
   });
 
   it('keeps a single-line #/ that does not close a single line', () => {

@@ -3,16 +3,29 @@ import type { SwiftLexFrame } from './state.js';
 export type StringFrame = Extract<SwiftLexFrame, { kind: 'string' }>;
 
 /**
-The opening delimiter of a string literal: any number of `#`, then `"""` for
-a multi-line string or `"` for a single-line one.
+The opening delimiter of the string literal whose first quote is at `quote`,
+after `hashes` (which may be none): `"""` for a multi-line string or `"` for a
+single-line one. `undefined` when there is no quote there.
 
 After hashes, `"""` opens a multi-line string only when no closing delimiter
 follows on the line. That is Swift's own test, and what makes `#"""#` the
 single-line raw string of one quote that it is, instead of a multi-line
 string that swallows the rest of the file.
 */
-export function stringOpenerPattern(): RegExp {
-  return /(#+)"(?!.*"\1)""|"""|#*"/y;
+export function stringOpenerAt(
+  text: string,
+  quote: number,
+  hashes: string,
+): string | undefined {
+  if (text.charAt(quote) !== '"') {
+    return undefined;
+  }
+  // The closer is searched for from the opening quote itself, which cannot
+  // start one: after `"""` is confirmed, a quote follows it, not a hash.
+  const isMultiline =
+    text.startsWith('"""', quote) &&
+    (hashes === '' || !text.includes(`"${hashes}`, quote));
+  return hashes + (isMultiline ? '"""' : '"');
 }
 
 /**

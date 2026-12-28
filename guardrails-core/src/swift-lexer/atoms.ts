@@ -130,15 +130,6 @@ function isBareRegexAt(text: string, index: number): boolean {
 }
 
 /**
-An extended `#/.../#` regex literal on one line, with any number of hashes:
-it ends at a `/` followed by as many hashes as opened it, or at the end of
-the line. (One whose opener ends its line is multi-line: `line.ts`.)
-*/
-function extendedRegexPattern(): RegExp {
-  return /(#+)\/.*?(?:\/\1|$)/y;
-}
-
-/**
 A decimal literal, or a binary or octal one: digits and letters, an optional
 fraction, and a sign only directly after the `e` of an exponent.
 */
@@ -203,7 +194,6 @@ function atomRules(canStartRegex: boolean): readonly AtomRule[] {
   return [
     { kind: 'comment', pattern: /\/\/.*/y },
     ...bareRegex,
-    { kind: 'regex', pattern: extendedRegexPattern() },
     { kind: 'identifier', pattern: /`[^`]*`?/y },
     { kind: 'number', pattern: /0[xX]\w*/y },
     { kind: 'number', pattern: decimalPattern() },
