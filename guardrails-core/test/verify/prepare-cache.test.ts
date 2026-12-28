@@ -10,6 +10,7 @@ import type { ImportersOf } from '../../src/verify/importing-tests.js';
 import { parseIncrementalCache } from '../../src/verify/incremental-cache.js';
 import {
   prepareIncrementalCache,
+  staleCacheNotice,
   type CacheRun,
 } from '../../src/verify/prepare-cache.js';
 
@@ -193,6 +194,8 @@ function freshWorktree(seedJson: string | undefined) {
   const fs = healthyRepo();
   fs.files.delete(CACHE);
   fs.files.delete(SIDECAR);
+  // As the seed's own test file is in a checkout that contains CI's commit.
+  fs.files.set(path.join(ROOT, 'c.test.ts'), { contents: 'ci', mtime: 1000 });
   const fingerprints: unknown[] = [];
   const seams = {
     ...fs.seams,
@@ -751,7 +754,10 @@ describe('prepareIncrementalCache', () => {
       // c.test.ts is newer than the local cache, but this branch did not
       // change it: the seed was measured at CI, not when the cache was written.
       const { files, seams } = oldCheckout(ciSeed([1]));
-      files.set(path.join(ROOT, 'c.test.ts'), { contents: '', mtime: 8000 });
+      files.set(path.join(ROOT, 'c.test.ts'), {
+        contents: 'ci',
+        mtime: 8000,
+      });
       await prepareIncrementalCache(seams, {
         ...run,
         mutateFiles: ['src/a.ts', 'src/c.ts'],
@@ -1338,6 +1344,259 @@ describe('a changed test-support file under targeted invalidation (#197)', () =>
           seedWhy: 'a test or test-support file changed under any-test-change',
         });
       },
+    );
+  });
+});
+
+const A_TEST = path.join(ROOT, 'a.test.ts');
+
+/**
+One report: `src/a.ts` at `source`, with a kill by `a.test.ts` (whose text
+is `testText`) on each of `lines`.
+*/
+function report(lines: number[], testText: string, source: string): string {
+  return JSON.stringify({
+    schemaVersion: '1.0',
+    files: {
+      'src/a.ts': {
+        language: 'typescript',
+        source,
+        mutants: lines.map((line) => mutant('Killed', ['0'], line)),
+      },
+    },
+    testFiles: {
+      'a.test.ts': { source: testText, tests: [{ id: '0', name: 'a' }] },
+    },
+  });
+}
+
+const SOURCE = 'one\ntwo\nthree';
+const onlyA: CacheRun = {
+  ...run,
+  mutateFiles: ['src/a.ts'],
+  changedFiles: ['src/a.ts'],
+};
+
+/**
+A checkout whose cache holds two kills by `a.test.ts`, which a merge has
+since rewritten to `new`, and a seed on offer.
+*/
+function merged(seedJson: string | undefined) {
+  const fresh = freshWorktree(seedJson);
+  fresh.files.set(CACHE, {
+    contents: report([1, 2], 'old', SOURCE),
+    mtime: 5000,
+  });
+  fresh.files.set(SIDECAR, { contents: sidecar(), mtime: 5000 });
+  fresh.files.set(A_TEST, { contents: 'new', mtime: 6000 });
+  fresh.files.set(path.join(ROOT, 'src/a.ts'), {
+    contents: SOURCE,
+    mtime: 1000,
+  });
+  return fresh;
+}
+
+/**
+`src/a.ts` as this checkout has it, a local cache of it that is current
+(two kills), and a seed holding `seedLines` at `seedSource`. An
+in-scope file the cache lacks makes the seed worth fetching.
+*/
+async function choose(seedLines: number[], seedSource: string) {
+  const fresh = merged(report(seedLines, 'new', seedSource));
+  fresh.files.set(CACHE, {
+    contents: report([1, 2], 'new', SOURCE),
+    mtime: 7000,
+  });
+  const outcome = await prepareIncrementalCache(fresh.seams, {
+    ...onlyA,
+    mutateFiles: ['src/a.ts', 'src/new.ts'],
+  });
+  return { outcome, statuses: kept(fresh.files)?.['src/a.ts'] };
+}
+
+describe('a local cache the base outdated', () => {
+  it('takes the results of a changed test from the seed that ran it', async () => {
+    const { files, seams } = merged(report([1, 2, 3], 'new', SOURCE));
+    const outcome = await prepareIncrementalCache(seams, onlyA);
+    expect(outcome).toEqual({
+      local: 'kept',
+      seed: 'used',
+      stale: 2,
+      replaced: 1,
+    });
+    expect(kept(files)).toEqual({ 'src/a.ts': ['Killed', 'Killed', 'Killed'] });
+  });
+
+  it('leaves the kept kills pointing at tests the cache declares', async () => {
+    const { files, seams } = merged(report([1], 'new', SOURCE));
+    await prepareIncrementalCache(seams, onlyA);
+    const cache = parseIncrementalCache(files.get(CACHE)?.contents ?? '');
+    const [only] = cache?.files.get('src/a.ts')?.mutants ?? [];
+    expect(only?.killedBy.map((id) => cache?.testFileOf.get(id))).toEqual([
+      'a.test.ts',
+    ]);
+    expect(cache?.testFiles.get('a.test.ts')?.raw.source).toBe('new');
+  });
+
+  it('does not fetch for a test this branch changed itself', async () => {
+    const { seams, seedCalls } = merged(report([1, 2], 'new', SOURCE));
+    const outcome = await prepareIncrementalCache(seams, {
+      ...onlyA,
+      changedFiles: ['src/a.ts', 'a.test.ts'],
+    });
+    expect(seedCalls()).toBe(0);
+    expect(outcome).toEqual({ local: 'kept', seed: 'not-needed' });
+  });
+
+  it('leaves a seeded kill by a test the base changed later to stryker', async () => {
+    // Neither copy is the checkout's. Stryker compares each test's own text.
+    const { files, seams } = merged(report([1, 2], 'between', SOURCE));
+    await prepareIncrementalCache(seams, onlyA);
+    expect(kept(files)).toEqual({ 'src/a.ts': ['Killed', 'Killed'] });
+  });
+
+  it('keeps its own copy of a test file it ran as the checkout has it', async () => {
+    const { files, seams } = merged(report([1, 2, 3], 'old', SOURCE));
+    files.set(CACHE, { contents: report([1], 'new', SOURCE), mtime: 7000 });
+    const outcome = await prepareIncrementalCache(seams, {
+      ...onlyA,
+      mutateFiles: ['src/a.ts', 'src/new.ts'],
+    });
+    expect(outcome).toEqual({ local: 'kept', seed: 'used' });
+    expect(kept(files)).toEqual({ 'src/a.ts': ['Killed'] });
+  });
+
+  it('replaces nothing under any-test-change', async () => {
+    const { files, seams } = merged(report([1, 2, 3], 'new', SOURCE));
+    files.set(CACHE, { contents: report([1], 'new', SOURCE), mtime: 7000 });
+    const outcome = await prepareIncrementalCache(seams, {
+      ...onlyA,
+      mutateFiles: ['src/a.ts', 'src/new.ts'],
+      invalidation: 'any-test-change',
+    });
+    expect(outcome).toEqual({ local: 'kept', seed: 'used' });
+    expect(kept(files)).toEqual({ 'src/a.ts': ['Killed'] });
+  });
+
+  it('says why no seed replaced what was dropped', async () => {
+    const { seams } = merged(undefined);
+    expect(await prepareIncrementalCache(seams, onlyA)).toEqual({
+      local: 'kept',
+      seed: 'refused',
+      why: 'none on offer',
+      stale: 2,
+    });
+  });
+
+  it('fetches for a file an earlier rewrite left empty', async () => {
+    const { files, seams } = merged(report([1, 2], 'new', SOURCE));
+    files.set(CACHE, { contents: report([], 'old', SOURCE), mtime: 7000 });
+    // A kill elsewhere, so the cache still shows per-test coverage.
+    const other = JSON.parse(report([1], 'b', 'b')) as {
+      files: Record<string, unknown>;
+    };
+    const base = JSON.parse(report([], 'old', SOURCE)) as {
+      files: Record<string, unknown>;
+    };
+    files.set(CACHE, {
+      contents: JSON.stringify({
+        ...base,
+        files: { ...base.files, 'src/b.ts': other.files['src/a.ts'] },
+      }),
+      mtime: 7000,
+    });
+    const outcome = await prepareIncrementalCache(seams, run);
+    expect(outcome).toMatchObject({ seed: 'used', replaced: 1 });
+    expect(kept(files)?.['src/a.ts']).toEqual(['Killed', 'Killed']);
+  });
+
+  describe('chooses per file', () => {
+    it('keeps the local entry when the two are level', async () => {
+      const { outcome } = await choose([1, 2], SOURCE);
+      expect(outcome).toEqual({ local: 'kept', seed: 'used' });
+    });
+
+    it('takes the seed when it has one more', async () => {
+      const { outcome, statuses } = await choose([1, 2, 3], SOURCE);
+      expect(outcome.replaced).toBe(1);
+      expect(statuses).toHaveLength(3);
+    });
+
+    it('does not count results for lines this checkout no longer has', async () => {
+      const { outcome, statuses } = await choose([1, 2, 3], 'one\nx\ny');
+      expect(outcome.replaced).toBeUndefined();
+      expect(statuses).toHaveLength(2);
+    });
+
+    it('counts a result by its own lines, whatever else changed', async () => {
+      const { outcome } = await choose([1, 2, 1], 'one\ntwo\ngone');
+      expect(outcome.replaced).toBe(1);
+    });
+
+    it('counts a result only when every line of it is still there', async () => {
+      const fresh = merged(undefined);
+      const spanning = {
+        ...(mutant('Killed', ['0']) as Record<string, unknown>),
+        location: {
+          start: { line: 1, column: 1 },
+          end: { line: 3, column: 2 },
+        },
+      };
+      const seed = JSON.parse(report([], 'new', 'one\ngone\nthree')) as {
+        files: Record<string, { mutants: unknown[] }>;
+      };
+      seed.files['src/a.ts']?.mutants.push(spanning, spanning, spanning);
+      fresh.files.set(CACHE, {
+        contents: report([1], 'new', SOURCE),
+        mtime: 7000,
+      });
+      const outcome = await prepareIncrementalCache(
+        {
+          ...fresh.seams,
+          seed: () => Promise.resolve({ seed: JSON.stringify(seed) }),
+        },
+        { ...onlyA, mutateFiles: ['src/a.ts', 'src/new.ts'] },
+      );
+      expect(outcome.replaced).toBeUndefined();
+    });
+  });
+});
+
+describe('staleCacheNotice', () => {
+  it('says nothing when the local cache was as good as any', () => {
+    expect(
+      staleCacheNotice({ local: 'kept', seed: 'not-needed' }),
+    ).toBeUndefined();
+  });
+
+  it('says what was dropped and what the seed replaced', () => {
+    expect(
+      staleCacheNotice({ local: 'kept', seed: 'used', stale: 9, replaced: 2 }),
+    ).toBe(
+      "guardrails: mutation cache: dropped 9 of this checkout's cached result(s), whose tests changed on the base branch since; used the seed's results for 2 file(s), where it has more to reuse than this checkout.",
+    );
+  });
+
+  it('says only what the seed replaced when nothing was dropped', () => {
+    expect(staleCacheNotice({ local: 'kept', seed: 'used', replaced: 1 })).toBe(
+      "guardrails: mutation cache: used the seed's results for 1 file(s), where it has more to reuse than this checkout.",
+    );
+  });
+
+  it.each([
+    [{ seedWhy: 'not set', why: 'other' }, 'not set'],
+    [{ why: 'timed out' }, 'timed out'],
+    [{}, 'refused'],
+  ])('says why nothing replaced them (%o)', (reasons, said) => {
+    expect(
+      staleCacheNotice({
+        local: 'kept',
+        seed: 'refused',
+        stale: 1,
+        ...reasons,
+      }),
+    ).toBe(
+      `guardrails: mutation cache: dropped 1 of this checkout's cached result(s), whose tests changed on the base branch since; no seed to replace them (${said}), so they are tested again.`,
     );
   });
 });

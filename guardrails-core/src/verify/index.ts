@@ -151,6 +151,7 @@ import {
 import {
   STRYKER_INCREMENTAL_PATH,
   prepareIncrementalCache,
+  staleCacheNotice,
   readOrEmpty,
   writeFingerprintSidecar,
   type CacheOutcome,
@@ -2467,6 +2468,10 @@ async function runStryker(
       invalidation: options.mutationCacheInvalidation ?? 'targeted',
     },
   );
+  const notice = staleCacheNotice(cache);
+  if (notice !== undefined) {
+    warn(notice);
+  }
 
   const rung = options.profile ?? 'stop';
   // Line ranges narrow the files `strykerScope` chose and never drop one, so
