@@ -296,7 +296,7 @@ interface Judged {
   imported: TargetImports['imports'][number];
   rules: ImportRules;
   /**
-  Every module the stack's covered packages define.
+  Every module the stack's packages define.
   */
   modules: readonly string[];
 }
@@ -362,7 +362,7 @@ function messageOf(rule: ForbiddenRule, judged: Judged): string | undefined {
 /**
 Every import of `targets` that a rule forbids: by target, then by import,
 then in the order the rules are written. `modules` is every module the
-covered packages define.
+stack's packages define, the ones this run does not cover included.
 */
 export function importViolations(
   targets: readonly TargetImports[],
