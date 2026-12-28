@@ -316,6 +316,91 @@ describe('the swift-imports analyzer', () => {
     ]);
   });
 
+  describe('when a covered package imports one that is not', () => {
+    const PACKAGES = '/repo/ios/Packages';
+    const APP_FILE = 'ios/Packages/App/Sources/App/A.swift';
+
+    function appImporting(module: string, rules: object[]): World {
+      return {
+        disk: {
+          '/repo/ios/guardrails-imports.json': JSON.stringify({
+            layers: { app: ['App'] },
+            forbidden: rules,
+          }),
+          [`/repo/${APP_FILE}`]: `import ${module}\n`,
+          // Undeclared too, in a package this run does not cover.
+          [`${PACKAGES}/Kit/Sources/KitCore/K.swift`]: 'import Loose\n',
+        },
+        manifests: {
+          [`${PACKAGES}/App`]: manifest('App', [
+            { name: 'App', needs: ['Kit'] },
+          ]),
+          [`${PACKAGES}/Kit`]: manifest('Kit', [{ name: 'KitCore' }], {
+            Kit: ['KitCore'],
+          }),
+          [`${PACKAGES}/Loose`]: manifest('Loose', [{ name: 'Loose' }]),
+        },
+        configured: [
+          'ios/Packages/App',
+          'ios/Packages/Kit',
+          'ios/Packages/Loose',
+        ],
+      };
+    }
+
+    const UNDECLARED = [{ name: 'declare-it', rule: 'undeclared' }];
+    const over = {
+      files: [APP_FILE],
+      stack: stack({ packages: ['ios/Packages/*'] }),
+    };
+
+    it('reports a module it does not declare, and nothing of the other package', async () => {
+      const given = appImporting('Loose', UNDECLARED);
+      const { violations, log } = await check(given, over);
+      expect(at(violations)).toStrictEqual([
+        `swift-imports/declare-it ${APP_FILE}:1`,
+      ]);
+      expect(log.filter((line) => line.startsWith('glob'))).toStrictEqual([
+        'glob ios/Packages/App/Sources/App/**/*.swift',
+      ]);
+    });
+
+    it('allows a module that a product it declares brings', async () => {
+      const given = appImporting('KitCore', UNDECLARED);
+      const { violations } = await check(given, over);
+      expect(violations).toStrictEqual([]);
+    });
+
+    it('holds it to a rule on everything outside a layer', async () => {
+      const given = appImporting('KitCore', [
+        { name: 'app-only', from: 'app', to: '!app' },
+      ]);
+      const { violations } = await check(given, over);
+      expect(at(violations)).toStrictEqual([
+        `swift-imports/app-only ${APP_FILE}:1`,
+      ]);
+    });
+
+    it('reports a manifest it could not read, once', async () => {
+      const given = appImporting('KitCore', UNDECLARED);
+      given.manifests[`${PACKAGES}/Loose`] = '';
+      const { violations } = await check(given, over);
+      expect(at(violations)).toStrictEqual([
+        'guardrails/analyzer-failed package.json:undefined',
+      ]);
+    });
+
+    it('reads no manifest when the change is in no package', async () => {
+      const given = appImporting('Loose', UNDECLARED);
+      const { violations, log } = await check(given, {
+        ...over,
+        files: ['docs/notes.md'],
+      });
+      expect(violations).toStrictEqual([]);
+      expect(log.filter((line) => line.startsWith('swift'))).toStrictEqual([]);
+    });
+  });
+
   it('reads a target from the directory its manifest names', async () => {
     const { violations, log } = await check({
       disk: {

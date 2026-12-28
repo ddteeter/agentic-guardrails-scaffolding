@@ -1350,6 +1350,7 @@ export function swiftAnalyzers({
         swiftImportsOver({
           ...packageRun(tool, 'swift-imports'),
           rulesFile: importRulesOf(tool.stack),
+          configured: configuredPackages(tool),
           glob: seams.glob,
         }),
     }),

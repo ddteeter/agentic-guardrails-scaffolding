@@ -173,6 +173,10 @@ export interface ImportsRun extends PackageRun {
   */
   rulesFile: string;
   /**
+  Every package directory the stack configures, repo-relative.
+  */
+  configured: readonly string[];
+  /**
   The paths under `cwd` that match any of `patterns`, relative to it.
   */
   glob: (patterns: readonly string[], cwd: string) => string[];
@@ -234,6 +238,10 @@ function importsOfTarget(
 /**
 `swift-imports` over the covered packages. A stack with no rules file
 holds its imports to nothing; one whose rules cannot be read fails.
+
+A covered package may import a module of any other, so the stack's modules,
+and what each product brings, are read from every configured manifest. Only
+the covered packages' own imports are judged.
 */
 export async function swiftImportsOver(run: ImportsRun): Promise<Violation[]> {
   const text = run.readFile(path.join(run.repoRoot, run.rulesFile));
@@ -246,7 +254,10 @@ export async function swiftImportsOver(run: ImportsRun): Promise<Violation[]> {
   }
   const unread: Violation[] = [];
   const manifests: [string, PackageManifest][] = [];
-  for (const directory of run.packages) {
+  const readable = new Set(
+    run.packages.length === 0 ? [] : [...run.packages, ...run.configured],
+  );
+  for (const directory of readable) {
     const read = await run.manifestOf(directory);
     if (Array.isArray(read)) {
       unread.push(...read);
@@ -255,11 +266,13 @@ export async function swiftImportsOver(run: ImportsRun): Promise<Violation[]> {
     }
   }
   const products = manifests.flatMap(([, manifest]) => manifest.products);
-  const targets = manifests.flatMap(([directory, manifest]) =>
-    manifest.targets
-      .filter((target) => SWIFT_TARGET_TYPES.has(target.type))
-      .map((target) => importsOfTarget(run, directory, target, products)),
-  );
+  const targets = manifests
+    .filter(([directory]) => run.packages.includes(directory))
+    .flatMap(([directory, manifest]) =>
+      manifest.targets
+        .filter((target) => SWIFT_TARGET_TYPES.has(target.type))
+        .map((target) => importsOfTarget(run, directory, target, products)),
+    );
   const modules = manifests.flatMap(([, manifest]) =>
     manifest.targets.map(({ name }) => name),
   );
