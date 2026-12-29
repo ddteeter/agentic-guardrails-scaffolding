@@ -67,9 +67,12 @@ function isRead(argument: string, flags: readonly string[]): boolean {
   );
 }
 
+/**
+The gate reads the first `--mode=`, so that is the one held to the list.
+*/
 function gateModeProblem(rest: readonly string[]): string | undefined {
-  const isNamed = GATE_MODES.some((mode) => rest.includes(`--mode=${mode}`));
-  return isNamed
+  const first = rest.find((argument) => argument.startsWith('--mode='));
+  return GATE_MODES.some((mode) => first === `--mode=${mode}`)
     ? undefined
     : `gate needs --mode=${GATE_MODES.join('|')}, and nothing was checked.`;
 }

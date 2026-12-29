@@ -44,6 +44,15 @@ describe('flagProblem', () => {
     expect(flagProblem('gate', [])).toBe(needs);
   });
 
+  it('judges the mode the gate reads, which is the first', () => {
+    expect(flagProblem('gate', ['--mode=psuh', '--mode=stop'])).toContain(
+      'nothing was checked',
+    );
+    expect(
+      flagProblem('gate', ['--base=main', '--mode=stop', '--mode=psuh']),
+    ).toBeUndefined();
+  });
+
   it('names a flag the command does not read, and those it does', () => {
     expect(flagProblem('stats', ['--json', '--week'])).toBe(
       'stats has no flag --week, and nothing was run. ' +
