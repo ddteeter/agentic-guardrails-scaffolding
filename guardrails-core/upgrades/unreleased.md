@@ -25,3 +25,8 @@ version: unreleased
   refused line there prints its reason and enforces nothing. `--help` prints
   the usage and exits 0 on every command but `search`, whose arguments are
   what it looks for.
+- **`swift-test` runs a package's tests one at a time where it checks their
+  coverage**, that is, where the stack sets `mutate`. Swift's coverage counters
+  can lose a count when two tests run the same line at once, and
+  `swift-test/uncovered-region` could then name a line the tests do run (#446).
+  A package whose tests spend their time waiting takes longer. Nothing to do.

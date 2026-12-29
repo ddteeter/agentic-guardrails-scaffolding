@@ -23,6 +23,13 @@ const EXPORT = '/repo/ios/.build/arm64-apple-macosx/debug/codecov/Demo.json';
 const TEST =
   'swift test --enable-code-coverage --package-path /repo/ios ' +
   `--event-stream-output-path ${EVENTS}`;
+/**
+The same where a floor reads the coverage: one test at a time (#446).
+*/
+const MEASURED = TEST.replace(
+  '--enable-code-coverage',
+  '--enable-code-coverage --no-parallel',
+);
 const SHOW = 'swift test --show-codecov-path --package-path /repo/ios';
 const DUMP = 'swift package dump-package --package-path /repo/ios';
 
@@ -272,7 +279,7 @@ describe('the swift-test analyzer', () => {
     expect(made.log.slice(0, 3)).toStrictEqual([
       DUMP,
       `remove ${EVENTS}`,
-      TEST,
+      MEASURED,
     ]);
     expect(made.options[1]).toStrictEqual({
       cwd: '/repo/ios',
@@ -289,7 +296,7 @@ describe('the swift-test analyzer', () => {
     expect(made.log).toStrictEqual([
       DUMP,
       `remove ${EVENTS}`,
-      TEST,
+      MEASURED,
       `read ${EVENTS}`,
       `remove ${EVENTS}`,
     ]);
@@ -322,7 +329,7 @@ describe('the swift-test analyzer', () => {
     expect(made.log).toStrictEqual([
       DUMP,
       `remove ${EVENTS}`,
-      TEST,
+      MEASURED,
       `read ${EVENTS}`,
       `remove ${EVENTS}`,
       SHOW,
