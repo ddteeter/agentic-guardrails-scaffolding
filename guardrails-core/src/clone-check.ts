@@ -15,13 +15,7 @@ code is already fine), so a group that would raise it a second time is
 dropped and returned as released, for the gate to print and log.
 */
 
-import {
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -35,6 +29,7 @@ import { addedSuppressions } from './edit-suppressions.js';
 import type { Exec } from './exec.js';
 import { isRecord } from './is-record.js';
 import { readJsonFile } from './json-file.js';
+import { textIfPresent } from './open-once.js';
 import { CLONE_RECORD_SUFFIX } from './state-store.js';
 import {
   CLONE_RESHAPED_RULE,
@@ -174,9 +169,7 @@ A file's current text, or `undefined` when no file is at that path any more:
 it was deleted, or a directory took its place.
 */
 function currentText(repoRoot: string, file: string): string | undefined {
-  const filePath = path.join(repoRoot, file);
-  const isFile = statSync(filePath, { throwIfNoEntry: false })?.isFile();
-  return isFile === true ? readFileSync(filePath, 'utf8') : undefined;
+  return textIfPresent(path.join(repoRoot, file));
 }
 
 /**

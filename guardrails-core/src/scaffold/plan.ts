@@ -57,9 +57,10 @@ export interface PlanInput {
   */
   readonly desired: Readonly<Record<string, string>>;
   /**
-  Repo-relative path -> the content on disk, absent when the file is missing.
+  Repo-relative path -> the content on disk, `undefined` or absent when the
+  file is missing.
   */
-  readonly current: Readonly<Record<string, string>>;
+  readonly current: Readonly<Record<string, string | undefined>>;
   /**
   Recorded checksum -> fingerprint, for manifests written before fingerprints
   were (see `modificationOf`). Defaults to none.

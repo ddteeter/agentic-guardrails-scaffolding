@@ -15,9 +15,9 @@ itself never count. Everything is read from the filesystem, the way git
 writes it, and no git is spawned: this runs after every edit.
 */
 
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { realPathIfPresent, textIfPresent } from './open-once.js';
 import { findGitRoot } from './repo-root.js';
 import {
   loadEditedWorktrees,
@@ -28,35 +28,19 @@ import {
 const GITDIR_PREFIX = 'gitdir: ';
 
 /**
-`candidate`'s real path, or `undefined` when nothing is there. Asked
-first rather than caught, so a missing path is a branch a test can tell
-apart, not a catch block whose removal returns the same `undefined`.
-*/
-function realPath(candidate: string): string | undefined {
-  return existsSync(candidate) ? realpathSync(candidate) : undefined;
-}
-
-/**
-The text of `file`, or `undefined` when it is not a file (missing, or a directory).
-*/
-function readText(file: string): string | undefined {
-  return statSync(file, { throwIfNoEntry: false })?.isFile() === true
-    ? readFileSync(file, 'utf8')
-    : undefined;
-}
-
-/**
 The git directory a linked checkout's `.git` FILE names, when it exists. A
 `.git` directory, a missing one, and a file with no `gitdir:` line name
 none.
 */
 function linkedGitDirectory(checkout: string): string | undefined {
-  const line = readText(path.join(checkout, '.git'))
+  const line = textIfPresent(path.join(checkout, '.git'))
     ?.split('\n')
     .find((entry) => entry.startsWith(GITDIR_PREFIX));
   return line === undefined
     ? undefined
-    : realPath(path.resolve(checkout, line.slice(GITDIR_PREFIX.length).trim()));
+    : realPathIfPresent(
+        path.resolve(checkout, line.slice(GITDIR_PREFIX.length).trim()),
+      );
 }
 
 /**
@@ -65,10 +49,10 @@ worktree of its repository. A submodule's git directory has no `commondir`,
 so it shares none.
 */
 function commonDirectory(gitDirectory: string): string | undefined {
-  const common = readText(path.join(gitDirectory, 'commondir'));
+  const common = textIfPresent(path.join(gitDirectory, 'commondir'));
   return common === undefined
     ? undefined
-    : realPath(path.resolve(gitDirectory, common.trim()));
+    : realPathIfPresent(path.resolve(gitDirectory, common.trim()));
 }
 
 /**
@@ -80,7 +64,7 @@ function sharedGitDirectory(checkout: string): string | undefined {
   // A `.git` that is neither (a file with no `gitdir:` line) resolves to a
   // file, which no worktree's `commondir` names.
   return linked === undefined
-    ? realPath(path.join(checkout, '.git'))
+    ? realPathIfPresent(path.join(checkout, '.git'))
     : commonDirectory(linked);
 }
 
@@ -93,10 +77,10 @@ function otherWorktree(
   sessionRoot: string,
   shared: string,
 ): string | undefined {
-  const real = realPath(candidate);
+  const real = realPathIfPresent(candidate);
   const linked = linkedGitDirectory(candidate);
   const isOther =
-    real !== realPath(sessionRoot) &&
+    real !== realPathIfPresent(sessionRoot) &&
     linked !== undefined &&
     commonDirectory(linked) === shared;
   return isOther ? real : undefined;

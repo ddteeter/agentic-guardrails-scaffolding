@@ -12,14 +12,26 @@
 import {
   copyFileSync,
   cpSync,
-  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+
+/**
+ * What `ask` answers, or `undefined` when what it asks for is missing.
+ */
+function ifThere(ask) {
+  try {
+    return ask();
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+}
 
 const root = path.resolve(import.meta.dirname, '..');
 const from = path.join(root, 'guardrails-plugin', 'agents');
@@ -48,9 +60,11 @@ const skillsFrom = path.join(root, 'guardrails-plugin', 'skills');
 const skillsTo = path.join(root, '.claude', 'skills');
 rmSync(skillsTo, { recursive: true, force: true });
 let skillCount = 0;
-if (existsSync(skillsFrom)) {
+const skillEntries =
+  ifThere(() => readdirSync(skillsFrom, { withFileTypes: true })) ?? [];
+if (skillEntries.length > 0) {
   mkdirSync(skillsTo, { recursive: true });
-  for (const entry of readdirSync(skillsFrom, { withFileTypes: true })) {
+  for (const entry of skillEntries) {
     if (!entry.isDirectory()) continue;
     cpSync(path.join(skillsFrom, entry.name), path.join(skillsTo, entry.name), {
       recursive: true,
@@ -96,11 +110,9 @@ function parseSkill(name) {
 
 rmSync(skillDocs, { recursive: true, force: true });
 rmSync(packageGuidance, { recursive: true, force: true });
-const skillList = existsSync(skillsFrom)
-  ? readdirSync(skillsFrom, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => parseSkill(entry.name))
-  : [];
+const skillList = skillEntries
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => parseSkill(entry.name));
 if (skillList.length > 0) {
   mkdirSync(skillDocs, { recursive: true });
   mkdirSync(packageGuidance, { recursive: true });
@@ -146,14 +158,21 @@ if (skillList.length > 0) {
  * `emptyFile`.
  */
 function mergeMarkedBlock(file, [start, end], block, emptyFile) {
-  const existing = existsSync(file) ? readFileSync(file, 'utf8') : emptyFile;
+  const existing = ifThere(() => readFileSync(file, 'utf8')) ?? emptyFile;
   const startAt = existing.indexOf(start);
   const endAt = existing.indexOf(end);
   const merged =
     startAt === -1 || endAt === -1
       ? `${existing.trimEnd()}\n\n${block}\n`
       : `${existing.slice(0, startAt)}${block}${existing.slice(endAt + end.length)}`;
-  writeFileSync(file, merged);
+  // Beside it and renamed, so no reader finds half of one.
+  const part = `${file}.${process.pid}.part`;
+  try {
+    writeFileSync(part, merged);
+    renameSync(part, file);
+  } finally {
+    rmSync(part, { force: true });
+  }
 }
 
 const START = '<!-- guardrails:skills:start -->';

@@ -14,10 +14,11 @@ run can be read and visibly invokes the push gate. Every way of not knowing
 stubs) -- answers `false`, which keeps the pre-run: the fail-safe direction.
 */
 
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { Exec } from './exec.js';
+import { withRegularFile } from './open-once.js';
 
 /**
 The arguments that run the push rung, as the scaffolded pre-push hook
@@ -63,10 +64,12 @@ gate" need no separate answer.
 */
 function readHook(file: string): string {
   try {
-    const stats = statSync(file);
     // Git skips a hook it cannot execute -- with a warning, and the push
     // goes through ungated -- so such a hook gates nothing.
-    return (stats.mode & EXECUTABLE) === 0 ? '' : readFileSync(file, 'utf8');
+    const text = withRegularFile(file, (descriptor, { mode }) =>
+      (mode & EXECUTABLE) === 0 ? '' : readFileSync(descriptor, 'utf8'),
+    );
+    return text ?? '';
   } catch {
     return '';
   }

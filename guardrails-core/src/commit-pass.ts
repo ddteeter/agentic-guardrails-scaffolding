@@ -14,11 +14,12 @@ which means "no memo": the gate then runs, as it always did.
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
 import type { Exec, ExecResult } from './exec.js';
+import { contentsIfPresent } from './open-once.js';
 import { packageVersion } from './package-root.js';
 import type { StackConfig } from './packs/pack.js';
 import { resolveToolchain } from './swift-pack/toolchain.js';
@@ -61,10 +62,16 @@ const INSTALL_RECORDS = [
   '.yarn-state.yml',
 ];
 
+/**
+The hash of a file that is not there.
+*/
+const NONE = 'none';
+
 function hashOf(file: string): string {
-  return existsSync(file)
-    ? createHash('sha256').update(readFileSync(file)).digest('hex')
-    : 'none';
+  const contents = contentsIfPresent(file);
+  return contents === undefined
+    ? NONE
+    : createHash('sha256').update(contents).digest('hex');
 }
 
 /**
@@ -164,11 +171,11 @@ function installedPackages(input: CommitPassInput): string[] {
     path.join(input.repoRoot, 'node_modules'),
     ...below,
   ]);
-  const records = [...directories].map((directory) =>
-    INSTALL_RECORDS.map((name) => path.join(directory, name)),
+  const hashes = [...directories].map((directory) =>
+    INSTALL_RECORDS.map((name) => hashOf(path.join(directory, name))),
   );
-  assert.ok(records.every((files) => files.some((file) => existsSync(file))));
-  return records.flat().map((file) => hashOf(file));
+  assert.ok(hashes.every((found) => found.some((hash) => hash !== NONE)));
+  return hashes.flat();
 }
 
 async function keyOf(input: CommitPassInput): Promise<string> {

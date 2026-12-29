@@ -31,6 +31,7 @@ import path from 'node:path';
 
 import type { Exec } from '../exec.js';
 import { isRecord } from '../is-record.js';
+import { textIfPresent } from '../open-once.js';
 
 const PACKAGES = 'SourcePackages';
 const STATE = 'workspace-state.json';
@@ -160,8 +161,8 @@ pinned. The same pins give the same name whichever build asks.
 */
 function nameOf(pins: readonly string[]): string | undefined {
   const texts = pins
-    .filter((file) => existsSync(file))
-    .map((file) => readFileSync(file, 'utf8'));
+    .map((file) => textIfPresent(file))
+    .filter((text) => text !== undefined);
   return texts.length === 0
     ? undefined
     : createHash('sha256')
@@ -235,14 +236,16 @@ async function seed(
 }
 
 /**
-Was the directory at `copy` made here? A link was not, wherever it leads.
+When a build last started from the directory at `copy`, or `undefined` when it
+was not made here, or is gone. A link was not, wherever it leads.
 */
-function isOurs(copy: string): boolean {
-  return (
+function lastUsed(copy: string): number | undefined {
+  const isDirectory =
     COPY_NAME.test(path.basename(copy)) &&
-    lstatSync(copy).isDirectory() &&
-    existsSync(path.join(copy, MARKER))
-  );
+    lstatSync(copy, { throwIfNoEntry: false })?.isDirectory() === true;
+  return isDirectory
+    ? statSync(path.join(copy, MARKER), { throwIfNoEntry: false })?.mtimeMs
+    : undefined;
 }
 
 /**
@@ -253,12 +256,11 @@ said, and costs neither the others nor the copy just made.
 function prune(share: PackageShare): void {
   for (const name of readdirSync(share.store)) {
     const copy = path.join(share.store, name);
-    if (
-      isOurs(copy) &&
-      share.now() - statSync(path.join(copy, MARKER)).mtimeMs > UNUSED_MS
-    ) {
+    // One that is not ours, or is gone, has no age to be too old by.
+    if (share.now() - (lastUsed(copy) ?? Infinity) > UNUSED_MS) {
       try {
-        rmSync(copy, { recursive: true });
+        // `force`: another build may have removed it first.
+        rmSync(copy, { recursive: true, force: true });
       } catch (error) {
         share.progress(
           `guardrails: an unused copy of a build's packages could not be ` +
@@ -274,11 +276,11 @@ Make the directory of a new copy, and mark it. One that is there already
 is used only when it was made here, and is dated as a new one is.
 */
 function makeCopy(share: PackageShare, copy: string): void {
-  if (!existsSync(copy)) {
-    mkdirSync(copy, { recursive: true });
+  // Answers the first directory it made, and nothing when all were there.
+  if (mkdirSync(copy, { recursive: true }) !== undefined) {
     writeFileSync(path.join(copy, MARKER), '');
   }
-  if (!isOurs(copy)) {
+  if (lastUsed(copy) === undefined) {
     throw new Error(`${copy} was not made by guardrails`);
   }
   const made = new Date(share.now());

@@ -19,12 +19,13 @@ it there is no answer (`undefined`), and the lookup adds no hint -- the same
 as a repo past the corpus cap, whose fixer searches for itself.
 */
 
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
 
 import type * as Ts from 'typescript';
 
+import { realPathIfPresent } from './open-once.js';
 import { isWithinRepo } from './scope.js';
 import { type Typescript, loadFromRepo, loaded } from './typescript-loader.js';
 import { isRecord } from './verify/report-shape.js';
@@ -66,7 +67,7 @@ function isTypescript(value: unknown): value is Typescript {
 }
 
 function realRootOf(repoRoot: string): string {
-  return existsSync(repoRoot) ? realpathSync(repoRoot) : repoRoot;
+  return realPathIfPresent(repoRoot) ?? repoRoot;
 }
 
 /**

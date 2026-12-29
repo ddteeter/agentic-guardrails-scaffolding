@@ -22,17 +22,18 @@ cache": the gate then runs verify, as it always did.
 */
 
 import {
-  copyFileSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
-  statSync,
   utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
 import type { Exec } from './exec.js';
+import { withRegularFile } from './open-once.js';
 import { packageVersion } from './package-root.js';
 import { resolveBaseReference } from './verify/git.js';
 
@@ -85,17 +86,18 @@ async function withWorkingTree(
       return undefined;
     }
     const realIndex = path.resolve(repoRoot, indexName);
-    const realStat = statSync(realIndex, { throwIfNoEntry: false });
-    if (realStat?.isFile() === true) {
+    // Read and dated through one descriptor: git replaces the index by a
+    // rename, so two looks at its path can be at two different files.
+    withRegularFile(realIndex, (descriptor, { atime, mtime }) => {
       // A copy, not a fresh index: starting from the real one keeps git's stat
       // cache, so `add -A` only hashes what actually changed.
-      copyFileSync(realIndex, temporaryIndex);
+      writeFileSync(temporaryIndex, readFileSync(descriptor));
       // And the copy keeps the real index's mtime. Git re-hashes a "racy"
       // entry -- one stamped no earlier than the index -- because a same-size
       // edit in that tick matches its stat. A copy stamped NOW un-races every
       // entry, and such an edit then left the fingerprint unchanged.
-      utimesSync(temporaryIndex, realStat.atime, realStat.mtime);
-    }
+      utimesSync(temporaryIndex, atime, mtime);
+    });
     const environment = {
       ...cleanEnvironment(),
       GIT_INDEX_FILE: temporaryIndex,

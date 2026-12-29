@@ -7,7 +7,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -23,23 +22,40 @@ import {
 } from '../src/fixer-read.js';
 
 /**
-What happens around the next `open`: what another program does between the
-check of a path and the read of it.
+What happens around the next `openSync`: what another program does between
+the check of a path and the read of it. `movedDisk` answers for the first file
+opened as if it were on another disk.
 */
 const around = vi.hoisted(() => ({
   before: undefined as (() => void) | undefined,
-  after: undefined as ((handle: FileHandle) => void) | undefined,
+  after: undefined as (() => void) | undefined,
+  movedDisk: false,
+  opened: [] as number[],
+  closed: [] as number[],
 }));
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const original = await importOriginal<typeof import('node:fs/promises')>();
+vi.mock('node:fs', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:fs')>();
   return {
     ...original,
-    open: async (...given: Parameters<typeof original.open>) => {
-      around.before?.();
-      const handle = await original.open(...given);
-      around.after?.(handle);
-      return handle;
+    openSync: (...given: Parameters<typeof original.openSync>) => {
+      const { before, after } = around;
+      around.before = undefined;
+      around.after = undefined;
+      before?.();
+      const descriptor = original.openSync(...given);
+      around.opened.push(descriptor);
+      after?.();
+      return descriptor;
+    },
+    fstatSync: (descriptor: number) => {
+      const stats = original.fstatSync(descriptor);
+      stats.dev += around.movedDisk && descriptor === around.opened[0] ? 1 : 0;
+      return stats;
+    },
+    closeSync: (descriptor: number) => {
+      original.closeSync(descriptor);
+      around.closed.push(descriptor);
     },
   };
 });
@@ -94,6 +110,9 @@ beforeEach(async () => {
 afterEach(() => {
   around.before = undefined;
   around.after = undefined;
+  around.movedDisk = false;
+  around.opened = [];
+  around.closed = [];
   rmSync(root, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });
 });
@@ -107,7 +126,9 @@ function list(...arguments_: string[]) {
 }
 
 function read(...arguments_: string[]) {
-  return runRead({ exec: spawnExec, root, arguments: arguments_ });
+  return Promise.resolve(
+    runRead({ exec: spawnExec, root, arguments: arguments_ }),
+  );
 }
 
 /**
@@ -656,14 +677,7 @@ describe('runRead', () => {
     });
 
     it('does not take the same file number on another disk for the same file', async () => {
-      around.after = (handle) => {
-        const stat = handle.stat.bind(handle);
-        vi.spyOn(handle, 'stat').mockImplementation(async () => {
-          const stats = await stat();
-          stats.dev += 1;
-          return stats;
-        });
-      };
+      around.movedDisk = true;
       expect(await read('src/a.ts')).toEqual(refused);
     });
   });
@@ -672,14 +686,11 @@ describe('runRead', () => {
     ['a file it printed', 'src/a.ts', 0],
     ['a directory it refused', 'src', 2],
   ])('closes %s', async (_label, file, code) => {
-    const opened: FileHandle[] = [];
-    around.after = (handle) => {
-      opened.push(handle);
-    };
     const result = await read(file);
     expect(result.code).toBe(code);
-    // What node gives a handle that is closed.
-    expect(opened.map(({ fd }) => fd)).toEqual([-1]);
+    expect(around.opened).not.toEqual([]);
+    // The last one opened is the first one closed.
+    expect(around.closed).toEqual(around.opened.toReversed());
   });
 
   it('refuses a start past the end', async () => {

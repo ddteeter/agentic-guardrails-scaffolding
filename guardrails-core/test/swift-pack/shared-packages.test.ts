@@ -42,15 +42,35 @@ const elsewhere = vi.hoisted(() => new Set<string>());
 The directories that `rmSync` cannot remove.
 */
 const stuck = vi.hoisted(() => new Set<string>());
+/**
+The directories that are gone by the time `lstatSync` looks.
+*/
+const vanishing = vi.hoisted(() => new Set<string>());
+/**
+The directories that are gone just after `statSync` read a file in them.
+*/
+const leaving = vi.hoisted(() => new Set<string>());
 
 vi.mock('node:fs', async (load) => {
   const real = await load<typeof import('node:fs')>();
   return {
     ...real,
-    statSync: (file: string) => {
-      const stats = real.statSync(file);
-      stats.dev = elsewhere.has(file) ? -1 : stats.dev;
+    statSync: (file: string, options?: { throwIfNoEntry?: boolean }) => {
+      const stats = real.statSync(file, options);
+      if (stats !== undefined && elsewhere.has(file)) {
+        stats.dev = -1;
+      }
+      const directory = path.dirname(file);
+      if (leaving.has(directory)) {
+        real.rmSync(directory, { recursive: true, force: true });
+      }
       return stats;
+    },
+    lstatSync: (file: string, options?: { throwIfNoEntry?: boolean }) => {
+      if (vanishing.has(file)) {
+        real.rmSync(file, { recursive: true, force: true });
+      }
+      return real.lstatSync(file, options);
     },
     rmSync: (file: string, options?: RmOptions) => {
       if (stuck.has(file)) {
@@ -73,6 +93,8 @@ beforeEach(() => {
 afterEach(() => {
   elsewhere.clear();
   stuck.clear();
+  vanishing.clear();
+  leaving.clear();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -534,6 +556,22 @@ describe('withSharedPackages', () => {
     expect(copies()).not.toContain('1123456789abcdef');
     await expect(build('b')).resolves.toHaveProperty('wasSeeded', true);
   });
+
+  it.each([
+    ['they were listed', vanishing],
+    ['its age was read', leaving],
+  ])(
+    'passes over a copy another build removed since %s',
+    async (_when, gone) => {
+      putCopy('0123456789abcdef', 15 * DAY);
+      putCopy('1123456789abcdef', 15 * DAY);
+      gone.add(at('store/0123456789abcdef'));
+      unpack('a');
+      const { said } = await build('a');
+      expect(said).toStrictEqual([]);
+      expect(copies()).not.toContain('1123456789abcdef');
+    },
+  );
 
   it('removes a copy no build started from for over two weeks', async () => {
     putCopy('0123456789abcdef', 14 * DAY + 1);

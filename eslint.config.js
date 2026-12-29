@@ -5,6 +5,8 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import vitest from '@vitest/eslint-plugin';
 import eslintConfigPrettier from 'eslint-config-prettier';
 
+import { MAY_LOOK, oneLook } from './scripts/one-look.mjs';
+
 export default tseslint.config(
   // Global ignores
   {
@@ -173,6 +175,15 @@ export default tseslint.config(
       // is a fixture that wants a builder.
       'unicorn/max-nested-calls': ['error', { max: 4 }],
     },
+  },
+
+  // A file is looked at once: `existsSync` and its kind only in the files
+  // MAY_LOOK lists. For this repository only; adopters do not get it.
+  {
+    files: ['**/*.ts', '**/*.mts'],
+    ignores: ['**/test/**', '**/*.test.ts', ...Object.keys(MAY_LOOK)],
+    plugins: { repo: { rules: { 'one-look': oneLook } } },
+    rules: { 'repo/one-look': 'error' },
   },
 
   // Prettier last — disables conflicting formatting rules
