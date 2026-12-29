@@ -17,7 +17,7 @@ decides without writing anything, so the suppression lock can still refuse
 the call, and `recordAdditions` then writes the record and the leases.
 */
 
-import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { isEveryLineKept, textAfterEdit } from './add-only.js';
@@ -28,6 +28,7 @@ import {
   parseApplyPatchEntrylessPaths,
   parseApplyPatchRemovingPaths,
 } from './hook-io.js';
+import { entryNames, realPathIfPresent } from './open-once.js';
 import { findGitRoot } from './repo-root.js';
 import { repoRelative } from './repo-relative.js';
 import { currentLoopRecord, isWithinRepo, type SessionScope } from './scope.js';
@@ -285,8 +286,8 @@ async function judgeTarget(
       {
         relativePath: relative,
         isExisting,
-        siblingNames: namesIn(directory),
-        parentNames: namesIn(path.dirname(directory)),
+        siblingNames: entryNames(directory),
+        parentNames: entryNames(path.dirname(directory)),
       },
       grant.extensions,
     ) ??
@@ -348,19 +349,14 @@ function locationProblem(root: string, absolute: string): string | undefined {
   if (existing === absolute && !stats.isFile()) {
     return 'it is a link, or not a regular file';
   }
-  const real = path.relative(realpathSync(root), realpathSync(existing));
+  const realTarget = realPathIfPresent(existing);
+  if (realTarget === undefined) {
+    return 'it was removed while it was being checked';
+  }
+  const real = path.relative(realpathSync(root), realTarget);
   return real === path.relative(root, existing)
     ? undefined
     : 'its path goes through a link';
-}
-
-/**
-The names in `directory`; none when it does not exist yet.
-*/
-function namesIn(directory: string): string[] {
-  return lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() === true
-    ? readdirSync(directory)
-    : [];
 }
 
 /**

@@ -151,6 +151,7 @@ import {
   startRun,
 } from './gate-run-log.js';
 import { setGatePhase } from './gate-phase.js';
+import { textIfPresent, writeIfAbsent } from './open-once.js';
 import type { ClonesPart } from './run-log.js';
 import type { MutationRunRecord } from './verify/mutation-run.js';
 import { resolveBaseReference } from './verify/git.js';
@@ -599,9 +600,9 @@ function snapshotFile(directory: string, sessionId: string): string {
   return path.join(directory, `${sessionId}.pre-fix.json`);
 }
 
-function readSnapshot(file: string): Set<string> {
+function snapshotKeys(text: string): Set<string> {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const parsed: unknown = JSON.parse(text);
     // Filter to strings rather than casting — consistent with the strict
     // validation in state-store, and keeps the baseline a true Set<string>.
     //
@@ -1348,8 +1349,9 @@ async function stopGate(
   const structuralLoop = loadStructuralLoop(directory, sessionId);
 
   const snapshotPath = snapshotFile(directory, sessionId);
-  const isHadSnapshot = existsSync(snapshotPath);
-  const baseline = readSnapshot(snapshotPath);
+  const snapshot = textIfPresent(snapshotPath);
+  const isHadSnapshot = snapshot !== undefined;
+  const baseline = snapshotKeys(snapshot ?? '[]');
   const manifestPath = stopManifestPath(options);
 
   const diff = await workingDiff(options);
@@ -1527,11 +1529,10 @@ async function stopGate(
     // Snapshot the pre-fix suppression baseline once per fix loop -- this
     // delegation is what opens it, so everything already present is what the
     // fixer inherited rather than wrote. A deferral keeps the loop open too:
-    // its findings are still a fixer's, once the holder reports (#348).
-    if (!isHadSnapshot) {
-      const keys = present.map((finding) => findingKey(finding));
-      writeFileSync(snapshotPath, JSON.stringify(keys));
-    }
+    // its findings are still a fixer's, once the holder reports (#348). A
+    // loop already open keeps the baseline it has.
+    const keys = present.map((finding) => findingKey(finding));
+    writeIfAbsent(snapshotPath, JSON.stringify(keys));
   } else {
     // Loop ended (clean or escalate) — drop the baseline.
     rmSync(snapshotPath, { force: true });

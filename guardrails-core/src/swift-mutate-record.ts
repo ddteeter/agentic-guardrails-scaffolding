@@ -9,17 +9,11 @@ They are kept in `.run`, beside the packages' own directories, which are
 named after where each package is.
 */
 
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { isRecord } from './is-record.js';
+import { textIfPresent } from './open-once.js';
 import type { LedgerRow } from './swift-mutate/run.js';
 import { LEDGER, MUTATION_DIRECTORY } from './swift-pack/mutation-request.js';
 
@@ -104,8 +98,7 @@ export function recordWholeRun(
   const home = path.join(repoRoot, MUTATION_DIRECTORY);
   const directory = path.join(home, '.run');
   const ledger = path.join(repoRoot, LEDGER);
-  const ledgerText = (): string =>
-    existsSync(ledger) ? readFileSync(ledger, 'utf8') : '';
+  const ledgerText = (): string => textIfPresent(ledger) ?? '';
   const before = ledgerText().length;
   rmSync(directory, { recursive: true, force: true });
   return () => {

@@ -7,13 +7,13 @@ its caller hands it none.
 
 import {
   appendFileSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 
+import { isKeyed } from './request.js';
 import type { Files } from './sandbox.js';
 
 export const USAGE =
@@ -60,11 +60,33 @@ function makeDirectory(directory: string): void {
 }
 
 /**
+What reading a path that is not there answers: missing, through something that
+is not a directory, or a link that leads round to itself. `open-once.ts` has
+the same list; this runner imports nothing from outside its own folder.
+*/
+const NOT_THERE: ReadonlySet<unknown> = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
+
+/**
+The file's text, or `undefined` when nothing is there, from one look: a check
+before the read could be out of date by the time of it.
+*/
+function read(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (error) {
+    if (isKeyed(error) && NOT_THERE.has(error.code)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
 The real file system.
 */
 export function nodeFiles(): Files {
   return {
-    read: (file) => (existsSync(file) ? readFileSync(file, 'utf8') : undefined),
+    read,
     write: (file, text) => {
       makeDirectory(path.dirname(file));
       writeFileSync(file, text);

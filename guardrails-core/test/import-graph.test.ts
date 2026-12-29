@@ -348,6 +348,34 @@ describe('createImportResolver — configuration', () => {
     }
   });
 
+  it('follows a workspace package from a repo root reached through a symlink', () => {
+    // TypeScript answers a package linked into node_modules by its real path,
+    // which is inside the repo only when the root is a real path too. The link
+    // is made here because only some systems have one in their temporary path.
+    write(
+      'packages/shared/package.json',
+      JSON.stringify({ name: 'shared', types: './index.ts' }),
+    );
+    write('packages/shared/index.ts', 'export const s = 1;\n');
+    mkdirSync(path.join(root, 'node_modules'));
+    symlinkSync(
+      path.join(root, 'packages', 'shared'),
+      path.join(root, 'node_modules', 'shared'),
+    );
+    const link = `${root}-link`;
+    symlinkSync(root, link);
+    try {
+      expect(
+        createImportResolver(link, () => ts)?.(
+          'test/x.test.ts',
+          `import { s } from 'shared';`,
+        ),
+      ).toEqual(['packages/shared/index.ts']);
+    } finally {
+      rmSync(link, { force: true });
+    }
+  });
+
   it('drops a file the import resolves to outside the repo', () => {
     write(
       'tsconfig.json',

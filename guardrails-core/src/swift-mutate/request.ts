@@ -106,7 +106,9 @@ export type MutationRequest = RequestInput &
     >
   >;
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+export function isKeyed(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -146,7 +148,7 @@ function isRange(value: unknown): boolean {
 
 function isFile(value: unknown): boolean {
   return (
-    isRecord(value) &&
+    isKeyed(value) &&
     isInside(value.path) &&
     (value.ranges === undefined || isListOf(value.ranges, isRange))
   );
@@ -164,7 +166,7 @@ function isAtLeast(value: unknown, least: number): boolean {
 
 function isGateRun(value: unknown): boolean {
   return (
-    isRecord(value) &&
+    isKeyed(value) &&
     isPath(value.id) &&
     isPath(value.rung) &&
     (value.scope === 'changed' || value.scope === 'whole')
@@ -315,7 +317,7 @@ export function parseRequest(
   text: string,
 ): { request: MutationRequest } | { problems: string[] } {
   const raw = parseJson(text);
-  if (!isRecord(raw)) {
+  if (!isKeyed(raw)) {
     return { problems: ['the request is not a JSON object'] };
   }
   const problems = RULES.flatMap((rule) => problemOf(rule, raw));

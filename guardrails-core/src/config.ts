@@ -5,7 +5,7 @@ field has a safe default so a missing or partial file still yields a working
 config; unknown or wrongly-typed values are ignored defensively.
 */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -15,6 +15,7 @@ import type { GateConfig } from './gate-decision.js';
 import type { Dialect } from './hook-io.js';
 import { makeIsLoose } from './loose-rules.js';
 import { parseJsonText } from './json-file.js';
+import { contentsIfPresent } from './open-once.js';
 import { fromList, parseEntryList, type ParsedEntry } from './parse-list.js';
 import type { StackConfig, WholeProjectTrigger } from './packs/pack.js';
 import {
@@ -1275,14 +1276,12 @@ export const CONFIG_FILE_NAME = 'guardrails.config.json';
 Read `guardrails.config.json` TEXT off disk, or `undefined` if it is
 missing. Exported so the CI sanctions check can run `parseSanctionsJson`
 against the same head-revision text `loadConfig` reads, to recover the
-malformed entries `loadConfig` itself drops. Checks existence explicitly
-(rather than a try/catch around the read) so a missing file is the only
-`undefined` path — an unexpected read error still throws, instead of
-silently reading as "no config".
+malformed entries `loadConfig` itself drops. Only a file that is not there is
+`undefined`: an unexpected read error still throws, instead of silently
+reading as "no config".
 */
 export function readConfigText(repoRoot: string): string | undefined {
-  const filePath = path.join(repoRoot, CONFIG_FILE_NAME);
-  return existsSync(filePath) ? readFileSync(filePath, 'utf8') : undefined;
+  return contentsIfPresent(path.join(repoRoot, CONFIG_FILE_NAME))?.toString();
 }
 
 export function loadConfig(

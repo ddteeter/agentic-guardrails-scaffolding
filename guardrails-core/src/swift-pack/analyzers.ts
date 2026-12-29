@@ -22,7 +22,6 @@ import {
   globSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -35,6 +34,7 @@ import { CONFIG_FILE_NAME } from '../config.js';
 import type { Exec, ExecResult } from '../exec.js';
 import { gateHoldCapReader } from '../gate-run-log.js';
 import { type MutationLock, runUnderLock } from '../mutation-lock.js';
+import { textIfPresent } from '../open-once.js';
 import type { AppTarget, PackAnalyzer, StackConfig } from '../packs/pack.js';
 import { isSwiftFile } from '../packs/swift-files.js';
 import {
@@ -136,8 +136,7 @@ export const nodeSwiftSeams: SwiftSeams = {
   exists: existsSync,
   realpath: realpathSync,
   glob: (patterns, cwd) => globSync([...patterns], { cwd }),
-  readFile: (file) =>
-    existsSync(file) ? readFileSync(file, 'utf8') : undefined,
+  readFile: textIfPresent,
   removeFile: (file) => {
     rmSync(file, { force: true });
   },

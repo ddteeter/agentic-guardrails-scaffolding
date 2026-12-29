@@ -17,12 +17,12 @@ with its stdin closed. Output is capped, so one broad pattern cannot flood
 the fixer's context.
 */
 
-import { constants, existsSync, realpathSync, statSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
 import type { Exec, ExecResult } from './exec.js';
+import { realPathIfPresent, withRegularFile } from './open-once.js';
 import { withoutGitVariables } from './tree-fingerprint.js';
 
 /**
@@ -97,12 +97,11 @@ directory. Comparing real paths on both sides also settles macOS's
 `/private` prefix, whichever side carries it.
 */
 function confinePath(root: string, argument: string): string | undefined {
-  const resolved = path.resolve(root, argument);
-  if (!existsSync(resolved)) {
+  const real = realPathIfPresent(path.resolve(root, argument));
+  if (real === undefined) {
     return undefined;
   }
   const realRoot = realpathSync(root);
-  const real = realpathSync(resolved);
   if (real === realRoot) {
     return '.';
   }
@@ -318,30 +317,18 @@ The path was checked by name and is opened by name, so something else may be
 there by then: a symlink out of the checkout, put in the place of the file or
 of a directory above it. So the file is opened first, and read only when the
 path still leads to that same file with no symlink on the way.
-
-`O_NONBLOCK` because opening a named pipe would otherwise wait for a writer.
 */
-async function readConfined(
-  root: string,
-  relative: string,
-): Promise<Buffer | undefined> {
+function readConfined(root: string, relative: string): Buffer | undefined {
   const absolute = path.join(root, relative);
-  const handle = await open(
-    absolute,
-    constants.O_RDONLY | constants.O_NONBLOCK,
-  );
-  try {
-    const opened = await handle.stat();
-    if (!opened.isFile() || confinePath(root, relative) !== relative) {
-      return undefined;
-    }
-    const checked = statSync(absolute);
-    return checked.dev === opened.dev && checked.ino === opened.ino
-      ? await handle.readFile()
-      : undefined;
-  } finally {
-    await handle.close();
-  }
+  return withRegularFile(absolute, (descriptor, opened) => {
+    const isSame =
+      confinePath(root, relative) === relative &&
+      withRegularFile(
+        absolute,
+        (_, now) => now.dev === opened.dev && now.ino === opened.ino,
+      ) === true;
+    return isSame ? readFileSync(descriptor) : undefined;
+  });
 }
 
 /**
@@ -349,9 +336,7 @@ async function readConfined(
 call. Exit 0, or 2 on bad input, a path outside the checkout, a directory
 or a binary file.
 */
-export async function runRead(
-  request: FixerReadRequest,
-): Promise<FixerReadResult> {
+export function runRead(request: FixerReadRequest): FixerReadResult {
   const range = readRange(request.arguments);
   if (range === undefined) {
     return refusal(READ_USAGE);
@@ -360,7 +345,7 @@ export async function runRead(
   if (relative === undefined) {
     return notInCheckout(range.file);
   }
-  const bytes = await readConfined(request.root, relative);
+  const bytes = readConfined(request.root, relative);
   if (bytes === undefined) {
     return refusal(`${range.file} is not a file.`);
   }

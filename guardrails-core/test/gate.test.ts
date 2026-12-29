@@ -946,6 +946,20 @@ describe('runStopGate mutation-hardening', () => {
     expect(readFileSync(snapshotPath(), 'utf8')).toContain('sentinel');
   });
 
+  it('leaves a snapshot written while it ran as it is', async () => {
+    const failing = makeExec((line) => {
+      if (line.includes('--name-only')) return ok('src/foo.ts');
+      if (line.includes('eslint')) {
+        writeSnapshot(JSON.stringify(['sentinel|kind|text']));
+        return ok(eslintError());
+      }
+      return ok('');
+    });
+    const { decision } = await runStopGate(options(failing));
+    expect(decision.outcome).toBe('delegate');
+    expect(readFileSync(snapshotPath(), 'utf8')).toContain('sentinel');
+  });
+
   it('records real finding keys in the snapshot it writes', async () => {
     // Kills the `(finding) => findingKey(finding)` -> `() => undefined` mutant.
     // The manual-snapshot test above bypasses the WRITE path; this exercises it:

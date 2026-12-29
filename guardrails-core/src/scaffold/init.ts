@@ -18,16 +18,11 @@ default, and `--apply` is the only way past it.
 needs, rather than importing it: `cli-core` dispatches to here, and importing
 back would be a dependency cycle. `CliDependencies` satisfies it structurally.
 */
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { Exec } from '../exec.js';
+import { textIfPresent } from '../open-once.js';
 import { packageVersion } from '../package-root.js';
 import type { AnalyzerMode } from '../verify/analyzer-policy.js';
 import { ANALYZER_TOOLS } from '../verify/index.js';
@@ -252,31 +247,20 @@ function parseInitFlags(rest: readonly string[]): FlagParse {
   };
 }
 
-function readIfPresent(filePath: string): string | undefined {
-  return existsSync(filePath) ? readFileSync(filePath, 'utf8') : undefined;
-}
-
 /**
-What is on disk today, for exactly the paths `init` intends to write.
-
-The existence check guards the READ rather than filtering an already-read
-value: `current[key] = undefined` and an absent key are indistinguishable to
-`planScaffold`, so a post-read filter would be a branch no test could
-observe -- whereas skipping the read is provable, since reading a file that
-is not there throws.
+What is on disk today, for exactly the paths `init` intends to write;
+`undefined` for one with no file.
 */
 function readCurrent(
   repoRoot: string,
   desired: Readonly<Record<string, string>>,
-): Record<string, string> {
-  const current: Record<string, string> = {};
-  for (const filePath of Object.keys(desired)) {
-    const fullPath = path.join(repoRoot, filePath);
-    if (existsSync(fullPath)) {
-      current[filePath] = readFileSync(fullPath, 'utf8');
-    }
-  }
-  return current;
+): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.keys(desired).map((filePath) => [
+      filePath,
+      textIfPresent(path.join(repoRoot, filePath)),
+    ]),
+  );
 }
 
 /**
@@ -315,7 +299,7 @@ function fileSystemApplyDependencies(
   onHooksPath: () => void,
 ): ApplyDependencies {
   return {
-    readFile: readIfPresent,
+    readFile: textIfPresent,
     writeFile: (filePath, content) => {
       mkdirSync(path.dirname(filePath), { recursive: true });
       writeFileSync(filePath, content);

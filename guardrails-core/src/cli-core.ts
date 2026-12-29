@@ -238,6 +238,7 @@ import {
 } from './verify/lock-violations.js';
 import { clearGatePhase, currentGatePhase } from './gate-phase.js';
 import { logAbandonedGate } from './gate-run-log.js';
+import { realPathIfPresent, textIfPresent } from './open-once.js';
 import {
   runVerify,
   silentSkipWarning,
@@ -1847,9 +1848,10 @@ those spellings literally made fixer-check delegate to itself forever.
 Keep the supplied spellings for diagnostics and command arguments.
 */
 function isCheckoutCli(repoRoot: string, cli: string): boolean {
-  return existsSync(cli)
-    ? isWithinRepo(realDirectory(repoRoot), realpathSync(cli))
-    : isWithinRepo(repoRoot, cli);
+  const real = realPathIfPresent(cli);
+  return real === undefined
+    ? isWithinRepo(repoRoot, cli)
+    : isWithinRepo(realDirectory(repoRoot), real);
 }
 
 /**
@@ -2165,7 +2167,7 @@ function isTargetElsewhere(
 session's cwd can have been removed while the session runs.
 */
 function realDirectory(directory: string): string {
-  return existsSync(directory) ? realpathSync(directory) : directory;
+  return realPathIfPresent(directory) ?? directory;
 }
 
 /**
@@ -3554,7 +3556,7 @@ The text a file holds now, or nothing if it does not exist yet -- the
 "before" of a whole-file write.
 */
 function currentText(file: string): string {
-  return existsSync(file) ? readFileSync(file, 'utf8') : '';
+  return textIfPresent(file) ?? '';
 }
 
 /**
@@ -4667,7 +4669,9 @@ type PlainCommand = (
 cwd sits in, its answer printed as it is.
 */
 function fixerReadCommand(
-  run: (request: FixerReadRequest) => Promise<FixerReadResult>,
+  run: (
+    request: FixerReadRequest,
+  ) => FixerReadResult | Promise<FixerReadResult>,
 ): PlainCommand {
   return async (dependencies, rest) => {
     const root = await commandRepoRoot(dependencies);
