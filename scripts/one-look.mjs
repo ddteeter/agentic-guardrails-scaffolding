@@ -96,7 +96,7 @@ export const oneLook = {
     messages: {
       look:
         '`{{name}}` looks at a path that can change before it is used. Use ' +
-        'textIfPresent, withRegularFile, realPathIfPresent, namesIn or ' +
+        'textIfPresent, withRegularFile, realPathIfPresent, entryNames or ' +
         'writeIfAbsent from guardrails-core/src/open-once.ts, which look ' +
         'once. If nothing is done with the path afterwards, add the file to ' +
         'MAY_LOOK in scripts/one-look.mjs with the reason.',

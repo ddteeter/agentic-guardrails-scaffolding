@@ -31,7 +31,7 @@ import { createImportResolver } from '../src/import-graph.js';
 import {
   contentsIfPresent,
   entriesUnder,
-  namesIn,
+  entryNames,
   realPathIfPresent,
   textIfPresent,
   withRegularFile,
@@ -214,7 +214,7 @@ describe('what is not there', () => {
       expect(textIfPresent(at(name))).toBeUndefined();
       expect(contentsIfPresent(at(name))).toBeUndefined();
       expect(realPathIfPresent(at(name))).toBeUndefined();
-      expect(namesIn(at(name))).toEqual([]);
+      expect(entryNames(at(name))).toEqual([]);
       expect(entriesUnder(at(name))).toEqual([]);
       expect(nodeFiles().read(at(name))).toBeUndefined();
     },
@@ -235,7 +235,7 @@ describe('what is not there', () => {
     mkdirSync(at('closed', 'in'), { recursive: true });
     chmodSync(at('closed'), 0);
     try {
-      expect(() => namesIn(at('closed'))).toThrow('EACCES');
+      expect(() => entryNames(at('closed'))).toThrow('EACCES');
       expect(() => entriesUnder(at('closed'))).toThrow('EACCES');
       expect(() => realPathIfPresent(at('closed/in'))).toThrow('EACCES');
     } finally {

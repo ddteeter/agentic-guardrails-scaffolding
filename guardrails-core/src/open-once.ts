@@ -110,7 +110,7 @@ export function realPathIfPresent(file: string): string | undefined {
 /**
 The names in `directory`; none when it is not a directory, or not there.
 */
-export function namesIn(directory: string): string[] {
+export function entryNames(directory: string): string[] {
   return ifThere(() => readdirSync(directory)) ?? [];
 }
 

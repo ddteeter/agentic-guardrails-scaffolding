@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
-import { isRecord } from './request.js';
+import { isKeyed } from './request.js';
 import type { Files } from './sandbox.js';
 
 export const USAGE =
@@ -74,7 +74,7 @@ function read(file: string): string | undefined {
   try {
     return readFileSync(file, 'utf8');
   } catch (error) {
-    if (isRecord(error) && NOT_THERE.has(error.code)) {
+    if (isKeyed(error) && NOT_THERE.has(error.code)) {
       return undefined;
     }
     throw error;

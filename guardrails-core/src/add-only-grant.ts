@@ -28,7 +28,7 @@ import {
   parseApplyPatchEntrylessPaths,
   parseApplyPatchRemovingPaths,
 } from './hook-io.js';
-import { namesIn, realPathIfPresent } from './open-once.js';
+import { entryNames, realPathIfPresent } from './open-once.js';
 import { findGitRoot } from './repo-root.js';
 import { repoRelative } from './repo-relative.js';
 import { currentLoopRecord, isWithinRepo, type SessionScope } from './scope.js';
@@ -286,8 +286,8 @@ async function judgeTarget(
       {
         relativePath: relative,
         isExisting,
-        siblingNames: namesIn(directory),
-        parentNames: namesIn(path.dirname(directory)),
+        siblingNames: entryNames(directory),
+        parentNames: entryNames(path.dirname(directory)),
       },
       grant.extensions,
     ) ??
