@@ -27,6 +27,7 @@ import {
   summarizeRefusals,
 } from './refusal-log.js';
 import { addedSuppressions } from './edit-suppressions.js';
+import { isHelpRequest, flagProblem } from './command-flags.js';
 import {
   CONFIG_FILE_NAME,
   type FixerTool,
@@ -4705,11 +4706,44 @@ const PLAIN_COMMANDS: ReadonlyMap<string, PlainCommand> = new Map<
   ['read', fixerReadCommand(runRead)],
 ]);
 
+/**
+What an unknown command prints, and `--help`.
+*/
+const USAGE =
+  'usage: guardrails-core <command>\n' +
+  '  init [--plan|--apply] [--json] [--force] [--enforcement=warn|block]\n' +
+  '       [--analyzers=<tool>=<off|auto|required>[,...]] [--distribution=solo|team]\n' +
+  '  gate --mode=stop|commit|push|ci|pretooluse [--dialect=codex|copilot|antigravity]\n' +
+  '       [--base=<ref>] [--retest-all]\n' +
+  '  verify [--base=<ref>] [--retest-all]\n' +
+  '  sanction [--from=<violations manifest>]\n' +
+  '  fixer-check <manifest>\n' +
+  '  search <regex> [path] | list [glob] | read <file> [from] [to]\n' +
+  `  ${SHIP_USAGE}\n` +
+  '  preflight [--mode=hook]\n' +
+  '  codex-run --check | [--background] -- <cmd> [args…]\n' +
+  '  lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
+  '  lock --status [--json] | lock-status | mutation-fingerprint\n' +
+  '  stats [--since=7d|24h|90m] [--project=<name>] [--repo=<folder>] [--json]\n' +
+  '  swift-mutate --request <file> | --all\n' +
+  '  autofix | audit | sanctions-check | install-hooks\n' +
+  '  state | report | scope-check | session-start | session-end\n';
+
 export async function runCommand(
   command: string | undefined,
   rest: string[],
   dependencies: CliDependencies,
 ): Promise<number> {
+  if (isHelpRequest(command, rest)) {
+    dependencies.stdout(USAGE);
+    return 0;
+  }
+  const problem = flagProblem(command, rest);
+  if (problem !== undefined) {
+    // 1 and not 2: a hook that exits 2 blocks its session.
+    dependencies.stderr(`guardrails: ${problem}\n`);
+    return 1;
+  }
   const outside = outsideRepoMessage(dependencies);
   // scope-check runs whatever copy resolved: it reads only state files, and
   // enforcing the lock with an ancestor's copy beats not enforcing it.
@@ -4759,26 +4793,7 @@ export async function runCommand(
       return statsCommand(dependencies, rest);
     }
     default: {
-      dependencies.stderr(
-        'usage: guardrails-core <command>\n' +
-          '  init [--plan|--apply] [--json] [--force] [--enforcement=warn|block]\n' +
-          '       [--analyzers=<tool>=<off|auto|required>[,...]] [--distribution=solo|team]\n' +
-          '  gate --mode=stop|commit|push|ci|pretooluse [--dialect=codex|copilot|antigravity]\n' +
-          '       [--base=<ref>] [--retest-all]\n' +
-          '  verify [--base=<ref>] [--retest-all]\n' +
-          '  sanction [--from=<violations manifest>]\n' +
-          '  fixer-check <manifest>\n' +
-          '  search <regex> [path] | list [glob] | read <file> [from] [to]\n' +
-          `  ${SHIP_USAGE}\n` +
-          '  preflight [--mode=hook]\n' +
-          '  codex-run --check | [--background] -- <cmd> [args…]\n' +
-          '  lock [--timeout=<seconds>] [--max-hold=<seconds>] -- <cmd> [args…]\n' +
-          '  lock --status [--json] | lock-status | mutation-fingerprint\n' +
-          '  stats [--since=7d|24h|90m] [--project=<name>] [--repo=<folder>] [--json]\n' +
-          '  swift-mutate --request <file> | --all\n' +
-          '  autofix | audit | sanctions-check | install-hooks\n' +
-          '  state | report | scope-check | session-start | session-end\n',
-      );
+      dependencies.stderr(USAGE);
       return 1;
     }
   }

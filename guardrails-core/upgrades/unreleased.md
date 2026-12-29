@@ -17,3 +17,11 @@ version: unreleased
   push may now report one that is already there in a package it touches: add
   the module to the target's dependencies in `Package.swift`, or drop the
   import.
+- **A flag `gate`, `verify`, `ship` or `stats` does not take is refused**, with
+  exit 1 and nothing run. It was ignored, so a mistyped `gate --mode=…` ran the
+  stop rung in place of the one asked for, and `gate` with no mode did too.
+  Every hook guardrails installs names its mode; check any command line of your
+  own, above all a hook's: Claude Code goes on when a hook exits 1, so a
+  refused line there prints its reason and enforces nothing. `--help` prints
+  the usage and exits 0 on every command but `search`, whose arguments are
+  what it looks for.
