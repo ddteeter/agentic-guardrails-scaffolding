@@ -21,15 +21,12 @@ const XCODE = '/Applications/Xcode.app/Contents/Developer';
 const EVENTS = '/repo/ios/.build/guardrails-test-events.jsonl';
 const EXPORT = '/repo/ios/.build/arm64-apple-macosx/debug/codecov/Demo.json';
 const TEST =
-  'swift test --enable-code-coverage --package-path /repo/ios ' +
-  `--event-stream-output-path ${EVENTS}`;
+  'swift test --enable-code-coverage -Xswiftc -diagnostic-style=llvm ' +
+  `--package-path /repo/ios --event-stream-output-path ${EVENTS}`;
 /**
 The same where a floor reads the coverage: one test at a time (#446).
 */
-const MEASURED = TEST.replace(
-  '--enable-code-coverage',
-  '--enable-code-coverage --no-parallel',
-);
+const MEASURED = TEST.replace('--package-path', '--no-parallel --package-path');
 const SHOW = 'swift test --show-codecov-path --package-path /repo/ios';
 const DUMP = 'swift package dump-package --package-path /repo/ios';
 

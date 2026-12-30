@@ -20,7 +20,9 @@ import { readRecording } from '../swift-tools/recording.js';
 const ROOTS = ['/private/repo', '/repo'];
 const XCODE = '/Applications/Xcode.app/Contents/Developer';
 const SCAN =
-  'periphery scan --format json --retain-public --quiet --disable-update-check';
+  'periphery scan --format json --retain-public --quiet ' +
+  '--disable-update-check -- --enable-code-coverage -Xswiftc ' +
+  '-diagnostic-style=llvm';
 
 function recorded(name: string): ExecResult {
   const { exitCode, stdout, stderr } = readRecording(name, '/repo/ios');

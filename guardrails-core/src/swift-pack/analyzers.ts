@@ -401,6 +401,19 @@ async function runOverFiles(
   return withExitCodeCheck(name, result, parse(result.stdout));
 }
 
+/**
+What every host build of a package is given: `swift-build`'s, `swift-test`'s
+and Periphery's. They share the package's `.build`, and SwiftPM compiles
+everything again when a flag differs from the build before (#485). Only
+`swift-test` needs the coverage, and only `swift-build` the style its parser
+reads.
+*/
+const HOST_BUILD_FLAGS = [
+  '--enable-code-coverage',
+  '-Xswiftc',
+  '-diagnostic-style=llvm',
+] as const;
+
 const PERIPHERY_SCAN = [
   'scan',
   '--format',
@@ -890,7 +903,8 @@ export function swiftAnalyzers({
     const scanned = await packagesToScan(tool);
     const isTakenFrom = findingOwner(tool, scanned);
     return overPackages(tool, scanned, {
-      args: () => [...PERIPHERY_SCAN],
+      // What follows `--` goes to the `swift build` it runs.
+      args: () => [...PERIPHERY_SCAN, '--', ...HOST_BUILD_FLAGS],
       cwd: (absolute) => absolute,
       read: (result, roots, directory) => {
         const report = parsePeripheryJson(result.stdout, roots);
@@ -927,8 +941,7 @@ export function swiftAnalyzers({
       args: (absolute) => [
         'build',
         '--build-tests',
-        '-Xswiftc',
-        '-diagnostic-style=llvm',
+        ...HOST_BUILD_FLAGS,
         '--package-path',
         absolute,
       ],
@@ -1112,7 +1125,7 @@ export function swiftAnalyzers({
       tool.bin,
       [
         'test',
-        '--enable-code-coverage',
+        ...HOST_BUILD_FLAGS,
         // A coverage counter is not atomic, so two tests running the same
         // line at once can lose a count, and a line run once then reads as
         // not run (#446). Where nothing reads the counts, they run together.

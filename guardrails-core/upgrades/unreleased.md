@@ -36,3 +36,11 @@ version: unreleased
   mutation result, or missed a real import, which could keep a result a
   changed test helper had outdated. It also decides which tests a fixer is
   pointed to. Nothing to do.
+- **`swift-build`, `swift-test` and `periphery` build a package with the same
+  flags**, so each goes on from the last one's build. Their flags differed, and
+  SwiftPM compiled the package and all it depends on again for each (#485).
+  All three now pass `--enable-code-coverage -Xswiftc -diagnostic-style=llvm`.
+  A script of yours that runs `swift build` or `swift test` in the same folder
+  should pass them too, or it starts over. Periphery takes its build arguments
+  from the command line first, so `build_arguments` in a package's
+  `.periphery.yml` no longer has an effect.

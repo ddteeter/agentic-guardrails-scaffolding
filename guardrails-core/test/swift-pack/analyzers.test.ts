@@ -705,7 +705,7 @@ function builds(ran: readonly string[]): string[] {
 
 describe('swift-build', () => {
   const BUILD =
-    'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
+    'swift build --build-tests --enable-code-coverage -Xswiftc -diagnostic-style=llvm --package-path';
 
   it('builds the package a changed file is in, having read its manifest, and reads its diagnostics', async () => {
     const { exec, calls } = machine({
@@ -730,6 +730,7 @@ describe('swift-build', () => {
         args: [
           'build',
           '--build-tests',
+          '--enable-code-coverage',
           '-Xswiftc',
           '-diagnostic-style=llvm',
           '--package-path',
@@ -878,7 +879,7 @@ describe('swift-build', () => {
 
 describe('swift-build and the packages that depend on a changed one (GR-22)', () => {
   const BUILD =
-    'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
+    'swift build --build-tests --enable-code-coverage -Xswiftc -diagnostic-style=llvm --package-path';
   const DUMP = 'swift package dump-package --package-path';
   const PACKAGES = ['ios/Packages/*'];
   const given = seams({
@@ -1116,7 +1117,7 @@ describe('swift-build and a package with no targets (#433)', () => {
       expect(
         ran.filter((line) => !line.includes('dump-package')),
       ).toStrictEqual([
-        'swift build --build-tests -Xswiftc -diagnostic-style=llvm ' +
+        'swift build --build-tests --enable-code-coverage -Xswiftc -diagnostic-style=llvm ' +
           '--package-path /repo/ios',
       ]);
       expect(said).toStrictEqual([
@@ -1141,7 +1142,7 @@ describe('swift-build and a package with no targets (#433)', () => {
 
 describe('swift-build and an iOS-only package (#415)', () => {
   const BUILD =
-    'swift build --build-tests -Xswiftc -diagnostic-style=llvm --package-path';
+    'swift build --build-tests --enable-code-coverage -Xswiftc -diagnostic-style=llvm --package-path';
   const SHELL = '/repo/ios/Packages/Shell';
   const given = seams({
     exists: (file) =>
