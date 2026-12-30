@@ -761,6 +761,30 @@ let package = Package(
 }
 
 /**
+An app that lists two iOS-only packages and links one of them (#485).
+*/
+export const APP_OVER_PACKAGES: Readonly<Record<string, string>> = {
+  'project.yml': APP_SPEC.replace(
+    'targets:\n',
+    () =>
+      'packages:\n  Linked:\n    path: Packages/Linked\n' +
+      '  Dropped:\n    path: Packages/Dropped\ntargets:\n',
+  ).replace(
+    'sources: [App]\n',
+    'sources: [App]\n    dependencies:\n      - package: Linked\n',
+  ),
+  'App/DemoApp.swift': APP_MAIN,
+  ...linkedPackage(
+    'Linked',
+    'import UIKit\n\npublic func tint() -> UIColor { .tintColor }\n',
+  ),
+  ...linkedPackage(
+    'Dropped',
+    'import UIKit\n\npublic func shade() -> UIColor { .label }\n',
+  ),
+};
+
+/**
 An app that ships (GR-20): it links a package, and a debug package whose
 one file is empty in Release; it has a privacy manifest and one entitlement.
 */

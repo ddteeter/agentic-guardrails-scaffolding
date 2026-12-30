@@ -30,6 +30,7 @@ import { onDisk } from '../swift-tools/live-fixture.js';
 import { writeFiles } from '../swift-tools/recording.js';
 import {
   APP,
+  APP_OVER_PACKAGES,
   APP_TYPE_ERROR,
   CORE_MANIFEST,
   DEAD_CODE,
@@ -96,8 +97,11 @@ async function analyze(
   repoRoot: string,
   files: string[],
   over: StackConfig,
-  profile?: Rung,
-  progress?: (line: string) => void,
+  told: {
+    profile?: Rung;
+    progress?: (line: string) => void;
+    selected?: ReadonlySet<string>;
+  } = {},
 ): Promise<Violation[]> {
   const analyzer = pack?.analyzers.find((candidate) => candidate.tool === tool);
   if (analyzer === undefined) {
@@ -110,8 +114,7 @@ async function analyze(
       exec: spawnExec,
       repoRoot,
       baseBranch: 'main',
-      ...(profile !== undefined && { profile }),
-      ...(progress !== undefined && { progress }),
+      ...told,
       onMutationRun: () => {
         throw new Error('no Swift analyzer reports a mutation run');
       },
@@ -120,6 +123,19 @@ async function analyze(
     files,
     over,
   );
+}
+
+/**
+A `progress` for `analyze`, and the lines it was told.
+*/
+function listener(): { said: string[]; progress: (line: string) => void } {
+  const said: string[] = [];
+  return {
+    said,
+    progress: (line) => {
+      said.push(line);
+    },
+  };
 }
 
 function run(tool: string, over: StackConfig = stack()): Promise<Violation[]> {
@@ -271,13 +287,9 @@ describe('a change to a package, and the package that depends on it by path (GR-
     over: StackConfig,
   ): Promise<{ violations: Violation[]; ms: number }> {
     const started = performance.now();
-    const violations = await analyze(
-      'swift-build',
-      repo(),
-      [BASE],
-      over,
-      'stop',
-    );
+    const violations = await analyze('swift-build', repo(), [BASE], over, {
+      profile: 'stop',
+    });
     return { violations, ms: performance.now() - started };
   }
 
@@ -291,13 +303,9 @@ describe('a change to a package, and the package that depends on it by path (GR-
 
   it('tests the dependent at commit, and reports the test the change broke', async () => {
     change('public func base() -> Int { 2 }\n');
-    const violations = await analyze(
-      'swift-test',
-      repo(),
-      [BASE],
-      layered,
-      'commit',
-    );
+    const violations = await analyze('swift-test', repo(), [BASE], layered, {
+      profile: 'commit',
+    });
     expect(rulesOf(violations)).toStrictEqual(['swift-test/failed']);
     expect(violations[0]?.file).toBe(
       'Feature/Tests/FeatureTests/FeatureTests.swift',
@@ -329,7 +337,7 @@ describe('the floor over packages that depend on one another (#427, #428)', () =
       repo(),
       [file],
       stack({ mutate: ['*/Sources/**'], mutateExclude }),
-      'commit',
+      { profile: 'commit' },
     );
   }
 
@@ -361,7 +369,7 @@ describe('an unused type in a package that another depends on (#438)', () => {
     profile: Rung,
   ): Promise<string[]> {
     const over = stack({ packages });
-    return places(await analyze('periphery', repo(), files, over, profile));
+    return places(await analyze('periphery', repo(), files, over, { profile }));
   }
 
   it('is not the dependent’s to answer for at commit', async () => {
@@ -384,15 +392,15 @@ describe('packages with no targets (#433)', () => {
   it.each(['swift-build', 'swift-test', 'periphery'])(
     '%s passes both, and says it left each out',
     async (tool) => {
-      const said: string[] = [];
+      const { said, progress } = listener();
       const violations = await analyze(
         tool,
         repo(),
         ['Pins/Package.swift', 'Bare/Package.swift'],
         stack(),
-        'commit',
-        (line) => {
-          said.push(line);
+        {
+          profile: 'commit',
+          progress,
         },
       );
       expect(violations).toStrictEqual([]);
@@ -590,7 +598,7 @@ describe('swift-bundle against a real archive (GR-20)', () => {
           },
         },
       }),
-      'ci',
+      { profile: 'ci' },
     );
 
   it('passes an app that is what the stack says, its debug package empty in Release', async () => {
@@ -632,6 +640,46 @@ describe('swift-bundle against a real archive (GR-20)', () => {
   });
 });
 
+describe('iOS-only packages beside the real app build at ci (#485)', () => {
+  const app = packageOnDisk(APP_OVER_PACKAGES);
+
+  it('leaves the package the app links to the app’s build, and builds the one it only lists by itself', async () => {
+    const { said, progress } = listener();
+    const over = stack({
+      app: { xcodegen: 'project.yml', scheme: 'DemoApp' },
+      packages: ['Packages/*'],
+    });
+    const both = ['swift-build', 'swift-app-build'];
+    const found: Violation[] = [];
+    for (const tool of both) {
+      found.push(
+        ...(await analyze(
+          tool,
+          app(),
+          ['Packages/Linked/Package.swift'],
+          over,
+          {
+            profile: 'ci',
+            progress,
+            selected: new Set(both),
+          },
+        )),
+      );
+    }
+    expect(found).toStrictEqual([]);
+    expect(said).toStrictEqual([
+      'guardrails: swift-build: Packages/Linked was compiled by the app’s ' +
+        'build, so it was not built alone (#485).',
+    ]);
+    const builtAlone = ['Linked', 'Dropped'].filter((name) =>
+      existsSync(
+        path.join(app(), 'Packages', name, '.build', 'guardrails-ios'),
+      ),
+    );
+    expect(builtAlone).toStrictEqual(['Dropped']);
+  });
+});
+
 describe('an iOS-only package against the real xcodebuild (#415)', () => {
   const shell = packageOnDisk(IOS_PACKAGE);
   const SCREEN = 'Sources/Shell/Screen.swift';
@@ -643,13 +691,9 @@ describe('an iOS-only package against the real xcodebuild (#415)', () => {
     files: string[] = [SCREEN],
   ): Promise<{ violations: Violation[]; ms: number }> {
     const started = performance.now();
-    const violations = await analyze(
-      'swift-build',
-      shell(),
-      files,
-      stack(),
-      'stop',
-    );
+    const violations = await analyze('swift-build', shell(), files, stack(), {
+      profile: 'stop',
+    });
     return { violations, ms: performance.now() - started };
   }
 
@@ -678,17 +722,11 @@ describe('an iOS-only package against the real xcodebuild (#415)', () => {
   });
 
   it('leaves it out of swift-test at commit, says so, and reports nothing', async () => {
-    const said: string[] = [];
-    const violations = await analyze(
-      'swift-test',
-      shell(),
-      [SCREEN],
-      stack(),
-      'commit',
-      (line) => {
-        said.push(line);
-      },
-    );
+    const { said, progress } = listener();
+    const violations = await analyze('swift-test', shell(), [SCREEN], stack(), {
+      profile: 'commit',
+      progress,
+    });
     expect(violations).toStrictEqual([]);
     expect(said).toStrictEqual([
       'guardrails: swift-test: Shell supports only iOS, and is not tested ' +
@@ -815,7 +853,7 @@ describe('the scheme xcodebuild gives a package, against its manifest (#419)', (
         root,
         ['Sources/Tool/main.swift'],
         stack(),
-        'stop',
+        { profile: 'stop' },
       );
       expect(violations).toStrictEqual([]);
     } finally {
@@ -833,7 +871,7 @@ describe('an iOS-only package whose local dependency treats warnings as errors (
       shell(),
       ['Sources/Shell/Screen.swift'],
       stack(),
-      'stop',
+      { profile: 'stop' },
     );
   }
 

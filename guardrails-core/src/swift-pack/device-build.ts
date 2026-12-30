@@ -52,6 +52,10 @@ export interface DeviceBuild {
   nothing was built. Absent, that is a build with no verdict.
   */
   withoutScheme?: () => Promise<Violation[]>;
+  /**
+  Told the log of a build that succeeded.
+  */
+  onBuilt?: ((log: string) => void) | undefined;
 }
 
 /**
@@ -90,6 +94,9 @@ export async function buildForDevice(build: DeviceBuild): Promise<Violation[]> {
   }
   if (build.withoutScheme !== undefined && NO_SCHEME.test(built.stderr)) {
     return build.withoutScheme();
+  }
+  if (built.code === 0) {
+    build.onBuilt?.(built.stdout);
   }
   const read = await build.exec(
     'xcrun',
