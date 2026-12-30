@@ -1107,11 +1107,16 @@ export function swiftAnalyzers({
     const events = path.join(absolute, '.build', EVENT_STREAM_FILE);
     // A stream left by an earlier run must not be read as this one's.
     seams.removeFile(events);
+    const hasScope = (tool.stack.mutate ?? []).length > 0;
     const result = await tool.exec(
       tool.bin,
       [
         'test',
         '--enable-code-coverage',
+        // A coverage counter is not atomic, so two tests running the same
+        // line at once can lose a count, and a line run once then reads as
+        // not run (#446). Where nothing reads the counts, they run together.
+        ...(hasScope ? ['--no-parallel'] : []),
         '--package-path',
         absolute,
         '--event-stream-output-path',
@@ -1130,7 +1135,6 @@ export function swiftAnalyzers({
     ];
     seams.removeFile(events);
     const checked = withExitCodeCheck('swift-test', result, failures);
-    const hasScope = (tool.stack.mutate ?? []).length > 0;
     return !hasScope || checked.length > 0 || result.code !== 0
       ? checked
       : floorOf(tool, directory);
