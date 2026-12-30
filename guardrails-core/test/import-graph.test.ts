@@ -402,19 +402,21 @@ describe('createImportResolver — configuration', () => {
 });
 
 /**
-TypeScript with its import scanner counted.
+TypeScript with its parser counted.
 */
-function counting(): { typescript: typeof ts; scans: () => number } {
-  let scans = 0;
+function counting(): { typescript: typeof ts; parses: () => number } {
+  let parses = 0;
   return {
     typescript: {
       ...ts,
-      preProcessFile: (...parameters: Parameters<typeof ts.preProcessFile>) => {
-        scans += 1;
-        return ts.preProcessFile(...parameters);
+      createSourceFile: (
+        ...parameters: Parameters<typeof ts.createSourceFile>
+      ) => {
+        parses += 1;
+        return ts.createSourceFile(...parameters);
       },
     },
-    scans: () => scans,
+    parses: () => parses,
   };
 }
 
@@ -586,23 +588,23 @@ describe('createImportResolver — cost', () => {
   this, a manifest naming ten files scanned and resolved the whole corpus
   ten times: 2.2 s against the regex's 93 ms, on this repo's 535 tests.
   */
-  it('scans a file once, however often it is asked about', () => {
-    const { typescript, scans } = counting();
+  it('parses a file once, however often it is asked about', () => {
+    const { typescript, parses } = counting();
     const imports = createImportResolver(root, () => typescript);
     const text = `import { a } from '../src/a.js';`;
     expect(imports?.('test/x.test.ts', text)).toEqual(['src/a.ts']);
     expect(imports?.('test/x.test.ts', text)).toEqual(['src/a.ts']);
-    expect(scans()).toBe(1);
+    expect(parses()).toBe(1);
   });
 
-  it('scans again when the same file is asked about with other text', () => {
-    const { typescript, scans } = counting();
+  it('parses again when the same file is asked about with other text', () => {
+    const { typescript, parses } = counting();
     const imports = createImportResolver(root, () => typescript);
     imports?.('test/x.test.ts', `import { a } from '../src/a.js';`);
     expect(
       imports?.('test/x.test.ts', `import { a } from '../src/lib';`),
     ).toEqual(['src/lib/index.ts']);
-    expect(scans()).toBe(2);
+    expect(parses()).toBe(2);
   });
 });
 
@@ -627,13 +629,14 @@ describe('createImportResolver — what counts as typescript', () => {
   it.each([
     ['null', null],
     ['an empty object', {}],
-    ['only a scanner', { preProcessFile: () => 0 }],
-    ['only a resolver', { resolveModuleName: () => 0 }],
+    ['one with no parser', { ...ts, createSourceFile: undefined }],
+    ['one with no scanner', { ...ts, preProcessFile: undefined }],
+    ['one with no resolver', { ...ts, resolveModuleName: undefined }],
   ])('is undefined for %s', (_name, candidate) => {
     expect(createImportResolver(root, () => candidate)).toBeUndefined();
   });
 
-  it('is defined for something with both a scanner and a resolver', () => {
+  it('is defined for something with a parser, a scanner and a resolver', () => {
     expect(createImportResolver(root, () => ts)).toBeTypeOf('function');
   });
 });
@@ -670,7 +673,7 @@ describe('createImportResolver — without typescript', () => {
   it('answers "imports nothing" when typescript throws mid-call', () => {
     const throwing = {
       ...ts,
-      preProcessFile: () => {
+      createSourceFile: () => {
         throw new Error('boom');
       },
     };
@@ -836,7 +839,7 @@ describe('createImportTracer — fails closed', () => {
   it('names the file when typescript throws mid-call (#265)', () => {
     const throwing = {
       ...ts,
-      preProcessFile: () => {
+      createSourceFile: () => {
         throw new Error('boom');
       },
     };

@@ -30,3 +30,9 @@ version: unreleased
   can lose a count when two tests run the same line at once, and
   `swift-test/uncovered-region` could then name a line the tests do run (#446).
   A package whose tests spend their time waiting takes longer. Nothing to do.
+- **Imports are read from the parsed file.** The scan used before lost its
+  place after a backtick in a regular expression (``/`/``). It then took
+  sample code in a template string for an import, which could throw away every
+  mutation result, or missed a real import, which could keep a result a
+  changed test helper had outdated. It also decides which tests a fixer is
+  pointed to. Nothing to do.

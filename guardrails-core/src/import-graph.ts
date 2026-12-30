@@ -9,10 +9,10 @@ guessing knew nothing of tsconfig `paths`, so a repo that imports through
 `@/lib/x` got no `relatedTests` at all, and the scope-lock then kept its
 fixer away from the one test that would kill a surviving mutant.
 
-`preProcessFile` is TypeScript's own import scanner: tokens, not text, so a
-comment or a string is never an import. `resolveModuleName` is its own
-resolver, run with the options of the project the importing file belongs to,
-so the answer is the one the compiler would give.
+TypeScript parses the file (`import-specifiers.ts`), so a comment or a string
+is never an import. `resolveModuleName` is its own resolver, run with the
+options of the project the importing file belongs to, so the answer is the one
+the compiler would give.
 
 TypeScript is an optional peer, loaded from the CONSUMER's install. Without
 it there is no answer (`undefined`), and the lookup adds no hint -- the same
@@ -25,6 +25,7 @@ import path from 'node:path';
 
 import type * as Ts from 'typescript';
 
+import { importSpecifiers } from './import-specifiers.js';
 import { realPathIfPresent } from './open-once.js';
 import { isWithinRepo } from './scope.js';
 import { type Typescript, loadFromRepo, loaded } from './typescript-loader.js';
@@ -61,6 +62,7 @@ function defaultOptions(ts: Typescript): Ts.CompilerOptions {
 function isTypescript(value: unknown): value is Typescript {
   return (
     isRecord(value) &&
+    typeof value.createSourceFile === 'function' &&
     typeof value.preProcessFile === 'function' &&
     typeof value.resolveModuleName === 'function'
   );
@@ -243,14 +245,12 @@ function importsOf(
     if (/\.(?:md|json|txt)$/i.test(fromFile)) return [];
     const containing = path.join(root, fromFile);
     const compilerOptions = options(containing);
-    return ts
-      .preProcessFile(text, true, true)
-      .importedFiles.map(({ fileName }) => ({
-        specifier: fileName,
-        files: runtime.has(fileName)
-          ? []
-          : resolvedInRepo(ts, root, fileName, containing, compilerOptions),
-      }));
+    return importSpecifiers(ts, fromFile, text).map((specifier) => ({
+      specifier,
+      files: runtime.has(specifier)
+        ? []
+        : resolvedInRepo(ts, root, specifier, containing, compilerOptions),
+    }));
   };
 }
 
