@@ -133,6 +133,10 @@ interface Given {
   app?: Partial<ExecResult>;
   xcodegen?: Partial<ExecResult>;
   /**
+  What reading the app build's result bundle answers.
+  */
+  appResults?: Partial<ExecResult>;
+  /**
   The result bundle of a package built by itself.
   */
   results?: string;
@@ -143,6 +147,73 @@ interface Given {
 }
 
 /**
+What the fake tools answer from, and where they note each build.
+*/
+interface Tools {
+  given: Given;
+  built: string[];
+}
+
+function answerSwift(
+  { given, built }: Tools,
+  args: readonly string[],
+): Partial<ExecResult> {
+  const last = String(args.at(-1));
+  const name = last.slice(last.lastIndexOf('/') + 1);
+  if (args[0] === 'build') {
+    built.push(`host ${name}`);
+    return {};
+  }
+  return { stdout: dumpOf(name, given.shapes?.[name]) };
+}
+
+function answerXcodebuild(
+  { given, built }: Tools,
+  args: readonly string[],
+): Partial<ExecResult> {
+  const scheme = String(args[args.indexOf('-scheme') + 1]);
+  built.push(scheme);
+  return scheme === 'DemoApp'
+    ? { stdout: given.log ?? BOTH, ...given.app }
+    : {};
+}
+
+function answerResults(
+  { given }: Tools,
+  args: readonly string[],
+): Partial<ExecResult> {
+  const isApp = args.includes('/scratch/build.xcresult');
+  if (isApp && given.appResults !== undefined) {
+    return given.appResults;
+  }
+  return {
+    stdout: readRecording(
+      isApp ? 'app-build-clean' : (given.results ?? 'ios-package-build-clean'),
+      isApp ? '/repo/ios' : '/repo/ios/Packages/Shell',
+    ).stdout,
+  };
+}
+
+function answer(
+  tools: Tools,
+  command: string,
+  args: readonly string[],
+): Partial<ExecResult> {
+  if (command === 'swift') {
+    return answerSwift(tools, args);
+  }
+  if (command === 'xcodegen') {
+    return args[0] === '--version'
+      ? (tools.given.xcodegen ?? { stdout: 'Version: 2.49.0\n' })
+      : readGenerated();
+  }
+  if (command === 'xcodebuild') {
+    return answerXcodebuild(tools, args);
+  }
+  return answerResults(tools, args);
+}
+
+/**
 `swift-build` and then `swift-app-build` over the two packages: what each
 found, the schemes xcodebuild built, in order, and what was said.
 */
@@ -150,44 +221,12 @@ async function gate(given: Given = {}) {
   const packages = given.packages ?? PACKAGES;
   const built: string[] = [];
   const said: string[] = [];
-  const answer = (command: string, args: readonly string[]) => {
-    const last = String(args.at(-1));
-    if (command === 'swift') {
-      const name = last.slice(last.lastIndexOf('/') + 1);
-      if (args[0] === 'build') {
-        built.push(`host ${name}`);
-        return {};
-      }
-      return { stdout: dumpOf(name, given.shapes?.[name]) };
-    }
-    if (command === 'xcodegen') {
-      return args[0] === '--version'
-        ? (given.xcodegen ?? { stdout: 'Version: 2.49.0\n' })
-        : readGenerated();
-    }
-    if (command === 'xcodebuild') {
-      const scheme = String(args[args.indexOf('-scheme') + 1]);
-      built.push(scheme);
-      return scheme === 'DemoApp'
-        ? { stdout: given.log ?? BOTH, ...given.app }
-        : {};
-    }
-    const isApp = args.includes('/scratch/build.xcresult');
-    return {
-      stdout: readRecording(
-        isApp
-          ? 'app-build-clean'
-          : (given.results ?? 'ios-package-build-clean'),
-        isApp ? '/repo/ios' : '/repo/ios/Packages/Shell',
-      ).stdout,
-    };
-  };
   const exec: Exec = (command, args) =>
     Promise.resolve({
       code: 0,
       stdout: '',
       stderr: '',
-      ...answer(command, args),
+      ...answer({ given, built }, command, args),
     });
   const table = swiftAnalyzers({
     seams: {
@@ -323,6 +362,16 @@ describe('swift-build at ci and the packages the app’s build compiles (#485)',
       'XcodeGen could not be started',
       { xcodegen: { code: 127, spawnFailed: true } },
       [],
+    ],
+    [
+      'the reader of the app build’s findings could not be started',
+      { appResults: { code: 127, spawnFailed: true } },
+      ['DemoApp'],
+    ],
+    [
+      'the app build’s findings could not be read',
+      { appResults: { code: 64, stderr: 'Error: no bundle' } },
+      ['DemoApp'],
     ],
     ['every module was up to date', { log: 'Build succeeded\n' }, ['DemoApp']],
   ])('builds each by itself when %s', async (_when, given, app) => {

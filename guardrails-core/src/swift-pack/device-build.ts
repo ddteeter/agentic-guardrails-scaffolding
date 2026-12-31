@@ -53,7 +53,7 @@ export interface DeviceBuild {
   */
   withoutScheme?: () => Promise<Violation[]>;
   /**
-  Told the log of a build that succeeded.
+  Told the log of a build that succeeded and whose findings were read.
   */
   onBuilt?: ((log: string) => void) | undefined;
 }
@@ -95,9 +95,6 @@ export async function buildForDevice(build: DeviceBuild): Promise<Violation[]> {
   if (build.withoutScheme !== undefined && NO_SCHEME.test(built.stderr)) {
     return build.withoutScheme();
   }
-  if (built.code === 0) {
-    build.onBuilt?.(built.stdout);
-  }
   const read = await build.exec(
     'xcrun',
     [
@@ -126,6 +123,9 @@ export async function buildForDevice(build: DeviceBuild): Promise<Violation[]> {
     return [
       analyzerFailedViolation(build.tool, built.code === 0 ? read : built),
     ];
+  }
+  if (built.code === 0) {
+    build.onBuilt?.(built.stdout);
   }
   return withExitCodeCheck(build.tool, built, violations);
 }

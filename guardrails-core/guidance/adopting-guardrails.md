@@ -411,7 +411,9 @@ differently:
   `guardrails: swift-build: <package> was compiled by the app’s build, so it was not built alone (#485).`
   What the app compiled is read from the build's own log, so a package the
   app stops including is built by itself again, and so is every package when
-  the app's build fails or is turned off. Below ci, each changed package is
+  the app's build fails or is turned off. What counts is the configuration
+  the app's scheme builds: with one that builds Release, code inside
+  `#if DEBUG` is not compiled. Below ci, each changed package is
   still built by itself. What ci no longer shows is that such a package
   builds without the app's other packages beside it: `swift-imports` is what
   finds a module it imports and does not declare.

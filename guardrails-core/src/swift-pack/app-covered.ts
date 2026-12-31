@@ -59,7 +59,9 @@ export function compiledModules(log: string): Set<string> {
 /**
 Was every target of the package at `directory` compiled? `others` are the
 stack's other packages: a directory name that one of them shares does not
-say which of the two was.
+say which of the two was. A package outside the stack's `packages` that the
+app links is not among them, so one of the same directory and target names
+is not told apart.
 */
 export function isCompiled(
   compiled: ReadonlySet<string>,

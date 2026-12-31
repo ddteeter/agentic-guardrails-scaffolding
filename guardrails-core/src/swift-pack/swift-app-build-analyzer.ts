@@ -50,7 +50,7 @@ export interface AppBuildRun extends ProjectRun {
   */
   writeFile: (file: string, text: string) => void;
   /**
-  Told the log of a build that succeeded.
+  Told the log of a build that succeeded and whose findings were read.
   */
   onBuilt?: (log: string) => void;
 }
