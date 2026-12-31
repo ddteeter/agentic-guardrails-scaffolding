@@ -60,6 +60,25 @@ interface ToolSpec {
   spawns?: string;
 }
 
+/**
+What each analyzer of `packs` is told runs beside it, by its own name.
+*/
+function tellingSelected(
+  packs: readonly StackPack<Analyzer>[],
+  told: Record<string, string[]>,
+): StackPack<Analyzer>[] {
+  return packs.map((pack) => ({
+    ...pack,
+    analyzers: pack.analyzers.map((analyzer) => ({
+      ...analyzer,
+      run: (options, resolveBin, files, over) => {
+        told[analyzer.tool] = [...(options.selected ?? [])];
+        return analyzer.run(options, resolveBin, files, over);
+      },
+    })),
+  }));
+}
+
 function recordingPack(
   id: StackPackId,
   extension: string,
@@ -1129,5 +1148,38 @@ describe('runVerify: an analyzer that could not be started (#284)', () => {
     expect(result.violations.map(({ ruleId }) => ruleId)).toContain(
       'guardrails/analyzer-missing',
     );
+  });
+});
+
+describe('what an analyzer is told runs beside it (#485)', () => {
+  it('is the analyzers of its own stack that this pass runs, not one that is off or above the rung', async () => {
+    const told: Record<string, string[]> = {};
+    await verify({
+      staged: ['web.ts', 'ios/App.swift'],
+      stacks: [WEB, IOS],
+      over: {
+        analyzers: { 'web-graph': 'off' },
+        packs: tellingSelected(
+          [
+            recordingPack('typescript', '.ts', WEB_TOOLS, []),
+            recordingPack(
+              'swift',
+              '.swift',
+              [
+                ...IOS_TOOLS,
+                { tool: 'ios-app', scope: 'whole-project', minRung: 'ci' },
+              ],
+              [],
+            ),
+          ],
+          told,
+        ),
+      },
+    });
+    expect(told).toStrictEqual({
+      'web-lint': ['web-lint'],
+      'ios-lint': ['ios-lint', 'ios-graph'],
+      'ios-graph': ['ios-lint', 'ios-graph'],
+    });
   });
 });

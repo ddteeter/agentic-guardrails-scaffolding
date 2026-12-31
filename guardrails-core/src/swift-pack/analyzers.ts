@@ -44,6 +44,8 @@ import {
 import type { Rung } from '../verify/analyzer-policy.js';
 import { changedLineRanges } from '../verify/mutate-ranges.js';
 import type { Violation } from '../violation.js';
+import { compiledModules, isCompiled } from './app-covered.js';
+import { APP_BUILD } from './app-build-adapter.js';
 import { parseAstGrepStream } from './ast-grep-adapter.js';
 import {
   type CoverageReport,
@@ -213,6 +215,30 @@ interface SwiftRunOptions {
   Where the lock's own lines go. Defaults to stderr.
   */
   progress?: (line: string) => void;
+  /**
+  The analyzers this pass runs for the stack; absent, none is known to.
+  */
+  selected?: ReadonlySet<string>;
+}
+
+/**
+A package `swift-build` left for the app's build to compile (#485).
+*/
+interface LeftToApp {
+  directory: string;
+  manifest: PackageManifest;
+  /**
+  The stack's other packages of the run.
+  */
+  others: readonly string[];
+  /**
+  Build it by itself after all.
+  */
+  buildAlone: () => Promise<Violation[]>;
+  /**
+  Say that it was not built by itself.
+  */
+  sayCovered: () => void;
 }
 
 export interface SwiftAnalyzer extends PackAnalyzer {
@@ -240,6 +266,14 @@ interface RunMemo {
   The stacks whose missing Xcode has already been reported.
   */
   reported: Set<StackConfig>;
+  /**
+  What each stack's `swift-build` left to the app's build.
+  */
+  leftToApp: Map<StackConfig, LeftToApp[]>;
+  /**
+  The log of each stack's app build that succeeded.
+  */
+  appLogs: Map<StackConfig, string>;
 }
 
 /**
@@ -440,13 +474,13 @@ function repoDirectoryOf(absolute: string, roots: readonly string[]): string {
 `each`, over one package after another, never two at once: SwiftPM is
 CPU-heavy, and the gate shares its machine with whatever else is running.
 */
-async function inTurn(
-  directories: readonly string[],
-  each: (directory: string) => Promise<Violation[]>,
+async function inTurn<Item>(
+  items: readonly Item[],
+  each: (item: Item) => Promise<Violation[]>,
 ): Promise<Violation[]> {
   const violations: Violation[] = [];
-  for (const directory of directories) {
-    violations.push(...(await each(directory)));
+  for (const item of items) {
+    violations.push(...(await each(item)));
   }
   return violations;
 }
@@ -501,6 +535,8 @@ export function swiftAnalyzers({
         versions: new Map(),
         manifests: new Map(),
         reported: new Set(),
+        leftToApp: new Map(),
+        appLogs: new Map(),
       };
       memos.set(exec, memo);
     }
@@ -964,6 +1000,7 @@ export function swiftAnalyzers({
   async function buildPackage(
     tool: ToolRun,
     directory: string,
+    packages: readonly string[],
   ): Promise<Violation[]> {
     const manifest = await manifestOf(tool, 'swift-build', directory);
     if (Array.isArray(manifest)) {
@@ -975,6 +1012,92 @@ export function swiftAnalyzers({
     if (!isIosOnly(manifest)) {
       return hostBuild(tool, directory);
     }
+    if (isLeftToApp(tool, manifest)) {
+      leaveToApp(tool, { directory, manifest, packages });
+      return [];
+    }
+    return iosBuild(tool, directory, manifest);
+  }
+
+  /**
+  May the app's build stand in for building this iOS-only package by itself
+  (#485)? At ci alone, where every package is built whatever changed; when
+  the app's build runs in the same pass; and for a package with no tests,
+  which the app's build would not compile.
+  */
+  function isLeftToApp(
+    { profile, options }: ToolRun,
+    { targets }: PackageManifest,
+  ): boolean {
+    return (
+      profile === 'ci' &&
+      options.selected?.has(APP_BUILD) === true &&
+      targets.every(({ type }) => type !== 'test')
+    );
+  }
+
+  function leaveToApp(
+    tool: ToolRun,
+    left: {
+      directory: string;
+      manifest: PackageManifest;
+      packages: readonly string[];
+    },
+  ): void {
+    const { directory, manifest, packages } = left;
+    const { leftToApp } = memoOf(tool.exec);
+    leftToApp.set(tool.stack, [
+      ...(leftToApp.get(tool.stack) ?? []),
+      {
+        directory,
+        manifest,
+        others: packages.filter((other) => other !== directory),
+        buildAlone: () => iosBuild(tool, directory, manifest),
+        sayCovered: () => {
+          sayNotTested(tool, 'swift-build', {
+            directory,
+            name: manifest.name,
+            why: 'was compiled by the app’s build, so it was not built alone (#485)',
+          });
+        },
+      },
+    ]);
+  }
+
+  /**
+  `swift-app-build`, then what `swift-build` left to it: each package the
+  app's build did not compile is built by itself. However the app's build
+  ended, no package it was left goes unbuilt.
+  */
+  function settlingPackages(appBuild: SwiftAnalyzer): SwiftAnalyzer {
+    return {
+      ...appBuild,
+      run: async (options, resolveBin, files, stack) => {
+        const found = await appBuild.run(options, resolveBin, files, stack);
+        const { leftToApp, appLogs } = memoOf(options.exec);
+        const compiled = compiledModules(appLogs.get(stack) ?? '');
+        const alone = await inTurn(leftToApp.get(stack) ?? [], (left) => {
+          if (
+            isCompiled(compiled, left.directory, left.manifest, left.others)
+          ) {
+            left.sayCovered();
+            return Promise.resolve([]);
+          }
+          return left.buildAlone();
+        });
+        return [...found, ...alone];
+      },
+    };
+  }
+
+  /**
+  Build one iOS-only package by itself, with xcodebuild.
+  */
+  function iosBuild(
+    tool: ToolRun,
+    directory: string,
+    manifest: PackageManifest,
+  ): Promise<Violation[]> {
     return scratch.withScratch((into) =>
       sharingPackages(
         tool,
@@ -1001,7 +1124,7 @@ export function swiftAnalyzers({
       'swift-build',
     );
     const built = await inTurn(packages, (directory) =>
-      buildPackage(tool, directory),
+      buildPackage(tool, directory, packages),
     );
     return [...failures, ...built];
   }
@@ -1254,7 +1377,14 @@ export function swiftAnalyzers({
     const { app } = tool.stack;
     return app === undefined
       ? Promise.resolve([])
-      : buildingApp(tool, app, appDerivedData(tool.cwd), appBuildOver);
+      : buildingApp(tool, app, appDerivedData(tool.cwd), (run) =>
+          appBuildOver({
+            ...run,
+            onBuilt: (log) => {
+              memoOf(tool.exec).appLogs.set(tool.stack, log);
+            },
+          }),
+        );
   }
 
   /**
@@ -1380,14 +1510,16 @@ export function swiftAnalyzers({
     }),
     dupesAnalyzer(),
     // Before the mutation run, which waits for the machine's lock.
-    analyzer({
-      tool: 'swift-app-build',
-      provider: 'xcodegen',
-      minRung: 'push',
-      scope: 'whole-project',
-      needsSwiftFiles: false,
-      run: runAppBuild,
-    }),
+    settlingPackages(
+      analyzer({
+        tool: APP_BUILD,
+        provider: 'xcodegen',
+        minRung: 'push',
+        scope: 'whole-project',
+        needsSwiftFiles: false,
+        run: runAppBuild,
+      }),
+    ),
     analyzer({
       tool: 'swift-bundle',
       provider: 'xcodegen',

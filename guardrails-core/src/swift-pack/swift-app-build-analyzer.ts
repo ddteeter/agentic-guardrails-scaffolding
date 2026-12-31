@@ -49,6 +49,10 @@ export interface AppBuildRun extends ProjectRun {
   Write a file, making its directory first.
   */
   writeFile: (file: string, text: string) => void;
+  /**
+  Told the log of a build that succeeded and whose findings were read.
+  */
+  onBuilt?: (log: string) => void;
 }
 
 /**
@@ -67,6 +71,7 @@ function build(run: AppBuildRun, project: string): Promise<Violation[]> {
     bundle: path.join(run.scratch, 'build.xcresult'),
     roots: run.roots,
     fallbackFile: run.app.xcodegen,
+    onBuilt: run.onBuilt,
   });
 }
 

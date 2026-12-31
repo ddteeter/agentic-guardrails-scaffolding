@@ -2834,6 +2834,10 @@ the mutation run, so a runner reports it unconditionally.
 */
 type AnalyzerOptions = VerifyOptions & {
   onMutationRun: (record: MutationRunRecord) => void;
+  /**
+  The analyzers this pass runs for the stack.
+  */
+  selected?: ReadonlySet<string>;
 };
 
 /**
@@ -3663,12 +3667,16 @@ async function runStack(
   });
   const violations: Violation[] = [];
   const ran: AnalyzerRun[] = [];
+  const options = {
+    ...pass.options,
+    selected: new Set(selected.map(({ analyzer }) => analyzer.tool)),
+  };
   for (const { analyzer, missingProvider } of selected) {
     setGatePhase(`running ${analyzer.tool}`);
     const before = pass.failures.length;
     const started = pass.now();
     violations.push(
-      ...(await analyzer.run(pass.options, pass.resolveBin, files, stack)),
+      ...(await analyzer.run(options, pass.resolveBin, files, stack)),
     );
     const name = { tool: analyzer.tool, provider: analyzer.provider };
     const isUnstarted = pass.failures.length > before;

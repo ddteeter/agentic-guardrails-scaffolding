@@ -52,6 +52,10 @@ export interface DeviceBuild {
   nothing was built. Absent, that is a build with no verdict.
   */
   withoutScheme?: () => Promise<Violation[]>;
+  /**
+  Told the log of a build that succeeded and whose findings were read.
+  */
+  onBuilt?: ((log: string) => void) | undefined;
 }
 
 /**
@@ -119,6 +123,9 @@ export async function buildForDevice(build: DeviceBuild): Promise<Violation[]> {
     return [
       analyzerFailedViolation(build.tool, built.code === 0 ? read : built),
     ];
+  }
+  if (built.code === 0) {
+    build.onBuilt?.(built.stdout);
   }
   return withExitCodeCheck(build.tool, built, violations);
 }

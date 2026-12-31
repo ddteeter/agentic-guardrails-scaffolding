@@ -405,6 +405,18 @@ differently:
   place). A build folder starts from a copy-on-write clone of it, so commit
   each package's `Package.resolved`: a build with no pins shares nothing.
   The directory is safe to delete.
+- **At ci, the app's build can stand in for it.** A package with no test
+  target is not built by itself when this run's `swift-app-build` compiled
+  every target in it, with warnings on. The run names each one:
+  `guardrails: swift-build: <package> was compiled by the app’s build, so it was not built alone (#485).`
+  What the app compiled is read from the build's own log, so a package the
+  app stops including is built by itself again, and so is every package when
+  the app's build fails or is turned off. What counts is the configuration
+  the app's scheme builds: with one that builds Release, code inside
+  `#if DEBUG` is not compiled. Below ci, each changed package is
+  still built by itself. What ci no longer shows is that such a package
+  builds without the app's other packages beside it: `swift-imports` is what
+  finds a module it imports and does not declare.
 - **It is not tested.** `swift-test` (and so the coverage floor),
   Periphery and `swift-mutate` leave it out at every rung, ci included,
   and print one line for each package they leave out:
